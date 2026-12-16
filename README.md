@@ -15,6 +15,6 @@ Fjolka is a self-hosted, Spotify-like music app for your own music library, simi
 
 ## Status
 
-Very early. Architecture and code will follow.
+Very early. See [docs/architecture.md](docs/architecture.md) for the planned architecture.
 
 Documentation is written in English.
