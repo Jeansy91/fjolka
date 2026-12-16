@@ -1,17 +1,20 @@
 # Fjolka
 
-Fjolka ist eine selbst gehostete Musik-App im Stil von Spotify für die eigene Musiksammlung, ähnlich wie Aurral, aber mit deutlich besserer Performance.
+Fjolka is a self-hosted, Spotify-like music app for your own music library, similar to Aurral but with much better performance.
 
 ## Vision
 
-- **Discovery im Mittelpunkt:** Neue Musik entdecken steht an erster Stelle.
-- **Automatische Playlists**, die zu den eigenen Hörgewohnheiten passen.
-- **Radios** zu einzelnen Songs und Künstlern.
-- **Anbindungen** an Spotify, MusicBrainz und weitere Dienste für Metadaten und Empfehlungen.
-- **Automatische Downloads und Requests** über Prowlarr.
-- **Bibliotheksverwaltung** für Audio-Medien mit MusicBrainz, ähnlich wie Lidarr.
-- **Schnell:** flüssige Bedienung auch bei großen Bibliotheken.
+- **Discovery first:** finding new music is the core of the app.
+- **Automatic playlists** that adapt to your listening habits.
+- **Radios** based on a song or an artist.
+- **Integrations** with Spotify, MusicBrainz and other services for metadata and recommendations.
+- **Automatic downloads and requests** via Prowlarr.
+- **Library management** for audio media using MusicBrainz, similar to Lidarr.
+- **Fast:** smooth to use, even with large libraries.
+- **Multilingual:** English and German from day one.
 
 ## Status
 
-Ganz am Anfang. Architektur und Code folgen.
+Very early. Architecture and code will follow.
+
+Documentation is written in English.
