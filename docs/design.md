@@ -1,7 +1,7 @@
 # Design
 
-The visual style of the Fjolka web app. The reference screens live in the design canvas
-"Fjolka style and colors" (board **A + C · Mix**).
+The visual style of the Fjolka web app: principles, layout, typography, theme tokens and
+core components. It is the source of truth for the frontend.
 
 ## Principles
 
@@ -32,8 +32,7 @@ The visual style of the Fjolka web app. The reference screens live in the design
 
 ## Themes
 
-Three themes, each with a light and a dark mode. Token names are the ones used in the design
-and should become CSS custom properties (`--fj-bg`, `--fj-surface`, …).
+Three themes, each with a light and a dark mode. Token names should become CSS custom properties (`--fj-bg`, `--fj-surface`, …).
 
 | Token | Purpose |
 |-------|---------|
