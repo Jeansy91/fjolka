@@ -72,17 +72,19 @@ new ones or put the old key back.
 | `getRandomSongs`, `getSongsByGenre`, `getGenres` | supported |
 | `getArtistInfo`, `getArtistInfo2`, `getAlbumInfo`, `getAlbumInfo2` | supported |
 | `stream`, `download`, `getCoverArt`, `getAvatar` | supported (`getAvatar` always answers 404) |
-| `search2`, `search3` | later (milestone 5, part 3) |
-| `scrobble`, `getNowPlaying` | later (milestone 5, part 2) |
-| `star`, `unstar`, `getStarred`, `getStarred2` | later (milestone 5, part 2) |
-| playlists (`getPlaylists`, `getPlaylist`, `createPlaylist`, ...) | later (milestone 5, part 3) |
-| `getLyrics`, `getLyricsBySongId` | later (milestone 5, part 3) |
+| `search3`, `search2`, `search` | supported, see below (`search` is the deprecated one and finds songs only) |
+| `star`, `unstar`, `getStarred`, `getStarred2`, `setRating` | supported |
+| `scrobble`, `getNowPlaying` | supported |
+| `getPlaylists`, `getPlaylist`, `createPlaylist`, `updatePlaylist`, `deletePlaylist` | supported; your daily and discovery mixes show up as read-only playlists |
+| `savePlayQueue`, `getPlayQueue`, `savePlayQueueByIndex`, `getPlayQueueByIndex` | supported |
+| `getLyrics`, `getLyricsBySongId` | supported |
+| `getBookmarks`, `createBookmark`, `deleteBookmark` | supported |
 | `getSimilarSongs`, `getSimilarSongs2`, `getTopSongs` | later (milestone 5, part 3) |
-| podcasts, internet radio, bookmarks, shares, chat, jukebox, video, `getScanStatus`, `startScan` | not planned for now |
+| podcasts, internet radio, shares, chat, jukebox, video, `getScanStatus`, `startScan` | not planned for now |
 
 Unknown methods answer error 0 ("Unknown method").
 
-OpenSubsonic extensions: `formPost`, `apiKeyAuthentication`, `transcodeOffset`.
+OpenSubsonic extensions: `formPost`, `apiKeyAuthentication`, `transcodeOffset`, `songLyrics`, `indexBasedQueue`.
 
 ### Details
 
@@ -94,11 +96,10 @@ OpenSubsonic extensions: `formPost`, `apiKeyAuthentication`, `transcodeOffset`.
   `getIndexes` serves the same data in folder form and honours `ifModifiedSince`.
 - **`getAlbumList(2)`** types: `random`, `newest`, `alphabeticalByName`, `alphabeticalByArtist`, `byYear`
   (`fromYear`, `toYear`; descending if `fromYear > toYear`), `byGenre`, `recent`, `frequent`, `starred`;
-  `highest` (best rated) has no ratings to go by and behaves like `frequent`. `size` is at most 500, `offset`
+  `size` is at most 500, `offset`
   works for all but `random`. `recent` and `frequent` use your own play history (the last 5,000 and 20,000
-  plays; skipped plays don't count for `frequent`). Fjolka only has likes on songs, so an album counts as
-  **starred when you like at least one of its songs** (`starred` is the time of the latest like), and
-  `type=starred` lists those albums, most recently liked first.
+  plays; skipped plays don't count for `frequent`). `starred` lists the albums you starred, most recently
+  starred first; `highest` lists the albums you rated, best first (see "Stars and ratings").
 - **`getRandomSongs`** (`size`, `genre`, `fromYear`, `toYear`) picks random ids from the id range instead of
   sorting the whole song table, so it stays fast with 70,000+ songs.
 - **Songs** carry the usual attributes plus OpenSubsonic ones: `played`, `bpm` (0), `sortName`, `mediaType`,
@@ -119,6 +120,74 @@ OpenSubsonic extensions: `formPost`, `apiKeyAuthentication`, `transcodeOffset`.
   `Accept-Language: de`), the MusicBrainz id, the photo URL and similar artists that are in your library.
   Similar artists that are not in the library are left out.
 
+### Search
+
+- **`search3`** (tag based) and **`search2`** (folder style) find the same things: `artistCount`, `albumCount` and
+  `songCount` (default 20, at most 500) with `artistOffset`, `albumOffset` and `songOffset`. Case and accents are
+  ignored and every word of the query has to match, like in the web search: an artist or album by its name, an
+  album also by its artist, a song by title, artist or album. Exact matches come first, then prefix matches, then
+  shorter names. Artists are album artists, as everywhere in the API.
+- **An empty query** (`""`, two quote characters or `*` count as empty) matches everything, in id order, so apps
+  such as Symfonium or DSub can read the whole library page by page with `songOffset`. Every page is cheap, also
+  deep into a library of 70,000 songs.
+- **`search`** (deprecated, API 1.0) takes `any`, `title`, `artist` or `album` as words, finds songs only and honours
+  `count` and `offset`. `totalHits` is only exact on the last page; counting the rest would cost a full count.
+
+### Stars and ratings
+
+- **`star` / `unstar`** take `id` (song, album or artist), `albumId` and `artistId`, each possibly several times,
+  up to 1,000 ids per request. A star on a song is a like in the web app (the heart), shared both ways. Albums
+  and artists have their own stars, which the web app doesn't show yet. An unknown id fails `star` (error 70)
+  without changing anything; starring again keeps the first date.
+- **`getStarred`, `getStarred2`** list starred artists, albums and songs, newest first. They have no paging, so
+  they are capped at 2,000 artists, 2,000 albums and 5,000 songs. Artists without albums of their own (only
+  appearing on compilations) are not listed, as nowhere else in the API.
+- **`setRating`** stores 1 to 5 for a song, album or artist; 0 removes it. `userRating` is your own rating and
+  shows wherever songs, albums and artists do. There is no `averageRating`.
+- `starred` and `userRating` are always yours; other people's stars and ratings are never visible.
+
+### Scrobbling
+
+- **`scrobble`** with `submission=true` (the default) records a play, exactly like the web app does: it shows up
+  in the history, in "recently played" and in the song's `playCount`, and it feeds discovery and mixes. `time`
+  (milliseconds since 1970, one per `id`) is when the song started, without it that is now; times in the future
+  or more than a year back count as now. The play counts as played in full. The same person and song within five
+  seconds is the same play, so apps that resend after a bad connection don't count twice.
+- With `submission=false` the song is "now playing": Fjolka keeps it in memory (nothing is written to the
+  database) until the song's length plus two minutes have passed, or until its play is reported.
+  **`getNowPlaying`** lists what everybody on the server is listening to, `playerName` is the app's `c`.
+
+### Playlists
+
+- IDs are `pl-12`. A playlist belongs to one person, who alone can change or delete it (error 50 for
+  everybody else, admins included). The songs can be in a playlist more than once, up to 10,000 songs and 1,000
+  playlists per person. `getPlaylists` lists your playlists and the public ones of others (`readonly: true`, as
+  the OpenSubsonic field says, for the ones you can't change); admins can ask for another person's with
+  `username`, and see all of that person's playlists.
+- `createPlaylist` makes a playlist (`name`, `songId`...) or, with `playlistId`, replaces the songs of one of
+  yours (and renames it if `name` is given). `updatePlaylist` takes `name`, `comment`, `public`, `songIdToAdd`
+  and `songIndexToRemove` (0-based, counting the songs as `getPlaylist` lists them; removals happen before adds).
+  A playlist's `coverArt` is the cover of the first song that has one. Songs that leave the library disappear
+  from playlists.
+- **Mixes are playlists too.** Your daily mixes ("Mix 1" ...) and the discovery mix appear in `getPlaylists` with
+  ids `mx-34`, `readonly: true`, you as owner, and the artists (or the hint of the discovery mix) as comment.
+  The names are English, or German if the app sends `Accept-Language: de`. Mixes are made anew every day, so
+  their ids change; `getPlaylist` returns their songs. Changing or deleting a mix is error 50. Other people's
+  mixes are never visible.
+
+### Play queue, bookmarks and lyrics
+
+- **`savePlayQueue`** stores one queue per person (up to 2,000 songs): `id` (repeated), `current` (a song id) and
+  `position` (milliseconds); `c` of the request is kept as `changedBy`, so another app can tell who saved it.
+  `savePlayQueueByIndex` (`indexBasedQueue`) names the current song by its place in the queue (`currentIndex`),
+  which also works when a song is in the queue twice. Without ids the queue is removed. `getPlayQueue` and
+  `getPlayQueueByIndex` return it, or nothing if none was saved; songs that are gone are left out.
+- **Bookmarks** (`createBookmark`, `getBookmarks`, `deleteBookmark`): one per song and person, up to 1,000 are listed.
+- **`getLyricsBySongId`** (`songLyrics`) returns synced lyrics (`line` with `start` in milliseconds) or plain
+  lyrics, with `lang="xxx"` (unknown) because Fjolka doesn't know the language. **`getLyrics`** finds a song by
+  `artist` and `title` (case ignored, both exactly) and answers with text. Both look where the web app looks: an
+  `.lrc` file next to the song, the tags, and LRCLIB if the server allows online lyrics, which is then remembered.
+
 ## Tested clients
 
 - py-sonic (libsonic) 1.0.3: token and legacy (`enc:`) login, browsing, streaming (original and converted),
@@ -132,4 +201,4 @@ OpenSubsonic extensions: `formPost`, `apiKeyAuthentication`, `transcodeOffset`.
 response structs in `response.go` carry both XML and JSON tags and follow the official schema. The tests
 validate the XML of every endpoint with `xmllint` against `internal/subsonic/testdata/subsonic-rest-api.xsd`
 (the 1.15.0 schema as shipped with Airsonic, GPL-3.0; attributes that OpenSubsonic adds are removed before
-validating).
+validating; the schema is older than OpenSubsonic, so `lyricsList` and `playQueueByIndex` are checked by other tests).

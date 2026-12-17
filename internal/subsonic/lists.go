@@ -52,8 +52,8 @@ func (s *Server) getAlbumList(id3 bool) handler {
 }
 
 // albumIDs returns one page of album ids for a list type. "highest" (best
-// rated) has no ratings to go by and is treated like "frequent"; "starred"
-// are albums with at least one liked song, most recently liked first.
+// rated) lists the albums the person rated, best first; "starred" are the
+// starred albums, most recently starred first.
 func (s *Server) albumIDs(c *call, listType string, size, offset int) ([]int64, error) {
 	ctx := c.ctx()
 	uid := c.user.ID
@@ -98,7 +98,11 @@ func (s *Server) albumIDs(c *call, listType string, size, offset int) ([]int64, 
 			         ORDER BY started_at DESC LIMIT $2) p
 			  JOIN tracks t ON t.id = p.track_id
 			 GROUP BY t.album_id ORDER BY max(p.started_at) DESC, t.album_id LIMIT $3 OFFSET $4`, uid, recentWindow, size, offset)
-	case "frequent", "highest":
+	case "highest":
+		return s.ids(ctx, `
+			SELECT album_id FROM album_ratings WHERE user_id = $1
+			 ORDER BY rating DESC, updated_at DESC, album_id DESC LIMIT $2 OFFSET $3`, uid, size, offset)
+	case "frequent":
 		return s.ids(ctx, `
 			SELECT t.album_id
 			  FROM (SELECT track_id, started_at FROM plays WHERE user_id = $1 AND track_id IS NOT NULL AND NOT skipped
@@ -107,9 +111,8 @@ func (s *Server) albumIDs(c *call, listType string, size, offset int) ([]int64, 
 			 GROUP BY t.album_id ORDER BY count(*) DESC, max(p.started_at) DESC, t.album_id LIMIT $3 OFFSET $4`, uid, frequentWindow, size, offset)
 	case "starred":
 		return s.ids(ctx, `
-			SELECT t.album_id FROM likes lk JOIN tracks t ON t.id = lk.track_id
-			 WHERE lk.user_id = $1
-			 GROUP BY t.album_id ORDER BY max(lk.created_at) DESC, t.album_id LIMIT $2 OFFSET $3`, uid, size, offset)
+			SELECT album_id FROM album_likes WHERE user_id = $1
+			 ORDER BY created_at DESC, album_id DESC LIMIT $2 OFFSET $3`, uid, size, offset)
 	}
 	return nil, errGeneric("Unknown list type: " + listType)
 }

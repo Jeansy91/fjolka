@@ -78,7 +78,7 @@ func (r songRow) child() Child {
 		ContentType: contentType(suffix), Suffix: suffix, Duration: (r.DurationMS + 500) / 1000, BitRate: deref(r.Bitrate),
 		// A made-up path, so clients that show it don't learn the real folder layout.
 		Path:       safeName(r.AlbumArtist) + "/" + safeName(r.Album) + "/" + safeName(path.Base(strings.ReplaceAll(r.Path, "\\", "/"))),
-		DiscNumber: deref(r.DiscNo), Created: formatTime(r.Created), Starred: formatTimePtr(r.Starred),
+		DiscNumber: deref(r.DiscNo), Created: formatTime(r.Created), Starred: formatTimePtr(r.Starred), UserRating: r.Rating,
 		AlbumID: albumID(r.AlbumID), ArtistID: artistID(r.ArtistID), Type: "music", PlayCount: r.PlayCount,
 		Played: formatTimePtr(r.Played), SamplingRate: deref(r.SampleRate), BitDepth: deref(r.BitDepth),
 		ChannelCount: deref(r.Channels), MusicBrainzID: deref(r.MBID), SortName: r.Title, MediaType: "song",
@@ -104,7 +104,7 @@ func (a albumRow) id3() AlbumID3 {
 	out := AlbumID3{
 		ID: albumID(a.ID), Name: a.Title, Artist: a.Artist, ArtistID: artistID(a.ArtistID),
 		SongCount: a.TrackCount, Duration: int((a.DurationMS + 500) / 1000), PlayCount: a.PlayCount,
-		Created: formatTime(a.Created), Starred: formatTimePtr(a.Starred), Year: deref(a.Year), Genre: deref(a.Genre),
+		Created: formatTime(a.Created), Starred: formatTimePtr(a.Starred), UserRating: a.Rating, Year: deref(a.Year), Genre: deref(a.Genre),
 		Played: formatTimePtr(a.Played), MusicBrainzID: deref(a.MBID), IsCompilation: a.Compilation, SortName: a.SortKey,
 		DisplayArtist: a.Artist, Genres: genreItems(deref(a.Genre)),
 		Artists: []ItemArtist{{ID: artistID(a.ArtistID), Name: a.Artist}},
@@ -119,7 +119,7 @@ func (a albumRow) id3() AlbumID3 {
 func (a albumRow) dir() Child {
 	c := Child{
 		ID: albumID(a.ID), Parent: artistID(a.ArtistID), IsDir: true, Title: a.Title, Album: a.Title, Artist: a.Artist,
-		Year: deref(a.Year), Genre: deref(a.Genre), Created: formatTime(a.Created), Starred: formatTimePtr(a.Starred),
+		Year: deref(a.Year), Genre: deref(a.Genre), Created: formatTime(a.Created), Starred: formatTimePtr(a.Starred), UserRating: a.Rating,
 		ArtistID: artistID(a.ArtistID), PlayCount: a.PlayCount, Played: formatTimePtr(a.Played),
 		MusicBrainzID: deref(a.MBID), SortName: a.SortKey, MediaType: "album", DisplayArtist: a.Artist,
 		Genres: genreItems(deref(a.Genre)), Artists: []ItemArtist{{ID: artistID(a.ArtistID), Name: a.Artist}},
@@ -157,13 +157,20 @@ func (a artistRow) id3() ArtistID3 {
 	return ArtistID3{
 		ID: artistID(a.ID), Name: a.Name, CoverArt: a.coverArt(), AlbumCount: a.AlbumCount,
 		MusicBrainzID: deref(a.MBID), SortName: a.SortKey,
+		Starred: formatTimePtr(a.Starred), UserRating: a.Rating,
 	}
+}
+
+// folder is the artist of the folder-style endpoints.
+func (a artistRow) folder() Artist {
+	return Artist{ID: artistID(a.ID), Name: a.Name, Starred: formatTimePtr(a.Starred), UserRating: a.Rating}
 }
 
 func (a artistRow) dir() Child {
 	return Child{
 		ID: artistID(a.ID), IsDir: true, Title: a.Name, Artist: a.Name, CoverArt: a.coverArt(),
 		MusicBrainzID: deref(a.MBID), SortName: a.SortKey, MediaType: "artist",
+		Starred: formatTimePtr(a.Starred), UserRating: a.Rating,
 	}
 }
 

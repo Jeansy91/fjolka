@@ -86,6 +86,9 @@ func TestGetArtistAndAlbum(t *testing.T) {
 
 	// Songs, with a like and a play of the signed-in person.
 	e.exec(`INSERT INTO likes (user_id, track_id) VALUES ($1, $2)`, e.user.ID, e.ids["Crying"])
+	e.exec(`INSERT INTO album_likes (user_id, album_id) VALUES ($1, $2)`, e.user.ID, e.ids["Debut"])
+	e.exec(`INSERT INTO artist_likes (user_id, artist_id) VALUES ($1, $2)`, e.user.ID, bjork)
+	e.exec(`INSERT INTO album_ratings (user_id, album_id, rating) VALUES ($1, $2, 4)`, e.user.ID, e.ids["Debut"])
 	e.exec(`INSERT INTO plays (user_id, track_id, title, artist, album, started_at, played_ms, duration_ms, skipped)
 	        VALUES ($1, $2, 'Crying', 'Björk', 'Debut', now(), 1000, 1000, false)`, e.user.ID, e.ids["Crying"])
 	al := e.ok("getAlbum", "id", ids("al", e.ids["Debut"])).obj("album")
@@ -111,7 +114,7 @@ func TestGetArtistAndAlbum(t *testing.T) {
 	if songs[0].str("starred") != "" || songs[0].str("played") != "" {
 		t.Errorf("first song = %v", songs[0])
 	}
-	if al.str("starred") == "" || al.num("playCount") != 1 || al.str("musicBrainzId") != "" {
+	if al.str("starred") == "" || al.num("userRating") != 4 || al.num("playCount") != 1 || al.str("musicBrainzId") != "" {
 		t.Errorf("album = %v", al)
 	}
 	if list := al.list("artists"); len(list) != 1 || list[0].str("name") != "Björk" {
