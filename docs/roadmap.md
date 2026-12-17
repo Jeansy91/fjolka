@@ -16,6 +16,7 @@ Release v0.1.0 contains milestones 1 to 5. Release v0.2.0 contains milestone 6.
 4. **Discovery v1** *(done)*: similarity graph from ListenBrainz, Last.fm and local listening, song and artist radios,
    daily mixes and a discovery mix, the discovery range control (stored per profile), "why this?" reasons.
    Weekly discovery of music outside the library (request button, no previews) and the release radar arrived with milestone 6.
+   Web playlists with discoveries mixed in (a per-person setting, a switch per playlist) followed.
 5. **Subsonic API** *(done)*: OpenSubsonic-compatible endpoints for mobile apps, with app passwords, search, stars,
    playlists (mixes included), play queue, lyrics, and the discovery radio behind the apps' "instant mix" buttons.
 6. **Acquisition** *(done, slskd optional)*: Prowlarr search, qBittorrent/SABnzbd, importer, requests and quotas, new releases of monitored artists, quality upgrades, the release radar, weekly discovery outside the library, and cleanup of names, tags, covers and orphaned lyrics of the existing library. Still optional: slskd (Soulseek) as an additional source, not implemented yet.

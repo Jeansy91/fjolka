@@ -851,7 +851,14 @@ func clusterReason(c *cand, sc *seedCtx, rng int, n lookups) Reason {
 // sample of the others), tracks of similar library artists, neighbours of the
 // most played songs in track_similarity and, with a thin graph, genre.
 func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCtx) (map[int64]*cand, error) {
-	g := &gatherer{cands: map[int64]*cand{}, excl: map[int64]bool{}}
+	g := &gatherer{cands: map[int64]*cand{}, excl: sc.exclude}
+	if g.excl == nil {
+		g.excl = map[int64]bool{}
+	}
+	excludeIDs := sc.excludeIDs
+	if excludeIDs == nil {
+		excludeIDs = []int64{}
+	}
 	memberIDs := make([]int64, len(sc.members))
 	isMember := map[int64]bool{}
 	maxW := sc.members[0].weight
@@ -870,9 +877,9 @@ func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCt
 			  LEFT JOIN (SELECT p.track_id, count(*) AS n FROM plays p JOIN tracks t2 ON t2.id = p.track_id
 			              WHERE p.user_id = $1 AND NOT p.skipped AND t2.artist_id = ANY($2) GROUP BY p.track_id) pl ON pl.track_id = t.id
 			  LEFT JOIN likes lk ON lk.user_id = $1 AND lk.track_id = t.id
-			 WHERE t.artist_id = ANY($2) AND (pl.n IS NOT NULL OR lk.track_id IS NOT NULL)
+			 WHERE t.artist_id = ANY($2) AND (pl.n IS NOT NULL OR lk.track_id IS NOT NULL) AND t.id <> ALL($4)
 			 ORDER BY coalesce(pl.n, 0) + CASE WHEN lk.track_id IS NOT NULL THEN 3 ELSE 0 END DESC, t.id
-			 LIMIT $3`, userID, memberIDs, mixFamiliarRows)
+			 LIMIT $3`, userID, memberIDs, mixFamiliarRows, excludeIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -882,7 +889,9 @@ func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCt
 				rows.Close()
 				return nil, err
 			}
-			g.get(id).sameArtist = true
+			if c := g.get(id); c != nil {
+				c.sameArtist = true
+			}
 			if len(sc.trackIDs) < seedTrackNeighbors {
 				sc.trackIDs = append(sc.trackIDs, id)
 			}
@@ -985,7 +994,7 @@ func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCt
 			caps = append(caps, mixOwnSample)
 		}
 	}
-	err = e.sampleTracks(ctx, userID, artistIDs, caps, []int64{}, func(id, aid int64) {
+	err = e.sampleTracks(ctx, userID, artistIDs, caps, excludeIDs, func(id, aid int64) {
 		c := g.get(id)
 		if c == nil {
 			return

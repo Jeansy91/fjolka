@@ -7,12 +7,20 @@
   import TrackMenu from "./TrackMenu.svelte";
 
   // A song in a list: cover, title, artist · album, length and like button.
-  let { track, onplay, meta, reason }: { track: Track; onplay: () => void; meta?: string; reason?: string } = $props();
+  let {
+    track,
+    onplay,
+    meta,
+    reason,
+    onremove,
+    number,
+  }: { track: Track; onplay: () => void; meta?: string; reason?: string; onremove?: () => void; number?: number } = $props();
   const current = $derived(player.current?.id === track.id);
 </script>
 
 <li class="row">
   <button type="button" class="track" class:current onclick={onplay}>
+    {#if number !== undefined}<span class="no num muted small">{number}</span>{/if}
     <Cover albumId={track.album.id} hasCover={track.hasCover} rev={track.coverRev} size="44px" radius="10px" />
     <span class="t">
       <span class="title">{track.title}</span>
@@ -23,7 +31,7 @@
     <span class="muted small num">{duration(track.durationMs)}</span>
   </button>
   <LikeButton {track} />
-  <TrackMenu tracks={[track]} label={track.title} />
+  <TrackMenu tracks={[track]} label={track.title} {onremove} />
 </li>
 
 <style>
@@ -53,6 +61,11 @@
   .track.current {
     background: var(--fj-tint);
   }
+  .no {
+    width: 28px;
+    flex-shrink: 0;
+    text-align: right;
+  }
   .t {
     flex: 1;
     min-width: 0;
@@ -79,7 +92,8 @@
     opacity: 0.85;
   }
   @media (max-width: 720px) {
-    .meta {
+    .meta,
+    .no {
       display: none;
     }
   }

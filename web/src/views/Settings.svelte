@@ -51,6 +51,20 @@
 
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
 
+  // Suggestions in playlists (per profile, stored on the server)
+  const blendLevels = $derived([m.blend_off(), m.blend_few(), m.blend_some(), m.blend_many()]);
+  async function setBlend(level: number) {
+    if (!session.user || session.user.playlistBlend === level) return;
+    const before = session.user;
+    session.user = { ...before, playlistBlend: level };
+    try {
+      session.user = await api.setPlaylistBlend(level);
+    } catch {
+      session.user = before;
+      toast.show(m.blend_saved_failed());
+    }
+  }
+
   // Profile
   let displayName = $state(session.user?.displayName ?? "");
   let profileMsg = $state("");
@@ -482,6 +496,18 @@
           </fieldset>
         </section>
         {#if session.user}
+          <section class="card">
+            <h2><Icon name="sparkle" size={20} /> {m.blend_label()}</h2>
+            <fieldset>
+              <legend class="visually-hidden">{m.blend_label()}</legend>
+              <div class="choices">
+                {#each blendLevels as label, i (i)}
+                  <button type="button" class="choice" aria-pressed={session.user.playlistBlend === i} onclick={() => setBlend(i)}>{label}</button>
+                {/each}
+              </div>
+              <small class="muted">{m.blend_hint()}</small>
+            </fieldset>
+          </section>
           <section class="card">
             <h2>{m.nav_discover()}</h2>
             <label class="option" class:on={canFetch && session.user.discoveryFetch}>

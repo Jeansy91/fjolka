@@ -39,6 +39,8 @@ class Player {
   radio = $state<ActiveRadio | null>(null);
   // Why each radio song is in the queue, by queue key.
   private reasons = $state<Record<number, RadioReason>>({});
+  // Songs of a playlist queue that are suggestions and not part of the playlist, by queue key.
+  private suggested = $state<Record<number, RadioReason>>({});
   // Songs this radio already queued or played, oldest first.
   private radioSeen: number[] = [];
   private radioLoading = false;
@@ -119,11 +121,20 @@ class Player {
     return this.radio ? this.reasons[this.keys[index]] : undefined;
   }
 
-  /** Replace the queue and start playing at `start`. Ends a radio. */
-  playTracks(tracks: Track[], start = 0, context = "") {
+  /** Why a queued song is a suggestion between the songs of a playlist; undefined for all other songs. */
+  suggestionAt(index: number): RadioReason | undefined {
+    return this.suggested[this.keys[index]];
+  }
+
+  /**
+   * Replace the queue and start playing at `start`. Ends a radio.
+   * `suggestions` marks entries (parallel to `tracks`) that are suggestions in a playlist.
+   */
+  playTracks(tracks: Track[], start = 0, context = "", suggestions?: (RadioReason | undefined)[]) {
     if (tracks.length === 0) return;
     this.stopRadio();
     this.startQueue(tracks, start, context);
+    if (suggestions) this.keys.forEach((k, i) => suggestions[i] && (this.suggested[k] = suggestions[i]));
   }
 
   private startQueue(tracks: Track[], start: number, context: string) {
@@ -133,6 +144,7 @@ class Player {
     this.keys = tracks.map(() => this.nextKey++);
     this.context = context;
     this.reasons = {};
+    this.suggested = {};
     this.load(Math.min(Math.max(start, 0), tracks.length - 1));
   }
 
@@ -337,6 +349,7 @@ class Player {
     this.audio.load();
     this.queue = [];
     this.keys = [];
+    this.suggested = {};
     this.index = -1;
     this.offset = 0;
     this.transcoded = false;
