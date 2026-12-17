@@ -90,6 +90,12 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/albums/{id}", s.authed(s.album))
 	api.HandleFunc("GET /api/search", s.authed(s.search))
 	api.HandleFunc("GET /api/scan", s.authed(s.scanStatus))
+	api.HandleFunc("POST /api/plays", s.authed(s.recordPlay))
+	api.HandleFunc("GET /api/plays", s.authed(s.history))
+	api.HandleFunc("GET /api/plays/albums", s.authed(s.recentAlbums))
+	api.HandleFunc("GET /api/likes", s.authed(s.likedTracks))
+	api.HandleFunc("PUT /api/likes/{id}", s.authed(s.like))
+	api.HandleFunc("DELETE /api/likes/{id}", s.authed(s.unlike))
 
 	// Admin only.
 	api.HandleFunc("POST /api/scan", s.admin(s.startScan))
@@ -141,7 +147,7 @@ func writeJSON(w http.ResponseWriter, r *http.Request, v any) {
 	etag := `W/"` + strconv.FormatUint(h.Sum64(), 36) + `"`
 	hdr := w.Header()
 	hdr.Set("Content-Type", "application/json; charset=utf-8")
-	hdr.Set("Cache-Control", "no-cache")
+	hdr.Set("Cache-Control", "private, no-cache")
 	hdr.Set("ETag", etag)
 	if start, ok := r.Context().Value(ctxKey{}).(time.Time); ok {
 		hdr.Set("Server-Timing", "app;dur="+strconv.FormatFloat(float64(time.Since(start).Microseconds())/1000, 'f', 1, 64))
@@ -245,7 +251,7 @@ func (s *Server) album(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	a, err := s.lib.Album(r.Context(), id)
+	a, err := s.lib.Album(r.Context(), id, currentUser(r).ID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -263,7 +269,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	if limit == 0 {
 		limit = 10
 	}
-	res, err := s.lib.Search(r.Context(), q, limit)
+	res, err := s.lib.Search(r.Context(), q, limit, currentUser(r).ID)
 	if err != nil {
 		s.fail(w, r, err)
 		return

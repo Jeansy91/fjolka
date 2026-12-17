@@ -1,17 +1,23 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
-  import { api, type Album, type Artist, type Stats } from "../lib/api";
+  import { api, type Album, type Artist, type HistoryItem, type Stats, type Track } from "../lib/api";
   import { number } from "../lib/format";
+  import { player } from "../lib/player.svelte";
   import { prefs } from "../lib/prefs.svelte";
+  import type { LibraryTab } from "../lib/router.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
   import Cover from "../components/Cover.svelte";
+  import Icon from "../components/Icon.svelte";
   import LoadMore from "../components/LoadMore.svelte";
+  import TrackRow from "../components/TrackRow.svelte";
 
-  let { tab, sort }: { tab: "albums" | "artists"; sort: "title" | "recent" } = $props();
+  let { tab, sort }: { tab: LibraryTab; sort: "title" | "recent" } = $props();
 
   let albums = $state<Album[]>([]);
   let artists = $state<Artist[]>([]);
+  let liked = $state<Track[]>([]);
+  let history = $state<HistoryItem[]>([]);
   let next = $state<string | undefined>(undefined);
   let loading = $state(false);
   let done = $state(false);
@@ -30,6 +36,8 @@
     generation++;
     albums = [];
     artists = [];
+    liked = [];
+    history = [];
     next = undefined;
     done = false;
     failed = false;
@@ -42,17 +50,26 @@
     loading = true;
     const gen = generation;
     try {
+      let page: { next?: string };
       if (tab === "albums") {
-        const page = await api.albums(sort, next);
-        if (gen !== generation) return;
-        albums.push(...page.items);
-        next = page.next;
+        const p = await api.albums(sort, next);
+        if (gen === generation) albums.push(...p.items);
+        page = p;
+      } else if (tab === "artists") {
+        const p = await api.artists(next);
+        if (gen === generation) artists.push(...p.items);
+        page = p;
+      } else if (tab === "liked") {
+        const p = await api.likes(next);
+        if (gen === generation) liked.push(...p.items);
+        page = p;
       } else {
-        const page = await api.artists(next);
-        if (gen !== generation) return;
-        artists.push(...page.items);
-        next = page.next;
+        const p = await api.history(next);
+        if (gen === generation) history.push(...p.items);
+        page = p;
       }
+      if (gen !== generation) return;
+      next = page.next;
       done = !next;
     } catch {
       if (gen === generation) failed = true;
@@ -60,34 +77,46 @@
       if (gen === generation) loading = false;
     }
   }
+
+  const tabs = $derived([
+    { id: "albums", href: "/library", label: m.library_albums() },
+    { id: "artists", href: "/library/artists", label: m.library_artists() },
+    { id: "liked", href: "/library/liked", label: m.liked_songs() },
+    { id: "history", href: "/library/history", label: m.history() },
+  ]);
+
+  const timeFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "short", timeStyle: "short" }));
 </script>
 
 <div class="page">
   <div class="head">
-    <div>
-      <h1 class="page-title">{m.nav_library()}</h1>
-      {#if stats}
-        <p class="muted stats num">
-          {m.library_stats({
-            artists: number(stats.artists, prefs.locale),
-            albums: number(stats.albums, prefs.locale),
-            tracks: number(stats.tracks, prefs.locale),
-          })}
-        </p>
-      {/if}
-    </div>
+    <h1 class="page-title">{m.nav_library()}</h1>
+    {#if stats}
+      <p class="muted stats num">
+        {m.library_stats({
+          artists: number(stats.artists, prefs.locale),
+          albums: number(stats.albums, prefs.locale),
+          tracks: number(stats.tracks, prefs.locale),
+        })}
+      </p>
+    {/if}
   </div>
 
   <div class="bar">
     <nav class="tabs" aria-label={m.nav_library()}>
-      <a href="/library" class:active={tab === "albums"} aria-current={tab === "albums" ? "page" : undefined}>{m.library_albums()}</a>
-      <a href="/library/artists" class:active={tab === "artists"} aria-current={tab === "artists" ? "page" : undefined}>{m.library_artists()}</a>
+      {#each tabs as t (t.id)}
+        <a href={t.href} class:active={tab === t.id} aria-current={tab === t.id ? "page" : undefined}>{t.label}</a>
+      {/each}
     </nav>
     {#if tab === "albums"}
       <div class="sort">
         <a href="/library" class:on={sort === "title"} aria-current={sort === "title" ? "true" : undefined}>{m.sort_title()}</a>
         <a href="/library?sort=recent" class:on={sort === "recent"} aria-current={sort === "recent" ? "true" : undefined}>{m.sort_recent()}</a>
       </div>
+    {:else if tab === "liked" && liked.length}
+      <button type="button" class="btn btn-primary play-all" onclick={() => player.playTracks(liked, 0, "liked")}>
+        <Icon name="play" size={16} />{m.play_all()}
+      </button>
     {/if}
   </div>
 
@@ -97,7 +126,7 @@
         <AlbumCard {album} />
       {/each}
     </div>
-  {:else}
+  {:else if tab === "artists"}
     <div class="album-grid">
       {#each artists as artist (artist.id)}
         <a class="artist" href={`/artists/${artist.id}`}>
@@ -107,10 +136,44 @@
         </a>
       {/each}
     </div>
+  {:else if tab === "liked"}
+    {#if done && !liked.length}
+      <p class="muted empty">{m.liked_empty()}</p>
+    {:else}
+      <ol class="card list">
+        {#each liked as t, i (t.id)}
+          <TrackRow track={t} onplay={() => player.playTracks(liked, i, "liked")} />
+        {/each}
+      </ol>
+    {/if}
+  {:else}
+    {#if done && !history.length}
+      <p class="muted empty">{m.history_empty()}</p>
+    {:else}
+      <ol class="card list">
+        {#each history as h, i (i)}
+          <TrackRow
+            track={h.track}
+            meta={timeFmt.format(new Date(h.startedAt))}
+            onplay={() => player.playTracks([h.track], 0, "history")}
+          />
+        {/each}
+      </ol>
+    {/if}
   {/if}
 
   {#if failed}
-    <p class="muted">{m.load_error()} <button type="button" class="btn btn-secondary" onclick={() => { failed = false; loadMore(); }}>{m.retry()}</button></p>
+    <p class="muted">
+      {m.load_error()}
+      <button
+        type="button"
+        class="btn btn-secondary"
+        onclick={() => {
+          failed = false;
+          loadMore();
+        }}>{m.retry()}</button
+      >
+    </p>
   {:else if !done}
     <LoadMore onvisible={loadMore} />
   {/if}
@@ -135,12 +198,15 @@
   .tabs {
     display: flex;
     gap: 28px;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
   .tabs a {
     height: 48px;
     display: flex;
     align-items: center;
     font-size: 16px;
+    white-space: nowrap;
     color: var(--fj-muted);
     border-bottom: 3px solid transparent;
     margin-bottom: -1px;
@@ -169,6 +235,9 @@
     color: var(--fj-text);
     font-weight: 600;
   }
+  .play-all {
+    margin-bottom: 8px;
+  }
   .artist {
     display: flex;
     flex-direction: column;
@@ -188,5 +257,18 @@
   .artist:hover .name {
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+  .list {
+    list-style: none;
+    margin: 0;
+    padding: 8px;
+  }
+  .empty {
+    font-size: 16px;
+  }
+  @media (max-width: 720px) {
+    .tabs {
+      gap: 20px;
+    }
   }
 </style>

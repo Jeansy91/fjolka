@@ -130,5 +130,12 @@
   "scan_last": "Last scan {date}: {added} new, {updated} changed, {removed} removed",
   "scan_never": "No scan yet",
   "admin_badge": "Admin",
-  "password_section": "Password"
+  "password_section": "Password",
+  "like": "Like",
+  "unlike": "Remove from liked songs",
+  "liked_songs": "Liked songs",
+  "liked_empty": "Songs you like show up here. Tap the heart in the player or on an album.",
+  "recently_played": "Recently played",
+  "history": "History",
+  "history_empty": "Nothing played yet."
 }

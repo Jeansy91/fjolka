@@ -3,10 +3,12 @@
 
 export type SettingsSection = "profile" | "appearance" | "password" | "library" | "people";
 const settingsSections: SettingsSection[] = ["profile", "appearance", "password", "library", "people"];
+export type LibraryTab = "albums" | "artists" | "liked" | "history";
+const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history"];
 
 export type Route =
   | { name: "discover" }
-  | { name: "library"; tab: "albums" | "artists"; sort: "title" | "recent" }
+  | { name: "library"; tab: LibraryTab; sort: "title" | "recent" }
   | { name: "album"; id: number }
   | { name: "artist"; id: number }
   | { name: "search"; q: string }
@@ -25,7 +27,7 @@ function parse(url: URL): Route {
     case "library":
       return {
         name: "library",
-        tab: parts[1] === "artists" ? "artists" : "albums",
+        tab: libraryTabs.includes(parts[1] as LibraryTab) ? (parts[1] as LibraryTab) : "albums",
         sort: url.searchParams.get("sort") === "recent" ? "recent" : "title",
       };
     case "albums":

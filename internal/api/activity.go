@@ -1,0 +1,66 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/jeansy91/fjolka/internal/library"
+)
+
+func (s *Server) recordPlay(w http.ResponseWriter, r *http.Request) {
+	var p library.Play
+	if !readJSON(w, r, &p) {
+		return
+	}
+	if p.TrackID <= 0 {
+		writeError(w, http.StatusBadRequest, "trackId required")
+		return
+	}
+	if err := s.lib.RecordPlay(r.Context(), currentUser(r).ID, p); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) history(w http.ResponseWriter, r *http.Request) {
+	page, err := s.lib.History(r.Context(), currentUser(r).ID, r.URL.Query().Get("cursor"), queryInt(r, "limit"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, r, page)
+}
+
+func (s *Server) recentAlbums(w http.ResponseWriter, r *http.Request) {
+	albums, err := s.lib.RecentAlbums(r.Context(), currentUser(r).ID, queryInt(r, "limit"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, r, map[string]any{"items": albums})
+}
+
+func (s *Server) likedTracks(w http.ResponseWriter, r *http.Request) {
+	page, err := s.lib.LikedTracks(r.Context(), currentUser(r).ID, r.URL.Query().Get("cursor"), queryInt(r, "limit"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, r, page)
+}
+
+func (s *Server) setLike(w http.ResponseWriter, r *http.Request, liked bool) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	if err := s.lib.SetLike(r.Context(), currentUser(r).ID, id, liked); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) like(w http.ResponseWriter, r *http.Request)   { s.setLike(w, r, true) }
+func (s *Server) unlike(w http.ResponseWriter, r *http.Request) { s.setLike(w, r, false) }

@@ -4,6 +4,7 @@
   import { duration } from "../lib/format";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
+  import LikeButton from "./LikeButton.svelte";
 
   const track = $derived(player.current);
   const progress = $derived(player.duration > 0 ? (player.currentTime / player.duration) * 100 : 0);
@@ -27,6 +28,7 @@
         <a class="title" href={`/albums/${track.album.id}`}>{track.title}</a>
         <a class="artist" href={`/artists/${track.artist.id}`}>{track.artist.name}</a>
       </div>
+      <LikeButton {track} />
     {:else}
       <div class="empty-cover" aria-hidden="true"></div>
       <div class="meta"><span class="artist">{m.nothing_playing()}</span></div>

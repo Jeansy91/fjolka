@@ -105,7 +105,7 @@
             type="button"
             class="row"
             onclick={() => {
-              player.playTracks(result!.tracks, i);
+              player.playTracks(result!.tracks, i, "search");
               onclose();
             }}
           >

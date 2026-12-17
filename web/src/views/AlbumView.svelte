@@ -5,6 +5,7 @@
   import { player } from "../lib/player.svelte";
   import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
+  import LikeButton from "../components/LikeButton.svelte";
   import NotFound from "./NotFound.svelte";
 
   let { id }: { id: number } = $props();
@@ -48,7 +49,7 @@
           <span class="muted num"> · {m.track_count({ count: String(album.trackCount) })} · {duration(album.durationMs)}</span>
         </p>
         <div class="actions">
-          <button type="button" class="btn btn-primary" onclick={() => player.playTracks(album!.tracks)}>
+          <button type="button" class="btn btn-primary" onclick={() => player.playTracks(album!.tracks, 0, `album:${album!.id}`)}>
             <Icon name="play" size={16} />
             {m.play_all()}
           </button>
@@ -61,8 +62,8 @@
         {#if multiDisc && (i === 0 || (album.tracks[i - 1].discNo ?? 1) !== (t.discNo ?? 1))}
           <li class="disc muted">{m.disc({ number: String(t.discNo ?? 1) })}</li>
         {/if}
-        <li>
-          <button type="button" class="track" class:current={playingHere === t.id} onclick={() => player.playTracks(album!.tracks, i)}>
+        <li class="row">
+          <button type="button" class="track" class:current={playingHere === t.id} onclick={() => player.playTracks(album!.tracks, i, `album:${album!.id}`)}>
             <span class="no num muted">{t.trackNo ?? "–"}</span>
             <span class="t">
               <span class="title">{t.title}</span>
@@ -71,6 +72,7 @@
             <span class="fmt muted small">{t.format.toUpperCase()}</span>
             <span class="num muted small">{duration(t.durationMs)}</span>
           </button>
+          <LikeButton track={t} />
         </li>
       {/each}
     </ol>
@@ -117,8 +119,14 @@
     font-size: 13px;
     font-weight: 600;
   }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
   .track {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     display: grid;
     grid-template-columns: 36px minmax(0, 1fr) auto 52px;
     align-items: center;

@@ -19,6 +19,7 @@
     disc: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
     people: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c1-3.2 3.5-5 6.5-5s5.5 1.8 6.5 5M16 4.3a3.5 3.5 0 0 1 0 6.4M18 15c2 .6 3.3 2.4 3.8 5",
     plus: "M12 5v14M5 12h14",
+    heart: "M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z",
     language: "M4 5h9M8.5 3v2M6 5c1 4 3.5 7 7 8.5M11 5c-1 4-3.5 7-7 8.5M13 21l4-10 4 10M14.5 17.5h5",
   } as const;
   export type IconName = keyof typeof paths;
@@ -26,7 +27,8 @@
 </script>
 
 <script lang="ts">
-  let { name, size = 18 }: { name: IconName; size?: number } = $props();
+  let { name, size = 18, solid }: { name: IconName; size?: number; solid?: boolean } = $props();
+  const isFilled = $derived(solid ?? filled.has(name));
 </script>
 
 <svg
@@ -34,8 +36,8 @@
   height={size}
   viewBox="0 0 24 24"
   aria-hidden="true"
-  fill={filled.has(name) ? "currentColor" : "none"}
-  stroke={filled.has(name) ? "none" : "currentColor"}
+  fill={isFilled ? "currentColor" : "none"}
+  stroke={isFilled && !solid ? "none" : "currentColor"}
   stroke-width="2"
   stroke-linecap="round"
   stroke-linejoin="round"
