@@ -4,6 +4,7 @@
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import Icon from "./Icon.svelte";
   import SearchBox from "./SearchBox.svelte";
+  import ProfileMenu from "./ProfileMenu.svelte";
 
   const tabs = $derived([
     { href: "/", label: m.nav_discover(), active: router.route.name === "discover" },
@@ -79,7 +80,7 @@
         <Icon name="search" />
       </button>
     {/if}
-    <button type="button" class="icon-btn avatar" aria-label={m.profile()} title={m.profile()}>J</button>
+    <ProfileMenu />
   </div>
 </header>
 
@@ -172,11 +173,6 @@
   }
   .lang {
     font-size: 13px;
-    font-weight: 700;
-  }
-  .avatar {
-    background: var(--fj-alt-tint);
-    box-shadow: none;
     font-weight: 700;
   }
 

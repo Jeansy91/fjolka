@@ -1,0 +1,332 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"strings"
+
+	"github.com/jeansy91/fjolka/internal/auth"
+)
+
+const sessionCookie = "fjolka_session"
+
+type userKey struct{}
+
+// currentUser returns the user set by authed.
+func currentUser(r *http.Request) auth.User {
+	u, _ := r.Context().Value(userKey{}).(auth.User)
+	return u
+}
+
+// authed rejects requests without a valid session.
+func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(sessionCookie)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, auth.ErrNoSession.Error())
+			return
+		}
+		u, refreshed, err := s.auth.Authenticate(r.Context(), c.Value)
+		if errors.Is(err, auth.ErrNoSession) {
+			s.clearCookie(w, r)
+			writeError(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if refreshed {
+			s.setCookie(w, r, c.Value)
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
+	}
+}
+
+// admin rejects requests from users without the admin role.
+func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
+	return s.authed(func(w http.ResponseWriter, r *http.Request) {
+		if !currentUser(r).IsAdmin() {
+			writeError(w, http.StatusForbidden, "admin only")
+			return
+		}
+		next(w, r)
+	})
+}
+
+// isHTTPS reports whether the client connected over TLS, directly or via a
+// reverse proxy on the local network.
+func isHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	return fromLocalProxy(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+func fromLocalProxy(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && (ip.IsLoopback() || ip.IsPrivate())
+}
+
+// clientIP is used to rate-limit logins. X-Forwarded-For is only trusted
+// when the request comes from a proxy on the local network.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if fromLocalProxy(r) {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			parts := strings.Split(xff, ",")
+			if ip, err := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1])); err == nil {
+				return ip.String()
+			}
+		}
+	}
+	return host
+}
+
+// Secure is set whenever the client uses HTTPS. Plain HTTP must keep working,
+// because many self-hosted setups (a Pi on the home network) don't use TLS.
+func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, token string) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure depends on the connection, see above
+
+		Name:     sessionCookie,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   int(auth.SessionTTL.Seconds()),
+		HttpOnly: true,
+		Secure:   isHTTPS(r),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (s *Server) clearCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure depends on the connection, see setCookie
+
+		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: isHTTPS(r), SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return false
+	}
+	return true
+}
+
+// authError maps account errors to HTTP responses.
+func (s *Server) authError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		writeError(w, http.StatusUnauthorized, err.Error())
+	case errors.Is(err, auth.ErrTooManyAttempts):
+		w.Header().Set("Retry-After", "900")
+		writeError(w, http.StatusTooManyRequests, err.Error())
+	case errors.Is(err, auth.ErrUsernameTaken), errors.Is(err, auth.ErrSetupDone), errors.Is(err, auth.ErrLastAdmin):
+		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, auth.ErrInvalidUsername), errors.Is(err, auth.ErrWeakPassword):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, auth.ErrNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+	default:
+		s.fail(w, r, err)
+	}
+}
+
+type authStatus struct {
+	SetupRequired bool       `json:"setupRequired"`
+	User          *auth.User `json:"user"`
+}
+
+func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
+	setup, err := s.auth.SetupRequired(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	st := authStatus{SetupRequired: setup}
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		if u, _, err := s.auth.Authenticate(r.Context(), c.Value); err == nil {
+			st.User = &u
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, st)
+}
+
+type credentials struct {
+	Username    string `json:"username"`
+	Password    string `json:"password"`
+	DisplayName string `json:"displayName"`
+}
+
+func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
+	var c credentials
+	if !readJSON(w, r, &c) {
+		return
+	}
+	if _, err := s.auth.Setup(r.Context(), c.Username, c.DisplayName, c.Password); err != nil {
+		s.authError(w, r, err)
+		return
+	}
+	s.log.Info("created first admin account", "username", c.Username)
+	s.login(w, r.WithContext(context.WithValue(r.Context(), credentialsKey{}, c)))
+}
+
+type credentialsKey struct{}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	c, ok := r.Context().Value(credentialsKey{}).(credentials)
+	if !ok && !readJSON(w, r, &c) {
+		return
+	}
+	token, u, err := s.auth.Login(r.Context(), c.Username, c.Password, clientIP(r), r.UserAgent())
+	if err != nil {
+		if errors.Is(err, auth.ErrInvalidCredentials) || errors.Is(err, auth.ErrTooManyAttempts) {
+			s.log.Warn("failed login", "username", c.Username, "ip", clientIP(r))
+		}
+		s.authError(w, r, err)
+		return
+	}
+	s.setCookie(w, r, token)
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, u)
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		if err := s.auth.Logout(r.Context(), c.Value); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
+	s.clearCookie(w, r)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, currentUser(r))
+}
+
+func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		DisplayName *string `json:"displayName"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	u, err := s.auth.UpdateUser(r.Context(), currentUser(r).ID, auth.UserUpdate{DisplayName: body.DisplayName})
+	if err != nil {
+		s.authError(w, r, err)
+		return
+	}
+	writeJSON(w, r, u)
+}
+
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Current string `json:"current"`
+		New     string `json:"new"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	c, _ := r.Cookie(sessionCookie)
+	token := ""
+	if c != nil {
+		token = c.Value
+	}
+	if err := s.auth.ChangePassword(r.Context(), currentUser(r).ID, body.Current, body.New, token); err != nil {
+		if errors.Is(err, auth.ErrInvalidCredentials) {
+			// Wrong current password: 403, so the app doesn't treat it as a lost session.
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		s.authError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
+	users, err := s.auth.Users(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": users})
+}
+
+func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		credentials
+		Role auth.Role `json:"role"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.Role == "" {
+		body.Role = auth.RoleUser
+	}
+	if body.Role != auth.RoleUser && body.Role != auth.RoleAdmin {
+		writeError(w, http.StatusBadRequest, "role must be admin or user")
+		return
+	}
+	u, err := s.auth.CreateUser(r.Context(), body.Username, body.DisplayName, body.Password, body.Role)
+	if err != nil {
+		s.authError(w, r, err)
+		return
+	}
+	s.log.Info("created account", "username", u.Username, "role", u.Role, "by", currentUser(r).Username)
+	writeJSON(w, r, u)
+}
+
+func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var upd auth.UserUpdate
+	if !readJSON(w, r, &upd) {
+		return
+	}
+	if upd.Role != nil && *upd.Role != auth.RoleUser && *upd.Role != auth.RoleAdmin {
+		writeError(w, http.StatusBadRequest, "role must be admin or user")
+		return
+	}
+	u, err := s.auth.UpdateUser(r.Context(), id, upd)
+	if err != nil {
+		s.authError(w, r, err)
+		return
+	}
+	writeJSON(w, r, u)
+}
+
+func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	if err := s.auth.DeleteUser(r.Context(), id); err != nil {
+		s.authError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

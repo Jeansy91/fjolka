@@ -10,6 +10,7 @@ export type Route =
   | { name: "radio" }
   | { name: "playlists" }
   | { name: "requests" }
+  | { name: "settings" }
   | { name: "notfound" };
 
 function parse(url: URL): Route {
@@ -33,6 +34,7 @@ function parse(url: URL): Route {
     case "radio":
     case "playlists":
     case "requests":
+    case "settings":
       return { name: parts[0] };
     default:
       return { name: "notfound" };

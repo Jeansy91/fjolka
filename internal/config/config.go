@@ -24,17 +24,23 @@ type Config struct {
 	ScanInterval time.Duration
 	// ScanWorkers is the number of files read in parallel.
 	ScanWorkers int
+	// AdminUser and AdminPassword create the first admin account on start
+	// when no account exists yet. Optional; otherwise the web app asks.
+	AdminUser     string
+	AdminPassword string
 }
 
 func Load() (Config, error) {
 	c := Config{
-		Listen:       env("FJOLKA_LISTEN", ":8090"),
-		DatabaseURL:  env("FJOLKA_DATABASE_URL", "postgres://fjolka:fjolka@localhost:5432/fjolka"),
-		MusicDir:     env("FJOLKA_MUSIC_DIR", "/music"),
-		WebDir:       env("FJOLKA_WEB_DIR", "web/dist"),
-		ScanOnStart:  true,
-		ScanInterval: time.Hour,
-		ScanWorkers:  min(runtime.NumCPU(), 8),
+		Listen:        env("FJOLKA_LISTEN", ":8090"),
+		DatabaseURL:   env("FJOLKA_DATABASE_URL", "postgres://fjolka:fjolka@localhost:5432/fjolka"),
+		MusicDir:      env("FJOLKA_MUSIC_DIR", "/music"),
+		WebDir:        env("FJOLKA_WEB_DIR", "web/dist"),
+		ScanOnStart:   true,
+		ScanInterval:  time.Hour,
+		ScanWorkers:   min(runtime.NumCPU(), 8),
+		AdminUser:     os.Getenv("FJOLKA_ADMIN_USER"),
+		AdminPassword: os.Getenv("FJOLKA_ADMIN_PASSWORD"),
 	}
 	var err error
 	if v := os.Getenv("FJOLKA_SCAN_ON_START"); v != "" {

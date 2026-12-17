@@ -13,6 +13,8 @@ services:
     environment:
       FJOLKA_DATABASE_URL: postgres://fjolka:${POSTGRES_PASSWORD:-fjolka}@postgres:5432/fjolka
       FJOLKA_SCAN_INTERVAL: ${FJOLKA_SCAN_INTERVAL:-1h}
+      FJOLKA_ADMIN_USER: ${FJOLKA_ADMIN_USER:-}
+      FJOLKA_ADMIN_PASSWORD: ${FJOLKA_ADMIN_PASSWORD:-}
     ports:
       - "${FJOLKA_PORT:-8090}:8090"
     volumes:

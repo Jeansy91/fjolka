@@ -95,6 +95,17 @@ class Player {
     }
   }
 
+  /** Stop and forget the queue, e.g. on sign-out. */
+  reset() {
+    this.audio.pause();
+    this.audio.removeAttribute("src");
+    this.audio.load();
+    this.queue = [];
+    this.index = -1;
+    this.currentTime = 0;
+    this.duration = 0;
+  }
+
   private load(index: number) {
     const track = this.queue[index];
     this.index = index;

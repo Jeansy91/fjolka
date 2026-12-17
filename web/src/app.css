@@ -61,6 +61,26 @@ h3 {
   border-radius: 6px;
 }
 
+/* Text inputs */
+input:not([type="range"]):not([type="search"]):not([type="checkbox"]):not([type="radio"]),
+select {
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--fj-line);
+  background: var(--fj-bg);
+  color: var(--fj-text);
+  font-size: 16px;
+  font-weight: 400;
+  width: 100%;
+}
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--fj-text);
+  outline-offset: 0;
+  border-color: transparent;
+}
+
 .num {
   font-variant-numeric: tabular-nums;
 }

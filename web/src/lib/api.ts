@@ -74,17 +74,60 @@ export interface ScanStatus {
   finishedAt?: string;
 }
 
+export type Role = "admin" | "user";
+
+export interface User {
+  id: number;
+  username: string;
+  displayName: string;
+  role: Role;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+export interface AuthStatus {
+  setupRequired: boolean;
+  user: User | null;
+}
+
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
     super(message);
   }
 }
 
-async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(path, { signal, headers: { Accept: "application/json" } });
-  if (!res.ok) throw new ApiError(res.status, `${res.status} ${path}`);
-  return res.json() as Promise<T>;
+// Called when the server says the session is gone, so the app can show the login.
+let onUnauthorized: () => void = () => {};
+export function setUnauthorizedHandler(fn: () => void) {
+  onUnauthorized = fn;
 }
+
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    signal,
+    headers: { Accept: "application/json", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    let message = `${res.status} ${path}`;
+    try {
+      message = (await res.json()).error ?? message;
+    } catch {
+      /* not JSON */
+    }
+    if (res.status === 401 && !path.startsWith("/api/auth/")) onUnauthorized();
+    throw new ApiError(res.status, message);
+  }
+  if (res.status === 204 || res.headers.get("Content-Length") === "0") return undefined as T;
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+const get = <T>(path: string, signal?: AbortSignal) => request<T>("GET", path, undefined, signal);
 
 function qs(params: Record<string, string | number | undefined>): string {
   const p = new URLSearchParams();
@@ -108,8 +151,35 @@ export const api = {
   search: (q: string, limit = 10, signal?: AbortSignal) =>
     get<SearchResult>(`/api/search${qs({ q, limit })}`, signal),
   scanStatus: () => get<ScanStatus>("/api/scan"),
-  startScan: () => fetch("/api/scan", { method: "POST" }),
+  startScan: () => request<void>("POST", "/api/scan"),
+
+  authStatus: () => get<AuthStatus>("/api/auth/status"),
+  setup: (username: string, password: string, displayName: string) =>
+    request<User>("POST", "/api/auth/setup", { username, password, displayName }),
+  login: (username: string, password: string) => request<User>("POST", "/api/auth/login", { username, password }),
+  logout: () => request<void>("POST", "/api/auth/logout"),
+  updateMe: (displayName: string) => request<User>("PATCH", "/api/me", { displayName }),
+  changePassword: (current: string, next: string) =>
+    request<void>("POST", "/api/me/password", { current, new: next }),
+  users: () => get<{ items: User[] }>("/api/users").then((r) => r.items),
+  createUser: (u: { username: string; password: string; displayName: string; role: Role }) =>
+    request<User>("POST", "/api/users", u),
+  updateUser: (id: number, upd: { displayName?: string; role?: Role; password?: string }) =>
+    request<User>("PATCH", `/api/users/${id}`, upd),
+  deleteUser: (id: number) => request<void>("DELETE", `/api/users/${id}`),
 };
+
+/** Maps an account error from the server to a translated message key. */
+export function accountError(e: unknown): "login_failed" | "login_locked" | "username_taken" | "invalid_username" | "weak_password" | "last_admin" | "error_generic" {
+  if (!(e instanceof ApiError)) return "error_generic";
+  if (e.status === 401) return "login_failed";
+  if (e.status === 429) return "login_locked";
+  if (e.message.includes("taken")) return "username_taken";
+  if (e.message.includes("username must")) return "invalid_username";
+  if (e.message.includes("password must")) return "weak_password";
+  if (e.message.includes("last admin")) return "last_admin";
+  return "error_generic";
+}
 
 export const coverUrl = (albumId: number) => `/api/albums/${albumId}/cover`;
 export const streamUrl = (trackId: number) => `/api/tracks/${trackId}/stream`;
