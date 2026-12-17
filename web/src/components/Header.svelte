@@ -32,7 +32,7 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<header>
+<header class:searching={searchOpen}>
   <a class="wordmark" href="/" aria-label="Fjolka">
     <LogoMark /><span class="word">fjolka</span>
   </a>
@@ -153,6 +153,15 @@
     nav {
       gap: 16px;
       font-size: 15px;
+    }
+    /* The open search box needs breathing room: centred between the
+       header icons above and the header's bottom line. */
+    header.searching {
+      grid-template-rows: var(--fj-header-h) 64px;
+    }
+    header.searching .middle {
+      height: 64px;
+      padding: 4px 0 16px;
     }
   }
 </style>
