@@ -59,6 +59,15 @@ type Config struct {
 	WikipediaURL string
 	// FanartKey is the fanart.tv API key; without it fanart.tv is not used.
 	FanartKey string
+	// ListenBrainzURL and ListenBrainzLabsURL are the ListenBrainz API and its
+	// labs API (similar artists). ListenBrainzToken is optional.
+	ListenBrainzURL     string
+	ListenBrainzLabsURL string
+	ListenBrainzToken   string
+	// LastfmURL is the Last.fm API; LastfmKey its API key. Without a key (here
+	// or stored by an admin in the web app) Last.fm is not used.
+	LastfmURL string
+	LastfmKey string
 }
 
 func Load() (Config, error) {
@@ -86,6 +95,12 @@ func Load() (Config, error) {
 		WikidataURL:        env("FJOLKA_WIKIDATA_URL", "https://www.wikidata.org"),
 		WikipediaURL:       env("FJOLKA_WIKIPEDIA_URL", "https://{lang}.wikipedia.org"),
 		FanartKey:          os.Getenv("FJOLKA_FANARTTV_KEY"),
+
+		ListenBrainzURL:     env("FJOLKA_LISTENBRAINZ_URL", "https://api.listenbrainz.org"),
+		ListenBrainzLabsURL: env("FJOLKA_LISTENBRAINZ_LABS_URL", "https://labs.api.listenbrainz.org"),
+		ListenBrainzToken:   os.Getenv("FJOLKA_LISTENBRAINZ_TOKEN"),
+		LastfmURL:           env("FJOLKA_LASTFM_URL", "https://ws.audioscrobbler.com/2.0/"),
+		LastfmKey:           os.Getenv("FJOLKA_LASTFM_KEY"),
 	}
 	if c.CacheDir == "" {
 		if dir, err := os.UserCacheDir(); err == nil {
