@@ -89,10 +89,11 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 |----------|-|
 | `GET /api/stats` | Library totals |
 | `GET /api/artists?cursor=&limit=` | Album artists A–Z |
-| `GET /api/artists/{id}` | Artist with albums |
+| `GET /api/artists/{id}` | Artist with albums, totals, genres, top songs (yours, else everyone's) and albums by others it appears on |
+| `GET /api/artists/{id}/tracks` | All songs by the artist in album order (max. 1,000), for play all and shuffle |
 | `GET /api/albums?sort=title\|recent&cursor=&limit=` | Albums |
 | `GET /api/albums/random?limit=` | Random albums |
-| `GET /api/albums/{id}` | Album with tracks |
+| `GET /api/albums/{id}` | Album with tracks and more albums by the same artist |
 | `GET /api/albums/{id}/cover?size=` | Cover image; with `size` 64, 128, 256 or 512 a square WebP thumbnail |
 | `GET /api/tracks/{id}/stream` | Original audio file, supports `Range` |
 | `GET /api/tracks/{id}/stream?format=opus\|aac\|mp3&bitrate=&start=` | Transcoded audio, see below |

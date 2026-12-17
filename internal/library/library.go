@@ -49,7 +49,19 @@ type Artist struct {
 
 type ArtistDetail struct {
 	Artist
-	Albums []Album `json:"albums"`
+	Albums     []Album  `json:"albums"`
+	TrackCount int      `json:"trackCount"`
+	DurationMS int64    `json:"durationMs"`
+	FirstYear  *int     `json:"firstYear"`
+	LastYear   *int     `json:"lastYear"`
+	Genres     []string `json:"genres"`
+	// TopTracks are the signed-in person's most played songs by this
+	// artist, or, if they have none yet, everyone's ("everyone" scope).
+	TopTracks []Track `json:"topTracks"`
+	TopScope  string  `json:"topScope"`
+	// AppearsOn lists albums by others (compilations, features) with songs
+	// by this artist.
+	AppearsOn []Album `json:"appearsOn"`
 }
 
 type Album struct {
@@ -66,6 +78,8 @@ type Album struct {
 type AlbumDetail struct {
 	Album
 	Tracks []Track `json:"tracks"`
+	// MoreByArtist are other albums by the same album artist.
+	MoreByArtist []Album `json:"moreByArtist"`
 }
 
 type Track struct {
@@ -210,7 +224,7 @@ func (l *Library) Artists(ctx context.Context, after string, limit int) (Page[Ar
 	return page, rows.Err()
 }
 
-func (l *Library) Artist(ctx context.Context, id int64) (ArtistDetail, error) {
+func (l *Library) Artist(ctx context.Context, id, userID int64) (ArtistDetail, error) {
 	var d ArtistDetail
 	err := scanArtist(l.pool.QueryRow(ctx, `SELECT `+artistCols+` FROM artists ar WHERE ar.id = $1`, id), &d.Artist)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -227,8 +241,80 @@ func (l *Library) Artist(ctx context.Context, id int64) (ArtistDetail, error) {
 	if err != nil {
 		return d, err
 	}
-	d.Albums, err = collectAlbums(rows)
+	if d.Albums, err = collectAlbums(rows); err != nil {
+		return d, err
+	}
+
+	// Songs by the artist, on their own albums or elsewhere.
+	err = l.pool.QueryRow(ctx, `
+		SELECT count(*), coalesce(sum(t.duration_ms), 0), min(coalesce(t.year, al.year)), max(coalesce(t.year, al.year)),
+		       coalesce((SELECT array_agg(g ORDER BY n DESC, g) FROM (
+		           SELECT coalesce(t2.genre, al2.genre) AS g, count(*) AS n
+		             FROM tracks t2 JOIN albums al2 ON al2.id = t2.album_id
+		            WHERE (t2.artist_id = $1 OR al2.artist_id = $1) AND coalesce(t2.genre, al2.genre) <> ''
+		            GROUP BY 1 ORDER BY 2 DESC LIMIT 4) x), '{}')
+		  FROM tracks t JOIN albums al ON al.id = t.album_id
+		 WHERE t.artist_id = $1 OR al.artist_id = $1`, id).
+		Scan(&d.TrackCount, &d.DurationMS, &d.FirstYear, &d.LastYear, &d.Genres)
+	if err != nil {
+		return d, err
+	}
+
+	d.TopScope = "you"
+	if d.TopTracks, err = l.topTracks(ctx, id, userID, true); err != nil {
+		return d, err
+	}
+	if len(d.TopTracks) == 0 {
+		d.TopScope = "everyone"
+		if d.TopTracks, err = l.topTracks(ctx, id, userID, false); err != nil {
+			return d, err
+		}
+	}
+
+	rows, err = l.pool.Query(ctx, `
+		SELECT `+albumCols+`
+		  FROM albums al JOIN artists ar ON ar.id = al.artist_id
+		 WHERE al.artist_id <> $1 AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.artist_id = $1)
+		 ORDER BY al.year DESC NULLS LAST, al.sort_key, al.id
+		 LIMIT 12`, id)
+	if err != nil {
+		return d, err
+	}
+	d.AppearsOn, err = collectAlbums(rows)
 	return d, err
+}
+
+// topTracks returns up to five most played songs by an artist, counting
+// only the given user's plays or everyone's. Skips don't count.
+func (l *Library) topTracks(ctx context.Context, artistID, userID int64, own bool) ([]Track, error) {
+	rows, err := l.pool.Query(ctx, `
+		SELECT `+trackCols("$2")+`
+		  FROM (SELECT p.track_id, count(*) AS n FROM plays p
+		          JOIN tracks t ON t.id = p.track_id
+		         WHERE t.artist_id = $1 AND NOT p.skipped AND (NOT $3 OR p.user_id = $2)
+		         GROUP BY p.track_id) top
+		  JOIN tracks t ON t.id = top.track_id`+trackJoins+`
+		 ORDER BY top.n DESC, t.title
+		 LIMIT 5`, artistID, userID, own)
+	if err != nil {
+		return nil, err
+	}
+	return collectTracks(rows)
+}
+
+// AllArtistTracks returns every song by an artist in album order, for
+// "play all" and shuffle. Capped at 1,000.
+func (l *Library) AllArtistTracks(ctx context.Context, artistID, userID int64) ([]Track, error) {
+	rows, err := l.pool.Query(ctx, `
+		SELECT `+trackCols("$2")+`
+		  FROM tracks t`+trackJoins+`
+		 WHERE t.artist_id = $1 OR al.artist_id = $1
+		 ORDER BY al.year NULLS LAST, al.sort_key, al.id, t.disc_no NULLS FIRST, t.track_no NULLS LAST, t.path
+		 LIMIT 1000`, artistID, userID)
+	if err != nil {
+		return nil, err
+	}
+	return collectTracks(rows)
 }
 
 func collectAlbums(rows pgx.Rows) ([]Album, error) {
@@ -356,7 +442,19 @@ func (l *Library) Album(ctx context.Context, id, userID int64) (AlbumDetail, err
 	if err != nil {
 		return d, err
 	}
-	d.Tracks, err = collectTracks(rows)
+	if d.Tracks, err = collectTracks(rows); err != nil {
+		return d, err
+	}
+	rows, err = l.pool.Query(ctx, `
+		SELECT `+albumCols+`
+		  FROM albums al JOIN artists ar ON ar.id = al.artist_id
+		 WHERE al.artist_id = $1 AND al.id <> $2
+		 ORDER BY al.year DESC NULLS LAST, al.sort_key, al.id
+		 LIMIT 12`, d.Artist.ID, id)
+	if err != nil {
+		return d, err
+	}
+	d.MoreByArtist, err = collectAlbums(rows)
 	return d, err
 }
 

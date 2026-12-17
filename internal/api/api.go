@@ -96,6 +96,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/stats", s.authed(s.stats))
 	api.HandleFunc("GET /api/artists", s.authed(s.artists))
 	api.HandleFunc("GET /api/artists/{id}", s.authed(s.artist))
+	api.HandleFunc("GET /api/artists/{id}/tracks", s.authed(s.artistTracks))
 	api.HandleFunc("GET /api/albums", s.authed(s.albums))
 	api.HandleFunc("GET /api/albums/random", s.authed(s.randomAlbums))
 	api.HandleFunc("GET /api/albums/{id}", s.authed(s.album))
@@ -229,7 +230,7 @@ func (s *Server) artist(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	a, err := s.lib.Artist(r.Context(), id)
+	a, err := s.lib.Artist(r.Context(), id, currentUser(r).ID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -384,6 +385,21 @@ func (s *Server) transcode(w http.ResponseWriter, r *http.Request, path string, 
 	case err != nil && r.Context().Err() == nil:
 		s.log.Warn("transcode", "path", path, "err", err)
 	}
+}
+
+// artistTracks returns all songs by an artist, for play all and shuffle.
+func (s *Server) artistTracks(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	tracks, err := s.lib.AllArtistTracks(r.Context(), id, currentUser(r).ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, r, map[string]any{"items": tracks})
 }
 
 // trackLyrics returns synced lines or plain text, or an empty source.

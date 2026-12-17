@@ -173,5 +173,13 @@
   "lyrics_source_tags": "Tags der Datei",
   "lyrics_source_lrclib": "LRCLIB",
   "lyrics_nothing_playing": "Spiel einen Song, um seinen Text zu sehen.",
-  "lyrics_follow": "Mitlesen"
+  "lyrics_follow": "Mitlesen",
+  "shuffle": "Zufall",
+  "top_you": "Deine meistgehörten",
+  "top_everyone": "Hier oft gehört",
+  "artist_albums": "Alben",
+  "appears_on": "Auch enthalten auf",
+  "more_by": "Mehr von {name}",
+  "duration_hm": "{h} Std. {m} Min.",
+  "duration_m": "{m} Min."
 }

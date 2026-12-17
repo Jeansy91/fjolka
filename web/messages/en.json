@@ -173,5 +173,13 @@
   "lyrics_source_tags": "file tags",
   "lyrics_source_lrclib": "LRCLIB",
   "lyrics_nothing_playing": "Play a song to see its lyrics.",
-  "lyrics_follow": "Follow along"
+  "lyrics_follow": "Follow along",
+  "shuffle": "Shuffle",
+  "top_you": "Your most played",
+  "top_everyone": "Most played here",
+  "artist_albums": "Albums",
+  "appears_on": "Appears on",
+  "more_by": "More by {name}",
+  "duration_hm": "{h} hr {m} min",
+  "duration_m": "{m} min"
 }

@@ -7,6 +7,7 @@
   import Icon from "../components/Icon.svelte";
   import TrackMenu from "../components/TrackMenu.svelte";
   import LikeButton from "../components/LikeButton.svelte";
+  import AlbumCard from "../components/AlbumCard.svelte";
   import NotFound from "./NotFound.svelte";
 
   let { id }: { id: number } = $props();
@@ -47,6 +48,7 @@
         <p class="byline">
           <a href={`/artists/${album.artist.id}`}>{album.artist.name}</a>
           {#if album.year}<span class="muted"> · {album.year}</span>{/if}
+          {#if album.genre}<span class="muted"> · {album.genre}</span>{/if}
           <span class="muted num"> · {m.track_count({ count: String(album.trackCount) })} · {duration(album.durationMs)}</span>
         </p>
         <div class="actions">
@@ -79,6 +81,17 @@
         </li>
       {/each}
     </ol>
+
+    {#if album.moreByArtist.length}
+      <section class="more">
+        <h2 class="section-title">{m.more_by({ name: album.artist.name })}</h2>
+        <div class="album-grid">
+          {#each album.moreByArtist.slice(0, 6) as a (a.id)}
+            <AlbumCard album={a} />
+          {/each}
+        </div>
+      </section>
+    {/if}
   </div>
 {/if}
 
@@ -108,6 +121,12 @@
   .byline a:hover {
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+  .more {
+    margin-top: 48px;
+  }
+  .more .section-title {
+    margin-bottom: 16px;
   }
   .actions :global(.dots) {
     box-shadow: 0 0 0 1px var(--fj-line);

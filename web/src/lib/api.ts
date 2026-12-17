@@ -71,10 +71,19 @@ export interface Page<T> {
 
 export interface ArtistDetail extends Artist {
   albums: Album[];
+  trackCount: number;
+  durationMs: number;
+  firstYear: number | null;
+  lastYear: number | null;
+  genres: string[];
+  topTracks: Track[];
+  topScope: "you" | "everyone";
+  appearsOn: Album[];
 }
 
 export interface AlbumDetail extends Album {
   tracks: Track[];
+  moreByArtist: Album[];
 }
 
 export interface SearchResult {
@@ -172,6 +181,7 @@ export const api = {
   artists: (cursor?: string, limit = 60, signal?: AbortSignal) =>
     get<Page<Artist>>(`/api/artists${qs({ cursor, limit })}`, signal),
   artist: (id: number, signal?: AbortSignal) => get<ArtistDetail>(`/api/artists/${id}`, signal),
+  artistTracks: (id: number) => get<{ items: Track[] }>(`/api/artists/${id}/tracks`).then((r) => r.items),
   albums: (sort: AlbumSort, cursor?: string, limit = 60, signal?: AbortSignal) =>
     get<Page<Album>>(`/api/albums${qs({ sort, cursor, limit })}`, signal),
   randomAlbums: (limit: number, signal?: AbortSignal) =>
