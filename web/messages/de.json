@@ -632,8 +632,6 @@
   "dl_usenet": "Usenet",
   "dl_via": "über {client}",
   "dl_waiting_import": "wartet auf Import",
-  "show_all": "Alle {count} anzeigen",
-  "show_less": "Weniger anzeigen",
   "req_disc_tabs": "Diskografie",
   "show_all_link": "Alle anzeigen",
   "discography": "Diskografie",

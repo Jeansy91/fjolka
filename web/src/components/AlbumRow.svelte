@@ -11,10 +11,12 @@
   let row = $state<HTMLElement>();
   let atStart = $state(true);
   let atEnd = $state(false);
+  let overflows = $state(false);
 
   function update() {
     if (!row) return;
     atStart = row.scrollLeft <= 1;
+    overflows = row.scrollWidth > row.clientWidth + 1;
     atEnd = row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
   }
   $effect(() => {
@@ -35,16 +37,19 @@
 <div class="head">
   <h2 class="section-title">{title}</h2>
   <div class="tools">
-    <a class="all" {href}>{m.show_all_link()}</a>
-    <button type="button" class="nav" aria-label={m.previous()} disabled={atStart} onclick={() => page(-1)}>
-      <span class="flip"><Icon name="arrow" size={18} /></span>
-    </button>
-    <button type="button" class="nav" aria-label={m.next()} disabled={atEnd} onclick={() => page(1)}>
-      <Icon name="arrow" size={18} />
-    </button>
+    {#if overflows}
+      <a class="all" {href} aria-label={`${m.show_all_link()}: ${title}`}>{m.show_all_link()}</a>
+      <button type="button" class="nav" aria-label={m.previous()} disabled={atStart} onclick={() => page(-1)}>
+        <span class="flip"><Icon name="arrow" size={18} /></span>
+      </button>
+      <button type="button" class="nav" aria-label={m.next()} disabled={atEnd} onclick={() => page(1)}>
+        <Icon name="arrow" size={18} />
+      </button>
+    {/if}
   </div>
 </div>
-<ul class="row" bind:this={row} onscroll={update}>
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<ul class="row" tabindex="0" aria-label={title} bind:this={row} onscroll={update}>
   {#each albums as album (album.id)}
     <li><AlbumCard {album} /></li>
   {/each}

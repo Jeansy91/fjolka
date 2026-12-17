@@ -35,6 +35,10 @@
   );
 </script>
 
+<svelte:head>
+  {#if artist}<title>{artist.name} · {appears ? m.appears_on() : m.discography()}</title>{/if}
+</svelte:head>
+
 {#if status === "missing"}
   <NotFound />
 {:else if status === "error"}
