@@ -181,5 +181,19 @@
   "appears_on": "Appears on",
   "more_by": "More by {name}",
   "duration_hm": "{h} hr {m} min",
-  "duration_m": "{m} min"
+  "duration_m": "{m} min",
+  "metadata_section": "Metadata",
+  "metadata_albums_matched": "{matched} of {total} albums matched",
+  "metadata_artists_matched": "{matched} of {total} artists matched",
+  "metadata_unmatched": "{count} without a confident match, tried again after 30 days.",
+  "metadata_hint": "Fjolka looks up MusicBrainz IDs for music whose tags have none. MusicBrainz allows one request per second, so the first run on a large library takes hours. It continues on its own after every scan.",
+  "metadata_run": "Match with MusicBrainz",
+  "metadata_retry": "Retry unmatched",
+  "metadata_running": "Matching… {done} of {total}",
+  "metadata_current": "Now: {name}",
+  "metadata_offline": "Online lookups are turned off (FJOLKA_METADATA_ONLINE).",
+  "metadata_last": "Last run {date}",
+  "metadata_progress": "Albums matched",
+  "musicbrainz_link": "MusicBrainz",
+  "musicbrainz_open": "Open {name} on MusicBrainz"
 }

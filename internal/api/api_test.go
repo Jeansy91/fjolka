@@ -22,6 +22,8 @@ import (
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/lyrics"
+	"github.com/jeansy91/fjolka/internal/metadata"
+	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/testaudio"
 	"github.com/jeansy91/fjolka/internal/testdb"
@@ -61,6 +63,7 @@ func setup(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
 	}
 	srv := httptest.NewServer(New(context.Background(), Deps{
 		Library: library.New(pool), Scanner: sc, Auth: auth.New(pool),
+		Metadata: metadata.New(pool, musicbrainz.New(musicbrainz.Options{}), false, log),
 		MusicDir: root, WebDir: web, Log: log,
 		Images:     imaging.New("ffmpeg", t.TempDir(), 2, log),
 		Lyrics:     lyrics.New(pool, false, ""),

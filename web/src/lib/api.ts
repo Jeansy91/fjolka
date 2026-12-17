@@ -10,6 +10,8 @@ export interface Artist {
   name: string;
   albumCount: number;
   coverAlbumId: number | null;
+  /** MusicBrainz artist ID, from the tags or matched online. */
+  mbid: string | null;
 }
 
 export interface Album {
@@ -21,6 +23,9 @@ export interface Album {
   trackCount: number;
   durationMs: number;
   hasCover: boolean;
+  /** MusicBrainz release ID and release group ID. */
+  mbid: string | null;
+  releaseGroupMbid: string | null;
 }
 
 export interface Track {
@@ -111,6 +116,30 @@ export interface ScanStatus {
   finishedAt?: string;
 }
 
+export interface MatchCounts {
+  total: number;
+  matched: number;
+  unmatched: number;
+  pending: number;
+}
+
+export interface MetadataStatus {
+  online: boolean;
+  running: boolean;
+  startedAt?: string;
+  finishedAt?: string;
+  phase?: "albums" | "artists";
+  current?: string;
+  processed: number;
+  queued: number;
+  matchedNow: number;
+  unmatchedNow: number;
+  failed: number;
+  error?: string;
+  albums: MatchCounts;
+  artists: MatchCounts;
+}
+
 export type Role = "admin" | "user";
 
 export interface User {
@@ -191,6 +220,8 @@ export const api = {
     get<SearchResult>(`/api/search${qs({ q, limit })}`, signal),
   scanStatus: () => get<ScanStatus>("/api/scan"),
   startScan: () => request<void>("POST", "/api/scan"),
+  metadataStatus: () => get<MetadataStatus>("/api/metadata/status"),
+  startMatching: (retryUnmatched = false) => request<void>("POST", "/api/metadata/match", { retryUnmatched }),
 
   likes: (cursor?: string, limit = 100, signal?: AbortSignal) =>
     get<Page<Track>>(`/api/likes${qs({ cursor, limit })}`, signal),

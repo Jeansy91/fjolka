@@ -9,6 +9,8 @@
 | `internal/db` | Connection pool and embedded SQL migrations (`internal/db/migrations`) |
 | `internal/scanner` | Incremental library scanner |
 | `internal/auth` | Accounts, password hashing, sessions |
+| `internal/musicbrainz` | MusicBrainz web service client (rate limit, retries) |
+| `internal/metadata` | Matching job that fills in MusicBrainz IDs |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
 | `internal/textnorm` | Accent-folding and sort keys |
@@ -54,6 +56,9 @@ cd web && npm install && npm run dev
 | `FJOLKA_TRANSCODE_WORKERS` | half the CPU count | Concurrent ffmpeg processes |
 | `FJOLKA_LYRICS_ONLINE` | `true` | Look up lyrics on LRCLIB when there are no local ones (sends title, artist, album and length) |
 | `FJOLKA_LRCLIB_URL` | `https://lrclib.net` | LRCLIB instance, can be self-hosted |
+| `FJOLKA_METADATA_ONLINE` | `true` | Look up MusicBrainz IDs for music without them (sends album titles and artist names) |
+| `FJOLKA_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz server, a local mirror works too |
+| `FJOLKA_MUSICBRAINZ_RATE` | `1` | Requests per second to that server, `0` for no limit (mirror) |
 
 ## Tests
 
@@ -100,6 +105,53 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/tracks/{id}/lyrics` | Lyrics, see below |
 | `GET /api/search?q=&limit=` | Artists, albums and tracks; case- and accent-insensitive |
 | `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan (admin) |
+| `GET /api/metadata/status` | MusicBrainz matching: counts of matched, unmatched and pending albums and artists, running state, current item |
+| `POST /api/metadata/match` | Start matching (admin); body `{"retryUnmatched": true}` also retries recent misses |
+
+Artists and albums in the JSON carry `mbid` (MusicBrainz artist and release ID, `null` if unknown);
+albums also `releaseGroupMbid`.
+
+### Metadata matching
+
+Libraries rarely have MusicBrainz IDs (MBIDs) on every file. A background job fills in
+what the tags don't provide, so MBIDs can be the stable identity for covers, bios and
+discovery. It runs after every scan and on demand (Settings → Library), one run at a time,
+and stops on shutdown. Progress is logged and shown in the web app.
+
+For each album without a release ID it searches MusicBrainz by title and album artist and
+scores every candidate from 0 to 1: title similarity 0.45, artist similarity 0.30, track count
+0.12, year 0.05 and MusicBrainz' own search score 0.08 (missing track count or year doesn't
+count). Titles are compared after folding case, accents and punctuation; edition notes
+like "(Deluxe Edition)" or "- 2011 Remaster" are ignored, but different numbers
+("Hits 50" vs "Hits 51") are not close. A match is accepted only if
+
+- title and artist similarity are each at least 0.85 and the score is at least 0.85,
+- no candidate from a different release group is within 0.03 (reissues of the same
+  release group don't compete, the closest track count and year win).
+
+"Various Artists", similar names and albums without an artist are searched by title only and
+need title similarity 0.95, a track count within two and a score of 0.90. Otherwise the album
+is marked `unmatched` and tried again after 30 days (or when you ask for a retry).
+
+A matched release, or one whose ID came from the tags, is then looked up once with its
+tracks. Local tracks take the recording and release track IDs of the track on the same disc
+and position when the titles roughly agree (0.6), else a unique track with almost the same
+title (0.9). The release group and, from single-artist credits whose name agrees with
+the library's, the album and track artist IDs are stored too. Artists still without an ID
+and without a matched album are searched by name; only one exact (normalized) name among the results, with a
+search score of at least 95 is accepted, so ambiguous names such as "Nirvana" stay
+unmatched. "Various Artists" gets MusicBrainz' fixed ID.
+
+IDs are never overwritten: tag values always win. Every album, artist and track records
+`mb_source` (`tags`, `matched` or `manual`); albums and artists also `mb_status`
+(`pending`, `matched`, `unmatched`), `mb_score` and `mb_checked_at`. The scanner keeps matched
+values on rescans; album keys don't change when an ID is matched. An album whose tags gain
+a different release ID becomes `pending` again.
+
+The public server allows one request per second and Fjolka keeps to that (it also
+backs off on 503/429 and honours `Retry-After`), so a library of 6,000 albums and a few
+thousand artists takes hours on the first run. Point `FJOLKA_MUSICBRAINZ_URL` at a local
+mirror and set `FJOLKA_MUSICBRAINZ_RATE=0` to avoid that.
 
 ### Lyrics
 

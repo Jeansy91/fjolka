@@ -22,9 +22,14 @@ import (
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/lyrics"
+	"github.com/jeansy91/fjolka/internal/metadata"
+	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/transcode"
 )
+
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
 
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -67,12 +72,19 @@ func run(log *slog.Logger) error {
 	go sessionCleanup(ctx, accounts, log)
 
 	sc := scanner.New(pool, cfg.MusicDir, cfg.ScanWorkers, log)
-	go scanLoop(ctx, sc, cfg, log)
+	var interval time.Duration
+	if cfg.MusicBrainzRate > 0 {
+		interval = time.Duration(float64(time.Second) / cfg.MusicBrainzRate)
+	}
+	matcher := metadata.New(pool, musicbrainz.New(musicbrainz.Options{
+		BaseURL: cfg.MusicBrainzURL, Interval: interval, Version: version,
+	}), cfg.MetadataOnline, log)
+	go scanLoop(ctx, sc, matcher, cfg, log)
 
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Scanner: sc, Auth: accounts,
+			Library: library.New(pool), Scanner: sc, Metadata: matcher, Auth: accounts,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL),
 			Images: imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log),
@@ -123,11 +135,23 @@ func connect(ctx context.Context, url string, log *slog.Logger) (*pgxpool.Pool, 
 	}
 }
 
-func scanLoop(ctx context.Context, sc *scanner.Scanner, cfg config.Config, log *slog.Logger) {
-	if cfg.ScanOnStart {
-		if err := sc.Run(ctx, false); err != nil && !errors.Is(err, scanner.ErrRunning) {
-			log.Error("library scan failed", "err", err)
+// scanLoop scans on start and periodically. After each scan the matcher looks
+// for MusicBrainz IDs in the background.
+func scanLoop(ctx context.Context, sc *scanner.Scanner, mt *metadata.Matcher, cfg config.Config, log *slog.Logger) {
+	scan := func() {
+		if err := sc.Run(ctx, false); err != nil {
+			if !errors.Is(err, scanner.ErrRunning) {
+				log.Error("library scan failed", "err", err)
+			}
+			return
 		}
+		if err := mt.Start(ctx, metadata.Options{}); err != nil &&
+			!errors.Is(err, metadata.ErrRunning) && !errors.Is(err, metadata.ErrOffline) {
+			log.Error("metadata matching failed to start", "err", err)
+		}
+	}
+	if cfg.ScanOnStart {
+		scan()
 	}
 	if cfg.ScanInterval <= 0 {
 		return
@@ -139,9 +163,7 @@ func scanLoop(ctx context.Context, sc *scanner.Scanner, cfg config.Config, log *
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := sc.Run(ctx, false); err != nil && !errors.Is(err, scanner.ErrRunning) {
-				log.Error("library scan failed", "err", err)
-			}
+			scan()
 		}
 	}
 }

@@ -8,6 +8,7 @@
   import TrackMenu from "../components/TrackMenu.svelte";
   import LikeButton from "../components/LikeButton.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
+  import MusicBrainzLink from "../components/MusicBrainzLink.svelte";
   import NotFound from "./NotFound.svelte";
 
   let { id }: { id: number } = $props();
@@ -50,6 +51,7 @@
           {#if album.year}<span class="muted"> · {album.year}</span>{/if}
           {#if album.genre}<span class="muted"> · {album.genre}</span>{/if}
           <span class="muted num"> · {m.track_count({ count: String(album.trackCount) })} · {duration(album.durationMs)}</span>
+          {#if album.mbid}<span class="muted"> ·&nbsp;</span><MusicBrainzLink kind="release" mbid={album.mbid} name={album.title} />{/if}
         </p>
         <div class="actions">
           <button type="button" class="btn btn-primary" onclick={() => player.playTracks(album!.tracks, 0, `album:${album!.id}`)}>

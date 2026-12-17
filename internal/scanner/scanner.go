@@ -336,10 +336,18 @@ func (w *writer) artistID(ctx context.Context, tx pgx.Tx, name, sortTag, mbid st
 	}
 	var id int64
 	err := tx.QueryRow(ctx, `
-		INSERT INTO artists (name, name_key, sort_key, search_key, mbid)
-		VALUES ($1, $2, $3, $2, $4)
-		ON CONFLICT (name_key) DO UPDATE
-		   SET mbid = coalesce(artists.mbid, excluded.mbid)
+		INSERT INTO artists (name, name_key, sort_key, search_key, mbid, mb_source, mb_status)
+		VALUES ($1, $2, $3, $2, $4::uuid,
+		        CASE WHEN $4::uuid IS NULL THEN NULL ELSE 'tags' END,
+		        CASE WHEN $4::uuid IS NULL THEN 'pending' ELSE 'matched' END)
+		ON CONFLICT (name_key) DO UPDATE SET
+		    -- An ID from the tags replaces one found by the matcher, never a manual one.
+		    mbid = CASE WHEN artists.mb_source = 'manual' THEN artists.mbid
+		                ELSE coalesce(excluded.mbid, artists.mbid) END,
+		    mb_source = CASE WHEN artists.mb_source = 'manual' OR excluded.mbid IS NULL
+		                     THEN artists.mb_source ELSE 'tags' END,
+		    mb_status = CASE WHEN artists.mb_source = 'manual' OR excluded.mbid IS NULL
+		                     THEN artists.mb_status ELSE 'matched' END
 		RETURNING id`,
 		name, key, textnorm.SortKey(name, sortTag), nullable(mbid)).Scan(&id)
 	if err != nil {
@@ -368,8 +376,9 @@ func (w *writer) albumID(ctx context.Context, tx pgx.Tx, m trackMeta, artistID i
 	var id int64
 	err := tx.QueryRow(ctx, `
 		INSERT INTO albums (title, artist_id, album_key, sort_key, search_key, year, genre,
-		                    compilation, mbid, release_group_mbid)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		                    compilation, mbid, release_group_mbid, mb_source)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid, $10::uuid,
+		        CASE WHEN $9::uuid IS NULL THEN NULL ELSE 'tags' END)
 		ON CONFLICT (album_key) DO UPDATE SET
 		    title = excluded.title,
 		    artist_id = excluded.artist_id,
@@ -378,8 +387,20 @@ func (w *writer) albumID(ctx context.Context, tx pgx.Tx, m trackMeta, artistID i
 		    year = coalesce(excluded.year, albums.year),
 		    genre = coalesce(excluded.genre, albums.genre),
 		    compilation = excluded.compilation,
-		    mbid = coalesce(excluded.mbid, albums.mbid),
-		    release_group_mbid = coalesce(excluded.release_group_mbid, albums.release_group_mbid),
+		    -- IDs found by the matcher survive rescans (the album key doesn't
+		    -- change); an ID from the tags replaces them, but never a manual one.
+		    mbid = CASE WHEN albums.mb_source = 'manual' THEN albums.mbid
+		                ELSE coalesce(excluded.mbid, albums.mbid) END,
+		    release_group_mbid = CASE
+		        WHEN albums.mb_source = 'manual' THEN albums.release_group_mbid
+		        WHEN excluded.mbid IS NOT NULL AND excluded.mbid IS DISTINCT FROM albums.mbid
+		            THEN excluded.release_group_mbid
+		        ELSE coalesce(excluded.release_group_mbid, albums.release_group_mbid) END,
+		    mb_source = CASE WHEN albums.mb_source = 'manual' OR excluded.mbid IS NULL
+		                     THEN albums.mb_source ELSE 'tags' END,
+		    mb_status = CASE WHEN albums.mb_source <> 'manual' AND excluded.mbid IS NOT NULL
+		                          AND excluded.mbid IS DISTINCT FROM albums.mbid
+		                     THEN 'pending' ELSE albums.mb_status END,
 		    updated_at = now()
 		RETURNING id`,
 		m.album, artistID, key, textnorm.SortKey(m.album, ""),
@@ -425,9 +446,11 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 		b.Queue(`
 			INSERT INTO tracks (path, size, mtime_us, title, album_id, artist_id, disc_no, track_no,
 			                    year, genre, duration_ms, format, codec, bitrate, sample_rate,
-			                    bit_depth, channels, mbid, release_track_mbid, cover_path, search_key)
+			                    bit_depth, channels, mbid, release_track_mbid, cover_path, search_key,
+			                    mb_source)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-			        $18, $19, $20, $21)
+			        $18::uuid, $19::uuid, $20, $21,
+			        CASE WHEN $18::uuid IS NULL AND $19::uuid IS NULL THEN NULL ELSE 'tags' END)
 			ON CONFLICT (path) DO UPDATE SET
 			    size = excluded.size, mtime_us = excluded.mtime_us, title = excluded.title,
 			    album_id = excluded.album_id, artist_id = excluded.artist_id,
@@ -435,8 +458,19 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 			    genre = excluded.genre, duration_ms = excluded.duration_ms,
 			    format = excluded.format, codec = excluded.codec, bitrate = excluded.bitrate,
 			    sample_rate = excluded.sample_rate, bit_depth = excluded.bit_depth,
-			    channels = excluded.channels, mbid = excluded.mbid,
-			    release_track_mbid = excluded.release_track_mbid,
+			    channels = excluded.channels,
+			    -- IDs found by the matcher stay while the file is still the same
+			    -- song on the same album; IDs from the tags always win.
+			    mbid = coalesce(excluded.mbid,
+			        CASE WHEN tracks.album_id = excluded.album_id AND tracks.title = excluded.title
+			             THEN tracks.mbid END),
+			    release_track_mbid = coalesce(excluded.release_track_mbid,
+			        CASE WHEN tracks.album_id = excluded.album_id AND tracks.title = excluded.title
+			             THEN tracks.release_track_mbid END),
+			    mb_source = CASE
+			        WHEN excluded.mbid IS NOT NULL OR excluded.release_track_mbid IS NOT NULL THEN 'tags'
+			        WHEN tracks.album_id = excluded.album_id AND tracks.title = excluded.title
+			            THEN tracks.mb_source END,
 			    cover_path = excluded.cover_path, search_key = excluded.search_key,
 			    updated_at = now()
 			RETURNING (xmax = 0)`,
