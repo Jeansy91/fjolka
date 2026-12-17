@@ -118,6 +118,37 @@ func TestDiscoveryMixHoldsFreshFetchedTracks(t *testing.T) {
 	}
 }
 
+func TestDiscoveryMixCapsUnrelatedFetchedTracks(t *testing.T) {
+	f := newFx(t)
+	sc := newMixScene(f)
+	// Little else to pick from: all but one never played artist are known now,
+	// so the fetched tracks would fill the mix if they were all let in.
+	for a, ids := range sc.tr {
+		if a == sc.jazzNear {
+			continue
+		}
+		for _, id := range ids {
+			f.play(id, "40 days", false, "")
+		}
+	}
+	for i := range 12 {
+		f.fetched(fmt.Sprintf("Fetched %d", i), "Pop", fmt.Sprintf("Unrelated %d", i), 5)
+	}
+	if _, err := f.eng.RefreshMixes(context.Background(), f.user, 2); err != nil {
+		t.Fatal(err)
+	}
+	d := discoveryMix(t, f)
+	n := 0
+	for _, p := range d.Tracks {
+		if p.Reason.Code == ReasonFetched {
+			n++
+		}
+	}
+	if n == 0 || n > freshMixTracks {
+		t.Errorf("%d fetched tracks in the discovery mix, want 1..%d", n, freshMixTracks)
+	}
+}
+
 func TestFetchedTracksNeedARelationInRadios(t *testing.T) {
 	f := newFx(t)
 	s := newScene(f)

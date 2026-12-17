@@ -590,12 +590,14 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 	if sc.fresh, err = e.freshFetched(ctx, userID); err != nil {
 		return nil, err
 	}
+	injected := map[int64]bool{}
 	if discovery {
 		// Fresh fetched music is a candidate even where the similarity graph
 		// doesn't reach it; the unplayed part of it is guaranteed a place below.
 		for id := range sc.fresh {
 			if cands[id] == nil {
 				cands[id] = &cand{id: id}
+				injected[id] = true
 			}
 		}
 	}
@@ -613,6 +615,12 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 	isGuaranteed := map[int64]bool{}
 	for _, c := range guaranteed {
 		isGuaranteed[c.id] = true
+	}
+	// Injected fresh tracks beyond the guaranteed share don't compete further.
+	for id := range injected {
+		if !isGuaranteed[id] {
+			delete(cands, id)
+		}
 	}
 	var fam, disc []*cand
 	for _, c := range cands {
