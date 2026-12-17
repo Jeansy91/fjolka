@@ -35,15 +35,20 @@ The screenshots show a made-up demo library.
 - Similarity graph from ListenBrainz, Last.fm and your own listening
 - Song and artist radio, daily mixes and a discovery mix, with a reason for every song
 - Discovery range control: from favourites to uncharted
+- Wishes and requests per profile, with optional admin approval and a quota
+- Downloads: Prowlarr search, qBittorrent and SABnzbd, quality profiles and upgrades
+- Import tagged from MusicBrainz and named like Picard, with cover and lyrics
+- New releases of monitored artists, release radar and a weekly discovery of albums
+  outside your library
+- Library cleanup (names, tags, covers, orphaned lyrics) and a cover check
 - Subsonic/OpenSubsonic API with per-app passwords
 - German and English interface, three themes in light and dark
 - Images for amd64 and arm64, including Raspberry Pi 5
 
 ## Planned
 
-Automatic downloads and requests (Prowlarr and download clients), weekly discovery of music
-outside your library, an audio analyzer and a Spotify taste import. None of this is available
-yet; see the [roadmap](docs/roadmap.md).
+An audio analyzer, a Spotify taste import, smart playlists, an offline PWA and an optional
+Soulseek (slskd) source. None of this is available yet; see the [roadmap](docs/roadmap.md).
 
 ## Quick start
 
@@ -54,7 +59,7 @@ You need Docker with Compose. Create a folder with these two files.
 ```yaml
 services:
   fjolka:
-    image: ghcr.io/jeansy91/fjolka:0.1
+    image: ghcr.io/jeansy91/fjolka:0.2
     restart: unless-stopped
     depends_on:
       postgres:
@@ -64,7 +69,10 @@ services:
     ports:
       - "8090:8090"
     volumes:
-      - /srv/music:/music:ro   # your music folder, read-only
+      - /srv/music:/music:ro   # your music folder, read-only (enough to listen)
+      # To import downloads, remove ":ro" above and mount your download client's folder:
+      # - /srv/downloads:/downloads
+      # See docs/acquisition.md.
       - cache:/cache
 
   postgres:
@@ -93,13 +101,13 @@ volumes:
 POSTGRES_PASSWORD=choose-a-long-random-password
 ```
 
-Then run `docker compose up -d`, read the one-time setup token from the log
-(`docker compose logs fjolka`, look for "SETUP NOT FINISHED"), open http://localhost:8090 and
+Then run `docker compose up -d`. The server prints a one-time setup token to its log:
+`docker compose logs fjolka` (look for "SETUP NOT FINISHED"). Open http://localhost:8090 and
 create the admin account with that token. The first scan starts automatically.
 
-Images are published at `ghcr.io/jeansy91/fjolka` with the tags `0.1.0`, `0.1` and `latest`
-(newest release); `edge` is the current development state. `0.1` follows patch releases; the version is below 1.0, so read the
-[changelog](CHANGELOG.md) before moving to a new minor version.
+Images are published at `ghcr.io/jeansy91/fjolka` with the tags `0.2.0`, `0.2` and `latest`
+(newest release); `edge` is the current development state. `0.2` follows patch releases; the
+version is below 1.0, so read the [changelog](CHANGELOG.md) before moving to a new minor version.
 
 To build from source instead, clone the repository, copy `.env.example` to `.env`, set
 `MUSIC_DIR` and run `docker compose up -d --build`. Its `compose.yaml` uses `build: .`.
@@ -137,6 +145,7 @@ by default and each one sends only what it needs:
 | Wikidata, Wikipedia | Artist biographies and photos | `FJOLKA_METADATA_ONLINE=false` |
 | ListenBrainz | Similar artists, popular songs | `FJOLKA_METADATA_ONLINE=false` |
 | LRCLIB | Lyrics (title, artist, album, length) | `FJOLKA_LYRICS_ONLINE=false` |
+| Prowlarr, qBittorrent, SABnzbd | Searches and downloads, only the services you set up (album and artist names) | leave them unconfigured |
 | fanart.tv, Last.fm | Only with your API key | leave the key unset |
 
 The Subsonic apps and your browser talk only to your server. There is no telemetry.
@@ -156,7 +165,9 @@ Details are in the [configuration table](docs/development.md#configuration).
 - [Development](docs/development.md)
 - [Subsonic API](docs/subsonic.md) (connect Symfonium, DSub and other apps)
 - [Cover retouch](docs/retouch.md)
+- [Requests, downloads and import](docs/acquisition.md)
 - [Cover check](docs/covercheck.md)
+- [Library cleanup](docs/library-cleanup.md)
 - [Changelog](CHANGELOG.md)
 
 Documentation is written in English.

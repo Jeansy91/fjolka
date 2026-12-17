@@ -2,7 +2,7 @@
 
 Milestones in planned order. Each one ships as a set of small pull requests.
 
-Release v0.1.0 contains milestones 1 to 5.
+Release v0.1.0 contains milestones 1 to 5. Release v0.2.0 contains milestone 6.
 
 1. **Foundation** *(done)*: Go server, PostgreSQL migrations, incremental library
    scanner, browse and search API, streaming with range requests, web app shell
@@ -18,6 +18,6 @@ Release v0.1.0 contains milestones 1 to 5.
    Weekly discovery of music outside the library (request button, no previews) and the release radar arrived with milestone 6.
 5. **Subsonic API** *(done)*: OpenSubsonic-compatible endpoints for mobile apps, with app passwords, search, stars,
    playlists (mixes included), play queue, lyrics, and the discovery radio behind the apps' "instant mix" buttons.
-6. **Acquisition** *(done except the planned library cleanup and optional slskd)*: Prowlarr search, qBittorrent/SABnzbd, importer, requests and quotas, new releases of monitored artists, quality upgrades, the release radar and weekly discovery outside the library. Still to come in this milestone: cleaning names, tags, covers and orphaned lyrics of the existing library (one pull request), and optionally slskd.
+6. **Acquisition** *(done, slskd optional)*: Prowlarr search, qBittorrent/SABnzbd, importer, requests and quotas, new releases of monitored artists, quality upgrades, the release radar, weekly discovery outside the library, and cleanup of names, tags, covers and orphaned lyrics of the existing library. Still optional: slskd (Soulseek) as an additional source, not implemented yet.
 7. **Extras**: audio analyzer (embeddings, BPM, key), Spotify taste import, smart
    playlists, offline PWA.
