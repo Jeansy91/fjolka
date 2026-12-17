@@ -4,11 +4,15 @@
 package safehttp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -73,11 +77,36 @@ func Control(_, address string, _ syscall.RawConn) error {
 // New returns a client with the given timeout. Redirects are limited to
 // MaxRedirects hops and to http and https. check, if not nil, is called for
 // every redirect hop and may veto it.
+//
+// A proxy from the environment (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) is
+// honoured. The proxy's own address is exempt from the address check, since
+// proxies are often on a private network. While a request goes through a
+// proxy, the proxy makes the connection to the target, so the target address
+// check can't apply; the scheme, host and hop limits of the redirect checks
+// still do. Direct connections are always checked.
 func New(timeout time.Duration, check func(req *http.Request, via []*http.Request) error) *http.Client {
+	return newClient(timeout, check, http.ProxyFromEnvironment)
+}
+
+func newClient(timeout time.Duration, check func(req *http.Request, via []*http.Request) error,
+	proxy func(*http.Request) (*url.URL, error)) *http.Client {
+	var proxies sync.Map // host:port of proxies returned by proxy
 	base := http.DefaultTransport.(*http.Transport).Clone()
-	// No proxy: a proxy would do the connecting and defeat the address check.
-	base.Proxy = nil
-	base.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: Control}).DialContext
+	base.Proxy = func(r *http.Request) (*url.URL, error) {
+		u, err := proxy(r)
+		if u != nil && err == nil {
+			proxies.Store(canonicalAddr(u), true)
+		}
+		return u, err
+	}
+	checked := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: Control}
+	plain := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	base.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if _, ok := proxies.Load(strings.ToLower(addr)); ok {
+			return plain.DialContext(ctx, network, addr)
+		}
+		return checked.DialContext(ctx, network, addr)
+	}
 	return &http.Client{
 		Timeout:   timeout,
 		Transport: base,
@@ -94,4 +123,20 @@ func New(timeout time.Duration, check func(req *http.Request, via []*http.Reques
 			return nil
 		},
 	}
+}
+
+// canonicalAddr returns the host:port the transport dials for a proxy URL.
+func canonicalAddr(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		switch u.Scheme {
+		case "https":
+			port = "443"
+		case "socks5", "socks5h":
+			port = "1080"
+		default:
+			port = "80"
+		}
+	}
+	return strings.ToLower(net.JoinHostPort(u.Hostname(), port))
 }

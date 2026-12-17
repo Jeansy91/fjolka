@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -68,5 +69,32 @@ func TestRedirects(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusFound {
 		t.Errorf("status %d", res.StatusCode)
+	}
+}
+
+func TestProxyAddressIsAllowed(t *testing.T) {
+	// The proxy and the target are both on loopback, which is blocked.
+	var viaProxy bool
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		viaProxy = true
+		_, _ = w.Write([]byte("proxied"))
+	}))
+	defer proxy.Close()
+	pu, _ := url.Parse(proxy.URL)
+	c := newClient(5*time.Second, nil, func(*http.Request) (*url.URL, error) { return pu, nil })
+	res, err := c.Get("http://example.invalid/img")
+	if err != nil {
+		t.Fatalf("request through the proxy: %v", err)
+	}
+	res.Body.Close()
+	if !viaProxy {
+		t.Error("request did not go through the proxy")
+	}
+
+	// Without a proxy the same loopback address stays blocked.
+	direct := newClient(5*time.Second, nil, func(*http.Request) (*url.URL, error) { return nil, nil })
+	if res, err := direct.Get(proxy.URL); err == nil {
+		res.Body.Close()
+		t.Error("direct loopback request should be blocked")
 	}
 }
