@@ -70,7 +70,7 @@ func TestSimilarArtistsShapes(t *testing.T) {
 const realLabsAnswer = `[{"artist_mbid": "5b11f4ce-a62d-471e-81fc-a69a8278c7da", "name": "Nirvana", "comment": "1980s\u20131990s US grunge band", "type": "Group", "gender": null, "score": 11782, "reference_mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711"}, {"artist_mbid": "8bfac288-ccc5-448d-9573-c33ea2aa5c30", "name": "Red Hot Chili Peppers", "comment": "", "type": "Group", "gender": null, "score": 11140, "reference_mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711"}]`
 
 func TestSimilarArtistsRealAnswer(t *testing.T) {
-	c := newClient(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(realLabsAnswer)) })
+	c := newClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(realLabsAnswer)) })
 	got, err := c.SimilarArtists(context.Background(), other)
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestSimilarArtistsEmptyAndUnknown(t *testing.T) {
 		"header only": {200, `[{"type":"dataset","data":[]}]`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+			c := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			})
@@ -100,7 +100,7 @@ func TestSimilarArtistsEmptyAndUnknown(t *testing.T) {
 			}
 		})
 	}
-	c := newClient(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`"nope"`)) })
+	c := newClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`"nope"`)) })
 	if _, err := c.SimilarArtists(context.Background(), seed); err == nil {
 		t.Error("garbage should be an error")
 	}
@@ -138,7 +138,7 @@ func TestTopRecordings(t *testing.T) {
 
 func TestRetryAndErrors(t *testing.T) {
 	var n atomic.Int32
-	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+	c := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		switch n.Add(1) {
 		case 1:
 			w.Header().Set("X-RateLimit-Reset-In", "0")
@@ -154,14 +154,14 @@ func TestRetryAndErrors(t *testing.T) {
 	}
 
 	n.Store(0)
-	c = newClient(t, func(w http.ResponseWriter, r *http.Request) { n.Add(1); w.WriteHeader(http.StatusServiceUnavailable) })
+	c = newClient(t, func(w http.ResponseWriter, _ *http.Request) { n.Add(1); w.WriteHeader(http.StatusServiceUnavailable) })
 	c.retries = 2
 	if _, err := c.TopRecordingsForArtist(context.Background(), seed); !errors.Is(err, ErrUnavailable) || n.Load() != 3 {
 		t.Errorf("exhausted: %v after %d requests", err, n.Load())
 	}
 
 	n.Store(0)
-	c = newClient(t, func(w http.ResponseWriter, r *http.Request) { n.Add(1); w.WriteHeader(http.StatusBadRequest) })
+	c = newClient(t, func(w http.ResponseWriter, _ *http.Request) { n.Add(1); w.WriteHeader(http.StatusBadRequest) })
 	if _, err := c.TopRecordingsForArtist(context.Background(), seed); err == nil || errors.Is(err, ErrUnavailable) || n.Load() != 1 {
 		t.Errorf("bad request: %v after %d requests", err, n.Load())
 	}

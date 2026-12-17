@@ -99,7 +99,7 @@ func TestSimilarTracks(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
-	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+	c := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"error":10,"message":"Invalid API key"}`))
 	})
 	if _, err := c.SimilarTracks(context.Background(), "bad", "A", "B", 5); !errors.Is(err, ErrBadKey) {
@@ -107,7 +107,7 @@ func TestErrors(t *testing.T) {
 	}
 
 	var n atomic.Int32
-	c = newClient(t, func(w http.ResponseWriter, r *http.Request) {
+	c = newClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		switch n.Add(1) {
 		case 1:
 			_, _ = w.Write([]byte(`{"error":29,"message":"Rate limit exceeded"}`))
@@ -122,7 +122,7 @@ func TestErrors(t *testing.T) {
 	}
 
 	n.Store(0)
-	c = newClient(t, func(w http.ResponseWriter, r *http.Request) { n.Add(1); w.WriteHeader(http.StatusInternalServerError) })
+	c = newClient(t, func(w http.ResponseWriter, _ *http.Request) { n.Add(1); w.WriteHeader(http.StatusInternalServerError) })
 	c.retries = 1
 	if _, err := c.SimilarArtists(context.Background(), "k", "", "Björk", 5); !errors.Is(err, ErrUnavailable) || n.Load() != 2 {
 		t.Errorf("exhausted: %v after %d", err, n.Load())

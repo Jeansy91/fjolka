@@ -114,7 +114,7 @@ var a1mbid = "11111111-1111-4111-8111-111111111111"
 
 func TestDiscoveryEndpoints(t *testing.T) {
 	var sim *similarity.Service
-	srv, _ := setupWith(t, func(d *Deps, pool *pgxpool.Pool, log *slog.Logger) {
+	srv, _ := setupWith(t, func(d *Deps, pool *pgxpool.Pool, _ *slog.Logger) {
 		sim = similarity.New(similarity.Options{Pool: pool, Settings: settings.New(pool), LastfmKey: "", Online: false, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 		d.Similarity = sim
 	})

@@ -49,8 +49,6 @@ const (
 	batchSize = 50
 	// maxFailures aborts a run after this many service failures in a row.
 	maxFailures = 5
-	// retryFailedAfter is how long an album that failed is left alone by runs.
-	retryFailedAfter = 24 * time.Hour
 	// healthTTL is how long the health answer is reused.
 	healthTTL = 5 * time.Second
 	// maxCoverRead limits the size of a cover read from disk.
@@ -542,10 +540,6 @@ func writeAtomic(path string, data []byte) error {
 	if werr != nil || cerr != nil {
 		_ = os.Remove(tmp.Name())
 		return errors.Join(werr, cerr)
-	}
-	if err := os.Chmod(tmp.Name(), 0o640); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		_ = os.Remove(tmp.Name())

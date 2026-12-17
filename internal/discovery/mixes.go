@@ -220,7 +220,7 @@ func (e *Engine) ensureMixes(ctx context.Context, userID int64, rng int, force b
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	// Guards against a second server process writing at the same time.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7771, $1::int)`, int32(userID)); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7771, $1::int)`, int32(userID&math.MaxInt32)); err != nil {
 		return err
 	}
 	if !force {
@@ -672,6 +672,7 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 	}
 	order := pick(nil)
 	if sameIDs(order, prevIDs) {
+		//nolint:gosec // shuffling mixes, not security-sensitive
 		order = pick(rand.New(rand.NewPCG(uint64(userID), uint64(e.now().UnixNano()))))
 	}
 
