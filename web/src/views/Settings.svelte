@@ -32,6 +32,7 @@
 
   const qualityText: Record<Quality, () => [string, string]> = {
     original: () => [m.quality_original(), m.quality_original_hint()],
+    max: () => [m.quality_max(), m.quality_max_hint()],
     high: () => [m.quality_high(), m.quality_high_hint()],
     normal: () => [m.quality_normal(), m.quality_normal_hint()],
     low: () => [m.quality_low(), m.quality_low_hint()],

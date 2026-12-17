@@ -119,8 +119,11 @@ not cached. The web app uses this to seek in a live transcode.
 
 The web app streams the original when the browser can play it and the
 listener picked "Original" quality (Settings → Playback, per device).
-Otherwise it asks for Opus, or AAC/MP3 where Opus isn't supported. If an
-original fails to play, it retries once with a transcode.
+Otherwise it asks for Opus, or AAC/MP3 where Opus isn't supported, at the
+chosen level: Maximum 320 kbit/s, High 192 (AAC/MP3 256), Normal 128 (160),
+Data saver 64 (96). Formats the browser can't play use Maximum when
+"Original" is picked. If an original fails to play, it retries once with a
+transcode.
 `GET /api/auth/status` reports `transcode: false` when ffmpeg is missing.
 
 ### Accounts and sessions

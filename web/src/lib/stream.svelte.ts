@@ -3,13 +3,14 @@
 // the best format this browser supports.
 import type { Track } from "./api";
 
-export const qualities = ["original", "high", "normal", "low"] as const;
+export const qualities = ["original", "max", "high", "normal", "low"] as const;
 export type Quality = (typeof qualities)[number];
 
 type Codec = "opus" | "aac" | "mp3";
 
 // kbit/s per quality. Opus sounds as good at lower rates as AAC/MP3 do higher up.
 const bitrates: Record<Exclude<Quality, "original">, Record<Codec, number>> = {
+  max: { opus: 320, aac: 320, mp3: 320 },
   high: { opus: 192, aac: 256, mp3: 256 },
   normal: { opus: 128, aac: 160, mp3: 160 },
   low: { opus: 64, aac: 96, mp3: 96 },
@@ -76,7 +77,8 @@ class Streaming {
     const wantsOriginal = this.quality === "original" && canPlay(track.format) && !force;
     if (wantsOriginal || !this.available) return { url: base, transcoded: false };
     const c = codec();
-    const q = this.quality === "original" ? "high" : this.quality;
+    // Formats the browser can't play still get the best quality on "Original".
+    const q = this.quality === "original" ? "max" : this.quality;
     const params = new URLSearchParams({ format: c, bitrate: String(bitrates[q][c]) });
     if (start > 0) params.set("start", start.toFixed(1));
     return { url: `${base}?${params}`, transcoded: true };

@@ -161,5 +161,7 @@
   "queue_remove": "{title} entfernen",
   "queue_move": "{title} verschieben. Ziehen oder Pfeiltasten benutzen.",
   "queue_moved": "{title} ist jetzt an Position {pos}",
-  "close": "Schließen"
+  "close": "Schließen",
+  "quality_max": "Maximal",
+  "quality_max_hint": "320 kbit/s. Für gute Kopfhörer und Anlagen, braucht am meisten Daten."
 }

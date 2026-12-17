@@ -161,5 +161,7 @@
   "queue_remove": "Remove {title}",
   "queue_move": "Move {title}. Drag, or use the arrow keys.",
   "queue_moved": "{title} moved to position {pos}",
-  "close": "Close"
+  "close": "Close",
+  "quality_max": "Maximum",
+  "quality_max_hint": "320 kbit/s. For good headphones and speakers; uses the most data."
 }
