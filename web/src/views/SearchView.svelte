@@ -1,80 +1,227 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
-  import { api, type SearchResult } from "../lib/api";
+  import { api, type SearchResult, type Album, type Artist, type Track } from "../lib/api";
   import { duration } from "../lib/format";
   import { player } from "../lib/player.svelte";
+  import { PagedItems } from "../lib/paged.svelte";
+  import { searchPath, type SearchType } from "../lib/router.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
   import ArtistAvatar from "../components/ArtistAvatar.svelte";
   import Cover from "../components/Cover.svelte";
+  import MoreRows from "../components/MoreRows.svelte";
   import SearchBeyond from "../components/SearchBeyond.svelte";
 
-  let { q }: { q: string } = $props();
+  let { q, type = "all" }: { q: string; type?: SearchType } = $props();
+
+  // "All" is an overview: a row of artists, a row of albums, a few songs.
+  const OVERVIEW = 12;
+  const SONGS_SHOWN = 5;
+  const ROW_SHOWN = 6;
   let result = $state<SearchResult | null>(null);
+
+  // A single kind is paged with "Mehr laden".
+  const apiType = { artists: "artists", albums: "albums", songs: "tracks" } as const;
+  let paged = $state<PagedItems<Artist | Album | Track> | null>(null);
+
   // Hits at MusicBrainz that the library doesn't have, shown below the local ones.
   let beyondBusy = $state(false);
   let beyondCount = $state(0);
 
   $effect(() => {
-    const ctrl = new AbortController();
+    const text = q;
+    const kind = type;
+    if (kind === "all") {
+      paged = null;
+      const ctrl = new AbortController();
+      result = null;
+      api.search(text, OVERVIEW, ctrl.signal).then((r) => (result = r)).catch(() => {});
+      return () => ctrl.abort();
+    }
     result = null;
-    api.search(q, 50, ctrl.signal).then((r) => (result = r)).catch(() => {});
-    return () => ctrl.abort();
+    const list = new PagedItems<Artist | Album | Track>(async (limit, cursor) => {
+      const offset = Number(cursor) || 0;
+      const r = await api.searchPage(text, apiType[kind], limit, offset);
+      const items: (Artist | Album | Track)[] = kind === "artists" ? r.artists : kind === "albums" ? r.albums : r.tracks;
+      const done = offset + items.length;
+      return { items, total: r.total ?? done, next: items.length && done < (r.total ?? 0) ? String(done) : "" };
+    });
+    paged = list;
+    untrack(() => list.reset());
   });
+
+  const chips: { id: SearchType; label: () => string }[] = [
+    { id: "all", label: () => m.search_all() },
+    { id: "artists", label: () => m.search_artists() },
+    { id: "albums", label: () => m.search_albums() },
+    { id: "songs", label: () => m.search_tracks() },
+  ];
+  const kindLabel = (t: SearchType) => (t === "artists" ? m.search_artists() : t === "albums" ? m.search_albums() : m.search_tracks());
+
+  const pagedItems = $derived(paged?.items ?? null);
+  const localEmpty = $derived(type === "all" ? !!result && !result.artists.length && !result.albums.length && !result.tracks.length : pagedItems !== null && !pagedItems.length);
+  const beyondDone = $derived(!beyondBusy && !beyondCount);
 </script>
+
+{#snippet artistTile(a: Artist)}
+  <a class="artist" href={`/artists/${a.id}`}>
+    <ArtistAvatar artist={a} />
+    <span class="name">{a.name}</span>
+  </a>
+{/snippet}
+
+{#snippet trackList(tracks: Track[])}
+  <ol class="card tracks">
+    {#each tracks as t, i (t.id)}
+      <li>
+        <button type="button" onclick={() => player.playTracks(tracks, i, "search")}>
+          <Cover albumId={t.album.id} hasCover={t.hasCover} rev={t.coverRev} size="44px" radius="10px" />
+          <span class="t">
+            <span class="name">{t.title}</span>
+            <span class="muted small">{t.artist.name} · {t.album.name}</span>
+          </span>
+          <span class="muted small num">{duration(t.durationMs)}</span>
+        </button>
+      </li>
+    {/each}
+  </ol>
+{/snippet}
+
+{#snippet heading(kind: SearchType, title: string, more: boolean)}
+  <div class="head">
+    <h2 class="section-title">{title}</h2>
+    {#if more}
+      <a class="all-link" href={searchPath(q, kind)} aria-label={m.search_show_all_aria({ kind: title })}>{m.search_show_all()}</a>
+    {/if}
+  </div>
+{/snippet}
 
 <div class="page">
   <h1 class="page-title">{m.search_title({ query: q })}</h1>
-  {#if result}
-    {#if !result.artists.length && !result.albums.length && !result.tracks.length && !beyondBusy && !beyondCount}
-      <p class="muted">{m.search_empty({ query: q })}</p>
+
+  <nav class="chips" aria-label={m.search_filter_label()}>
+    {#each chips as c (c.id)}
+      <a class="chip" class:active={type === c.id} href={searchPath(q, c.id)} aria-current={type === c.id ? "page" : undefined}>{c.label()}</a>
+    {/each}
+  </nav>
+
+  {#if type === "all"}
+    {#if result}
+      {#if localEmpty && beyondDone}
+        <p class="muted">{m.search_empty({ query: q })}</p>
+      {/if}
+      {#if result.artists.length}
+        <section>
+          {@render heading("artists", m.search_artists(), result.artists.length > ROW_SHOWN)}
+          <div class="tile-row">
+            {#each result.artists as a (a.id)}
+              {@render artistTile(a)}
+            {/each}
+          </div>
+        </section>
+      {/if}
+      {#if result.albums.length}
+        <section>
+          {@render heading("albums", m.search_albums(), result.albums.length > ROW_SHOWN)}
+          <div class="tile-row">
+            {#each result.albums as album (album.id)}
+              <AlbumCard {album} />
+            {/each}
+          </div>
+        </section>
+      {/if}
+      {#if result.tracks.length}
+        <section>
+          {@render heading("songs", m.search_tracks(), result.tracks.length > SONGS_SHOWN)}
+          {@render trackList(result.tracks.slice(0, SONGS_SHOWN))}
+        </section>
+      {/if}
     {/if}
-    {#if result.artists.length}
+  {:else if paged}
+    {#if pagedItems === null}
+      {#if paged.failed}
+        <p class="muted">{m.load_error()}</p>
+      {/if}
+    {:else if !pagedItems.length}
+      {#if beyondDone}
+        <p class="muted">{(type === "artists" ? m.search_empty_artists : type === "albums" ? m.search_empty_albums : m.search_empty_tracks)({ query: q })}</p>
+      {:else}
+        <p class="muted">{(type === "artists" ? m.search_none_local_artists : type === "albums" ? m.search_none_local_albums : m.search_none_local_tracks)()}</p>
+      {/if}
+    {:else}
       <section>
-        <h2 class="section-title">{m.search_artists()}</h2>
-        <div class="album-grid">
-          {#each result.artists as a (a.id)}
-            <a class="artist" href={`/artists/${a.id}`}>
-              <ArtistAvatar artist={a} />
-              <span class="name">{a.name}</span>
-            </a>
-          {/each}
-        </div>
-      </section>
-    {/if}
-    {#if result.albums.length}
-      <section>
-        <h2 class="section-title">{m.search_albums()}</h2>
-        <div class="album-grid">
-          {#each result.albums as album (album.id)}
-            <AlbumCard {album} />
-          {/each}
-        </div>
-      </section>
-    {/if}
-    {#if result.tracks.length}
-      <section>
-        <h2 class="section-title">{m.search_tracks()}</h2>
-        <ol class="card tracks">
-          {#each result.tracks as t, i (t.id)}
-            <li>
-              <button type="button" onclick={() => player.playTracks(result!.tracks, i, "search")}>
-                <Cover albumId={t.album.id} hasCover={t.hasCover} rev={t.coverRev} size="44px" radius="10px" />
-                <span class="t">
-                  <span class="name">{t.title}</span>
-                  <span class="muted small">{t.artist.name} · {t.album.name}</span>
-                </span>
-                <span class="muted small num">{duration(t.durationMs)}</span>
-              </button>
-            </li>
-          {/each}
-        </ol>
+        <h2 class="visually-hidden">{kindLabel(type)}</h2>
+        {#if type === "artists"}
+          <div class="album-grid">
+            {#each pagedItems as a (a.id)}
+              {@render artistTile(a as Artist)}
+            {/each}
+          </div>
+        {:else if type === "albums"}
+          <div class="album-grid">
+            {#each pagedItems as album (album.id)}
+              <AlbumCard album={album as Album} />
+            {/each}
+          </div>
+        {:else}
+          {@render trackList(pagedItems as Track[])}
+        {/if}
+        <MoreRows list={paged} />
       </section>
     {/if}
   {/if}
-  <SearchBeyond {q} bind:busy={beyondBusy} bind:count={beyondCount} />
+  <SearchBeyond {q} {type} bind:busy={beyondBusy} bind:count={beyondCount} />
 </div>
 
 <style>
+  .chips {
+    display: flex;
+    gap: 8px;
+    margin-top: 20px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    /* room for the focus ring */
+    padding: 3px;
+    margin-left: -3px;
+  }
+  .chips::-webkit-scrollbar {
+    display: none;
+  }
+  .chip {
+    flex-shrink: 0;
+    height: 40px;
+    padding: 0 18px;
+    display: inline-flex;
+    align-items: center;
+    border-radius: 20px;
+    font-weight: 600;
+    background: var(--fj-surface);
+    box-shadow: 0 0 0 1px var(--fj-line);
+  }
+  .chip:hover {
+    box-shadow: 0 0 0 1px var(--fj-text);
+  }
+  .chip.active {
+    background: var(--fj-text);
+    color: var(--fj-bg);
+    box-shadow: none;
+  }
+  .head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .all-link {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--fj-muted);
+    white-space: nowrap;
+  }
+  .all-link:hover {
+    color: var(--fj-text);
+    text-decoration: underline;
+  }
   section {
     margin-top: 32px;
     display: flex;

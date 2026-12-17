@@ -4,6 +4,7 @@
   import { duration } from "../lib/format";
   import { requests } from "../lib/requests.svelte";
   import { session } from "../lib/session.svelte";
+  import { searchPath, type SearchType } from "../lib/router.svelte";
   import Cover from "./Cover.svelte";
   import NameTile from "./NameTile.svelte";
   import ReleaseCard from "./ReleaseCard.svelte";
@@ -15,10 +16,13 @@
   // acquisition, offline, or when MusicBrainz fails, nothing is shown.
   let {
     q,
+    type = "all",
     busy = $bindable(false),
     count = $bindable(0),
   }: {
     q: string;
+    /** The chip of the search page: all is a short overview, a kind shows more of it. */
+    type?: SearchType;
     /** True until it is clear whether there is something to show. */
     busy?: boolean;
     /** Number of hits shown. */
@@ -53,7 +57,7 @@
     result = null;
     loading = true;
     api
-      .acqSearch(text, 8, { songs: true, signal: ctrl.signal })
+      .acqSearch(text, type === "all" ? 8 : 10, { songs: true, signal: ctrl.signal })
       .then((r) => {
         result = r;
         loading = false;
@@ -68,9 +72,14 @@
   });
 
   // The library's own results show what is already there.
-  const artists = $derived((result?.artists ?? []).filter((a) => a.libraryId === null));
-  const albums = $derived((result?.albums ?? []).filter((a) => a.status !== "library"));
-  const songs = $derived((result?.songs ?? []).filter((s) => s.libraryTrackId === null && s.album?.status !== "library"));
+  const foundArtists = $derived((result?.artists ?? []).filter((a) => a.libraryId === null));
+  const foundAlbums = $derived((result?.albums ?? []).filter((a) => a.status !== "library"));
+  const foundSongs = $derived((result?.songs ?? []).filter((s) => s.libraryTrackId === null && s.album?.status !== "library"));
+  // The overview is short: three artists, one row of albums, five songs.
+  const overview = $derived(type === "all");
+  const artists = $derived(type === "all" || type === "artists" ? (overview ? foundArtists.slice(0, 3) : foundArtists) : []);
+  const albums = $derived(type === "all" || type === "albums" ? (overview ? foundAlbums.slice(0, 6) : foundAlbums) : []);
+  const songs = $derived(type === "all" || type === "songs" ? (overview ? foundSongs.slice(0, 5) : foundSongs) : []);
   const total = $derived(artists.length + albums.length + songs.length);
 
   $effect(() => {
@@ -102,6 +111,17 @@
   const songMeta = (s: AcqSongHit) => [s.artist, s.album?.title, s.album?.year ? String(s.album.year) : ""].filter(Boolean).join(" · ");
 </script>
 
+{#snippet sub(kind: SearchType, title: string, more: boolean)}
+  {#if overview}
+    <div class="head">
+      <h3 class="sub-title">{title}</h3>
+      {#if more}
+        <a class="all-link" href={searchPath(q, kind)} aria-label={m.search_show_all_aria({ kind: title })}>{m.search_show_all()}</a>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
 {#if available && (loading || total > 0)}
   <div class="req beyond" aria-busy={loading}>
     <header>
@@ -121,7 +141,7 @@
     {:else}
       {#if artists.length}
         <section>
-          <h3 class="sub-title">{m.search_artists()}</h3>
+          {@render sub("artists", m.search_artists(), foundArtists.length > artists.length)}
           <ul class="card rows">
             {#each artists as hit (hit.mbid)}
               <li class="row">
@@ -147,8 +167,8 @@
 
       {#if albums.length}
         <section>
-          <h3 class="sub-title">{m.search_albums()}</h3>
-          <div class="album-grid">
+          {@render sub("albums", m.search_albums(), foundAlbums.length > albums.length)}
+          <div class={overview ? "tile-row" : "album-grid"}>
             {#each albums as album (album.mbid)}
               <ReleaseCard {album} showArtist {online} onchange={(s) => (album.status = s)} />
             {/each}
@@ -158,7 +178,7 @@
 
       {#if songs.length}
         <section>
-          <h3 class="sub-title">{m.search_tracks()}</h3>
+          {@render sub("songs", m.search_tracks(), foundSongs.length > songs.length)}
           <ul class="card rows">
             {#each songs as s (s.mbid)}
               {@const album = s.album}
@@ -218,6 +238,22 @@
   .hint {
     margin: 0;
     font-size: 14px;
+  }
+  .head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .all-link {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--fj-muted);
+    white-space: nowrap;
+  }
+  .all-link:hover {
+    color: var(--fj-text);
+    text-decoration: underline;
   }
   .sub-title {
     font-size: 18px;

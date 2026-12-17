@@ -157,6 +157,8 @@ export interface SearchResult {
   artists: Artist[];
   albums: Album[];
   tracks: Track[];
+  /** The number of matches of the one kind asked for with `type`. */
+  total?: number;
 }
 
 export interface Stats {
@@ -1084,6 +1086,9 @@ export const api = {
   album: (id: number, signal?: AbortSignal) => get<AlbumDetail>(`/api/albums/${id}`, signal),
   search: (q: string, limit = 10, signal?: AbortSignal) =>
     get<SearchResult>(`/api/search${qs({ q, limit })}`, signal),
+  /** One kind of the search ("artists", "albums", "tracks"), `offset` matches skipped. */
+  searchPage: (q: string, type: "artists" | "albums" | "tracks", limit: number, offset: number, signal?: AbortSignal) =>
+    get<SearchResult>(`/api/search${qs({ q, type, limit, offset: offset || undefined })}`, signal),
   scanStatus: () => get<ScanStatus>("/api/scan"),
   startScan: () => request<void>("POST", "/api/scan"),
   metadataStatus: () => get<MetadataStatus>("/api/metadata/status"),
