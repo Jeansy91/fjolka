@@ -8,6 +8,9 @@ const MIN_REPORT_MS = 1000;
 
 class Player {
   queue = $state<Track[]>([]);
+  /** Stable ids for queue entries, parallel to `queue`; the same song can be queued twice. */
+  keys = $state<number[]>([]);
+  private nextKey = 1;
   index = $state(-1);
   playing = $state(false);
   currentTime = $state(0);
@@ -89,9 +92,51 @@ class Player {
   playTracks(tracks: Track[], start = 0, context = "") {
     if (tracks.length === 0) return;
     this.report(true);
-    this.queue = tracks;
+    // A copy: the queue is edited in place and must not change the caller's list.
+    this.queue = [...tracks];
+    this.keys = tracks.map(() => this.nextKey++);
     this.context = context;
     this.load(Math.min(Math.max(start, 0), tracks.length - 1));
+  }
+
+  /** Insert songs right after the current one. Starts playing if nothing is queued. */
+  playNext(tracks: Track[]) {
+    if (!tracks.length) return;
+    if (!this.current) return this.playTracks(tracks);
+    const at = this.index + 1;
+    this.queue.splice(at, 0, ...tracks);
+    this.keys.splice(at, 0, ...tracks.map(() => this.nextKey++));
+  }
+
+  /** Append songs to the end of the queue. Starts playing if nothing is queued. */
+  enqueue(tracks: Track[]) {
+    if (!tracks.length) return;
+    if (!this.current) return this.playTracks(tracks);
+    this.queue.push(...tracks);
+    this.keys.push(...tracks.map(() => this.nextKey++));
+  }
+
+  /** Remove an upcoming song. The current one can't be removed here. */
+  remove(index: number) {
+    if (index <= this.index || index >= this.queue.length) return;
+    this.queue.splice(index, 1);
+    this.keys.splice(index, 1);
+  }
+
+  /** Move an upcoming song to another upcoming position. */
+  move(from: number, to: number) {
+    const n = this.queue.length;
+    if (from <= this.index || to <= this.index || from >= n || to >= n || from === to) return;
+    const [t] = this.queue.splice(from, 1);
+    const [k] = this.keys.splice(from, 1);
+    this.queue.splice(to, 0, t);
+    this.keys.splice(to, 0, k);
+  }
+
+  /** Drop everything after the current song. */
+  clearUpcoming() {
+    this.queue.splice(this.index + 1);
+    this.keys.splice(this.index + 1);
   }
 
   playAt(index: number) {
@@ -174,6 +219,7 @@ class Player {
     this.audio.removeAttribute("src");
     this.audio.load();
     this.queue = [];
+    this.keys = [];
     this.index = -1;
     this.offset = 0;
     this.transcoded = false;

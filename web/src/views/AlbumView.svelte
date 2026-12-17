@@ -5,6 +5,7 @@
   import { player } from "../lib/player.svelte";
   import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
+  import TrackMenu from "../components/TrackMenu.svelte";
   import LikeButton from "../components/LikeButton.svelte";
   import NotFound from "./NotFound.svelte";
 
@@ -53,6 +54,7 @@
             <Icon name="play" size={16} />
             {m.play_all()}
           </button>
+          <TrackMenu tracks={album.tracks} label={album.title} />
         </div>
       </div>
     </header>
@@ -73,6 +75,7 @@
             <span class="num muted small">{duration(t.durationMs)}</span>
           </button>
           <LikeButton track={t} />
+          <TrackMenu tracks={[t]} label={t.title} />
         </li>
       {/each}
     </ol>
@@ -106,8 +109,15 @@
     text-decoration: underline;
     text-underline-offset: 3px;
   }
+  .actions :global(.dots) {
+    box-shadow: 0 0 0 1px var(--fj-line);
+    color: var(--fj-text);
+  }
   .actions {
     margin-top: 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   .tracks {
     list-style: none;

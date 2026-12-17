@@ -4,6 +4,7 @@
   import { player } from "../lib/player.svelte";
   import Cover from "./Cover.svelte";
   import LikeButton from "./LikeButton.svelte";
+  import TrackMenu from "./TrackMenu.svelte";
 
   // A song in a list: cover, title, artist · album, length and like button.
   let { track, onplay, meta }: { track: Track; onplay: () => void; meta?: string } = $props();
@@ -21,6 +22,7 @@
     <span class="muted small num">{duration(track.durationMs)}</span>
   </button>
   <LikeButton {track} />
+  <TrackMenu tracks={[track]} label={track.title} />
 </li>
 
 <style>

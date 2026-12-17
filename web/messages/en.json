@@ -149,5 +149,17 @@
   "quality_low": "Data saver",
   "quality_low_hint": "About 64 kbit/s. For weak connections.",
   "quality_device": "Applies to this device only.",
-  "transcode_unavailable": "ffmpeg isn't installed on the server, so original files are always streamed."
+  "transcode_unavailable": "ffmpeg isn't installed on the server, so original files are always streamed.",
+  "play_next": "Play next",
+  "add_to_queue": "Add to queue",
+  "queued_next": "Plays next: {title}",
+  "queued_end": "Added to queue: {title}",
+  "queued_album_next": "{count} songs play next",
+  "queued_album_end": "{count} songs added to queue",
+  "queue": "Queue",
+  "queue_clear": "Clear",
+  "queue_remove": "Remove {title}",
+  "queue_move": "Move {title}. Drag, or use the arrow keys.",
+  "queue_moved": "{title} moved to position {pos}",
+  "close": "Close"
 }
