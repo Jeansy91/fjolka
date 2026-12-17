@@ -20,6 +20,7 @@ import (
 	"github.com/klauspost/compress/gzhttp"
 	"go.senan.xyz/taglib"
 
+	"github.com/jeansy91/fjolka/internal/artistinfo"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/imaging"
@@ -35,6 +36,7 @@ type Server struct {
 	scanner *scanner.Scanner
 	meta    *metadata.Matcher
 	art     *artwork.Service
+	info    *artistinfo.Service
 	auth    *auth.Service
 	tc      *transcode.Service
 	img     *imaging.Service
@@ -56,7 +58,9 @@ type Deps struct {
 	// Artwork is optional; without it only covers from the music folder are
 	// served and the artwork endpoints answer 404.
 	Artwork *artwork.Service
-	Auth    *auth.Service
+	// ArtistInfo is optional; without it artists have no photos or biographies.
+	ArtistInfo *artistinfo.Service
+	Auth       *auth.Service
 	// Transcoder is optional; without it only original files are served.
 	Transcoder *transcode.Service
 	// Images is optional; without it covers are served at full size.
@@ -73,7 +77,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	return &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx,
 	}
 }
@@ -129,6 +133,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/settings/artwork", s.admin(s.artworkSettings))
 	api.HandleFunc("PUT /api/settings/artwork", s.admin(s.setArtworkSettings))
 	api.HandleFunc("POST /api/artwork/run", s.admin(s.runArtwork))
+	api.HandleFunc("POST /api/artistinfo/run", s.admin(s.runArtistInfo))
 	api.HandleFunc("GET /api/users", s.admin(s.listUsers))
 	api.HandleFunc("POST /api/users", s.admin(s.createUser))
 	api.HandleFunc("PATCH /api/users/{id}", s.admin(s.updateUser))
@@ -142,6 +147,7 @@ func (s *Server) Handler() http.Handler {
 	// so they bypass the gzip wrapper.
 	root.HandleFunc("GET /api/tracks/{id}/stream", s.authed(s.stream))
 	root.HandleFunc("GET /api/albums/{id}/cover", s.authed(s.cover))
+	root.HandleFunc("GET /api/artists/{id}/image", s.authed(s.artistImage))
 	root.HandleFunc("GET /api/albums/{id}/cover/candidates/{candidate}/preview", s.authed(s.coverPreview))
 	root.Handle("/api/", gzhttp.GzipHandler(api))
 	if s.webDir != "" {
@@ -339,6 +345,8 @@ func (s *Server) metadataStatus(w http.ResponseWriter, r *http.Request) {
 		metadata.Status
 		// Artwork is the cover art job, which runs after matching.
 		Artwork *artwork.Status `json:"artwork,omitempty"`
+		// ArtistInfo is the biography and photo job, which runs after artwork.
+		ArtistInfo *artistinfo.Status `json:"artistInfo,omitempty"`
 	}{Status: st}
 	if s.art != nil {
 		as, err := s.art.Status(r.Context())
@@ -347,6 +355,14 @@ func (s *Server) metadataStatus(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out.Artwork = &as
+	}
+	if s.info != nil {
+		is, err := s.info.Status(r.Context())
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		out.ArtistInfo = &is
 	}
 	writeJSON(w, r, out)
 }
@@ -528,6 +544,44 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.serveLocalCover(w, r, c.Local)
+}
+
+// artistImage serves the artist's photo, or a thumbnail of it with ?size=. A
+// "v" parameter (the image revision) only busts caches.
+func (s *Server) artistImage(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	name, err := s.lib.ArtistImage(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	p := s.info.File(name)
+	fi, err := os.Stat(p)
+	if p == "" || err != nil || !fi.Mode().IsRegular() {
+		writeError(w, http.StatusNotFound, "image missing")
+		return
+	}
+	s.serveImage(w, r, p, fi, r.URL.Query().Get("v") != "")
+}
+
+// runArtistInfo starts the biography and photo job now.
+func (s *Server) runArtistInfo(w http.ResponseWriter, r *http.Request) {
+	if s.info == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	switch err := s.info.Start(s.baseCtx); {
+	case errors.Is(err, artistinfo.ErrRunning), errors.Is(err, artistinfo.ErrOffline):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		s.fail(w, r, err)
+	default:
+		w.WriteHeader(http.StatusAccepted)
+	}
 }
 
 // serveLocalCover serves a cover from the music folder.

@@ -49,16 +49,38 @@ type Artist struct {
 	CoverRev int `json:"coverRev"`
 	// MBID is the MusicBrainz artist ID, from the tags or matched online.
 	MBID *string `json:"mbid"`
+	// HasImage is true when there is a photo of the artist
+	// (GET /api/artists/{id}/image); ImageRev changes with the photo and
+	// goes into the URL like CoverRev.
+	HasImage bool `json:"hasImage"`
+	ImageRev int  `json:"imageRev"`
+}
+
+// Localized holds a text in the languages Fjolka has biographies in. A
+// missing language is null; clients show the other one instead.
+type Localized struct {
+	DE *string `json:"de"`
+	EN *string `json:"en"`
 }
 
 type ArtistDetail struct {
 	Artist
-	Albums     []Album  `json:"albums"`
-	TrackCount int      `json:"trackCount"`
-	DurationMS int64    `json:"durationMs"`
-	FirstYear  *int     `json:"firstYear"`
-	LastYear   *int     `json:"lastYear"`
-	Genres     []string `json:"genres"`
+	// Bio is the Wikipedia summary of the artist; WikipediaURL the articles
+	// it comes from (attribution).
+	Bio          Localized `json:"bio"`
+	WikipediaURL Localized `json:"wikipediaUrl"`
+	// Website is the official website.
+	Website *string `json:"website"`
+	// ImageSource is "fanart" or "wikipedia" and ImageCreditURL the page that
+	// credits the photo; both are null without a photo.
+	ImageSource    *string  `json:"imageSource"`
+	ImageCreditURL *string  `json:"imageCreditUrl"`
+	Albums         []Album  `json:"albums"`
+	TrackCount     int      `json:"trackCount"`
+	DurationMS     int64    `json:"durationMs"`
+	FirstYear      *int     `json:"firstYear"`
+	LastYear       *int     `json:"lastYear"`
+	Genres         []string `json:"genres"`
 	// TopTracks are the signed-in person's most played songs by this
 	// artist, or, if they have none yet, everyone's ("everyone" scope).
 	TopTracks []Track `json:"topTracks"`
@@ -176,10 +198,12 @@ const artistCols = `ar.id, ar.name,
 	  ORDER BY al.year DESC NULLS LAST, al.id LIMIT 1),
 	ar.mbid::text,
 	coalesce((SELECT al.art_rev FROM albums al WHERE al.artist_id = ar.id AND (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL)
-	  ORDER BY al.year DESC NULLS LAST, al.id LIMIT 1), 0)`
+	  ORDER BY al.year DESC NULLS LAST, al.id LIMIT 1), 0),
+	EXISTS (SELECT 1 FROM artist_info i WHERE i.artist_id = ar.id AND i.image_path IS NOT NULL),
+	coalesce((SELECT i.image_rev FROM artist_info i WHERE i.artist_id = ar.id AND i.image_path IS NOT NULL), 0)`
 
 func scanArtist(row pgx.Row, a *Artist, extra ...any) error {
-	return row.Scan(append([]any{&a.ID, &a.Name, &a.AlbumCount, &a.CoverAlbumID, &a.MBID, &a.CoverRev}, extra...)...)
+	return row.Scan(append([]any{&a.ID, &a.Name, &a.AlbumCount, &a.CoverAlbumID, &a.MBID, &a.CoverRev, &a.HasImage, &a.ImageRev}, extra...)...)
 }
 
 // trackCols selects a Track; userParam is the query placeholder holding the
@@ -247,6 +271,15 @@ func (l *Library) Artist(ctx context.Context, id, userID int64) (ArtistDetail, e
 		return d, ErrNotFound
 	}
 	if err != nil {
+		return d, err
+	}
+	err = l.pool.QueryRow(ctx, `
+		SELECT bio_de, bio_en, wikipedia_de_url, wikipedia_en_url, website,
+		       CASE WHEN image_path IS NOT NULL THEN image_source END,
+		       CASE WHEN image_path IS NOT NULL THEN image_credit_url END
+		  FROM artist_info WHERE artist_id = $1`, id).Scan(&d.Bio.DE, &d.Bio.EN, &d.WikipediaURL.DE, &d.WikipediaURL.EN,
+		&d.Website, &d.ImageSource, &d.ImageCreditURL)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return d, err
 	}
 	rows, err := l.pool.Query(ctx, `
@@ -620,4 +653,15 @@ func (l *Library) AlbumCover(ctx context.Context, id int64) (Cover, error) {
 		c.Art = *art
 	}
 	return c, nil
+}
+
+// ArtistImage returns the file name of the artist's photo in the artist
+// picture cache, or ErrNotFound.
+func (l *Library) ArtistImage(ctx context.Context, id int64) (string, error) {
+	var name string
+	err := l.pool.QueryRow(ctx, `SELECT image_path FROM artist_info WHERE artist_id = $1 AND image_path IS NOT NULL`, id).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return name, err
 }
