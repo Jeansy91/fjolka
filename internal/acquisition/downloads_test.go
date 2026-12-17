@@ -21,7 +21,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/prowlarr"
 )
 
-const testKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=" // 32 bytes
+const testKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=" // 32 bytes, gitleaks:allow (fixed test key)
 
 const (
 	okcMBID  = "b1392450-e666-3926-a536-22c65f834433"

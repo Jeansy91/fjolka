@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	dlProwlarrKey = "prowlarr-secret-key-123"
+	dlProwlarrKey = "prowlarr-secret-key-123" // gitleaks:allow (fake test credential)
 	dlClientPass  = "qbit-secret-password-456"
 )
 
