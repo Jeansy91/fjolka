@@ -101,7 +101,7 @@ Without the analyzer (e.g. on a Pi), discovery keeps working through tags and th
 - `similarity_edges` (from, to, source, weight)
 - `embeddings` (recording, model, vector)
 - `catalog_items` (known entities not in the library, e.g. for previews and requests)
-- `requests`, `wanted_albums`, `monitored_artists`, `catalog_artists`, `catalog_release_groups` (see [acquisition.md](acquisition.md)); later `downloads`, `quality_profiles`
+- `requests`, `wanted_albums`, `monitored_artists`, `catalog_artists`, `catalog_release_groups` (see [acquisition.md](acquisition.md)); `prowlarr_config`, `download_clients`, `quality_profiles`, `downloads` (see [acquisition.md](acquisition.md))
 
 ## Performance plan
 

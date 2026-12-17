@@ -17,7 +17,10 @@
 | `internal/lastfm` | Last.fm client: similar artists and tracks (needs an API key) |
 | `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
 | `internal/discovery` | Radio engine: candidates, scoring by discovery range, sequencing, reasons; radio stations; daily mixes; fresh finds |
-| `internal/acquisition` | Wishes: MusicBrainz catalog cache, requests, approval and quota, monitored artists, wanted albums, see [acquisition.md](acquisition.md) |
+| `internal/acquisition` | Wishes and downloads: MusicBrainz catalog cache, requests, approval and quota, monitored artists, wanted albums, Prowlarr search, download clients, quality profiles, the search and poll job, see [acquisition.md](acquisition.md) |
+| `internal/prowlarr` | Prowlarr client: search, indexer list, release fetch (rate limit) |
+| `internal/downloadclient` | qBittorrent WebUI v2 and SABnzbd clients behind one interface |
+| `internal/release` | Release title parsing, quality profiles, scoring and rejection reasons |
 | `internal/settings` | Server-wide settings stored in the database |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
@@ -60,7 +63,7 @@ cd web && npm install && npm run dev
 | `FJOLKA_ADMIN_USER`, `FJOLKA_ADMIN_PASSWORD` | unset | Create this admin on start if no account exists. Otherwise the web app asks for the first account. |
 | `FJOLKA_TRUSTED_PROXIES` | loopback and private ranges | Comma-separated IPs/CIDRs whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed (login rate limit, Secure cookie). `none` trusts nobody |
 | `FJOLKA_SECURE_COOKIES` | `auto` | `auto` sets the Secure flag on the session cookie when the request came over HTTPS (also via a trusted proxy); `true` always sets it, `false` never forces it |
-| `FJOLKA_SECRET_KEY` | generated, kept in the database | Base64 32-byte key for the Subsonic app passwords, see [subsonic.md](subsonic.md) |
+| `FJOLKA_SECRET_KEY` | generated, kept in the database | Base64 32-byte key for the Subsonic app passwords and the Prowlarr and download client secrets, see [subsonic.md](subsonic.md) |
 | `FJOLKA_FFMPEG` | `ffmpeg` | ffmpeg binary for transcoding |
 | `FJOLKA_CACHE_DIR` | user cache dir + `/fjolka` (`/cache` in Docker) | Transcodes and cover thumbnails |
 | `FJOLKA_TRANSCODE_CACHE_SIZE` | `2G` | Limit for cached transcodes (`K`, `M`, `G`, `T`) |
@@ -79,6 +82,9 @@ cd web && npm install && npm run dev
 | `FJOLKA_LISTENBRAINZ_TOKEN` | unset | Optional ListenBrainz user token, sent as `Authorization: Token <t>` |
 | `FJOLKA_LASTFM_URL` | `https://ws.audioscrobbler.com/2.0/` | Last.fm API |
 | `FJOLKA_LASTFM_KEY` | unset | Last.fm API key; an admin can also store one in Settings (that one wins). Without a key Last.fm is skipped |
+
+Prowlarr and the download clients have no environment variables: an admin enters them under Settings, Downloads.
+Tests of the acquisition package use fake Prowlarr, qBittorrent and SABnzbd servers (`httptest`).
 
 ## Tests
 

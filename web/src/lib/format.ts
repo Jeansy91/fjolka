@@ -23,3 +23,16 @@ export function ago(iso: string, locale: string, now = Date.now()): string {
   if (abs < 86400 * 30) return rtf.format(Math.round(secs / 86400), "day");
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(t);
 }
+
+/** A file size such as "412 MB". */
+export function fileSize(bytes: number, locale: string): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = Math.max(0, bytes);
+  let i = 0;
+  while (v >= 1000 && i < units.length - 1) {
+    v /= 1000;
+    i++;
+  }
+  const digits = i === 0 || v >= 100 ? 0 : v >= 10 ? 1 : 2;
+  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(v)} ${units[i]}`;
+}

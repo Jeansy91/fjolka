@@ -268,7 +268,13 @@ func (s *Service) CreateRequest(ctx context.Context, who Actor, kind, mbid strin
 	if err != nil {
 		return Request{}, err
 	}
-	return req, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return Request{}, err
+	}
+	if status == RequestApproved {
+		s.Kick()
+	}
+	return req, nil
 }
 
 // checkDuplicate refuses requests for what is in the library, wanted,
@@ -394,5 +400,11 @@ func (s *Service) Decide(ctx context.Context, adminID, id int64, approve bool, n
 	if err != nil {
 		return Request{}, err
 	}
-	return req, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return Request{}, err
+	}
+	if approve {
+		s.Kick()
+	}
+	return req, nil
 }
