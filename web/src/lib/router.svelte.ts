@@ -1,0 +1,69 @@
+// A tiny History API router. Fjolka has few routes, so a dependency
+// would cost more than it saves.
+
+export type Route =
+  | { name: "discover" }
+  | { name: "library"; tab: "albums" | "artists"; sort: "title" | "recent" }
+  | { name: "album"; id: number }
+  | { name: "artist"; id: number }
+  | { name: "search"; q: string }
+  | { name: "radio" }
+  | { name: "playlists" }
+  | { name: "requests" }
+  | { name: "notfound" };
+
+function parse(url: URL): Route {
+  const parts = url.pathname.split("/").filter(Boolean);
+  const id = Number(parts[1]);
+  switch (parts[0]) {
+    case undefined:
+      return { name: "discover" };
+    case "library":
+      return {
+        name: "library",
+        tab: parts[1] === "artists" ? "artists" : "albums",
+        sort: url.searchParams.get("sort") === "recent" ? "recent" : "title",
+      };
+    case "albums":
+      return Number.isInteger(id) && id > 0 ? { name: "album", id } : { name: "notfound" };
+    case "artists":
+      return Number.isInteger(id) && id > 0 ? { name: "artist", id } : { name: "notfound" };
+    case "search":
+      return { name: "search", q: url.searchParams.get("q") ?? "" };
+    case "radio":
+    case "playlists":
+    case "requests":
+      return { name: parts[0] };
+    default:
+      return { name: "notfound" };
+  }
+}
+
+class Router {
+  route = $state<Route>(parse(new URL(location.href)));
+
+  constructor() {
+    addEventListener("popstate", () => (this.route = parse(new URL(location.href))));
+    // Intercept same-origin link clicks so navigation stays client-side
+    // and the player keeps playing.
+    document.addEventListener("click", (e) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as Element | null)?.closest?.("a");
+      if (!a || a.target || a.hasAttribute("download")) return;
+      const url = new URL(a.href, location.href);
+      if (url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
+      e.preventDefault();
+      this.go(url.pathname + url.search);
+    });
+  }
+
+  go(path: string, replace = false) {
+    if (path === location.pathname + location.search) return;
+    if (replace) history.replaceState(null, "", path);
+    else history.pushState(null, "", path);
+    this.route = parse(new URL(location.href));
+    if (!replace) scrollTo({ top: 0 });
+  }
+}
+
+export const router = new Router();

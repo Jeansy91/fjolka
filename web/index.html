@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Fjolka</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script>
+      // Apply theme before first paint to avoid a flash of the wrong colours.
+      (function () {
+        var d = document.documentElement;
+        try {
+          var t = localStorage.getItem("fjolka.theme");
+          var m = localStorage.getItem("fjolka.mode");
+          d.dataset.theme = t === "glut" || t === "fjord" ? t : "nordlicht";
+          d.dataset.mode = m === "dark" ? "dark" : "light";
+          var l = localStorage.getItem("PARAGLIDE_LOCALE");
+          if (l) d.lang = l;
+        } catch (e) {
+          d.dataset.theme = "nordlicht";
+          d.dataset.mode = "light";
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
