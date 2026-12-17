@@ -112,6 +112,17 @@ type Artist struct {
 	Score int `json:"score"`
 	// Aliases come with search results.
 	Aliases []Alias `json:"aliases"`
+	// Relations are the links to other sites; only set by ArtistWithLinks.
+	Relations []Relation `json:"relations"`
+}
+
+// Relation is a link from an entity to another site. For URL relations Type
+// is for example "wikidata", "wikipedia" or "official homepage".
+type Relation struct {
+	Type string `json:"type"`
+	URL  struct {
+		Resource string `json:"resource"`
+	} `json:"url"`
 }
 
 type Alias struct {
@@ -247,6 +258,18 @@ func (c *Client) Release(ctx context.Context, mbid string) (*Release, error) {
 		return nil, err
 	}
 	return &r, nil
+}
+
+// ArtistWithLinks looks up an artist with its URL relations (Wikidata,
+// Wikipedia, homepage). It returns ErrNotFound for unknown IDs; MusicBrainz
+// redirects merged IDs itself.
+func (c *Client) ArtistWithLinks(ctx context.Context, mbid string) (*Artist, error) {
+	q := url.Values{"inc": {"url-rels"}}
+	var a Artist
+	if err := c.get(ctx, "/ws/2/artist/"+url.PathEscape(mbid), q, &a); err != nil {
+		return nil, err
+	}
+	return &a, nil
 }
 
 // maxGroupPages limits paging through the releases of one release group.
