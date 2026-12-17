@@ -28,6 +28,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
 	"github.com/jeansy91/fjolka/internal/scanner"
+	"github.com/jeansy91/fjolka/internal/similarity"
 	"github.com/jeansy91/fjolka/internal/transcode"
 )
 
@@ -37,6 +38,7 @@ type Server struct {
 	meta    *metadata.Matcher
 	art     *artwork.Service
 	info    *artistinfo.Service
+	sim     *similarity.Service
 	auth    *auth.Service
 	tc      *transcode.Service
 	img     *imaging.Service
@@ -60,6 +62,8 @@ type Deps struct {
 	Artwork *artwork.Service
 	// ArtistInfo is optional; without it artists have no photos or biographies.
 	ArtistInfo *artistinfo.Service
+	// Similarity is optional; without it the discovery endpoints answer 404.
+	Similarity *similarity.Service
 	Auth       *auth.Service
 	// Transcoder is optional; without it only original files are served.
 	Transcoder *transcode.Service
@@ -77,7 +81,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	return &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx,
 	}
 }
@@ -117,6 +121,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/search", s.authed(s.search))
 	api.HandleFunc("GET /api/scan", s.authed(s.scanStatus))
 	api.HandleFunc("GET /api/metadata/status", s.authed(s.metadataStatus))
+	api.HandleFunc("GET /api/discovery/status", s.authed(s.discoveryStatus))
 	api.HandleFunc("GET /api/albums/{id}/cover/candidates", s.authed(s.coverCandidates))
 	api.HandleFunc("GET /api/tracks/{id}/lyrics", s.authed(s.trackLyrics))
 	api.HandleFunc("POST /api/plays", s.authed(s.recordPlay))
@@ -134,6 +139,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /api/settings/artwork", s.admin(s.setArtworkSettings))
 	api.HandleFunc("POST /api/artwork/run", s.admin(s.runArtwork))
 	api.HandleFunc("POST /api/artistinfo/run", s.admin(s.runArtistInfo))
+	api.HandleFunc("POST /api/discovery/sync", s.admin(s.syncDiscovery))
+	api.HandleFunc("GET /api/settings/discovery", s.admin(s.discoverySettings))
+	api.HandleFunc("PUT /api/settings/discovery", s.admin(s.setDiscoverySettings))
 	api.HandleFunc("GET /api/users", s.admin(s.listUsers))
 	api.HandleFunc("POST /api/users", s.admin(s.createUser))
 	api.HandleFunc("PATCH /api/users/{id}", s.admin(s.updateUser))

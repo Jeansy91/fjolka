@@ -88,6 +88,9 @@ type ArtistDetail struct {
 	// AppearsOn lists albums by others (compilations, features) with songs
 	// by this artist.
 	AppearsOn []Album `json:"appearsOn"`
+	// Similar are artists that sound alike, from ListenBrainz, Last.fm and
+	// what people here listen to together; see SimilarArtists.
+	Similar []SimilarArtist `json:"similar"`
 }
 
 type Album struct {
@@ -329,7 +332,10 @@ func (l *Library) Artist(ctx context.Context, id, userID int64) (ArtistDetail, e
 	if err != nil {
 		return d, err
 	}
-	d.AppearsOn, err = collectAlbums(rows)
+	if d.AppearsOn, err = collectAlbums(rows); err != nil {
+		return d, err
+	}
+	d.Similar, err = l.SimilarArtists(ctx, id, MaxSimilar)
 	return d, err
 }
 
