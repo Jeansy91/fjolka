@@ -12,7 +12,7 @@
   "devDependencies": {
     "@inlang/paraglide-js": "^3.5.1",
     "@inlang/plugin-message-format": "^4.6.4",
-    "@sveltejs/vite-plugin-svelte": "^6.2.4",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tsconfig/svelte": "^5.0.9",
     "svelte": "^5.61.1",
     "svelte-check": "^4.8.1",
