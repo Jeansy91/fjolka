@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -420,7 +421,7 @@ func (s *Store) RemoveSong(ctx context.Context, userID, id int64, index int, son
 	if song > 0 && cur[index] != song {
 		return ErrConflict
 	}
-	next := append(cur[:index:index], cur[index+1:]...)
+	next := slices.Delete(cur, index, index+1)
 	if err := ReplaceSongs(ctx, tx, id, next); err != nil {
 		return err
 	}
