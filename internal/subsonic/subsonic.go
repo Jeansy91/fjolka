@@ -54,6 +54,8 @@ type Deps struct {
 	Lyrics *lyrics.Service
 	// Mixer is optional; without it mixes are not offered as playlists.
 	Mixer Mixer
+	// Radio is optional; without it getSimilarSongs answers with no songs.
+	Radio Radio
 	// Version is the server version reported to clients.
 	Version string
 	// ClientIP returns the address failed logins are counted against.
@@ -69,6 +71,7 @@ type Server struct {
 	tc       *transcode.Service
 	media    Media
 	mixer    Mixer
+	radio    Radio
 	lyrics   *lyrics.Service
 	version  string
 	clientIP func(*http.Request) string
@@ -114,7 +117,7 @@ type method struct {
 
 func New(d Deps) *Server {
 	s := &Server{
-		db: d.Pool, lib: d.Library, apps: d.Auth, tc: d.Transcoder, media: d.Media, mixer: d.Mixer, lyrics: d.Lyrics, version: d.Version,
+		db: d.Pool, lib: d.Library, apps: d.Auth, tc: d.Transcoder, media: d.Media, mixer: d.Mixer, radio: d.Radio, lyrics: d.Lyrics, version: d.Version,
 		clientIP: d.ClientIP, log: d.Log, methods: map[string]method{}, now: time.Now,
 	}
 	if s.clientIP == nil {
@@ -131,6 +134,8 @@ func New(d Deps) *Server {
 	s.registerPlayQueue()
 	s.registerLyrics()
 	s.registerBookmarks()
+	s.registerSimilar()
+	s.registerUnsupported()
 	return s
 }
 
@@ -184,6 +189,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !known {
+		s.log.Debug("subsonic: unknown method", "method", name, "client", p.str("c"), "version", p.str("v"))
 		write(w, r, p, s.fail(&Error{CodeGeneric, "Unknown method: " + name}))
 		return
 	}

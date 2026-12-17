@@ -92,12 +92,12 @@ func (s *Server) getLyricsBySongID(c *call) error {
 	if err != nil {
 		return err
 	}
-	out := &LyricsList{}
+	out := &LyricsList{StructuredLyrics: []StructuredLyrics{}}
 	c.resp.LyricsList = out
 	if l.Instrumental || (l.Lines == nil && l.Text == "") {
 		return nil
 	}
-	sl := StructuredLyrics{Lang: "xxx", DisplayArtist: t.Artist, DisplayTitle: t.Title}
+	sl := StructuredLyrics{Lang: "xxx", DisplayArtist: t.Artist, DisplayTitle: t.Title, Line: []LyricLine{}}
 	if l.Lines != nil {
 		sl.Synced = true
 		for _, ln := range l.Lines {

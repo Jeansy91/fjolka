@@ -73,7 +73,7 @@ Pipeline: **seed → candidates → scoring → sequencing.** Scoring weighs sim
 
 Features built on top:
 
-- **Song and artist radios**, endless and adaptive to skips.
+- **Song and artist radios**, endless and adaptive to skips. The Subsonic API exposes them as `getSimilarSongs` (the "instant mix" button of apps), the mixes as read-only playlists.
 - **Daily mixes** from clusters of the user's taste.
 - **Weekly discovery** of new-to-you artists, with 30-second Deezer previews and a request button for music not yet in the library.
 - **Release radar** from new MusicBrainz releases of followed artists.

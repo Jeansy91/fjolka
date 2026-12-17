@@ -142,6 +142,10 @@ func TestXMLMatchesSchema(t *testing.T) {
 		{"getRandomSongs", "size", "20"}, {"getSongsByGenre", "genre", "Electronic"}, {"getGenres"},
 		{"getArtistInfo", "id", bjork}, {"getArtistInfo2", "id", bjork}, {"getAlbumInfo", "id", debut}, {"getAlbumInfo2", "id", debut},
 		{"getUser"}, {"getUsers"},
+		{"getSimilarSongs", "id", crying, "count", "3"}, {"getSimilarSongs2", "id", bjork, "count", "3"}, {"getSimilarSongs", "id", debut},
+		{"getSimilarSongs2", "id", "ar-999999"}, {"getTopSongs", "artist", "Björk"}, {"getTopSongs", "artist", "Nobody"},
+		{"getArtistInfo2", "id", bjork, "includeNotPresent", "true"},
+		{"getInternetRadioStations"}, {"getPodcasts"}, {"getNewestPodcasts"}, {"getShares"}, {"getChatMessages"},
 		// Errors.
 		{"getArtist", "id", "ar-999999"}, {"getAlbum"}, {"getUser", "username", "nobody"}, {"unknownMethod"},
 	}

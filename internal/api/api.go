@@ -111,6 +111,7 @@ func New(ctx context.Context, d Deps) *Server {
 		}
 		if d.Discovery != nil { // a nil engine in the interface would not be nil
 			deps.Mixer = d.Discovery
+			deps.Radio = d.Discovery
 		}
 		srv.subsonic = subsonic.New(deps)
 	}
