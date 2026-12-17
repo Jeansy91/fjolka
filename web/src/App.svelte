@@ -7,6 +7,7 @@
   import PlayerBar from "./components/PlayerBar.svelte";
   import Toast from "./components/Toast.svelte";
   import ComingSoon from "./components/ComingSoon.svelte";
+  import MixView from "./views/MixView.svelte";
   import RadioView from "./views/RadioView.svelte";
   import Discover from "./views/Discover.svelte";
   import Library from "./views/Library.svelte";
@@ -52,6 +53,8 @@
       <ArtistView id={route.id} />
     {:else if route.name === "search"}
       <SearchView q={route.q} />
+    {:else if route.name === "mix"}
+      <MixView id={route.id} />
     {:else if route.name === "radio"}
       <RadioView />
     {:else if route.name === "playlists"}

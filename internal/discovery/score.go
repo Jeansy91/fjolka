@@ -153,36 +153,38 @@ func (e *Engine) score(ctx context.Context, userID int64, sc *seedCtx, o Options
 	type radioStat struct{ skips, done int }
 	radioArtist := map[int64]*radioStat{}
 	radioTrack := map[int64]bool{}
-	rows, err = e.pool.Query(ctx, `
-		SELECT t.artist_id, p.track_id, p.skipped
-		  FROM plays p JOIN tracks t ON t.id = p.track_id
-		 WHERE p.user_id = $1 AND p.context = $2 AND p.started_at > now() - interval '`+radioAdaptWindowStr+`'`,
-		userID, Seed{Kind: sc.kind, ID: seedID(sc)}.Context())
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var aid, tid int64
-		var skipped bool
-		if err := rows.Scan(&aid, &tid, &skipped); err != nil {
-			rows.Close()
+	if sc.kind != KindCluster { // mixes have no skips to adapt to
+		rows, err = e.pool.Query(ctx, `
+			SELECT t.artist_id, p.track_id, p.skipped
+			  FROM plays p JOIN tracks t ON t.id = p.track_id
+			 WHERE p.user_id = $1 AND p.context = $2 AND p.started_at > now() - interval '`+radioAdaptWindowStr+`'`,
+			userID, Seed{Kind: sc.kind, ID: seedID(sc)}.Context())
+		if err != nil {
 			return err
 		}
-		st := radioArtist[aid]
-		if st == nil {
-			st = &radioStat{}
-			radioArtist[aid] = st
+		for rows.Next() {
+			var aid, tid int64
+			var skipped bool
+			if err := rows.Scan(&aid, &tid, &skipped); err != nil {
+				rows.Close()
+				return err
+			}
+			st := radioArtist[aid]
+			if st == nil {
+				st = &radioStat{}
+				radioArtist[aid] = st
+			}
+			if skipped {
+				st.skips++
+			} else {
+				st.done++
+			}
+			radioTrack[tid] = true
 		}
-		if skipped {
-			st.skips++
-		} else {
-			st.done++
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
 		}
-		radioTrack[tid] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
 	}
 
 	w := rangeWeights[o.Range]

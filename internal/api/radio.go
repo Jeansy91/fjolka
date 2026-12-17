@@ -41,7 +41,7 @@ func (s *Server) radio(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid seed")
 		return
 	}
-	opts := discovery.Options{Range: 2}
+	opts := discovery.Options{Range: currentUser(r).DiscoveryRange}
 	if v := q.Get("range"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 || n > discovery.MaxRange {

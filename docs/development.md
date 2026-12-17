@@ -16,7 +16,7 @@
 | `internal/listenbrainz` | ListenBrainz client: similar artists (labs API), top recordings (rate limit, retries) |
 | `internal/lastfm` | Last.fm client: similar artists and tracks (needs an API key) |
 | `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
-| `internal/discovery` | Radio engine: candidates, scoring by discovery range, sequencing, reasons; radio stations |
+| `internal/discovery` | Radio engine: candidates, scoring by discovery range, sequencing, reasons; radio stations; daily mixes; fresh finds |
 | `internal/settings` | Server-wide settings stored in the database |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
@@ -131,7 +131,11 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/discovery/status` | Similarity job: `online`, `lastfm` (key set), running state, progress, `counts` (artists checked and total, artist and track links, popular tracks) |
 | `POST /api/discovery/sync` | Admin: run the similarity job now |
 | `GET/PUT /api/settings/discovery` | Admin: `{"lastfmKey": "<key>"}` stores the Last.fm key (`""` removes it, a missing field changes nothing); answers `{"lastfm": bool, "online": bool}`, never the key |
-| `GET /api/radio?seed=track:1\|artist:2&range=0..4&exclude=1,2&limit=20&after=7` | Next batch of a song or artist radio: `{seed, context, items: [{track, reason}]}`. `range` defaults to 2, `limit` to 20 (max 50), `exclude` takes at most 500 IDs (played or queued), `after` is the last queued track. 404 for an unknown seed, 400 for bad parameters. Never cached |
+| `GET /api/mixes` | The person's mixes `{items: [{id, kind: "daily"\|"discovery", position, artists: [{id, name}], genre, albums: [{id, hasCover, coverRev}], trackCount, durationMs, palette, rangeUsed}]}`, daily mixes first, the discovery mix last. Regenerates first when the stored mixes are not from today (server time) or were made with another range. Empty list with little history. Never cached |
+| `GET /api/mixes/{id}` | A mix with `tracks: [{track, reason}]`; 404 for unknown mixes and for mixes of other people |
+| `POST /api/mixes/refresh` | Regenerate the mixes now; answers like `GET /api/mixes` |
+| `GET /api/discover/fresh?limit=7` | `{items: [{album, reason}]}`: albums by library artists the person never played that are similar to their top artists (`reason` is `similar_artist` with the artist it is similar to); random albums with `reason: null` fill up or stand in without history. `limit` max 20 |
+| `GET /api/radio?seed=track:1\|artist:2&range=0..4&exclude=1,2&limit=20&after=7` | Next batch of a song or artist radio: `{seed, context, items: [{track, reason}]}`. `range` defaults to the profile's discovery range, `limit` to 20 (max 50), `exclude` takes at most 500 IDs (played or queued), `after` is the last queued track. 404 for an unknown seed, 400 for bad parameters. Never cached |
 | `GET /api/radio/stations` | Seeds for the radio page: `top` (most played artists of 90 days), `liked` (artists of recently liked songs), `fresh` (never played, similar to the top artists); each `{kind: "artist", artist, reason}` |
 | `POST /api/metadata/match` | Start matching (admin); body `{"retryUnmatched": true}` also retries recent misses |
 
@@ -328,8 +332,54 @@ of the artist's three best known songs.
 first at range 0 and 1, deep cuts at range 3 and 4, relations in between.
 
 The web player starts a radio with the first batch, and when five or fewer songs are left it fetches
-the next one, excluding what was played and queued (the last 500). The range comes from the
-`fjolka.discoveryRange` value in local storage.
+the next one, excluding what was played and queued (the last 500). The range is the profile's
+`discovery_range` (see Mixes); the web app keeps a copy in local storage for the time before sign-in.
+
+### Mixes
+
+`internal/discovery/mixes.go`. A person gets up to six daily mixes and one discovery mix.
+
+**Taste profile.** The 60 strongest artists: every play of the last 120 days that was not skipped counts
+with a half-life of 40 days, every like 1.5 (at most 12 per artist). "Various Artists" and unknown artists
+are left out.
+
+**Clusters.** Graph among those artists: edge weight is the artist similarity (sources merged as in the
+radio, both directions) plus a weak edge (0.2) between artists of the same genre. Groups come from greedy
+modularity maximisation (Clauset-Newman-Moore): every artist starts alone, the pair of groups whose merge
+raises modularity most is merged until none does, groups are capped at 20 artists. It is deterministic and
+needs no cluster count: unrelated tastes stay apart, a thin graph falls back to genres. A group needs two
+artists and a total weight of 3 (one artist counts alone only with weight 5 and 15 % of everything
+played). The six heaviest groups become mixes, numbered by weight. A new person gets one or two mixes or
+none, and no discovery mix.
+
+**Tracks.** 36 per mix. *Familiar:* the group's played and liked songs (most played and liked first,
+recent plays and skips sink). *Discovery:* songs of similar library artists, neighbours of the most played
+songs in `track_similarity`, unplayed songs of the group's artists, and with a thin graph its genre; the
+candidates and the score are those of the radio, with the group as the seed (relation of an artist is
+the weighted sum over the group). The discovery share depends on the range: 10 %, 22 %, 35 %, 52 %, 70 %
+(0 to 4); a short pool gives its place to the other. Songs of both pools are spread over the mix and
+sequenced like a radio (no artist back to back, at most two per window of 8). Songs of the previous mixes
+count slightly less, and an order identical to the previous day's is shuffled again.
+
+**Reasons** are those of the radio (`same_artist` for a known artist, `liked`, `often_played`,
+`similar_artist` with the group artist it comes from, `co_listened`, `deep_cut`, `new_to_you` ...).
+
+**Discovery mix.** 30 songs, only never played songs of artists the person never played or liked, similar
+to their ten strongest artists, scored like range 3 at least; reasons `similar_artist`, `co_listened` or
+`deep_cut`. It is left out when fewer than 15 songs qualify.
+
+**Storage and timing.** Tables `mixes` (artists, genre, up to four albums for the collage, the range it was
+made with) and `mix_tracks` (position, track, reason as JSON), migration `0010`. `GET /api/mixes` returns
+the stored mixes when all are from today (server time) and made with the current range, otherwise it
+regenerates: one generation per person at a time (a mutex, and `pg_advisory_xact_lock` around the write),
+old mixes are replaced in one transaction. Mix ids therefore change every day. At about 04:00 local time
+mixes are prepared for people who played something in the last 14 days. Generating all mixes takes about
+60 ms on 70,000 tracks. The `palette` of a daily mix is its position minus one (0..5), the discovery mix
+has 6.
+
+**Range per profile.** `users.discovery_range` (0..4, default 2) is part of `/api/me`. The web app saves
+a change after 400 ms and reloads the mixes; a value in local storage from earlier versions is moved to
+the profile once, if the profile is still at 2. Play context of a mix is `mix:<id>`.
 
 ### Similarity
 
@@ -421,7 +471,7 @@ After 10 failed logins within 15 minutes per IP or per username, logins are refu
 | `GET /api/auth/status` | `{setupRequired, user}` |
 | `POST /api/auth/setup` | Create the first (admin) account; only while none exists |
 | `POST /api/auth/login`, `POST /api/auth/logout` | |
-| `GET /api/me`, `PATCH /api/me`, `POST /api/me/password` | Own profile and password |
+| `GET /api/me`, `PATCH /api/me`, `POST /api/me/password` | Own profile and password; `PATCH` takes `displayName` and `discoveryRange` (0..4, stored per profile, default 2) |
 | `GET/POST /api/users`, `PATCH/DELETE /api/users/{id}` | Admin: manage accounts |
 
 ### Plays and likes

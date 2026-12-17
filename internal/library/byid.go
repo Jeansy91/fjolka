@@ -55,3 +55,21 @@ func (l *Library) ArtistsByIDs(ctx context.Context, ids []int64) ([]Artist, erro
 	}
 	return out, rows.Err()
 }
+
+// AlbumsByIDs returns the albums with the given IDs in that order. Unknown
+// IDs are left out.
+func (l *Library) AlbumsByIDs(ctx context.Context, ids []int64) ([]Album, error) {
+	if len(ids) == 0 {
+		return []Album{}, nil
+	}
+	rows, err := l.pool.Query(ctx, `
+		SELECT `+albumCols+`
+		  FROM unnest($1::bigint[]) WITH ORDINALITY AS want(id, pos)
+		  JOIN albums al ON al.id = want.id
+		  JOIN artists ar ON ar.id = al.artist_id
+		 ORDER BY want.pos`, ids)
+	if err != nil {
+		return nil, err
+	}
+	return collectAlbums(rows)
+}

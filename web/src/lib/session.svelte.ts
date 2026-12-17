@@ -1,5 +1,6 @@
 // Who is signed in, and whether the app should show setup or login first.
 import { api, setUnauthorizedHandler, type User } from "./api";
+import { discoveryRange } from "./discoveryRange.svelte";
 import { streaming } from "./stream.svelte";
 
 type State = "loading" | "setup" | "login" | "ready" | "offline";
@@ -23,6 +24,7 @@ class Session {
     try {
       const st = await api.authStatus();
       this.user = st.user;
+      if (st.user) discoveryRange.adopt(st.user.discoveryRange);
       streaming.available = st.transcode;
       this.state = st.user ? "ready" : st.setupRequired ? "setup" : "login";
     } catch {
@@ -32,11 +34,13 @@ class Session {
 
   async login(username: string, password: string) {
     this.user = await api.login(username, password);
+    discoveryRange.adopt(this.user.discoveryRange);
     this.state = "ready";
   }
 
   async setup(username: string, password: string, displayName: string) {
     this.user = await api.setup(username, password, displayName);
+    discoveryRange.adopt(this.user.discoveryRange);
     this.state = "ready";
   }
 

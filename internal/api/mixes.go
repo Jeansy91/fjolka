@@ -1,0 +1,89 @@
+package api
+
+import (
+	"net/http"
+	"strconv"
+)
+
+// listMixes returns the mixes of the signed-in person, regenerating them
+// first when they are from another day or another discovery range.
+//
+//	GET /api/mixes → {"items": [...]}
+func (s *Server) listMixes(w http.ResponseWriter, r *http.Request) {
+	if s.disc == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	u := currentUser(r)
+	mixes, err := s.disc.Mixes(r.Context(), u.ID, u.DiscoveryRange)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": mixes})
+}
+
+// refreshMixes regenerates the mixes now.
+func (s *Server) refreshMixes(w http.ResponseWriter, r *http.Request) {
+	if s.disc == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	u := currentUser(r)
+	mixes, err := s.disc.RefreshMixes(r.Context(), u.ID, u.DiscoveryRange)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": mixes})
+}
+
+// mix returns one mix with its tracks and reasons. Mixes of other people
+// are not found.
+func (s *Server) mix(w http.ResponseWriter, r *http.Request) {
+	if s.disc == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	m, err := s.disc.Mix(r.Context(), currentUser(r).ID, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, m)
+}
+
+// freshAlbums returns albums by artists the person never played that fit
+// their taste, each with the reason.
+//
+//	GET /api/discover/fresh?limit=7
+func (s *Server) freshAlbums(w http.ResponseWriter, r *http.Request) {
+	if s.disc == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	limit := 7
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "invalid limit")
+			return
+		}
+		limit = min(n, 20)
+	}
+	items, err := s.disc.Fresh(r.Context(), currentUser(r).ID, limit)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}

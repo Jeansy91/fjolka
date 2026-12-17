@@ -45,14 +45,14 @@
   }
   .rail {
     position: relative;
-    height: 32px;
+    height: 28px;
   }
   .track,
   .fill {
     position: absolute;
-    top: 12px;
-    height: 8px;
-    border-radius: 4px;
+    top: 11px;
+    height: 6px;
+    border-radius: 3px;
     left: 10%;
   }
   .track {
@@ -65,13 +65,13 @@
   }
   .marker {
     position: absolute;
-    top: 0;
-    width: 32px;
-    height: 32px;
-    margin-left: -16px;
-    border-radius: 16px;
+    top: 3px;
+    width: 22px;
+    height: 22px;
+    margin-left: -11px;
+    border-radius: 11px;
     background: var(--fj-block);
-    box-shadow: 0 0 0 4px var(--fj-text);
+    box-shadow: 0 0 0 3px var(--fj-text);
     transition: left 0.2s;
   }
   .stops {
@@ -79,12 +79,12 @@
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   button {
-    height: 44px;
+    height: 36px;
     border: 0;
-    border-radius: 22px;
+    border-radius: 18px;
     background: transparent;
     color: var(--fj-muted);
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 500;
     padding: 0 4px;
     overflow: hidden;
@@ -92,7 +92,7 @@
     white-space: nowrap;
   }
   button.on {
-    background: var(--fj-tint);
+    background-color: var(--fj-tint);
     color: var(--fj-text);
     font-weight: 700;
   }
@@ -102,8 +102,11 @@
       line-height: 1.15;
       white-space: normal;
       height: auto;
-      min-height: 44px;
-      border-radius: 16px;
+      /* tap target of 40px, the visible pill is 36px */
+      min-height: 40px;
+      border: 2px solid transparent;
+      background-clip: padding-box;
+      border-radius: 20px;
     }
   }
 </style>

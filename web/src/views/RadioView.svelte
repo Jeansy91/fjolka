@@ -293,9 +293,27 @@
     .range-card {
       padding: 20px 16px;
     }
+    /* Three small tiles per row on a phone, names below. */
     .grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 24px 14px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 20px 10px;
+    }
+    .face {
+      max-width: 112px;
+      margin-bottom: 4px;
+    }
+    .play {
+      right: 0;
+      bottom: 0;
+      width: 36px;
+      height: 36px;
+      border-radius: 18px;
+    }
+    .name {
+      font-size: 14px;
+    }
+    .why {
+      font-size: 12px;
     }
     .empty {
       padding: 28px 20px;

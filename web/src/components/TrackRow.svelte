@@ -7,7 +7,7 @@
   import TrackMenu from "./TrackMenu.svelte";
 
   // A song in a list: cover, title, artist · album, length and like button.
-  let { track, onplay, meta }: { track: Track; onplay: () => void; meta?: string } = $props();
+  let { track, onplay, meta, reason }: { track: Track; onplay: () => void; meta?: string; reason?: string } = $props();
   const current = $derived(player.current?.id === track.id);
 </script>
 
@@ -17,6 +17,7 @@
     <span class="t">
       <span class="title">{track.title}</span>
       <span class="muted small">{track.artist.name} · {track.album.name}</span>
+      {#if reason}<span class="why small">{reason}</span>{/if}
     </span>
     {#if meta}<span class="muted small meta">{meta}</span>{/if}
     <span class="muted small num">{duration(track.durationMs)}</span>
@@ -71,6 +72,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .t .why {
+    color: var(--fj-muted);
+    font-size: 12.5px;
+    opacity: 0.85;
   }
   @media (max-width: 720px) {
     .meta {
