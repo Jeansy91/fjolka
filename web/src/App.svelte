@@ -65,7 +65,7 @@
     {:else if route.name === "playlists"}
       <ComingSoon title={m.playlists_soon_title()} body={m.playlists_soon_body()} />
     {:else if route.name === "requests"}
-      <Requests q={route.q} />
+      <Requests q={route.q} tab={route.tab} />
     {:else if route.name === "requestArtist"}
       <RequestArtist mbid={route.mbid} />
     {:else if route.name === "settings"}

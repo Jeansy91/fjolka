@@ -89,6 +89,7 @@ export type Tone = "ok" | "info" | "wait" | "muted";
 /** The chip of a wanted album: what is happening with it. Admins see that an import needs them; members only that it is being imported. */
 export function wantedChip(w: WantedAlbum, admin = false): { tone: Tone; label: string } {
   const d = w.download;
+  if (w.upgrade && w.status === "wanted" && !d) return { tone: "info", label: m.dl_s_upgrade() };
   if (d && w.status !== "failed") {
     switch (d.status) {
       case "queued":
@@ -183,6 +184,10 @@ export function importReasonText(r: ImportReason): string {
       return m.imp_r_wrong_release();
     case "bad_template":
       return m.imp_r_bad_template({ detail: r.detail ?? "" });
+    case "not_better":
+      return m.imp_r_not_better({ detail: (r.detail ?? "").split(">").map(formatLabel).join(" → ") });
+    case "upgrade_unsafe":
+      return m.imp_r_upgrade_unsafe({ detail: r.detail ?? "" });
     default:
       return m.imp_r_other({ code: r.code });
   }
@@ -210,12 +215,19 @@ export function lengthText(ms?: number): string {
 }
 
 /** What an import did besides placing the files, as short phrases. */
+const formatNames: Record<string, string> = {
+  flac24: "FLAC 24-bit", flac: "FLAC", alac: "ALAC", mp3_320: "MP3 320", mp3_v0: "MP3 V0", mp3_256: "MP3 256",
+  aac_256: "AAC 256", mp3_v2: "MP3 V2", aac: "AAC", ogg: "Ogg Vorbis / Opus", mp3: "MP3",
+};
+const formatLabel = (code: string) => formatNames[code] ?? code;
+
 export function importSummaryParts(s?: ImportSummary): string[] {
   if (!s) return [];
   const out: string[] = [];
   if (s.cover === "folder") out.push(m.imp_sum_cover_folder());
   else if (s.cover === "embedded") out.push(m.imp_sum_cover_embedded());
   else if (s.cover === "both") out.push(m.imp_sum_cover_both());
+  if (s.upgrade) out.push(m.imp_sum_upgrade({ from: s.upgrade.from ? formatLabel(s.upgrade.from) : "?", to: s.upgrade.to ? formatLabel(s.upgrade.to) : "?" }));
   if (s.tagsCleaned > 0) out.push(m.imp_sum_tags({ n: String(s.tagsCleaned) }));
   const l = s.lyrics;
   if (l && l.written + l.have > 0) out.push(m.imp_sum_lyrics({ found: String(l.written + l.have), total: String(s.files) }));

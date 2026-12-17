@@ -27,6 +27,7 @@
   let minSeeders = $state(String(start?.minSeeders ?? 1));
   let preferred = $state((start?.preferredWords ?? []).join(", "));
   let ignored = $state((start?.ignoredWords ?? []).join(", "));
+  let upgrade = $state(start?.upgrade ?? false);
   let busy = $state(false);
   let error = $state("");
 
@@ -60,6 +61,7 @@
       minSeeders: Number.parseInt(minSeeders, 10) || 0,
       preferredWords: words(preferred),
       ignoredWords: words(ignored),
+      upgrade,
     };
     try {
       if (profile) await api.updateQualityProfile(profile.id, body);
@@ -136,6 +138,13 @@
       <input bind:value={ignored} autocomplete="off" spellcheck="false" placeholder="upsampled, mqa" />
       <small class="muted">{m.dl_profile_ignored_hint()}</small>
     </label>
+    <label class="check">
+      <input type="checkbox" bind:checked={upgrade} />
+      <span>
+        {m.dl_profile_upgrade()}
+        <small class="muted">{m.dl_profile_upgrade_hint()}</small>
+      </span>
+    </label>
     {#if error}<p class="note" role="alert">{error}</p>{/if}
   </form>
   {#snippet footer()}
@@ -156,6 +165,24 @@
     gap: 6px;
     font-weight: 600;
     font-size: 14px;
+  }
+  .check {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 12px;
+    min-height: 44px;
+  }
+  .check input {
+    width: 20px;
+    height: 20px;
+    margin-top: 2px;
+    accent-color: var(--fj-text);
+    flex-shrink: 0;
+  }
+  .check span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
   small {
     font-weight: 400;

@@ -21,29 +21,46 @@ type Monitored struct {
 
 // MonitoredArtists lists the monitored artists by name.
 func (s *Service) MonitoredArtists(ctx context.Context) ([]Monitored, error) {
+	pg, err := s.MonitoredPage(ctx, 0, "")
+	return pg.Items, err
+}
+
+// MonitoredPage lists the monitored artists by name, one page at a time;
+// a limit of zero lists them all.
+func (s *Service) MonitoredPage(ctx context.Context, limit int, cursor string) (Paged[Monitored], error) {
+	p, err := newPageSpec(limit, cursor, 0, maxPage)
+	if err != nil {
+		return Paged[Monitored]{}, err
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT m.artist_mbid::text, m.name, m.monitor_new, u.id, u.display_name, m.added_at, m.last_checked_at,
-		       (SELECT min(ar.id) FROM artists ar WHERE ar.mbid = m.artist_mbid AND EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id))
+		       (SELECT min(ar.id) FROM artists ar WHERE ar.mbid = m.artist_mbid AND EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)),
+		       count(*) OVER()
 		  FROM monitored_artists m LEFT JOIN users u ON u.id = m.added_by
-		 ORDER BY lower(m.name), m.artist_mbid`)
+		 ORDER BY lower(m.name), m.artist_mbid LIMIT $1 OFFSET $2`, p.sqlLimit(), p.offset)
 	if err != nil {
-		return nil, err
+		return Paged[Monitored]{}, err
 	}
 	defer rows.Close()
 	out := []Monitored{}
+	total := 0
 	for rows.Next() {
 		var m Monitored
 		var uid *int64
 		var uname *string
-		if err := rows.Scan(&m.MBID, &m.Name, &m.MonitorNew, &uid, &uname, &m.AddedAt, &m.LastCheckedAt, &m.LibraryID); err != nil {
-			return nil, err
+		if err := rows.Scan(&m.MBID, &m.Name, &m.MonitorNew, &uid, &uname, &m.AddedAt, &m.LastCheckedAt, &m.LibraryID, &total); err != nil {
+			return Paged[Monitored]{}, err
 		}
 		if uid != nil && uname != nil {
 			m.AddedBy = &Person{ID: *uid, Name: *uname}
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return Paged[Monitored]{}, err
+	}
+	out, next := cut(p, out)
+	return Paged[Monitored]{Items: out, Next: next, Total: total}, nil
 }
 
 // SetMonitorNew switches the watching for new releases of a monitored artist.
@@ -94,6 +111,10 @@ type Wanted struct {
 	// Attempts is the number of fruitless searches; NextSearchAt when the next is due.
 	Attempts     int        `json:"attempts"`
 	NextSearchAt *time.Time `json:"nextSearchAt"`
+	// Source is request, new_release, upgrade or upgrade_manual; Upgrade is true
+	// while a better copy of an album in the library is searched.
+	Source  string `json:"source"`
+	Upgrade bool   `json:"upgrade"`
 	// ProfileID is the quality profile chosen for the album, null for the default.
 	ProfileID   *int64    `json:"profileId"`
 	RequestedBy *Person   `json:"requestedBy"`
@@ -115,20 +136,71 @@ type WantedDownload struct {
 
 // WantedAlbums lists the wanted albums, newest first.
 func (s *Service) WantedAlbums(ctx context.Context) ([]Wanted, error) {
+	pg, err := s.WantedPage(ctx, WantedOptions{})
+	return pg.Items, err
+}
+
+// WantedOptions page and filter WantedPage.
+type WantedOptions struct {
+	// Limit of zero lists everything.
+	Limit  int
+	Cursor string
+	// Filter is "" (all), "active" (waiting, searched or downloading),
+	// "failed" or "done" (imported).
+	Filter string
+	// MBIDs limits the list to these albums.
+	MBIDs []string
+}
+
+// wantedStatuses are the statuses behind the filters of the wanted list.
+func wantedStatuses(filter string) ([]string, bool) {
+	switch filter {
+	case "":
+		return nil, true
+	case "active":
+		return []string{"wanted", "searching", "downloading"}, true
+	case "failed":
+		return []string{"failed"}, true
+	case "done":
+		return []string{"imported"}, true
+	}
+	return nil, false
+}
+
+// WantedPage lists the wanted albums, newest first, one page at a time.
+func (s *Service) WantedPage(ctx context.Context, o WantedOptions) (Paged[Wanted], error) {
+	statuses, ok := wantedStatuses(o.Filter)
+	if !ok {
+		return Paged[Wanted]{}, ErrBadFilter
+	}
+	p, err := newPageSpec(o.Limit, o.Cursor, 0, maxPage)
+	if err != nil {
+		return Paged[Wanted]{}, err
+	}
+	var mbids []string
+	for _, id := range o.MBIDs {
+		id, err := NormalizeID(id)
+		if err != nil {
+			return Paged[Wanted]{}, err
+		}
+		mbids = append(mbids, id)
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT w.release_group_mbid::text, w.title, w.artist_name, w.artist_mbid::text, w.primary_type,
 		       nullif(left(w.first_release_date, 4), ''), w.status, w.status_detail, w.search_attempts, w.next_search_at,
-		       w.quality_profile_id, u.id, u.display_name, w.added_at,
-		       d.id, d.status, d.progress, d.speed, d.eta, d.format
+		       w.quality_profile_id, u.id, u.display_name, w.added_at, w.source, w.upgrade,
+		       d.id, d.status, d.progress, d.speed, d.eta, d.format, count(*) OVER()
 		  FROM wanted_albums w LEFT JOIN users u ON u.id = w.requested_by
 		  LEFT JOIN LATERAL (SELECT * FROM downloads x WHERE x.release_group_mbid = w.release_group_mbid
 		                        AND x.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked', 'imported') ORDER BY x.id DESC LIMIT 1) d ON true
-		 ORDER BY w.added_at DESC, w.release_group_mbid`)
+		 WHERE ($3::text[] IS NULL OR w.status = ANY($3)) AND ($4::text[] IS NULL OR w.release_group_mbid::text = ANY($4))
+		 ORDER BY w.added_at DESC, w.release_group_mbid LIMIT $1 OFFSET $2`, p.sqlLimit(), p.offset, statuses, mbids)
 	if err != nil {
-		return nil, err
+		return Paged[Wanted]{}, err
 	}
 	defer rows.Close()
 	out := []Wanted{}
+	total := 0
 	for rows.Next() {
 		var w Wanted
 		var year *string
@@ -140,8 +212,8 @@ func (s *Service) WantedAlbums(ctx context.Context) ([]Wanted, error) {
 		var dspeed *int64
 		var deta *int
 		if err := rows.Scan(&w.MBID, &w.Title, &w.Artist, &w.ArtistMBID, &w.PrimaryType, &year, &w.Status, &w.Detail, &w.Attempts, &w.NextSearchAt,
-			&w.ProfileID, &uid, &uname, &w.AddedAt, &did, &dstatus, &dprogress, &dspeed, &deta, &dformat); err != nil {
-			return nil, err
+			&w.ProfileID, &uid, &uname, &w.AddedAt, &w.Source, &w.Upgrade, &did, &dstatus, &dprogress, &dspeed, &deta, &dformat, &total); err != nil {
+			return Paged[Wanted]{}, err
 		}
 		if did != nil {
 			w.Download = &WantedDownload{ID: *did, Status: *dstatus, Progress: float64(*dprogress), Speed: *dspeed, ETA: *deta, Format: *dformat}
@@ -159,7 +231,11 @@ func (s *Service) WantedAlbums(ctx context.Context) ([]Wanted, error) {
 		}
 		out = append(out, w)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return Paged[Wanted]{}, err
+	}
+	out, next := cut(p, out)
+	return Paged[Wanted]{Items: out, Next: next, Total: total}, nil
 }
 
 // RemoveWanted drops an album from the wanted list.

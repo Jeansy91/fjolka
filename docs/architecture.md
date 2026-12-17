@@ -75,8 +75,8 @@ Features built on top:
 
 - **Song and artist radios**, endless and adaptive to skips. The Subsonic API exposes them as `getSimilarSongs` (the "instant mix" button of apps), the mixes as read-only playlists.
 - **Daily mixes** from clusters of the user's taste.
-- **Weekly discovery** of new-to-you artists, with 30-second Deezer previews and a request button for music not yet in the library.
-- **Release radar** from new MusicBrainz releases of followed artists.
+- **Weekly discovery** of new-to-you artists outside the library, with a request button (implemented, see [acquisition.md](acquisition.md#weekly-discovery-outside-the-library-neu-für-dich)). Audio previews (Deezer) are not built: they need another external host.
+- **Release radar** from new MusicBrainz releases of artists the person listens to, of the library and of monitored artists (implemented, see [acquisition.md](acquisition.md#release-radar)).
 - **Smart playlists** defined by rules.
 - Every recommendation shows a **reason** ("because you listen to X").
 
@@ -88,7 +88,7 @@ Without the analyzer (e.g. on a Pi), discovery keeps working through tags and th
 2. Fjolka searches via the **Prowlarr** API (Torznab/Newznab) and optionally **slskd** (Soulseek, off by default).
 3. The best result according to the **quality profile** (e.g. FLAC preferred, MP3 320 fallback) goes to **qBittorrent** or **SABnzbd**.
 4. The **importer** matches the release against MusicBrainz, tags, renames and files it into the library (implemented, see [acquisition.md](acquisition.md#import)).
-5. Fjolka keeps checking for **new releases** and **quality upgrades** of monitored artists.
+5. Fjolka keeps checking for **new releases** of monitored artists (new albums become wanted by themselves) and for **quality upgrades** of albums below the cutoff of a profile (implemented, see [acquisition.md](acquisition.md#new-releases-of-monitored-artists)).
 
 ## Data model (sketch)
 
@@ -101,7 +101,7 @@ Without the analyzer (e.g. on a Pi), discovery keeps working through tags and th
 - `similarity_edges` (from, to, source, weight)
 - `embeddings` (recording, model, vector)
 - `catalog_items` (known entities not in the library, e.g. for previews and requests)
-- `requests`, `wanted_albums`, `monitored_artists`, `catalog_artists`, `catalog_release_groups` (see [acquisition.md](acquisition.md)); `prowlarr_config`, `download_clients`, `quality_profiles`, `downloads` (see [acquisition.md](acquisition.md))
+- `requests`, `wanted_albums`, `monitored_artists`, `catalog_artists`, `catalog_release_groups` (see [acquisition.md](acquisition.md)); `prowlarr_config`, `download_clients`, `quality_profiles`, `downloads`, `release_events`, `radar_items`, `weekly_picks`, `radar_state` (see [acquisition.md](acquisition.md))
 
 ## Performance plan
 

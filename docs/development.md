@@ -19,7 +19,7 @@
 | `internal/lastfm` | Last.fm client: similar artists and tracks (needs an API key) |
 | `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
 | `internal/discovery` | Radio engine: candidates, scoring by discovery range, sequencing, reasons; radio stations; daily mixes; fresh finds |
-| `internal/acquisition` | Wishes and downloads: MusicBrainz catalog cache, requests, approval and quota, monitored artists, wanted albums, Prowlarr search, download clients, quality profiles, the search and poll job, see [acquisition.md](acquisition.md) |
+| `internal/acquisition` | Wishes and downloads: MusicBrainz catalog cache, requests, approval and quota, monitored artists, wanted albums, Prowlarr search, download clients, quality profiles, the search and poll job, the release job, upgrades, the release radar and weekly discovery, see [acquisition.md](acquisition.md) |
 | `internal/prowlarr` | Prowlarr client: search, indexer list, release fetch (rate limit) |
 | `internal/downloadclient` | qBittorrent WebUI v2 and SABnzbd clients behind one interface |
 | `internal/release` | Release title parsing, quality profiles, scoring and rejection reasons |
@@ -89,7 +89,7 @@ cd web && npm install && npm run dev
 | `FJOLKA_LASTFM_KEY` | unset | Last.fm API key; an admin can also store one in Settings (that one wins). Without a key Last.fm is skipped |
 
 Prowlarr and the download clients have no environment variables: an admin enters them under Settings, Downloads.
-Tests of the acquisition package use fake Prowlarr, qBittorrent and SABnzbd servers (`httptest`).
+Tests of the acquisition package use fake Prowlarr, qBittorrent and SABnzbd servers (`httptest`) and a fake MusicBrainz that can list more release groups (`fakeMB.addGroup`) to test new releases; the release job, `RunRadar` and the weekly lists are driven by calling `releasePass`, `BuildRadar` and `BuildWeekly` directly, with the clock set through `Options.Now`. Tests that wipe the database must not share one with another running test process.
 
 ## Tests
 
@@ -153,6 +153,7 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/radio?seed=track:1\|artist:2&range=0..4&exclude=1,2&limit=20&after=7` | Next batch of a song or artist radio: `{seed, context, items: [{track, reason}]}`. `range` defaults to the profile's discovery range, `limit` to 20 (max 50), `exclude` takes at most 500 IDs (played or queued), `after` is the last queued track. 404 for an unknown seed, 400 for bad parameters. Never cached |
 | `GET /api/radio/stations` | Seeds for the radio page: `top` (most played artists of 90 days), `liked` (artists of recently liked songs), `fresh` (never played, similar to the top artists); each `{kind: "artist", artist, reason}` |
 | `/api/acquisition/*`, `/api/requests`, `/api/monitored`, `/api/wanted`, `/api/settings/requests` | Wishes and approvals, see [acquisition.md](acquisition.md) |
+| `/api/releases`, `/api/discover/radar`, `/api/discover/weekly`, `/api/arrivals`, `/api/settings/releases`, `/api/albums/{id}/upgrade` | New releases, release radar, weekly discovery, arrivals, upgrades, see [acquisition.md](acquisition.md#new-api) |
 | `POST /api/metadata/match` | Start matching (admin); body `{"retryUnmatched": true}` also retries recent misses |
 
 Albums, tracks and artists carry `coverRev` (see Cover art). The metadata status has an `artwork` object with the cover job's progress and an `artistInfo` object with the progress of the artist information job.

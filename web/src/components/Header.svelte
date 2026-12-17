@@ -151,7 +151,7 @@
       height: 48px;
     }
     nav {
-      gap: 22px;
+      gap: 16px;
       font-size: 15px;
     }
   }

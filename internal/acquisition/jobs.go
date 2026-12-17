@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/jeansy91/fjolka/internal/release"
 )
 
 // Intervals of the background job.
@@ -29,6 +31,7 @@ func (s *Service) Kick() {
 	case s.wake <- struct{}{}:
 	default:
 	}
+	s.KickReleases() // a new monitored artist is checked right away
 }
 
 // Run is the background job: it searches wanted albums, hands the best
@@ -76,6 +79,7 @@ func (s *Service) RunOnce(ctx context.Context) time.Duration {
 	if _, err := s.pool.Exec(ctx, `UPDATE wanted_albums SET status = 'wanted' WHERE status = 'searching' AND status_changed_at < $1`, s.now().Add(-stuckSearch)); err != nil && ctx.Err() == nil {
 		s.log.Warn("reset stuck searches", "err", err)
 	}
+	s.maybeQueueUpgrades(ctx)
 	imported, err := s.importNext(ctx)
 	if err != nil && ctx.Err() == nil {
 		s.log.Warn("import finished downloads", "err", err)
@@ -165,6 +169,16 @@ func (s *Service) searchNext(ctx context.Context) (bool, error) {
 	}
 	sctx, cancel := context.WithTimeout(ctx, searchTimeout)
 	defer cancel()
+	have := ""
+	if w.Upgrade {
+		if have, err = s.albumFormat(ctx, mbid); err != nil {
+			return true, err
+		}
+		if have == "" { // the album left the library: it is an ordinary wish now
+			w.Upgrade = false
+			_, _ = s.pool.Exec(ctx, `UPDATE wanted_albums SET upgrade = false WHERE release_group_mbid = $1`, mbid)
+		}
+	}
 	list, err := s.find(sctx, pc, w, p, blocked, false)
 	if err != nil {
 		s.log.Warn("prowlarr search failed", "album", w.Title, "err", err)
@@ -172,6 +186,10 @@ func (s *Service) searchNext(ctx context.Context) (bool, error) {
 	}
 	for _, c := range list {
 		if !c.Res.Accepted() {
+			continue
+		}
+		// An upgrade must be better than what the library has.
+		if w.Upgrade && !release.Better(c.Res.Info.Format, have) {
 			continue
 		}
 		if _, err := s.grab(ctx, w, c, false); err != nil {
@@ -191,6 +209,12 @@ func (s *Service) searchNext(ctx context.Context) (bool, error) {
 		detail = "only_rejected"
 	}
 	outcome = searchOutcome{status: "wanted", detail: detail, wait: backoff(w.Attempts + 1), countAttempt: true}
+	if w.Upgrade {
+		outcome = searchOutcome{status: "wanted", detail: detail, wait: upgradeBackoff(w.Attempts + 1), countAttempt: true}
+		if w.Attempts+1 >= maxUpgradeAttempts {
+			outcome = searchOutcome{revert: true}
+		}
+	}
 	s.log.Info("no usable release found", "album", w.Title, "artist", w.Artist, "found", len(list), "next", outcome.wait)
 	return true, nil
 }
@@ -202,6 +226,8 @@ type searchOutcome struct {
 	keepAttempts   bool
 	// skip: the album was updated already.
 	skip bool
+	// revert: an upgrade found nothing; the album goes back to "imported" and rests.
+	revert bool
 }
 
 func (s *Service) finishSearch(ctx context.Context, mbid string, o searchOutcome) {
@@ -209,6 +235,16 @@ func (s *Service) finishSearch(ctx context.Context, mbid string, o searchOutcome
 		return
 	}
 	now := s.now()
+	if o.revert {
+		_, err := s.pool.Exec(ctx, `
+			UPDATE wanted_albums SET status = 'imported', upgrade = false, status_detail = 'upgrade_none', search_attempts = 0, next_search_at = NULL,
+			       last_searched_at = $2, upgrade_retry_at = $3, status_changed_at = $2
+			 WHERE release_group_mbid = $1 AND status = 'searching'`, mbid, now, now.Add(upgradeRest))
+		if err != nil {
+			s.log.Warn("record upgrade result", "err", err)
+		}
+		return
+	}
 	attempts := "search_attempts"
 	if o.countAttempt {
 		attempts = "search_attempts + 1"

@@ -65,11 +65,18 @@ const downloadCols = `d.id, d.release_group_mbid::text, w.title, w.artist_name, 
 
 const downloadFrom = `downloads d JOIN wanted_albums w ON w.release_group_mbid = d.release_group_mbid`
 
-func scanDownload(row pgx.Row) (Download, error) {
+func scanDownload(row pgx.Row) (Download, error) { return scanDownloadWith(row) }
+
+// scanDownloadCount scans a row of downloadCols followed by a count.
+func scanDownloadCount(row pgx.Row, total *int) (Download, error) {
+	return scanDownloadWith(row, total)
+}
+
+func scanDownloadWith(row pgx.Row, extra ...any) (Download, error) {
 	var d Download
 	var summary []byte
-	err := row.Scan(&d.ID, &d.MBID, &d.Album, &d.Artist, &d.Title, &d.Indexer, &d.Protocol, &d.Format, &d.Score, &d.Size,
-		&d.Client, &d.Status, &d.Progress, &d.Speed, &d.ETA, &d.Error, &d.Manual, &d.CreatedAt, &d.UpdatedAt, &d.CompletedAt, &d.Path, &summary)
+	err := row.Scan(append([]any{&d.ID, &d.MBID, &d.Album, &d.Artist, &d.Title, &d.Indexer, &d.Protocol, &d.Format, &d.Score, &d.Size,
+		&d.Client, &d.Status, &d.Progress, &d.Speed, &d.ETA, &d.Error, &d.Manual, &d.CreatedAt, &d.UpdatedAt, &d.CompletedAt, &d.Path, &summary}, extra...)...)
 	if len(summary) > 0 {
 		d.Summary = &ImportSummary{}
 		if json.Unmarshal(summary, d.Summary) != nil {
@@ -96,25 +103,71 @@ func (s *Service) download(ctx context.Context, id int64) (Download, error) {
 // Downloads lists the downloads that are active or finished lately, active
 // first. userID limits the list to the wishes of one person (0 = all).
 func (s *Service) Downloads(ctx context.Context, userID int64) ([]Download, error) {
+	pg, err := s.DownloadsPage(ctx, DownloadOptions{UserID: userID})
+	return pg.Items, err
+}
+
+// DownloadOptions page and filter DownloadsPage.
+type DownloadOptions struct {
+	// UserID limits the list to the wishes of one person (0 = all).
+	UserID int64
+	// Limit defaults to 100 and is at most 500.
+	Limit  int
+	Cursor string
+	// Filter is "" (all), "active" (not yet in the library), "failed" or "done" (imported).
+	Filter string
+}
+
+func downloadStatuses(filter string) ([]string, bool) {
+	switch filter {
+	case "":
+		return nil, true
+	case "active":
+		return []string{"queued", "downloading", "completed", "importing", "import_blocked"}, true
+	case "failed":
+		return []string{"failed"}, true
+	case "done":
+		return []string{"imported"}, true
+	}
+	return nil, false
+}
+
+// DownloadsPage lists the downloads that are active or finished lately, active
+// first, one page at a time.
+func (s *Service) DownloadsPage(ctx context.Context, o DownloadOptions) (Paged[Download], error) {
+	statuses, ok := downloadStatuses(o.Filter)
+	if !ok {
+		return Paged[Download]{}, ErrBadFilter
+	}
+	p, err := newPageSpec(o.Limit, o.Cursor, 100, maxPage)
+	if err != nil {
+		return Paged[Download]{}, err
+	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT `+downloadCols+` FROM `+downloadFrom+`
+		SELECT `+downloadCols+`, count(*) OVER() FROM `+downloadFrom+`
 		 WHERE ($1 = 0 OR w.requested_by = $1)
 		   AND (d.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked') OR d.updated_at > $2)
+		   AND ($5::text[] IS NULL OR d.status = ANY($5))
 		 ORDER BY (d.status IN ('queued', 'downloading')) DESC, (d.status IN ('completed', 'importing', 'import_blocked')) DESC, d.updated_at DESC, d.id DESC
-		 LIMIT 100`, userID, s.now().Add(-7*24*time.Hour))
+		 LIMIT $3 OFFSET $4`, o.UserID, s.now().Add(-7*24*time.Hour), p.sqlLimit(), p.offset, statuses)
 	if err != nil {
-		return nil, err
+		return Paged[Download]{}, err
 	}
 	defer rows.Close()
 	out := []Download{}
+	total := 0
 	for rows.Next() {
-		d, err := scanDownload(rows)
+		d, err := scanDownloadCount(rows, &total)
 		if err != nil {
-			return nil, err
+			return Paged[Download]{}, err
 		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return Paged[Download]{}, err
+	}
+	out, next := cut(p, out)
+	return Paged[Download]{Items: out, Next: next, Total: total}, nil
 }
 
 // maxFailures is how many failed downloads an album may have before it
@@ -389,7 +442,19 @@ func (s *Service) downloadFailed(ctx context.Context, a activeRef, reason string
 	if failures >= maxFailures {
 		status = "failed"
 	}
-	if _, err := tx.Exec(ctx, `
+	var upgrade bool
+	if err := tx.QueryRow(ctx, `SELECT upgrade FROM wanted_albums WHERE release_group_mbid = $1`, a.mbid).Scan(&upgrade); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return
+	}
+	if upgrade && status == "failed" {
+		// The album is in the library; a failed upgrade is no reason to show it as failed.
+		if _, err := tx.Exec(ctx, `
+			UPDATE wanted_albums SET status = 'imported', upgrade = false, status_detail = 'upgrade_none', search_attempts = 0, next_search_at = NULL,
+			       upgrade_retry_at = $2, status_changed_at = $3
+			 WHERE release_group_mbid = $1 AND status IN ('downloading', 'wanted', 'searching')`, a.mbid, now.Add(upgradeRest), now); err != nil {
+			return
+		}
+	} else if _, err := tx.Exec(ctx, `
 		UPDATE wanted_albums SET status = $2, status_detail = $3, next_search_at = $4, status_changed_at = $4
 		 WHERE release_group_mbid = $1 AND status IN ('downloading', 'wanted', 'searching')`, a.mbid, status, detail, now); err != nil {
 		return

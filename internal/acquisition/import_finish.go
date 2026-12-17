@@ -46,6 +46,16 @@ type ImportSummary struct {
 	// Placed lists the files the import wrote (below the library). It is kept
 	// for repeating an interrupted import and not shown.
 	Placed []string `json:"placed,omitempty"`
+	// Upgrade is set when the files replaced those of an album in the library.
+	Upgrade *UpgradeSummary `json:"upgrade,omitempty"`
+}
+
+// UpgradeSummary says what an upgrade replaced.
+type UpgradeSummary struct {
+	// From and To are format codes; Replaced counts the old files that went.
+	From     string `json:"from,omitempty"`
+	To       string `json:"to,omitempty"`
+	Replaced int    `json:"replaced"`
 }
 
 // finishAlbum does everything after the files are in place: let the scanner
@@ -54,6 +64,11 @@ type ImportSummary struct {
 // import; what goes wrong is logged and left to a later scan.
 func (s *Service) finishAlbum(ctx context.Context, id int64, dir string, audio []string, cfg ImportSettings, downloadCover string, sum *ImportSummary) {
 	s.scanDone(ctx, dir, false)
+	s.finishAlbumRest(ctx, id, dir, audio, cfg, downloadCover, sum)
+}
+
+// finishAlbumRest is finishAlbum after the scan: cover and lyrics of the placed files.
+func (s *Service) finishAlbumRest(ctx context.Context, id int64, dir string, audio []string, cfg ImportSettings, downloadCover string, sum *ImportSummary) {
 	if res := s.writeCovers(ctx, id, dir, audio, cfg.Cover, downloadCover); res.Changed() {
 		switch {
 		case res.Folder && res.Embedded > 0:

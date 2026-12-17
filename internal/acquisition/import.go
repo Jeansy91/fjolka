@@ -46,7 +46,9 @@ const (
 	ReasonTemplateConflict = "template_conflict" // two files get the same name
 	ReasonWriteFailed      = "write_failed"      // detail: the error
 	ReasonWrongRelease     = "wrong_release"
-	ReasonBadTemplate      = "bad_template" // detail: what is wrong
+	ReasonBadTemplate      = "bad_template"   // detail: what is wrong
+	ReasonNotBetter        = "not_better"     // an upgrade that isn't better; detail: "old>new" format codes
+	ReasonUpgradeUnsafe    = "upgrade_unsafe" // the old files can't be replaced safely; detail: what is wrong
 )
 
 // Reasons for waiting without blocking, kept in the download's error field.
@@ -165,6 +167,10 @@ type importJob struct {
 	// Placed are the files (below the library, with "/") an earlier run of
 	// this import planned to write.
 	Placed []string
+	// Upgrade: the album is in the library and the files replace it.
+	Upgrade bool
+	// Manual: an admin chose the release, so it isn't judged by its quality.
+	Manual bool
 }
 
 // importOutcome is how an import ended.
@@ -203,8 +209,8 @@ func (s *Service) importNext(ctx context.Context) (bool, error) {
 		 WHERE id = (SELECT id FROM downloads
 		              WHERE status = 'completed' AND (import_retry_at IS NULL OR import_retry_at <= $1)
 		              ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING id, release_group_mbid::text, protocol, client_id, client_ref, client_path, coalesce(import_release_mbid::text, ''), import_dir, import_summary`,
-		s.now()).Scan(&j.ID, &j.MBID, &j.Protocol, &j.ClientID, &j.ClientRef, &j.ClientPath, &j.Forced, &j.ImportDir, &rawSummary)
+		RETURNING id, release_group_mbid::text, protocol, client_id, client_ref, client_path, coalesce(import_release_mbid::text, ''), import_dir, import_summary, manual`,
+		s.now()).Scan(&j.ID, &j.MBID, &j.Protocol, &j.ClientID, &j.ClientRef, &j.ClientPath, &j.Forced, &j.ImportDir, &rawSummary, &j.Manual)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -217,7 +223,7 @@ func (s *Service) importNext(ctx context.Context) (bool, error) {
 			j.Placed = prev.Placed
 		}
 	}
-	if err := s.pool.QueryRow(ctx, `SELECT title, artist_name FROM wanted_albums WHERE release_group_mbid = $1`, j.MBID).Scan(&j.Album, &j.Artist); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT title, artist_name, upgrade FROM wanted_albums WHERE release_group_mbid = $1`, j.MBID).Scan(&j.Album, &j.Artist, &j.Upgrade); err != nil {
 		s.releaseImport(ctx, j.ID)
 		return true, err
 	}
@@ -290,7 +296,7 @@ func (s *Service) finishImported(ctx context.Context, j importJob, out importOut
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE wanted_albums SET status = 'imported', status_detail = '', status_changed_at = $2 WHERE release_group_mbid = $1`, j.MBID, now); err != nil {
+		UPDATE wanted_albums SET status = 'imported', status_detail = '', upgrade = false, upgrade_retry_at = NULL, status_changed_at = $2 WHERE release_group_mbid = $1`, j.MBID, now); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -461,7 +467,19 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 			mine[f] = true
 		}
 	}
-	if !resume {
+	var up *upgradePlan
+	if j.Upgrade {
+		var rsn *Reason
+		up, rsn, err = s.planUpgrade(ctx, j, rel, src.Files, resume)
+		if err != nil {
+			return importOutcome{retryAfter: retryLibrary, errCode: "database"}
+		}
+		if rsn != nil {
+			rep.Reasons = append(rep.Reasons, *rsn)
+			return importOutcome{blocked: rep}
+		}
+	}
+	if !resume && up == nil {
 		if in, err := s.inLibrary(ctx, j.MBID, rel); err != nil {
 			return importOutcome{retryAfter: retryLibrary, errCode: "database"}
 		} else if in {
@@ -474,7 +492,7 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 		}
 	}
 	for _, d := range dsts {
-		if mine[d] {
+		if mine[d] || up.owns(d) {
 			continue
 		}
 		if _, err := os.Lstat(d); err == nil {
@@ -509,11 +527,28 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 	if _, err := s.pool.Exec(ctx, `UPDATE downloads SET import_dir = $2, import_summary = $3 WHERE id = $1`, j.ID, albumDir, pre); err != nil {
 		return importOutcome{retryAfter: retryLibrary, errCode: "database"}
 	}
+	var bk *backup
+	if up != nil {
+		bk = newBackup(s.libraryDir, j.ID)
+		if err := bk.moveAll(up.collisions(dsts, mine)); err != nil {
+			bk.restore()
+			rep.Reasons = append(rep.Reasons, Reason{Code: ReasonWriteFailed, Detail: scrubLibrary(err.Error(), s.libraryDir)})
+			return importOutcome{blocked: rep}
+		}
+	}
+	created := missing(dsts)
 	if _, err := importer.Place(j.ID, items); err != nil {
 		code := ReasonWriteFailed
 		detail := err.Error()
 		if errors.Is(err, os.ErrExist) {
 			code = ReasonTargetExists
+		}
+		if bk != nil {
+			// Put the library back as it was: files this run created go, the old ones return.
+			for _, d := range created {
+				_ = os.Remove(d)
+			}
+			bk.restore()
 		}
 		rep.Reasons = append(rep.Reasons, Reason{Code: code, Detail: scrubLibrary(detail, s.libraryDir)})
 		return importOutcome{blocked: rep}
@@ -529,7 +564,11 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 	for i, p := range plan {
 		placed[i] = p.dst
 	}
-	s.finishAlbum(ctx, j.ID, albumDir, placed, cfg, src.Cover, sum)
+	if up != nil {
+		s.finishUpgrade(ctx, j.ID, up, bk, dsts, albumDir, placed, cfg, src.Cover, sum)
+	} else {
+		s.finishAlbum(ctx, j.ID, albumDir, placed, cfg, src.Cover, sum)
+	}
 	if mode == importer.ModeMove {
 		var used []string
 		for _, p := range plan {

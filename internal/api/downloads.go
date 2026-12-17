@@ -234,25 +234,28 @@ func (s *Server) defaultQualityProfile(w http.ResponseWriter, r *http.Request) {
 // downloads lists active and recent downloads: all of them for admins, those of
 // their own wishes for members (without release, indexer, client and error details).
 //
-//	GET /api/downloads
+//	GET /api/downloads?filter=active|failed|done&limit=&cursor= → {"items": [...], "next": "<cursor>", "total": 0}
+//
+// A page has 100 downloads unless a limit (at most 500) says otherwise.
 func (s *Server) downloads(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	var who int64
 	if !u.IsAdmin() {
 		who = u.ID
 	}
-	items, err := s.acq.Downloads(r.Context(), who)
+	q := r.URL.Query()
+	page, err := s.acq.DownloadsPage(r.Context(), acquisition.DownloadOptions{UserID: who, Limit: queryInt(r, "limit"), Cursor: q.Get("cursor"), Filter: q.Get("filter")})
 	if err != nil {
 		s.acqFail(w, r, err)
 		return
 	}
 	if !u.IsAdmin() {
-		for i := range items {
-			items[i] = items[i].Redact()
+		for i := range page.Items {
+			page.Items[i] = page.Items[i].Redact()
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, r, map[string]any{"items": items})
+	writeJSON(w, r, page)
 }
 
 // cancelDownload stops a download, removes it from the client and blocklists the release (admin).

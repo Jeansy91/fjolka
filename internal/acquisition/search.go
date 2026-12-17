@@ -44,6 +44,8 @@ type wantedRow struct {
 	ProfileID   *int64
 	Attempts    int
 	Status      string
+	// Upgrade: the album is in the library, the search is for a better copy.
+	Upgrade bool
 }
 
 func (w wantedRow) release() release.Wanted {
@@ -56,10 +58,10 @@ func (s *Service) wantedRow(ctx context.Context, mbid string) (wantedRow, error)
 	var secondary []string
 	err := s.pool.QueryRow(ctx, `
 		SELECT w.release_group_mbid::text, w.title, w.artist_name, w.primary_type, w.first_release_date,
-		       coalesce(c.secondary_types, '{}'), w.quality_profile_id, w.search_attempts, w.status
+		       coalesce(c.secondary_types, '{}'), w.quality_profile_id, w.search_attempts, w.status, w.upgrade
 		  FROM wanted_albums w LEFT JOIN catalog_release_groups c ON c.mbid = w.release_group_mbid
 		 WHERE w.release_group_mbid = $1`, mbid).
-		Scan(&w.MBID, &w.Title, &w.Artist, &primary, &date, &secondary, &w.ProfileID, &w.Attempts, &w.Status)
+		Scan(&w.MBID, &w.Title, &w.Artist, &primary, &date, &secondary, &w.ProfileID, &w.Attempts, &w.Status, &w.Upgrade)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return w, ErrNotFound
 	}

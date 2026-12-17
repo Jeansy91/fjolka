@@ -22,6 +22,20 @@ func writeCode(w http.ResponseWriter, status int, code, msg string, extra map[st
 	_ = json.NewEncoder(w).Encode(body)
 }
 
+// acquisitionCounts are the numbers for the badges and tabs of the wishes page.
+//
+//	GET /api/acquisition/counts → {"pending", "blocked", "wanted", "downloads", "active", "monitored", "releases", "arrivals"}
+func (s *Server) acquisitionCounts(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r)
+	c, err := s.acq.Counts(r.Context(), u.ID, u.IsAdmin())
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, c)
+}
+
 // acqFail maps errors of the acquisition service to HTTP answers.
 func (s *Server) acqFail(w http.ResponseWriter, r *http.Request, err error) {
 	var qe *acquisition.QuotaError
@@ -35,7 +49,8 @@ func (s *Server) acqFail(w http.ResponseWriter, r *http.Request, err error) {
 		writeCode(w, http.StatusBadGateway, "unavailable", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrNotFound):
 		writeCode(w, http.StatusNotFound, "not_found", "not found", nil)
-	case errors.Is(err, acquisition.ErrBadID), errors.Is(err, acquisition.ErrBadKind), errors.Is(err, acquisition.ErrBadSettings):
+	case errors.Is(err, acquisition.ErrBadID), errors.Is(err, acquisition.ErrBadKind), errors.Is(err, acquisition.ErrBadSettings),
+		errors.Is(err, acquisition.ErrBadCursor), errors.Is(err, acquisition.ErrBadFilter):
 		writeCode(w, http.StatusBadRequest, "bad_request", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrInLibrary):
 		writeCode(w, http.StatusConflict, "already_in_library", err.Error(), nil)
@@ -57,6 +72,12 @@ func (s *Server) acqFail(w http.ResponseWriter, r *http.Request, err error) {
 		writeCode(w, http.StatusConflict, "download_active", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrNotBlocked):
 		writeCode(w, http.StatusConflict, "not_blocked", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrNotBelowCutoff):
+		writeCode(w, http.StatusConflict, "not_below_cutoff", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrUnknownQuality):
+		writeCode(w, http.StatusConflict, "unknown_quality", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrNoMBID):
+		writeCode(w, http.StatusConflict, "no_mbid", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrNotCancellable):
 		writeCode(w, http.StatusConflict, "not_cancellable", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrDuplicateName):
@@ -225,11 +246,11 @@ func (s *Server) acquisitionCover(w http.ResponseWriter, r *http.Request) {
 // listRequests lists the person's own requests; admins can list everybody's
 // with scope=all and filter by status.
 //
-//	GET /api/requests?scope=all&status=pending&limit=
+//	GET /api/requests?scope=all&status=pending&limit=&cursor= → {"items": [...], "next": "<cursor>", "total": 0}
 func (s *Server) listRequests(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	q := r.URL.Query()
-	o := acquisition.ListOptions{UserID: u.ID, Status: q.Get("status"), Limit: queryInt(r, "limit")}
+	o := acquisition.ListOptions{UserID: u.ID, Status: q.Get("status"), Limit: queryInt(r, "limit"), Cursor: q.Get("cursor")}
 	if q.Get("scope") == "all" {
 		if !u.IsAdmin() {
 			writeError(w, http.StatusForbidden, "admin only")
@@ -243,13 +264,13 @@ func (s *Server) listRequests(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid status")
 		return
 	}
-	items, err := s.acq.Requests(r.Context(), o)
+	page, err := s.acq.RequestsPage(r.Context(), o)
 	if err != nil {
 		s.acqFail(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, r, map[string]any{"items": items})
+	writeJSON(w, r, page)
 }
 
 // createRequest asks for an album or an artist.
@@ -320,15 +341,17 @@ func (s *Server) decideRequest(approve bool) http.HandlerFunc {
 
 // monitoredArtists lists the monitored artists.
 //
-//	GET /api/monitored
+//	GET /api/monitored?limit=&cursor= → {"items": [...], "next": "<cursor>", "total": 0}
+//
+// Without a limit all of them are listed.
 func (s *Server) monitoredArtists(w http.ResponseWriter, r *http.Request) {
-	items, err := s.acq.MonitoredArtists(r.Context())
+	page, err := s.acq.MonitoredPage(r.Context(), queryInt(r, "limit"), r.URL.Query().Get("cursor"))
 	if err != nil {
 		s.acqFail(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, r, map[string]any{"items": items})
+	writeJSON(w, r, page)
 }
 
 // setMonitored switches the watching for new releases (admin).
@@ -362,15 +385,26 @@ func (s *Server) removeMonitored(w http.ResponseWriter, r *http.Request) {
 
 // wantedAlbums lists the wanted albums.
 //
-//	GET /api/wanted
+//	GET /api/wanted?filter=active|failed|done&mbids=a,b&limit=&cursor= → {"items": [...], "next": "<cursor>", "total": 0}
+//
+// Without a limit all of them are listed.
 func (s *Server) wantedAlbums(w http.ResponseWriter, r *http.Request) {
-	items, err := s.acq.WantedAlbums(r.Context())
+	q := r.URL.Query()
+	o := acquisition.WantedOptions{Limit: queryInt(r, "limit"), Cursor: q.Get("cursor"), Filter: q.Get("filter")}
+	if ids := q.Get("mbids"); ids != "" {
+		o.MBIDs = strings.Split(ids, ",")
+		if len(o.MBIDs) > 200 {
+			writeError(w, http.StatusBadRequest, "too many mbids")
+			return
+		}
+	}
+	page, err := s.acq.WantedPage(r.Context(), o)
 	if err != nil {
 		s.acqFail(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, r, map[string]any{"items": items})
+	writeJSON(w, r, page)
 }
 
 // removeWanted drops an album from the wanted list (admin).
