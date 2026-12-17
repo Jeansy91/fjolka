@@ -400,6 +400,71 @@ export interface RetouchStatus {
   counts: { none: number; found: number; ready: number; accepted: number; rejected: number; failed: number; pending: number };
 }
 
+export type CoverIssueCode =
+  | "low_resolution"
+  | "upscaled"
+  | "jpeg_quality"
+  | "blocky"
+  | "not_square"
+  | "border"
+  | "skewed"
+  | "uneven_edges"
+  | "parental_advisory"
+  | "explicit_edition";
+
+export interface CoverIssue {
+  code: CoverIssueCode;
+  severity: "problem" | "hint";
+  value?: number;
+  sides?: ("top" | "right" | "bottom" | "left")[];
+}
+
+export type CoverCheckState = "ok" | "flagged" | "ignored" | "failed";
+
+export interface CoverFlag {
+  albumId: number;
+  title: string;
+  artist: string;
+  artistId: number;
+  rev: number;
+  hasRelease: boolean;
+  retouched: boolean;
+  status: CoverCheckState;
+  severity: "problem" | "hint" | null;
+  width: number;
+  height: number;
+  format: "jpeg" | "png" | "webp" | "";
+  source: "local" | "embedded" | "online" | "retouch";
+  issues: CoverIssue[];
+  error?: string;
+  checkedAt: string;
+}
+
+export interface CoverCheckStatus {
+  running: boolean;
+  progress: {
+    running: boolean;
+    startedAt?: string;
+    finishedAt?: string;
+    current?: string;
+    processed: number;
+    queued: number;
+    flagged: number;
+    failed: number;
+    error?: string;
+  };
+  counts: { flagged: number; problems: number; hints: number; ignored: number; ok: number; failed: number; pending: number };
+  issues: Partial<Record<CoverIssueCode, number>>;
+  settings: { minSize: number };
+  paDetection: boolean;
+}
+
+export interface CoverCheckQuery {
+  status: "flagged" | "ignored" | "failed";
+  severity?: "problem" | "hint";
+  issue?: string;
+}
+
 export type Role = "admin" | "user";
 
 export interface User {
@@ -967,6 +1032,15 @@ export const api = {
   retouchAccept: (albumId: number) => request<RetouchProposal>("POST", `/api/albums/${albumId}/retouch/accept`),
   retouchReject: (albumId: number) => request<RetouchProposal>("POST", `/api/albums/${albumId}/retouch/reject`),
   retouchRestore: (albumId: number) => request<RetouchProposal>("POST", `/api/albums/${albumId}/retouch/restore`),
+  coverCheckStatus: (signal?: AbortSignal) => get<CoverCheckStatus>("/api/covercheck/status", signal),
+  startCoverCheck: () => request<{ started: boolean }>("POST", "/api/covercheck/run"),
+  setCoverCheckMinSize: (minSize: number) => request<{ minSize: number }>("PUT", "/api/covercheck/settings", { minSize }),
+  coverCheckAlbums: (q: CoverCheckQuery, offset: number, limit = 50, signal?: AbortSignal) =>
+    get<{ items: CoverFlag[]; total: number }>(`/api/covercheck/albums${qs({ ...q, limit, offset })}`, signal),
+  albumCoverCheck: (albumId: number, signal?: AbortSignal) => get<CoverFlag>(`/api/albums/${albumId}/covercheck`, signal),
+  recheckCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck`),
+  ignoreCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck/ignore`),
+  unignoreCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck/unignore`),
   startMatching: (retryUnmatched = false) => request<void>("POST", "/api/metadata/match", { retryUnmatched }),
 
   requestsInfo: (signal?: AbortSignal) => get<RequestsInfo>("/api/acquisition/info", signal),

@@ -22,6 +22,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/config"
+	"github.com/jeansy91/fjolka/internal/covercheck"
 	"github.com/jeansy91/fjolka/internal/db"
 	"github.com/jeansy91/fjolka/internal/discovery"
 	"github.com/jeansy91/fjolka/internal/imaging"
@@ -177,23 +178,34 @@ func run(log *slog.Logger) error {
 	retouching := retouch.New(retouch.Options{
 		Pool: pool, Client: rc, Dir: subdir(cfg.CacheDir, "artwork"), MusicDir: cfg.MusicDir, FFmpeg: cfg.FFmpeg, Log: log,
 	})
+	covers := covercheck.New(covercheck.Options{
+		Pool: pool, Settings: settings.New(pool), Retouch: retouching, Dir: subdir(cfg.CacheDir, "artwork"), MusicDir: cfg.MusicDir, Log: log,
+	})
+	checkCovers := func(ctx context.Context) {
+		if err := covers.Start(ctx); err != nil && !errors.Is(err, covercheck.ErrRunning) {
+			log.Error("cover check failed to start", "err", err)
+		}
+	}
 	// One chain: scan, then matching, then artwork, then artist information.
+	// The cover check runs after the scan and after the artwork job, which both
+	// can change what covers look like.
 	art.OnFinish(func(ctx context.Context) {
 		if err := info.Start(ctx); err != nil && !errors.Is(err, artistinfo.ErrRunning) && !errors.Is(err, artistinfo.ErrOffline) {
 			log.Error("artist info job failed to start", "err", err)
 		}
+		checkCovers(ctx)
 	})
 	matcher.OnFinish(func(ctx context.Context) {
 		if err := art.Start(ctx); err != nil && !errors.Is(err, artwork.ErrRunning) && !errors.Is(err, artwork.ErrOffline) {
 			log.Error("artwork job failed to start", "err", err)
 		}
 	})
-	go scanLoop(ctx, sc, matcher, cfg, log)
+	go scanLoop(ctx, sc, matcher, checkCovers, cfg, log)
 
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
+			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
 			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies, SetupToken: setupToken,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyricsSvc,
@@ -246,8 +258,9 @@ func connect(ctx context.Context, url string, log *slog.Logger) (*pgxpool.Pool, 
 }
 
 // scanLoop scans on start and periodically. After each scan the matcher looks
-// for MusicBrainz IDs in the background.
-func scanLoop(ctx context.Context, sc *scanner.Scanner, mt *metadata.Matcher, cfg config.Config, log *slog.Logger) {
+// for MusicBrainz IDs and the cover check looks at new and changed covers, both
+// in the background.
+func scanLoop(ctx context.Context, sc *scanner.Scanner, mt *metadata.Matcher, checkCovers func(context.Context), cfg config.Config, log *slog.Logger) {
 	scan := func() {
 		if err := sc.Run(ctx, false); err != nil {
 			if !errors.Is(err, scanner.ErrRunning) {
@@ -259,6 +272,7 @@ func scanLoop(ctx context.Context, sc *scanner.Scanner, mt *metadata.Matcher, cf
 			!errors.Is(err, metadata.ErrRunning) && !errors.Is(err, metadata.ErrOffline) {
 			log.Error("metadata matching failed to start", "err", err)
 		}
+		checkCovers(ctx)
 	}
 	if cfg.ScanOnStart {
 		scan()

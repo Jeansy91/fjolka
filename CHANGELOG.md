@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - New releases: monitored artists are checked at MusicBrainz regularly (interval in Settings, Downloads, spread out within the rate limit); new albums (and, optionally, EPs) are wanted automatically, upcoming releases are listed as "Demnächst" and wanted on release day.
 - Upgrades: quality profiles can look for better copies of albums in the library that are below their cutoff; the import replaces the files after keeping a backup (never deleted on failure) and carries plays, likes, ratings and playlists over. Pre-existing albums only when an admin marks them or with the setting "Upgrades für die ganze Bibliothek".
 - Discover: a per-profile release radar (new releases of artists you listen to, of the library and of monitored artists) and a weekly list of albums outside the library ("Neu für dich", from the similarity graph and your discovery range), both with the request button; wishes that reached the library appear under "Neu in deiner Bibliothek".
+- Cover check: a background job looks at the current cover of every album after each scan and flags covers that are not clean (borders, skew, uneven edges, low resolution, upscaled images, JPEG artifacts, Parental Advisory logo, explicit edition). Admins review the flagged albums and can ignore them; nothing is changed automatically. See [docs/covercheck.md](docs/covercheck.md).
 
 ### Changed
 

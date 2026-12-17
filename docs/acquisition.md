@@ -326,7 +326,7 @@ Members see "Wird importiert" and then "In der Bibliothek" on their wishes, noth
 
 ## New releases of monitored artists
 
-Migration `0016_radar.sql`. The job `Service.RunReleases` (started from `cmd/fjolka`) checks the monitored artists
+Migration `0017_radar.sql`. The job `Service.RunReleases` (started from `cmd/fjolka`) checks the monitored artists
 one at a time. An artist is due when `last_checked_at` is empty (a new artist, right away) or older than the interval
 (Settings, Downloads, "New releases and upgrades": 6, 12, 24 (default), 72 or 168 hours). Between two artists it
 pauses 10 seconds on top of the MusicBrainz rate limit of 1 request per second, so a long list is spread out. A failed

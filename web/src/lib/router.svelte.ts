@@ -1,8 +1,8 @@
 // A tiny History API router. Fjolka has few routes, so a dependency
 // would cost more than it saves.
 
-export type SettingsSection = "profile" | "appearance" | "playback" | "password" | "apps" | "library" | "requests" | "downloads" | "people";
-const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "password", "apps", "library", "requests", "downloads", "people"];
+export type SettingsSection = "profile" | "appearance" | "playback" | "password" | "apps" | "library" | "covers" | "requests" | "downloads" | "people";
+const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "password", "apps", "library", "covers", "requests", "downloads", "people"];
 export type LibraryTab = "albums" | "artists" | "liked" | "history";
 const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history"];
 
