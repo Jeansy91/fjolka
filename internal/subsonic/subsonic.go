@@ -24,6 +24,7 @@ import (
 
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/library"
+	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/transcode"
 )
@@ -189,7 +190,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !known {
-		s.log.Debug("subsonic: unknown method", "method", name, "client", p.str("c"), "version", p.str("v"))
+		s.log.Debug("subsonic: unknown method", "method", logsafe.Clean(name), "client", logsafe.Clean(p.str("c")), "version", logsafe.Clean(p.str("v")))
 		write(w, r, p, s.fail(&Error{CodeGeneric, "Unknown method: " + name}))
 		return
 	}
@@ -201,7 +202,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var apiErr *Error
 		if !errors.As(err, &apiErr) {
 			if r.Context().Err() == nil {
-				s.log.Error("subsonic request failed", "method", name, "err", err)
+				s.log.Error("subsonic request failed", "method", logsafe.Clean(name), "err", logsafe.Err(err))
 			}
 			apiErr = errGeneric("Internal error")
 		}

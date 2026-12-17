@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/logsafe"
 )
 
 const sessionCookie = "fjolka_session"
@@ -281,7 +282,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setupToken.Invalidate()
-	s.log.Info("created first admin account", "username", auth.TruncateForLog(c.Username))
+	s.log.Info("created first admin account", "username", logsafe.Clean(auth.TruncateForLog(c.Username)))
 	s.login(w, r.WithContext(context.WithValue(r.Context(), credentialsKey{}, c)))
 }
 
@@ -295,7 +296,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	token, u, err := s.auth.Login(r.Context(), c.Username, c.Password, s.clientIP(r), r.UserAgent())
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalidCredentials) || errors.Is(err, auth.ErrTooManyAttempts) {
-			s.log.Warn("failed login", "username", auth.TruncateForLog(c.Username), "ip", s.clientIP(r))
+			s.log.Warn("failed login", "username", logsafe.Clean(auth.TruncateForLog(c.Username)), "ip", logsafe.Clean(s.clientIP(r)))
 		}
 		s.authError(w, r, err)
 		return

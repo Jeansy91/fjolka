@@ -30,6 +30,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/discovery"
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
+	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
 	"github.com/jeansy91/fjolka/internal/retouch"
@@ -374,7 +375,7 @@ func (s *Server) timing(next http.Handler) http.Handler {
 		start := time.Now()
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, start)))
 		if d := time.Since(start); d > 250*time.Millisecond && !longRunning(r.URL.Path) {
-			s.log.Warn("slow request", "method", r.Method, "path", r.URL.Path, "took", d.Round(time.Millisecond))
+			s.log.Warn("slow request", "method", r.Method, "path", logsafe.Clean(r.URL.Path), "took", d.Round(time.Millisecond))
 		}
 	})
 }
@@ -427,7 +428,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, context.Canceled):
 		// client went away
 	default:
-		s.log.Error("request failed", "path", r.URL.Path, "err", err)
+		s.log.Error("request failed", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
 		writeError(w, http.StatusInternalServerError, "internal error")
 	}
 }
