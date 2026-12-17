@@ -464,6 +464,11 @@
     gap: 32px;
     align-items: start;
   }
+  .content {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
   .side {
     display: flex;
     flex-direction: column;

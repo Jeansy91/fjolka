@@ -74,7 +74,7 @@
           {m.album_count({ count: String(artist.albums.length) })} · {m.track_count({ count: String(artist.trackCount) })} · {longDuration(
             artist.durationMs,
           )}{years ? ` · ${years}` : ""}
-          {#if artist.mbid}<span> · </span><MusicBrainzLink kind="artist" mbid={artist.mbid} name={artist.name} />{/if}
+          {#if artist.mbid}<span> ·&nbsp;</span><MusicBrainzLink kind="artist" mbid={artist.mbid} name={artist.name} />{/if}
         </p>
         {#if artist.genres.length}
           <ul class="genres">
