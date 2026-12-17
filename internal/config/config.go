@@ -38,6 +38,11 @@ type Config struct {
 	TranscodeCacheSize int64
 	// TranscodeWorkers limits concurrent ffmpeg processes.
 	TranscodeWorkers int
+	// LyricsOnline looks up lyrics on LRCLIB when no local ones exist.
+	// This sends song title, artist, album and length to that service.
+	LyricsOnline bool
+	// LRCLIBURL is the LRCLIB instance (self-hostable).
+	LRCLIBURL string
 }
 
 func Load() (Config, error) {
@@ -56,6 +61,8 @@ func Load() (Config, error) {
 		// 2 GiB hold roughly 300 hours of Opus at 128 kbit/s.
 		TranscodeCacheSize: 2 << 30,
 		TranscodeWorkers:   max(runtime.NumCPU()/2, 1),
+		LyricsOnline:       true,
+		LRCLIBURL:          env("FJOLKA_LRCLIB_URL", "https://lrclib.net"),
 	}
 	if c.CacheDir == "" {
 		if dir, err := os.UserCacheDir(); err == nil {
@@ -76,6 +83,11 @@ func Load() (Config, error) {
 	if v := os.Getenv("FJOLKA_SCAN_WORKERS"); v != "" {
 		if c.ScanWorkers, err = strconv.Atoi(v); err != nil || c.ScanWorkers < 1 {
 			return c, fmt.Errorf("FJOLKA_SCAN_WORKERS: must be a positive number")
+		}
+	}
+	if v := os.Getenv("FJOLKA_LYRICS_ONLINE"); v != "" {
+		if c.LyricsOnline, err = strconv.ParseBool(v); err != nil {
+			return c, fmt.Errorf("FJOLKA_LYRICS_ONLINE: %w", err)
 		}
 	}
 	if v := os.Getenv("FJOLKA_TRANSCODE_CACHE_SIZE"); v != "" {

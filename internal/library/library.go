@@ -456,6 +456,28 @@ func (l *Library) TrackFile(ctx context.Context, id int64) (string, error) {
 	return path, err
 }
 
+// TrackSummary is what lookups for a song need: file, names, length.
+type TrackSummary struct {
+	Path       string
+	Title      string
+	Artist     string
+	Album      string
+	DurationMS int
+}
+
+// TrackSummary returns a track's file and names.
+func (l *Library) TrackSummary(ctx context.Context, id int64) (TrackSummary, error) {
+	var t TrackSummary
+	err := l.pool.QueryRow(ctx, `
+		SELECT t.path, t.title, ar.name, al.title, t.duration_ms
+		  FROM tracks t JOIN artists ar ON ar.id = t.artist_id JOIN albums al ON al.id = t.album_id
+		 WHERE t.id = $1`, id).Scan(&t.Path, &t.Title, &t.Artist, &t.Album, &t.DurationMS)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return t, ErrNotFound
+	}
+	return t, err
+}
+
 // AlbumCover returns the image file, or the audio file with embedded art,
 // for an album.
 func (l *Library) AlbumCover(ctx context.Context, id int64) (string, error) {

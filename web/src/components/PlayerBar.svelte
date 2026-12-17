@@ -7,14 +7,18 @@
   import LikeButton from "./LikeButton.svelte";
   import UpNext from "./UpNext.svelte";
 
+  import LyricsPanel from "./LyricsPanel.svelte";
+
+  // Queue and lyrics share the space above the player; one at a time.
   let queueOpen = $state(false);
+  let lyricsOpen = $state(false);
 
   const track = $derived(player.current);
   const progress = $derived(player.duration > 0 ? (player.currentTime / player.duration) * 100 : 0);
 
   // Space toggles playback unless the user is typing or on a control.
   function onKeydown(e: KeyboardEvent) {
-    if (e.key === "Escape" && queueOpen) queueOpen = false;
+    if (e.key === "Escape") queueOpen = lyricsOpen = false;
     const t = e.target as HTMLElement;
     if (e.code !== "Space" || t.closest("input, textarea, button, a, [contenteditable]")) return;
     e.preventDefault();
@@ -73,11 +77,22 @@
     <button
       type="button"
       class="queue-btn mobile-only"
+      class:on={lyricsOpen}
+      aria-label={m.lyrics()}
+      title={m.lyrics()}
+      aria-expanded={lyricsOpen}
+      onclick={() => ((lyricsOpen = !lyricsOpen), (queueOpen = false))}
+    >
+      <Icon name="mic" />
+    </button>
+    <button
+      type="button"
+      class="queue-btn mobile-only"
       class:on={queueOpen}
       aria-label={m.queue()}
       title={m.queue()}
       aria-expanded={queueOpen}
-      onclick={() => (queueOpen = !queueOpen)}
+      onclick={() => ((queueOpen = !queueOpen), (lyricsOpen = false))}
     >
       <Icon name="queue" />
     </button>
@@ -87,11 +102,22 @@
     <button
       type="button"
       class="queue-btn "
+      class:on={lyricsOpen}
+      aria-label={m.lyrics()}
+      title={m.lyrics()}
+      aria-expanded={lyricsOpen}
+      onclick={() => ((lyricsOpen = !lyricsOpen), (queueOpen = false))}
+    >
+      <Icon name="mic" />
+    </button>
+    <button
+      type="button"
+      class="queue-btn "
       class:on={queueOpen}
       aria-label={m.queue()}
       title={m.queue()}
       aria-expanded={queueOpen}
-      onclick={() => (queueOpen = !queueOpen)}
+      onclick={() => ((queueOpen = !queueOpen), (lyricsOpen = false))}
     >
       <Icon name="queue" />
     </button>
@@ -114,6 +140,9 @@
 
 {#if queueOpen}
   <UpNext onclose={() => (queueOpen = false)} />
+{/if}
+{#if lyricsOpen}
+  <LyricsPanel onclose={() => (lyricsOpen = false)} />
 {/if}
 
 <style>

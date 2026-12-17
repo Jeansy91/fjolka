@@ -163,5 +163,15 @@
   "queue_moved": "{title} moved to position {pos}",
   "close": "Close",
   "quality_max": "Maximum",
-  "quality_max_hint": "320 kbit/s. For good headphones and speakers; uses the most data."
+  "quality_max_hint": "320 kbit/s. For good headphones and speakers; uses the most data.",
+  "lyrics": "Lyrics",
+  "lyrics_none": "No lyrics found for this song.",
+  "lyrics_instrumental": "Instrumental",
+  "lyrics_loading": "Loading lyrics…",
+  "lyrics_source": "Source: {source}",
+  "lyrics_source_file": ".lrc file",
+  "lyrics_source_tags": "file tags",
+  "lyrics_source_lrclib": "LRCLIB",
+  "lyrics_nothing_playing": "Play a song to see its lyrics.",
+  "lyrics_follow": "Follow along"
 }

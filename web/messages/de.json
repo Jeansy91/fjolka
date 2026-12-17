@@ -163,5 +163,15 @@
   "queue_moved": "{title} ist jetzt an Position {pos}",
   "close": "Schließen",
   "quality_max": "Maximal",
-  "quality_max_hint": "320 kbit/s. Für gute Kopfhörer und Anlagen, braucht am meisten Daten."
+  "quality_max_hint": "320 kbit/s. Für gute Kopfhörer und Anlagen, braucht am meisten Daten.",
+  "lyrics": "Songtext",
+  "lyrics_none": "Für diesen Song gibt es keinen Songtext.",
+  "lyrics_instrumental": "Instrumental",
+  "lyrics_loading": "Songtext wird geladen …",
+  "lyrics_source": "Quelle: {source}",
+  "lyrics_source_file": ".lrc-Datei",
+  "lyrics_source_tags": "Tags der Datei",
+  "lyrics_source_lrclib": "LRCLIB",
+  "lyrics_nothing_playing": "Spiel einen Song, um seinen Text zu sehen.",
+  "lyrics_follow": "Mitlesen"
 }

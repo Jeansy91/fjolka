@@ -22,6 +22,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
+	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/transcode"
 )
@@ -32,6 +33,7 @@ type Server struct {
 	auth    *auth.Service
 	tc      *transcode.Service
 	img     *imaging.Service
+	lyrics  *lyrics.Service
 	// musicDir is the absolute library root; files outside it are never served.
 	musicDir string
 	webDir   string
@@ -49,6 +51,7 @@ type Deps struct {
 	Transcoder *transcode.Service
 	// Images is optional; without it covers are served at full size.
 	Images   *imaging.Service
+	Lyrics   *lyrics.Service
 	MusicDir string
 	WebDir   string
 	Log      *slog.Logger
@@ -60,7 +63,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	return &Server{
-		lib: d.Library, scanner: d.Scanner, auth: d.Auth, tc: d.Transcoder, img: d.Images,
+		lib: d.Library, scanner: d.Scanner, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx,
 	}
 }
@@ -98,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/albums/{id}", s.authed(s.album))
 	api.HandleFunc("GET /api/search", s.authed(s.search))
 	api.HandleFunc("GET /api/scan", s.authed(s.scanStatus))
+	api.HandleFunc("GET /api/tracks/{id}/lyrics", s.authed(s.trackLyrics))
 	api.HandleFunc("POST /api/plays", s.authed(s.recordPlay))
 	api.HandleFunc("GET /api/plays", s.authed(s.history))
 	api.HandleFunc("GET /api/plays/albums", s.authed(s.recentAlbums))
@@ -380,6 +384,36 @@ func (s *Server) transcode(w http.ResponseWriter, r *http.Request, path string, 
 	case err != nil && r.Context().Err() == nil:
 		s.log.Warn("transcode", "path", path, "err", err)
 	}
+}
+
+// trackLyrics returns synced lines or plain text, or an empty source.
+func (s *Server) trackLyrics(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	t, err := s.lib.TrackSummary(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	path, ok := s.libraryPath(t.Path)
+	if !ok {
+		writeError(w, http.StatusNotFound, "file missing")
+		return
+	}
+	var l lyrics.Lyrics
+	if s.lyrics != nil {
+		l, err = s.lyrics.Get(r.Context(), lyrics.Track{
+			ID: id, Path: path, Title: t.Title, Artist: t.Artist, Album: t.Album, DurationMS: t.DurationMS,
+		})
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
+	writeJSON(w, r, l)
 }
 
 var imageTypes = map[string]string{".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}

@@ -37,6 +37,18 @@ export interface Track {
   liked: boolean;
 }
 
+export interface LyricsLine {
+  start: number;
+  text: string;
+}
+
+export interface Lyrics {
+  source: "" | "file" | "tags" | "lrclib";
+  lines?: LyricsLine[];
+  text?: string;
+  instrumental?: boolean;
+}
+
 export interface HistoryItem {
   track: Track;
   startedAt: string;
@@ -180,6 +192,7 @@ export const api = {
   recordPlay: (p: PlayReport) => request<void>("POST", "/api/plays", p),
 
   authStatus: () => get<AuthStatus>("/api/auth/status"),
+  lyrics: (trackId: number) => get<Lyrics>(`/api/tracks/${trackId}/lyrics`),
   setup: (username: string, password: string, displayName: string) =>
     request<User>("POST", "/api/auth/setup", { username, password, displayName }),
   login: (username: string, password: string) => request<User>("POST", "/api/auth/login", { username, password }),
