@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -18,8 +17,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"go.senan.xyz/taglib"
 
+	"github.com/jeansy91/fjolka/internal/coverfile"
 	"github.com/jeansy91/fjolka/internal/imaging"
 )
 
@@ -31,7 +30,7 @@ var (
 	// ErrNoAlbum means the album doesn't exist.
 	ErrNoAlbum = errors.New("album not found")
 	// ErrNoCover means the album has no cover image to work on.
-	ErrNoCover = errors.New("album has no cover")
+	ErrNoCover = coverfile.ErrNoCover
 	// ErrRetouched means the album's cover is already retouched; restore the
 	// original first.
 	ErrRetouched = errors.New("the cover is already retouched; restore the original first")
@@ -53,8 +52,6 @@ const (
 	maxFailures = 5
 	// healthTTL is how long the health answer is reused.
 	healthTTL = 5 * time.Second
-	// maxCoverRead limits the size of a cover read from disk.
-	maxCoverRead = 20 << 20
 	// SourceRetouch is the albums.art_source value of a retouched cover.
 	SourceRetouch = "retouch"
 	// jpegQScale pins ffmpeg's mjpeg quantiser to its best value. Plain -q:v 1 is
@@ -91,12 +88,12 @@ type Options struct {
 
 // Service keeps retouch proposals and applies them after confirmation.
 type Service struct {
-	pool     *pgxpool.Pool
-	client   *Client
-	dir      string
-	musicDir string
-	ffmpeg   string
-	log      *slog.Logger
+	pool   *pgxpool.Pool
+	client *Client
+	dir    string
+	covers coverfile.Locator
+	ffmpeg string
+	log    *slog.Logger
 
 	// slot allows one inpaint at a time, whether from the job or from an admin.
 	slot chan struct{}
@@ -125,7 +122,10 @@ func New(o Options) *Service {
 	if abs, err := filepath.Abs(musicDir); err == nil && musicDir != "" {
 		musicDir = abs
 	}
-	s := &Service{pool: o.Pool, client: o.Client, dir: o.Dir, musicDir: musicDir, log: o.Log, slot: make(chan struct{}, 1)}
+	s := &Service{
+		pool: o.Pool, client: o.Client, dir: o.Dir, covers: coverfile.Locator{CacheDir: o.Dir, MusicDir: musicDir},
+		log: o.Log, slot: make(chan struct{}, 1),
+	}
 	if o.FFmpeg != "" {
 		if p, err := exec.LookPath(o.FFmpeg); err == nil {
 			s.ffmpeg = p
@@ -196,72 +196,15 @@ func (s *Service) state(ctx context.Context, id int64) (albumState, error) {
 	return a, err
 }
 
-// libraryPath checks that a path lies inside the music folder (lexically,
-// like the cover endpoint, so symlinks inside the library keep working).
-func (s *Service) libraryPath(p string) (string, bool) {
-	if s.musicDir == "" || p == "" {
-		return "", false
-	}
-	rel, err := filepath.Rel(s.musicDir, filepath.Clean(p))
-	if err != nil || !filepath.IsLocal(rel) {
-		return "", false
-	}
-	return filepath.Join(s.musicDir, rel), true
-}
-
-func readLimited(path string) ([]byte, error) {
-	f, err := os.Open(path) //nolint:gosec // artwork cache or confined to the music folder
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxCoverRead+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > maxCoverRead {
-		return nil, errors.New("retouch: cover is larger than 20 MiB")
-	}
-	return b, nil
-}
-
 // loadCover reads the image the cover endpoint serves for the album: the
 // stored cover if there is one, else the folder image or embedded art.
 func (s *Service) loadCover(a albumState) ([]byte, error) {
-	b, err := s.loadCoverRaw(a)
+	b, err := s.covers.Load(a.path, a.local)
 	if err != nil {
 		return nil, err
 	}
 	if _, ok := imaging.SniffType(b); !ok {
 		return nil, errors.New("retouch: cover is not a jpeg, png or webp image")
-	}
-	return b, nil
-}
-
-func (s *Service) loadCoverRaw(a albumState) ([]byte, error) {
-	if p := s.File(a.path); p != "" {
-		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
-			return readLimited(p)
-		}
-	}
-	p, ok := s.libraryPath(a.local)
-	if !ok {
-		return nil, ErrNoCover
-	}
-	switch strings.ToLower(filepath.Ext(p)) {
-	case ".jpg", ".jpeg", ".png", ".webp":
-		b, err := readLimited(p)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, ErrNoCover
-		}
-		return b, err
-	}
-	b, err := taglib.ReadImage(p)
-	if err != nil || len(b) == 0 {
-		return nil, ErrNoCover
-	}
-	if len(b) > maxCoverRead {
-		return nil, errors.New("retouch: cover is larger than 20 MiB")
 	}
 	return b, nil
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/coverfile"
 	"github.com/jeansy91/fjolka/internal/testdb"
 )
 
@@ -520,7 +521,7 @@ func TestLoadCoverRejectsNonImages(t *testing.T) {
 	if err := os.WriteFile(p, []byte("<html>not an image</html>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{musicDir: dir}
+	s := &Service{covers: coverfile.Locator{MusicDir: dir}}
 	if _, err := s.loadCover(albumState{local: p}); err == nil {
 		t.Fatal("non-image cover accepted")
 	}

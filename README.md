@@ -156,6 +156,7 @@ Details are in the [configuration table](docs/development.md#configuration).
 - [Development](docs/development.md)
 - [Subsonic API](docs/subsonic.md) (connect Symfonium, DSub and other apps)
 - [Cover retouch](docs/retouch.md)
+- [Cover check](docs/covercheck.md)
 - [Changelog](CHANGELOG.md)
 
 Documentation is written in English.
