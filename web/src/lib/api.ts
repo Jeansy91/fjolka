@@ -626,6 +626,7 @@ export interface ImportSettings {
 /** `ok`, `not_found`, `not_writable` or `not_set`. */
 export interface ImportInfo extends ImportSettings {
   library: { path: string; status: "ok" | "not_found" | "not_writable" | "not_set" };
+  downloads: { paths: string[]; status: "ok" | "not_found" | "not_set" };
   placeholders: string[];
   defaultTemplate: string;
 }
@@ -721,7 +722,7 @@ export interface ClientInput {
 
 export interface ConnectionTest {
   ok: boolean;
-  code?: "unauthorized" | "unreachable" | "not_found" | "invalid";
+  code?: "unauthorized" | "unreachable" | "not_found" | "invalid" | "outside_downloads";
   message?: string;
   version?: string;
   indexers: number;

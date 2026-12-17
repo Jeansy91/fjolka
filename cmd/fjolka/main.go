@@ -122,7 +122,7 @@ func run(log *slog.Logger) error {
 	lyricsSvc := lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL)
 	acq := acquisition.New(acquisition.Options{
 		Pool: pool, Settings: settings.New(pool), MB: mb, Online: cfg.MetadataOnline, CoverArtURL: cfg.CoverArtURL, Version: version, Log: log,
-		Keys: keys, MusicDir: cfg.MusicDir, Covers: art, Images: images, Lyrics: lyricsSvc,
+		Keys: keys, MusicDir: cfg.MusicDir, DownloadsDirs: acquisition.SplitDirs(cfg.DownloadsDir), Covers: art, Images: images, Lyrics: lyricsSvc,
 		// After an import the new album folder is read, then matching and artwork follow like after any scan.
 		Scan: func(ctx context.Context, dir string, reread bool) error {
 			scan := sc.RunPath

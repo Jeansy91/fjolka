@@ -102,6 +102,17 @@
     </div>
   {/if}
 
+  {#if info}
+    <div class="lib" class:bad={info.downloads.status !== "ok"} role="status">
+      <strong>{m.imp_downloads()}</strong>
+      <span>
+        {#if info.downloads.status === "ok"}{m.imp_downloads_ok({ paths: info.downloads.paths.join(", ") })}
+        {:else if info.downloads.status === "not_found"}{m.imp_downloads_not_found({ paths: info.downloads.paths.join(", ") })}
+        {:else}{m.imp_downloads_not_set()}{/if}
+      </span>
+    </div>
+  {/if}
+
   <form onsubmit={save}>
     {#each [["torrent", m.imp_mode_torrent()], ["usenet", m.imp_mode_usenet()]] as [kind, label] (kind)}
       <fieldset>

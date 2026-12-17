@@ -345,6 +345,11 @@ func (s *Service) mergeClient(in ClientInput, c clientRow) (clientRow, error) {
 	case c.LocalPath != "" && !filepath.IsAbs(c.LocalPath):
 		return c, ErrBadConfig("the path in Fjolka must start with /")
 	}
+	if c.LocalPath != "" {
+		if _, err = within(s.downloadsDirs, c.LocalPath); err != nil {
+			return c, s.outside(err)
+		}
+	}
 	if c.URL, err = checkURL(c.URL); err != nil {
 		return c, err
 	}
@@ -426,6 +431,14 @@ func (s *Service) DeleteDownloadClient(ctx context.Context, id int64) error {
 	return nil
 }
 
+// outside turns a refused path into the error the API reports.
+func (s *Service) outside(err error) error {
+	if errors.Is(err, ErrNoDownloadsDir) {
+		return ErrOutsideDownloads{}
+	}
+	return err
+}
+
 // cleanMapPath trims a path of the path mapping: no spaces around it, no
 // trailing slash (except for the root).
 func cleanMapPath(p string) string {
@@ -441,14 +454,17 @@ func cleanMapPath(p string) string {
 
 // mappedPathNotes checks the folder of a path mapping as Fjolka sees it: it
 // has to exist and be readable, or the importer will not find finished downloads.
-func mappedPathNotes(local string) []string {
+func (s *Service) mappedPathNotes(local string) []string {
 	if local == "" {
 		return nil
 	}
 	if !filepath.IsAbs(local) {
 		return []string{NoteLocalPathMissing}
 	}
-	local = filepath.Clean(local)
+	local, err := within(s.downloadsDirs, local)
+	if err != nil {
+		return []string{NoteOutsideDownloads}
+	}
 	fi, err := os.Stat(local)
 	if err != nil || !fi.IsDir() {
 		return []string{NoteLocalPathMissing}
@@ -463,6 +479,7 @@ func mappedPathNotes(local string) []string {
 const (
 	NoteLocalPathMissing    = "local_path_missing"
 	NoteLocalPathUnreadable = "local_path_unreadable"
+	NoteOutsideDownloads    = "outside_downloads"
 )
 
 // connect builds the API client for a stored client.
@@ -495,6 +512,10 @@ func (s *Service) TestDownloadClient(ctx context.Context, id int64, in ClientInp
 		in.Name = &n
 	}
 	c, err := s.mergeClient(in, cur)
+	var od ErrOutsideDownloads
+	if errors.As(err, &od) {
+		return TestResult{Code: "outside_downloads", Message: strings.Join(s.downloadsDirs, ", ")}, nil
+	}
 	if err != nil {
 		var bc ErrBadConfig
 		if errors.As(err, &bc) {
@@ -512,7 +533,13 @@ func (s *Service) TestDownloadClient(ctx context.Context, id int64, in ClientInp
 	if err != nil {
 		return failed(err), nil
 	}
-	notes := append(slices.Clone(info.Notes), mappedPathNotes(c.LocalPath)...)
+	notes := append(slices.Clone(info.Notes), s.mappedPathNotes(c.LocalPath)...)
+	if c.RemotePath == "" && c.SavePath != "" {
+		// No mapping: the importer reads the path of the client as it is.
+		if _, err := within(s.downloadsDirs, c.SavePath); err != nil {
+			notes = append(notes, NoteOutsideDownloads)
+		}
+	}
 	return TestResult{OK: true, Version: info.Version, Notes: notes}, nil
 }
 

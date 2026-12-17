@@ -726,5 +726,14 @@
   "imp_sum_cover_embedded": "Cover embedded",
   "imp_sum_cover_both": "Cover in the folder and embedded",
   "imp_sum_tags": "Tags cleaned: {n}",
-  "imp_sum_lyrics": "Lyrics: {found} of {total}"
+  "imp_sum_lyrics": "Lyrics: {found} of {total}",
+  "dl_err_outside_downloads": "The path must be inside one of the downloads folders: {dirs}",
+  "dl_test_outside_downloads": "The path must be inside one of the downloads folders: {dirs}",
+  "dl_note_outside_downloads": "The path isn't inside Fjolka's downloads folder. The importer only reads from the downloads folder (FJOLKA_DOWNLOADS_DIR).",
+  "imp_map_local_hint": "Allowed: {dirs}",
+  "imp_downloads": "Downloads folder",
+  "imp_downloads_ok": "{paths} is readable.",
+  "imp_downloads_not_found": "At least one downloads folder ({paths}) doesn't exist or isn't mounted.",
+  "imp_downloads_not_set": "FJOLKA_DOWNLOADS_DIR is empty. Nothing is imported until a downloads folder is set up.",
+  "imp_r_outside_downloads": "The download isn't inside one of the downloads folders ({dirs}). Fjolka only reads there. Check the path mapping of the download client."
 }

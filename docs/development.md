@@ -56,6 +56,7 @@ cd web && npm install && npm run dev
 |----------|---------|---------|
 | `FJOLKA_DATABASE_URL` | `postgres://fjolka:fjolka@localhost:5432/fjolka` | PostgreSQL connection |
 | `FJOLKA_MUSIC_DIR` | `/music` | Library root. Read-only is fine as long as nothing is downloaded; the importer needs write access, see [acquisition.md](acquisition.md#import) |
+| `FJOLKA_DOWNLOADS_DIR` | `/downloads` | Where the importer reads finished downloads, as Fjolka sees them. Several folders separated by `:`. Path mappings of download clients must lie inside; empty switches importing off, see [acquisition.md](acquisition.md#folders-containers-and-permissions) |
 | `FJOLKA_LISTEN` | `:8090` | HTTP address |
 | `FJOLKA_WEB_DIR` | `web/dist` | Built web app; empty disables it |
 | `FJOLKA_SCAN_ON_START` | `true` | Scan when the server starts |

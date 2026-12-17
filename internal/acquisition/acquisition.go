@@ -112,6 +112,7 @@ type Service struct {
 	keys           Sealer
 	version        string
 	libraryDir     string
+	downloadsDirs  []string
 	scan           func(ctx context.Context, dir string, reread bool) error
 	coverPick      CoverPicker
 	images         importer.Encoder
@@ -150,6 +151,9 @@ type Options struct {
 	// MusicDir is the library folder finished downloads are imported into. Empty
 	// switches the importer off; a read-only library is fine until something is imported.
 	MusicDir string
+	// DownloadsDirs are the folders finished downloads are read from, as Fjolka
+	// sees them. Path mappings and imports stay inside them. None switches the importer off.
+	DownloadsDirs []string
 	// Scan reads one folder of the library into the database after an import;
 	// reread also reads files that haven't changed (a cover file appeared).
 	Scan func(ctx context.Context, dir string, reread bool) error
@@ -186,7 +190,7 @@ func New(o Options) *Service {
 	return &Service{
 		pool: o.Pool, settings: o.Settings, mb: o.MB, online: o.Online, log: o.Log, now: o.Now,
 		covers: newCoverFetcher(o.CoverArtURL, o.Version),
-		keys:   o.Keys, version: o.Version, libraryDir: cleanDir(o.MusicDir), scan: o.Scan, coverPick: o.Covers, images: o.Images, lyr: o.Lyrics, lyrInterval: lyricsInterval(o.LyricsInterval), tagPolicy: tagPolicy(o.TagPolicy), searchInterval: o.SearchInterval, clientTimeout: o.ClientTimeout,
+		keys:   o.Keys, version: o.Version, libraryDir: cleanDir(o.MusicDir), downloadsDirs: cleanDirs(o.DownloadsDirs), scan: o.Scan, coverPick: o.Covers, images: o.Images, lyr: o.Lyrics, lyrInterval: lyricsInterval(o.LyricsInterval), tagPolicy: tagPolicy(o.TagPolicy), searchInterval: o.SearchInterval, clientTimeout: o.ClientTimeout,
 		wake: make(chan struct{}, 1),
 	}
 }
@@ -206,6 +210,16 @@ func tagPolicy(p *importer.TagPolicy) importer.TagPolicy {
 		return importer.DefaultTagPolicy()
 	}
 	return *p
+}
+
+func cleanDirs(ps []string) []string {
+	var out []string
+	for _, p := range ps {
+		if d := cleanDir(strings.TrimSpace(p)); d != "" {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 func cleanDir(p string) string {

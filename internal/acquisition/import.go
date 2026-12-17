@@ -31,15 +31,16 @@ var (
 
 // Reason codes of a blocked import. Detail and N say more.
 const (
-	ReasonSourceMissing    = "source_missing" // detail: the folder as Fjolka looks for it
-	ReasonNoAudio          = "no_audio"       // N: files that were ignored
-	ReasonUnreadable       = "unreadable"     // detail: file names
-	ReasonOffline          = "offline"        // online lookups are switched off
-	ReasonNoRelease        = "no_release"     // MusicBrainz has no release of the album
-	ReasonLowConfidence    = "low_confidence" // N: percent
-	ReasonMissingTracks    = "missing_tracks" // N tracks without a file
-	ReasonExtraFiles       = "extra_files"    // N files without a track
-	ReasonDiscMismatch     = "disc_mismatch"  // the files come from another number of discs
+	ReasonOutsideDownloads = "outside_downloads" // detail: the allowed folders
+	ReasonSourceMissing    = "source_missing"    // detail: the folder as Fjolka looks for it
+	ReasonNoAudio          = "no_audio"          // N: files that were ignored
+	ReasonUnreadable       = "unreadable"        // detail: file names
+	ReasonOffline          = "offline"           // online lookups are switched off
+	ReasonNoRelease        = "no_release"        // MusicBrainz has no release of the album
+	ReasonLowConfidence    = "low_confidence"    // N: percent
+	ReasonMissingTracks    = "missing_tracks"    // N tracks without a file
+	ReasonExtraFiles       = "extra_files"       // N files without a track
+	ReasonDiscMismatch     = "disc_mismatch"     // the files come from another number of discs
 	ReasonInLibrary        = "already_in_library"
 	ReasonTargetExists     = "target_exists"     // detail: path in the library
 	ReasonTemplateConflict = "template_conflict" // two files get the same name
@@ -189,7 +190,7 @@ const (
 // importNext imports the oldest finished download that is due, if any.
 // It reports whether it did something.
 func (s *Service) importNext(ctx context.Context) (bool, error) {
-	if s.libraryDir == "" {
+	if s.libraryDir == "" || len(s.downloadsDirs) == 0 {
 		return false, nil
 	}
 	var j importJob
@@ -331,6 +332,18 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 	}
 	mode := s.modeFor(cfg, j.Protocol)
 	local, mappedRoot := s.localSource(ctx, j)
+	if j.ClientPath != "" {
+		safe, err := within(s.downloadsDirs, local)
+		if err != nil {
+			return blocked(Reason{Code: ReasonOutsideDownloads, Detail: strings.Join(s.downloadsDirs, ", ")})
+		}
+		local = safe
+		if mappedRoot != "" {
+			if mr, err := within(s.downloadsDirs, mappedRoot); err == nil {
+				mappedRoot = mr
+			}
+		}
+	}
 
 	var src importer.Source
 	if j.ClientPath == "" {

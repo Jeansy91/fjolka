@@ -15,6 +15,8 @@ export function testMessage(t: ConnectionTest, what: "prowlarr" | "client"): str
           return m.dl_note_local_path_missing();
         case "local_path_unreadable":
           return m.dl_note_local_path_unreadable();
+        case "outside_downloads":
+          return m.dl_note_outside_downloads();
       }
       return "";
     });
@@ -27,6 +29,8 @@ export function testMessage(t: ConnectionTest, what: "prowlarr" | "client"): str
       return m.dl_test_not_found();
     case "invalid":
       return m.dl_test_invalid();
+    case "outside_downloads":
+      return m.dl_test_outside_downloads({ dirs: t.message ?? "" });
     default:
       return m.dl_test_unreachable({ message: t.message ?? "" });
   }
@@ -145,6 +149,8 @@ export const isImporting = (d: Pick<Download, "status">) => d.status === "comple
 export function importReasonText(r: ImportReason): string {
   const n = String(r.n ?? 0);
   switch (r.code) {
+    case "outside_downloads":
+      return m.imp_r_outside_downloads({ dirs: r.detail ?? "" });
     case "source_missing":
       return m.imp_r_source_missing({ path: r.detail ?? "" });
     case "no_audio":

@@ -63,6 +63,10 @@ func (s *Server) acqFail(w http.ResponseWriter, r *http.Request, err error) {
 		writeCode(w, http.StatusConflict, "name_taken", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrDefaultProfile):
 		writeCode(w, http.StatusConflict, "default_profile", err.Error(), nil)
+	case errors.As(err, new(acquisition.ErrOutsideDownloads)):
+		var od acquisition.ErrOutsideDownloads
+		errors.As(err, &od)
+		writeCode(w, http.StatusBadRequest, "outside_downloads", err.Error(), map[string]any{"dirs": od.Dirs})
 	case errors.Is(err, acquisition.ErrNoKey):
 		writeCode(w, http.StatusServiceUnavailable, "no_secret_key", err.Error(), nil)
 	default:

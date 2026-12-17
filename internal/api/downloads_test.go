@@ -94,10 +94,11 @@ func setupDownloads(t *testing.T) (*httptest.Server, *pgxpool.Pool, *http.Client
 	if err != nil {
 		t.Fatal(err)
 	}
+	dd := t.TempDir()
 	srv, pool := setupWith(t, func(d *Deps, pool *pgxpool.Pool, _ *slog.Logger) {
 		d.Acquisition = acquisition.New(acquisition.Options{
 			Pool: pool, Settings: settings.New(pool), MB: musicbrainz.New(musicbrainz.Options{BaseURL: mb.URL, Retries: 1}),
-			Online: true, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Keys: keys, SearchInterval: -1, MusicDir: t.TempDir(),
+			Online: true, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Keys: keys, SearchInterval: -1, MusicDir: t.TempDir(), DownloadsDirs: []string{dd},
 		})
 	})
 	loginAdmin(t, srv)
@@ -385,6 +386,9 @@ func TestImportAPI(t *testing.T) {
 		cfg["template"] != cfg["defaultTemplate"] || lib["status"] != "ok" || lib["path"] == "" {
 		t.Fatalf("defaults: %d %v", status, cfg)
 	}
+	if dl, _ := cfg["downloads"].(map[string]any); dl["status"] != "ok" || len(dl["paths"].([]any)) != 1 {
+		t.Errorf("downloads folders: %v", cfg["downloads"])
+	}
 	status, cfg = call(t, admin, "PUT", srv.URL+"/api/settings/import", map[string]any{"modeTorrent": "hardlink", "template": "{albumartist}/{album}/{track:02} {title}", "removeFromClient": true, "cover": "both"})
 	if status != 200 || cfg["cover"] != "both" || cfg["modeTorrent"] != "hardlink" || cfg["removeFromClient"] != true || cfg["template"] != "{albumartist}/{album}/{track:02} {title}" {
 		t.Fatalf("saved: %d %v", status, cfg)
@@ -469,11 +473,16 @@ func TestImportAPI(t *testing.T) {
 		t.Errorf("album after discard: %v", w)
 	}
 	// A client can have a path mapping; both halves are needed.
+	_, info := call(t, admin, "GET", srv.URL+"/api/settings/import", nil)
+	dd := info["downloads"].(map[string]any)["paths"].([]any)[0].(string)
 	if status, e := call(t, admin, "POST", srv.URL+"/api/download-clients", map[string]any{"kind": "qbittorrent", "name": "qb", "url": "http://qb:8080", "remotePath": "/downloads"}); status != 400 {
 		t.Errorf("half a mapping: %d %v", status, e)
 	}
-	status, c := call(t, admin, "POST", srv.URL+"/api/download-clients", map[string]any{"kind": "qbittorrent", "name": "qb", "url": "http://qb:8080", "remotePath": "/downloads", "localPath": "/data/downloads"})
-	if status != 201 || c["remotePath"] != "/downloads" || c["localPath"] != "/data/downloads" {
+	if status, e := call(t, admin, "POST", srv.URL+"/api/download-clients", map[string]any{"kind": "qbittorrent", "name": "qb", "url": "http://qb:8080", "remotePath": "/downloads", "localPath": "/data/downloads"}); status != 400 || e["code"] != "outside_downloads" {
+		t.Errorf("outside the downloads folder: %d %v", status, e)
+	}
+	status, c := call(t, admin, "POST", srv.URL+"/api/download-clients", map[string]any{"kind": "qbittorrent", "name": "qb", "url": "http://qb:8080", "remotePath": "/downloads", "localPath": dd + "/torrents"})
+	if status != 201 || c["remotePath"] != "/downloads" || c["localPath"] != dd+"/torrents" {
 		t.Errorf("mapping: %d %v", status, c)
 	}
 }

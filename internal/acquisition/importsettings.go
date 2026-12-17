@@ -3,6 +3,7 @@ package acquisition
 import (
 	"context"
 	"errors"
+	"os"
 
 	"github.com/jeansy91/fjolka/internal/importer"
 )
@@ -39,12 +40,20 @@ type Library struct {
 	Status string `json:"status"`
 }
 
+// Downloads is the state of the downloads folders.
+type Downloads struct {
+	Paths []string `json:"paths"`
+	// Status is ok, not_found or not_set (importing is off).
+	Status string `json:"status"`
+}
+
 // ImportInfo is ImportSettings with the state of the library.
 type ImportInfo struct {
 	ImportSettings
-	Library         Library  `json:"library"`
-	Placeholders    []string `json:"placeholders"`
-	DefaultTemplate string   `json:"defaultTemplate"`
+	Library         Library   `json:"library"`
+	Downloads       Downloads `json:"downloads"`
+	Placeholders    []string  `json:"placeholders"`
+	DefaultTemplate string    `json:"defaultTemplate"`
 }
 
 // ErrBadImportSettings means a setting has an invalid value.
@@ -147,7 +156,7 @@ func (s *Service) ImportInfo(ctx context.Context) (ImportInfo, error) {
 	if err != nil {
 		return ImportInfo{}, err
 	}
-	return ImportInfo{ImportSettings: cfg, Library: s.LibraryStatus(), Placeholders: importer.Placeholders, DefaultTemplate: importer.DefaultTemplate}, nil
+	return ImportInfo{ImportSettings: cfg, Library: s.LibraryStatus(), Downloads: s.DownloadsStatus(), Placeholders: importer.Placeholders, DefaultTemplate: importer.DefaultTemplate}, nil
 }
 
 // LibraryStatus checks the library folder.
@@ -165,6 +174,21 @@ func (s *Service) LibraryStatus() Library {
 		}
 	}
 	return l
+}
+
+// DownloadsStatus checks the downloads folders.
+func (s *Service) DownloadsStatus() Downloads {
+	d := Downloads{Paths: s.downloadsDirs, Status: "ok"}
+	if len(d.Paths) == 0 {
+		d.Paths, d.Status = []string{}, "not_set"
+		return d
+	}
+	for _, p := range d.Paths {
+		if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
+			d.Status = "not_found"
+		}
+	}
+	return d
 }
 
 // Preview is a template applied to two example albums.

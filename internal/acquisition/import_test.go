@@ -127,6 +127,7 @@ func newImportEnv(t *testing.T, rels ...*musicbrainz.Release) *importEnv {
 	e.sc = scanner.New(d.pool, e.lib, 1, log)
 	e.svc.mb = musicbrainz.New(musicbrainz.Options{BaseURL: e.fake.URL, Retries: 1, Backoff: time.Millisecond})
 	e.svc.libraryDir = e.lib
+	e.svc.downloadsDirs = []string{e.dl}
 	e.svc.scan = func(ctx context.Context, dir string, reread bool) error {
 		if reread {
 			return e.sc.RescanPath(ctx, dir)
@@ -592,7 +593,7 @@ func TestImportPathMapping(t *testing.T) {
 		t.Fatalf("without a mapping: %s", st)
 	}
 	rev, _ := e.svc.ImportReview(ctx)
-	if len(rev) != 1 || rev[0].Report.Reasons[0].Code != ReasonSourceMissing || rev[0].Report.Reasons[0].Detail != "/downloads/Radiohead - OK Computer" {
+	if len(rev) != 1 || rev[0].Report.Reasons[0].Code != ReasonOutsideDownloads || rev[0].Report.Reasons[0].Detail != e.dl {
 		t.Errorf("reasons: %+v", rev)
 	}
 	clients, _ := e.svc.DownloadClients(ctx)
@@ -774,6 +775,33 @@ func TestClientPathMapping(t *testing.T) {
 	if !res.OK || !slices.Equal(res.Notes, []string{NoteLocalPathMissing}) {
 		t.Errorf("missing folder: %+v", res)
 	}
+	// Outside the downloads folder: refused on save, reported by the test.
+	for _, out := range []string{"/etc", "/data/downloads", e.dl + "/../x", e.dl + "2"} {
+		_, err := e.svc.CreateDownloadClient(ctx, ClientInput{Kind: ptr("qbittorrent"), Name: ptr("Out"), URL: &e.qb.URL, RemotePath: ptr("/downloads"), LocalPath: ptr(out)})
+		var od ErrOutsideDownloads
+		if !errors.As(err, &od) {
+			t.Errorf("%s accepted: %v", out, err)
+		}
+		if res, _ := e.svc.TestDownloadClient(ctx, 0, ClientInput{Kind: ptr("qbittorrent"), URL: &e.qb.URL, RemotePath: ptr("/downloads"), LocalPath: ptr(out)}); res.OK || res.Code != "outside_downloads" {
+			t.Errorf("test of %s: %+v", out, res)
+		}
+	}
+	// Without a mapping the path of the client counts.
+	res, _ = e.svc.TestDownloadClient(ctx, 0, ClientInput{Kind: ptr("qbittorrent"), URL: &e.qb.URL, SavePath: ptr("/elsewhere")})
+	if !res.OK || !slices.Contains(res.Notes, NoteOutsideDownloads) {
+		t.Errorf("client path outside: %+v", res)
+	}
+	// Several folders: a path in any of them is fine.
+	second := t.TempDir()
+	e.svc.downloadsDirs = []string{e.dl, second}
+	if _, err := e.svc.CreateDownloadClient(ctx, ClientInput{Kind: ptr("sabnzbd"), Name: ptr("Two"), URL: &e.qb.URL, RemotePath: ptr("/data"), LocalPath: ptr(second + "/usenet")}); err != nil {
+		t.Errorf("second folder: %v", err)
+	}
+	e.svc.downloadsDirs = nil
+	if _, err := e.svc.CreateDownloadClient(ctx, ClientInput{Kind: ptr("sabnzbd"), Name: ptr("None"), URL: &e.qb.URL, RemotePath: ptr("/data"), LocalPath: ptr(e.dl)}); err == nil {
+		t.Error("accepted without a downloads folder")
+	}
+	e.svc.downloadsDirs = []string{e.dl}
 	res, _ = e.svc.TestDownloadClient(ctx, 0, ClientInput{Kind: ptr("qbittorrent"), URL: &e.qb.URL, RemotePath: ptr("/downloads")})
 	if res.OK || res.Code != "invalid" {
 		t.Errorf("half a mapping: %+v", res)

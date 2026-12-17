@@ -4,6 +4,7 @@
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type ClientKind, type ConnectionTest, type DownloadClient } from "../lib/api";
   import { testMessage } from "../lib/downloads";
+  import { onMount } from "svelte";
   import Modal from "./Modal.svelte";
 
   let {
@@ -33,6 +34,16 @@
   let busy = $state<"save" | "test" | null>(null);
   let error = $state("");
   let test = $state<ConnectionTest | null>(null);
+
+  // The folders Fjolka may read downloads from.
+  let allowed = $state<string[]>([]);
+  onMount(async () => {
+    try {
+      allowed = (await api.importSettings()).downloads.paths;
+    } catch {
+      allowed = [];
+    }
+  });
 
   const isSab = $derived(kind === "sabnzbd");
   const secretSaved = $derived(client?.secretSet ?? false);
@@ -87,7 +98,7 @@
       else await api.createDownloadClient(form());
       onsaved();
     } catch (err) {
-      error = err instanceof ApiError && err.code === "name_taken" ? m.dl_err_name_taken() : err instanceof ApiError && err.status === 400 ? m.dl_err_invalid({ message: err.message }) : err instanceof ApiError && err.code === "no_secret_key" ? m.dl_err_no_key() : m.error_generic();
+      error = err instanceof ApiError && err.code === "name_taken" ? m.dl_err_name_taken() : err instanceof ApiError && err.code === "outside_downloads" ? m.dl_err_outside_downloads({ dirs: (((err.data?.dirs as string[] | undefined) ?? allowed).join(", ")) }) : err instanceof ApiError && err.status === 400 ? m.dl_err_invalid({ message: err.message }) : err instanceof ApiError && err.code === "no_secret_key" ? m.dl_err_no_key() : m.error_generic();
       busy = null;
     }
   }
@@ -143,7 +154,8 @@
         </label>
         <label>
           <span>{m.imp_map_local()}</span>
-          <input bind:value={localPath} maxlength="300" autocomplete="off" spellcheck="false" placeholder="/data/downloads" />
+          <input bind:value={localPath} maxlength="300" autocomplete="off" spellcheck="false" placeholder={allowed[0] ?? "/downloads"} />
+          {#if allowed.length > 0}<small class="muted">{m.imp_map_local_hint({ dirs: allowed.join(", ") })}</small>{/if}
         </label>
       </div>
     </fieldset>

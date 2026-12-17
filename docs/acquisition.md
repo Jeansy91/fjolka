@@ -159,6 +159,14 @@ the states `importing` and `import_blocked` to `downloads`, and `import_report`,
 
 ### Folders, containers and permissions
 
+- **Downloads folder.** Fjolka reads downloads only below `FJOLKA_DOWNLOADS_DIR` (default
+  `/downloads`). Several folders are separated by `:` like `PATH`, for example
+  `/downloads/torrents:/downloads/usenet` when torrent and Usenet downloads live on different
+  mounts. The local path of every path mapping must be inside one of them (checked on save with
+  `..` and symbolic links resolved; `/downloads2` does not count as `/downloads`). So does the
+  folder of a download without a mapping: the import is blocked with a reason when it lies outside.
+  The client dialog shows the allowed folders and Test reports a path outside. An empty
+  `FJOLKA_DOWNLOADS_DIR` switches importing off; Settings, Downloads, Import says so.
 - Fjolka needs to **read the download folder** and to **write the library folder**
   (`FJOLKA_MUSIC_DIR`). Reading music stays possible from a read-only mount; only importing needs
   write access. In the container Fjolka runs as user 1000, so that user needs write access to the
@@ -166,21 +174,38 @@ the states `importing` and `import_blocked` to `downloads`, and `import_report`,
   Import says so and finished downloads wait; they are imported once it works.
 - A download client in another container reports paths as *it* sees them. Give the client a
   **path mapping** (client dialog): the folder as the client sees it, for example `/downloads`, and the
-  same folder as Fjolka sees it, for example `/data/downloads`. Only the part below the client's
+  same folder as Fjolka sees it, for example `/downloads/torrents` (inside the downloads folder). Only the part below the client's
   folder is replaced. **Test** checks that Fjolka can read its side of the mapping. Without a mapping
   the path is used as it is, which works when both share the same path. Paths with `\` (Windows
   clients) are understood.
+
+Recommended: one data folder for everything. When `/srv/data` holds the library and the
+downloads on one filesystem, the importer can hardlink instead of copying.
 
 ```yaml
 services:
   fjolka:
     volumes:
-      - /srv/music:/music              # writable for user 1000
-      - /srv/downloads:/data/downloads # the client's download folder (":ro" is enough for copying)
+      - /srv/data/music:/music          # writable for user 1000
+      - /srv/data/downloads:/downloads  # ":ro" is enough for copying
   qbittorrent:
     volumes:
-      - /srv/downloads:/downloads
-# Client dialog: path in the download client /downloads, path in Fjolka /data/downloads
+      - /srv/data/downloads:/downloads
+# Same path on both sides: no path mapping needed (FJOLKA_DOWNLOADS_DIR=/downloads is the default).
+# Client in another layout: client dialog path /data/torrents, path in Fjolka /downloads/torrents
+```
+
+Two folders, when torrents and Usenet are kept apart:
+
+```yaml
+services:
+  fjolka:
+    environment:
+      FJOLKA_DOWNLOADS_DIR: /downloads/torrents:/downloads/usenet
+    volumes:
+      - /srv/torrents:/downloads/torrents
+      - /mnt/usenet:/downloads/usenet
+# qBittorrent: /data/torrents -> /downloads/torrents; SABnzbd: /data/complete -> /downloads/usenet
 ```
 
 ### Steps

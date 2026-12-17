@@ -726,5 +726,14 @@
   "imp_sum_cover_embedded": "Cover eingebettet",
   "imp_sum_cover_both": "Cover im Ordner und eingebettet",
   "imp_sum_tags": "Tags bereinigt: {n}",
-  "imp_sum_lyrics": "Songtexte: {found} von {total}"
+  "imp_sum_lyrics": "Songtexte: {found} von {total}",
+  "dl_err_outside_downloads": "Der Pfad muss in einem der Download-Ordner liegen: {dirs}",
+  "dl_test_outside_downloads": "Der Pfad muss in einem der Download-Ordner liegen: {dirs}",
+  "dl_note_outside_downloads": "Der Pfad liegt nicht im Download-Ordner von Fjolka. Der Import liest nur aus dem Download-Ordner (FJOLKA_DOWNLOADS_DIR).",
+  "imp_map_local_hint": "Erlaubt: {dirs}",
+  "imp_downloads": "Download-Ordner",
+  "imp_downloads_ok": "{paths} ist lesbar.",
+  "imp_downloads_not_found": "Mindestens ein Download-Ordner ({paths}) existiert nicht oder ist nicht gemountet.",
+  "imp_downloads_not_set": "FJOLKA_DOWNLOADS_DIR ist leer. Solange kein Download-Ordner eingerichtet ist, wird nichts importiert.",
+  "imp_r_outside_downloads": "Der Download liegt nicht in einem der Download-Ordner ({dirs}). Fjolka liest nur dort. Prüfe die Pfadzuordnung des Download-Clients."
 }
