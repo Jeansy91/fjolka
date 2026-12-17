@@ -1,0 +1,460 @@
+// Package library answers read queries about artists, albums and tracks.
+//
+// Lists use keyset (cursor) pagination so that every page costs the same,
+// no matter how deep the user scrolls into a large library.
+package library
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jeansy91/fjolka/internal/textnorm"
+)
+
+var (
+	ErrNotFound   = errors.New("not found")
+	ErrBadCursor  = errors.New("invalid cursor")
+	ErrBadRequest = errors.New("bad request")
+)
+
+const (
+	DefaultLimit = 60
+	MaxLimit     = 500
+)
+
+type Library struct {
+	pool *pgxpool.Pool
+}
+
+func New(pool *pgxpool.Pool) *Library { return &Library{pool: pool} }
+
+type Ref struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+type Artist struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	AlbumCount int    `json:"albumCount"`
+	// CoverAlbumID is an album whose cover can stand in for the artist.
+	CoverAlbumID *int64 `json:"coverAlbumId"`
+}
+
+type ArtistDetail struct {
+	Artist
+	Albums []Album `json:"albums"`
+}
+
+type Album struct {
+	ID         int64   `json:"id"`
+	Title      string  `json:"title"`
+	Artist     Ref     `json:"artist"`
+	Year       *int    `json:"year"`
+	Genre      *string `json:"genre"`
+	TrackCount int     `json:"trackCount"`
+	DurationMS int64   `json:"durationMs"`
+	HasCover   bool    `json:"hasCover"`
+}
+
+type AlbumDetail struct {
+	Album
+	Tracks []Track `json:"tracks"`
+}
+
+type Track struct {
+	ID         int64  `json:"id"`
+	Title      string `json:"title"`
+	Artist     Ref    `json:"artist"`
+	Album      Ref    `json:"album"`
+	DiscNo     *int   `json:"discNo"`
+	TrackNo    *int   `json:"trackNo"`
+	DurationMS int    `json:"durationMs"`
+	Format     string `json:"format"`
+	Bitrate    *int   `json:"bitrate"`
+	HasCover   bool   `json:"hasCover"`
+}
+
+type Page[T any] struct {
+	Items []T `json:"items"`
+	// Next is the cursor for the following page; empty on the last page.
+	Next string `json:"next,omitempty"`
+}
+
+type Stats struct {
+	Artists    int   `json:"artists"`
+	Albums     int   `json:"albums"`
+	Tracks     int   `json:"tracks"`
+	DurationMS int64 `json:"durationMs"`
+	SizeBytes  int64 `json:"sizeBytes"`
+}
+
+type SearchResult struct {
+	Artists []Artist `json:"artists"`
+	Albums  []Album  `json:"albums"`
+	Tracks  []Track  `json:"tracks"`
+}
+
+// cursor is the position after the last item of a page.
+type cursor struct {
+	Key string `json:"k"`
+	ID  int64  `json:"i"`
+}
+
+func encodeCursor(key string, id int64) string {
+	b, _ := json.Marshal(cursor{key, id})
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func decodeCursor(s string) (*cursor, error) {
+	if s == "" {
+		return nil, nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return nil, ErrBadCursor
+	}
+	var c cursor
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, ErrBadCursor
+	}
+	return &c, nil
+}
+
+func clampLimit(n int) int {
+	if n <= 0 {
+		return DefaultLimit
+	}
+	return min(n, MaxLimit)
+}
+
+const albumCols = `al.id, al.title, ar.id, ar.name, al.year, al.genre, al.track_count, al.duration_ms, al.cover_path IS NOT NULL`
+
+func scanAlbum(row pgx.Row, a *Album, extra ...any) error {
+	return row.Scan(append([]any{&a.ID, &a.Title, &a.Artist.ID, &a.Artist.Name, &a.Year, &a.Genre,
+		&a.TrackCount, &a.DurationMS, &a.HasCover}, extra...)...)
+}
+
+const artistCols = `ar.id, ar.name,
+	(SELECT count(*) FROM albums al WHERE al.artist_id = ar.id),
+	(SELECT al.id FROM albums al WHERE al.artist_id = ar.id AND al.cover_path IS NOT NULL
+	  ORDER BY al.year DESC NULLS LAST, al.id LIMIT 1)`
+
+func scanArtist(row pgx.Row, a *Artist, extra ...any) error {
+	return row.Scan(append([]any{&a.ID, &a.Name, &a.AlbumCount, &a.CoverAlbumID}, extra...)...)
+}
+
+const trackCols = `t.id, t.title, ar.id, ar.name, al.id, al.title, t.disc_no, t.track_no,
+	t.duration_ms, t.format, t.bitrate, al.cover_path IS NOT NULL`
+
+func scanTrack(row pgx.Row, t *Track) error {
+	return row.Scan(&t.ID, &t.Title, &t.Artist.ID, &t.Artist.Name, &t.Album.ID, &t.Album.Name,
+		&t.DiscNo, &t.TrackNo, &t.DurationMS, &t.Format, &t.Bitrate, &t.HasCover)
+}
+
+// Artists lists album artists alphabetically.
+func (l *Library) Artists(ctx context.Context, after string, limit int) (Page[Artist], error) {
+	c, err := decodeCursor(after)
+	if err != nil {
+		return Page[Artist]{}, err
+	}
+	limit = clampLimit(limit)
+	key, id := "", int64(0)
+	if c != nil {
+		key, id = c.Key, c.ID
+	}
+	rows, err := l.pool.Query(ctx, `
+		SELECT `+artistCols+`, ar.sort_key
+		  FROM artists ar
+		 WHERE (ar.sort_key, ar.id) > ($1, $2)
+		   AND EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)
+		 ORDER BY ar.sort_key, ar.id
+		 LIMIT $3`, key, id, limit+1)
+	if err != nil {
+		return Page[Artist]{}, err
+	}
+	defer rows.Close()
+	page := Page[Artist]{Items: []Artist{}}
+	var lastKey string
+	for rows.Next() {
+		var a Artist
+		var sortKey string
+		if err := scanArtist(rows, &a, &sortKey); err != nil {
+			return page, err
+		}
+		if len(page.Items) == limit {
+			page.Next = encodeCursor(lastKey, page.Items[limit-1].ID)
+			break
+		}
+		page.Items = append(page.Items, a)
+		lastKey = sortKey
+	}
+	return page, rows.Err()
+}
+
+func (l *Library) Artist(ctx context.Context, id int64) (ArtistDetail, error) {
+	var d ArtistDetail
+	err := scanArtist(l.pool.QueryRow(ctx, `SELECT `+artistCols+` FROM artists ar WHERE ar.id = $1`, id), &d.Artist)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return d, ErrNotFound
+	}
+	if err != nil {
+		return d, err
+	}
+	rows, err := l.pool.Query(ctx, `
+		SELECT `+albumCols+`
+		  FROM albums al JOIN artists ar ON ar.id = al.artist_id
+		 WHERE al.artist_id = $1
+		 ORDER BY al.year DESC NULLS LAST, al.sort_key, al.id`, id)
+	if err != nil {
+		return d, err
+	}
+	d.Albums, err = collectAlbums(rows)
+	return d, err
+}
+
+func collectAlbums(rows pgx.Rows) ([]Album, error) {
+	defer rows.Close()
+	out := []Album{}
+	for rows.Next() {
+		var a Album
+		if err := scanAlbum(rows, &a); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func collectTracks(rows pgx.Rows) ([]Track, error) {
+	defer rows.Close()
+	out := []Track{}
+	for rows.Next() {
+		var t Track
+		if err := scanTrack(rows, &t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// AlbumSort selects the order of the album list.
+type AlbumSort string
+
+const (
+	SortTitle  AlbumSort = "title"
+	SortRecent AlbumSort = "recent"
+)
+
+// Albums lists albums by title or by date added (newest first).
+func (l *Library) Albums(ctx context.Context, sort AlbumSort, after string, limit int) (Page[Album], error) {
+	c, err := decodeCursor(after)
+	if err != nil {
+		return Page[Album]{}, err
+	}
+	limit = clampLimit(limit)
+	var rows pgx.Rows
+	switch sort {
+	case SortTitle, "":
+		key, id := "", int64(0)
+		if c != nil {
+			key, id = c.Key, c.ID
+		}
+		rows, err = l.pool.Query(ctx, `
+			SELECT `+albumCols+`, al.sort_key
+			  FROM albums al JOIN artists ar ON ar.id = al.artist_id
+			 WHERE (al.sort_key, al.id) > ($1, $2)
+			 ORDER BY al.sort_key, al.id
+			 LIMIT $3`, key, id, limit+1)
+	case SortRecent:
+		var key any // nil means "from the start"
+		id := int64(0)
+		if c != nil {
+			key, id = c.Key, c.ID
+		}
+		rows, err = l.pool.Query(ctx, `
+			SELECT `+albumCols+`, al.created_at::text
+			  FROM albums al JOIN artists ar ON ar.id = al.artist_id
+			 WHERE $1::timestamptz IS NULL OR (al.created_at, al.id) < ($1::timestamptz, $2)
+			 ORDER BY al.created_at DESC, al.id DESC
+			 LIMIT $3`, key, id, limit+1)
+	default:
+		return Page[Album]{}, ErrBadRequest
+	}
+	if err != nil {
+		return Page[Album]{}, err
+	}
+	defer rows.Close()
+	page := Page[Album]{Items: []Album{}}
+	var lastKey string
+	for rows.Next() {
+		var a Album
+		var key string
+		if err := scanAlbum(rows, &a, &key); err != nil {
+			return page, err
+		}
+		if len(page.Items) == limit {
+			page.Next = encodeCursor(lastKey, page.Items[limit-1].ID)
+			break
+		}
+		page.Items = append(page.Items, a)
+		lastKey = key
+	}
+	return page, rows.Err()
+}
+
+// RandomAlbums returns n random albums, e.g. for the Discover page.
+func (l *Library) RandomAlbums(ctx context.Context, n int) ([]Album, error) {
+	rows, err := l.pool.Query(ctx, `
+		SELECT `+albumCols+`
+		  FROM albums al JOIN artists ar ON ar.id = al.artist_id
+		 ORDER BY random() LIMIT $1`, min(max(n, 1), 50))
+	if err != nil {
+		return nil, err
+	}
+	return collectAlbums(rows)
+}
+
+func (l *Library) Album(ctx context.Context, id int64) (AlbumDetail, error) {
+	var d AlbumDetail
+	err := scanAlbum(l.pool.QueryRow(ctx, `
+		SELECT `+albumCols+` FROM albums al JOIN artists ar ON ar.id = al.artist_id
+		 WHERE al.id = $1`, id), &d.Album)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return d, ErrNotFound
+	}
+	if err != nil {
+		return d, err
+	}
+	rows, err := l.pool.Query(ctx, `
+		SELECT `+trackCols+`
+		  FROM tracks t
+		  JOIN artists ar ON ar.id = t.artist_id
+		  JOIN albums al ON al.id = t.album_id
+		 WHERE t.album_id = $1
+		 ORDER BY t.disc_no NULLS FIRST, t.track_no NULLS LAST, t.path`, id)
+	if err != nil {
+		return d, err
+	}
+	d.Tracks, err = collectTracks(rows)
+	return d, err
+}
+
+// Search matches every word of q against artists, albums and tracks,
+// ignoring case and accents.
+func (l *Library) Search(ctx context.Context, q string, limit int) (SearchResult, error) {
+	res := SearchResult{Artists: []Artist{}, Albums: []Album{}, Tracks: []Track{}}
+	tokens := textnorm.Tokens(q)
+	if len(tokens) == 0 {
+		return res, nil
+	}
+	if len(tokens) > 8 {
+		tokens = tokens[:8]
+	}
+	limit = min(max(limit, 1), 50)
+	folded := strings.Join(tokens, " ")
+	patterns := make([]string, len(tokens))
+	for i, t := range tokens {
+		patterns[i] = "%" + escapeLike(t) + "%"
+	}
+
+	// Exact and prefix matches first, then shorter (closer) matches.
+	order := func(col string) string {
+		return `(` + col + ` = $2) DESC, (` + col + ` LIKE $3) DESC, length(` + col + `)`
+	}
+	prefix := escapeLike(folded) + "%"
+
+	rows, err := l.pool.Query(ctx, `
+		SELECT `+artistCols+`
+		  FROM artists ar
+		 WHERE ar.search_key LIKE ALL ($1)
+		 ORDER BY `+order("ar.search_key")+`, ar.sort_key
+		 LIMIT $4`, patterns, folded, prefix, limit)
+	if err != nil {
+		return res, err
+	}
+	for rows.Next() {
+		var a Artist
+		if err := scanArtist(rows, &a); err != nil {
+			rows.Close()
+			return res, err
+		}
+		res.Artists = append(res.Artists, a)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return res, err
+	}
+
+	rows, err = l.pool.Query(ctx, `
+		SELECT `+albumCols+`
+		  FROM albums al JOIN artists ar ON ar.id = al.artist_id
+		 WHERE al.search_key LIKE ALL ($1)
+		 ORDER BY `+order("al.search_key")+`, al.sort_key
+		 LIMIT $4`, patterns, folded, prefix, limit)
+	if err != nil {
+		return res, err
+	}
+	if res.Albums, err = collectAlbums(rows); err != nil {
+		return res, err
+	}
+
+	rows, err = l.pool.Query(ctx, `
+		SELECT `+trackCols+`
+		  FROM tracks t
+		  JOIN artists ar ON ar.id = t.artist_id
+		  JOIN albums al ON al.id = t.album_id
+		 WHERE t.search_key LIKE ALL ($1)
+		 ORDER BY `+order("t.search_key")+`, t.id
+		 LIMIT $4`, patterns, folded, prefix, limit)
+	if err != nil {
+		return res, err
+	}
+	res.Tracks, err = collectTracks(rows)
+	return res, err
+}
+
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
+func (l *Library) Stats(ctx context.Context) (Stats, error) {
+	var s Stats
+	err := l.pool.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM artists ar WHERE EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)),
+		       (SELECT count(*) FROM albums),
+		       count(*), coalesce(sum(duration_ms), 0), coalesce(sum(size), 0)
+		  FROM tracks`).Scan(&s.Artists, &s.Albums, &s.Tracks, &s.DurationMS, &s.SizeBytes)
+	return s, err
+}
+
+// TrackFile returns the path of a track's audio file.
+func (l *Library) TrackFile(ctx context.Context, id int64) (string, error) {
+	var path string
+	err := l.pool.QueryRow(ctx, `SELECT path FROM tracks WHERE id = $1`, id).Scan(&path)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return path, err
+}
+
+// AlbumCover returns the image file, or the audio file with embedded art,
+// for an album.
+func (l *Library) AlbumCover(ctx context.Context, id int64) (string, error) {
+	var path *string
+	err := l.pool.QueryRow(ctx, `SELECT cover_path FROM albums WHERE id = $1`, id).Scan(&path)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && path == nil) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return *path, nil
+}

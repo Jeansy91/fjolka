@@ -1,0 +1,7 @@
+/fjolka
+/bin/
+node_modules/
+web/dist/
+web/src/lib/paraglide/
+.env
+*.local

@@ -1,0 +1,118 @@
+// Command fjolka runs the Fjolka server.
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jeansy91/fjolka/internal/api"
+	"github.com/jeansy91/fjolka/internal/config"
+	"github.com/jeansy91/fjolka/internal/db"
+	"github.com/jeansy91/fjolka/internal/library"
+	"github.com/jeansy91/fjolka/internal/scanner"
+)
+
+func main() {
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	slog.SetDefault(log)
+	if err := run(log); err != nil {
+		log.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(log *slog.Logger) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := connect(ctx, cfg.DatabaseURL, log)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		return err
+	}
+
+	sc := scanner.New(pool, cfg.MusicDir, cfg.ScanWorkers, log)
+	go scanLoop(ctx, sc, cfg, log)
+
+	srv := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           api.New(ctx, library.New(pool), sc, cfg.WebDir, log).Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	errc := make(chan error, 1)
+	go func() {
+		log.Info("listening", "addr", cfg.Listen, "music", cfg.MusicDir)
+		errc <- srv.ListenAndServe()
+	}()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// connect retries for a while, because the database container may still be starting.
+func connect(ctx context.Context, url string, log *slog.Logger) (*pgxpool.Pool, error) {
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		pool, err := db.Open(ctx, url)
+		if err == nil {
+			return pool, nil
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return nil, err
+		}
+		log.Info("waiting for database", "err", err)
+		select {
+		case <-time.After(2 * time.Second):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func scanLoop(ctx context.Context, sc *scanner.Scanner, cfg config.Config, log *slog.Logger) {
+	if cfg.ScanOnStart {
+		if err := sc.Run(ctx, false); err != nil && !errors.Is(err, scanner.ErrRunning) {
+			log.Error("library scan failed", "err", err)
+		}
+	}
+	if cfg.ScanInterval <= 0 {
+		return
+	}
+	t := time.NewTicker(cfg.ScanInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := sc.Run(ctx, false); err != nil && !errors.Is(err, scanner.ErrRunning) {
+				log.Error("library scan failed", "err", err)
+			}
+		}
+	}
+}
