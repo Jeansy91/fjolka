@@ -34,6 +34,22 @@ export interface Track {
   format: string;
   bitrate: number | null;
   hasCover: boolean;
+  liked: boolean;
+}
+
+export interface HistoryItem {
+  track: Track;
+  startedAt: string;
+  skipped: boolean;
+}
+
+export interface PlayReport {
+  trackId: number;
+  startedAt: string;
+  playedMs: number;
+  durationMs: number;
+  skipped: boolean;
+  context: string;
 }
 
 export interface Page<T> {
@@ -152,6 +168,15 @@ export const api = {
     get<SearchResult>(`/api/search${qs({ q, limit })}`, signal),
   scanStatus: () => get<ScanStatus>("/api/scan"),
   startScan: () => request<void>("POST", "/api/scan"),
+
+  likes: (cursor?: string, limit = 100, signal?: AbortSignal) =>
+    get<Page<Track>>(`/api/likes${qs({ cursor, limit })}`, signal),
+  setLike: (trackId: number, liked: boolean) => request<void>(liked ? "PUT" : "DELETE", `/api/likes/${trackId}`),
+  history: (cursor?: string, limit = 60, signal?: AbortSignal) =>
+    get<Page<HistoryItem>>(`/api/plays${qs({ cursor, limit })}`, signal),
+  recentlyPlayedAlbums: (limit: number, signal?: AbortSignal) =>
+    get<{ items: Album[] }>(`/api/plays/albums${qs({ limit })}`, signal).then((r) => r.items),
+  recordPlay: (p: PlayReport) => request<void>("POST", "/api/plays", p),
 
   authStatus: () => get<AuthStatus>("/api/auth/status"),
   setup: (username: string, password: string, displayName: string) =>

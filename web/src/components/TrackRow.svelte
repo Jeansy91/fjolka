@@ -1,0 +1,78 @@
+<script lang="ts">
+  import type { Track } from "../lib/api";
+  import { duration } from "../lib/format";
+  import { player } from "../lib/player.svelte";
+  import Cover from "./Cover.svelte";
+  import LikeButton from "./LikeButton.svelte";
+
+  // A song in a list: cover, title, artist · album, length and like button.
+  let { track, onplay, meta }: { track: Track; onplay: () => void; meta?: string } = $props();
+  const current = $derived(player.current?.id === track.id);
+</script>
+
+<li class="row">
+  <button type="button" class="track" class:current onclick={onplay}>
+    <Cover albumId={track.album.id} hasCover={track.hasCover} size="44px" radius="10px" />
+    <span class="t">
+      <span class="title">{track.title}</span>
+      <span class="muted small">{track.artist.name} · {track.album.name}</span>
+    </span>
+    {#if meta}<span class="muted small meta">{meta}</span>{/if}
+    <span class="muted small num">{duration(track.durationMs)}</span>
+  </button>
+  <LikeButton {track} />
+</li>
+
+<style>
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 60px;
+  }
+  .track {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 12px;
+    min-height: 58px;
+    border: 0;
+    border-radius: 14px;
+    background: transparent;
+    text-align: left;
+  }
+  .track:hover {
+    background: var(--fj-bg);
+  }
+  .track.current {
+    background: var(--fj-tint);
+  }
+  .t {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .title {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .small {
+    font-size: 13px;
+  }
+  .t .small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  @media (max-width: 720px) {
+    .meta {
+      display: none;
+    }
+  }
+</style>

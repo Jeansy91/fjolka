@@ -79,6 +79,8 @@ type Track struct {
 	Format     string `json:"format"`
 	Bitrate    *int   `json:"bitrate"`
 	HasCover   bool   `json:"hasCover"`
+	// Liked is true when the current user likes the track.
+	Liked bool `json:"liked"`
 }
 
 type Page[T any] struct {
@@ -150,12 +152,22 @@ func scanArtist(row pgx.Row, a *Artist, extra ...any) error {
 	return row.Scan(append([]any{&a.ID, &a.Name, &a.AlbumCount, &a.CoverAlbumID}, extra...)...)
 }
 
-const trackCols = `t.id, t.title, ar.id, ar.name, al.id, al.title, t.disc_no, t.track_no,
-	t.duration_ms, t.format, t.bitrate, al.cover_path IS NOT NULL`
+// trackCols selects a Track; userParam is the query placeholder holding the
+// current user's id, used for the "liked" flag.
+func trackCols(userParam string) string {
+	return `t.id, t.title, ar.id, ar.name, al.id, al.title, t.disc_no, t.track_no,
+	t.duration_ms, t.format, t.bitrate, al.cover_path IS NOT NULL,
+	EXISTS (SELECT 1 FROM likes lk WHERE lk.user_id = ` + userParam + ` AND lk.track_id = t.id)`
+}
 
-func scanTrack(row pgx.Row, t *Track) error {
-	return row.Scan(&t.ID, &t.Title, &t.Artist.ID, &t.Artist.Name, &t.Album.ID, &t.Album.Name,
-		&t.DiscNo, &t.TrackNo, &t.DurationMS, &t.Format, &t.Bitrate, &t.HasCover)
+// trackJoins joins the artist and album of t.
+const trackJoins = `
+	  JOIN artists ar ON ar.id = t.artist_id
+	  JOIN albums al ON al.id = t.album_id`
+
+func scanTrack(row pgx.Row, t *Track, extra ...any) error {
+	return row.Scan(append([]any{&t.ID, &t.Title, &t.Artist.ID, &t.Artist.Name, &t.Album.ID, &t.Album.Name,
+		&t.DiscNo, &t.TrackNo, &t.DurationMS, &t.Format, &t.Bitrate, &t.HasCover, &t.Liked}, extra...)...)
 }
 
 // Artists lists album artists alphabetically.
@@ -312,6 +324,9 @@ func (l *Library) Albums(ctx context.Context, sort AlbumSort, after string, limi
 
 // RandomAlbums returns n random albums, e.g. for the Discover page.
 func (l *Library) RandomAlbums(ctx context.Context, n int) ([]Album, error) {
+	if n <= 0 {
+		n = 12
+	}
 	rows, err := l.pool.Query(ctx, `
 		SELECT `+albumCols+`
 		  FROM albums al JOIN artists ar ON ar.id = al.artist_id
@@ -322,7 +337,7 @@ func (l *Library) RandomAlbums(ctx context.Context, n int) ([]Album, error) {
 	return collectAlbums(rows)
 }
 
-func (l *Library) Album(ctx context.Context, id int64) (AlbumDetail, error) {
+func (l *Library) Album(ctx context.Context, id, userID int64) (AlbumDetail, error) {
 	var d AlbumDetail
 	err := scanAlbum(l.pool.QueryRow(ctx, `
 		SELECT `+albumCols+` FROM albums al JOIN artists ar ON ar.id = al.artist_id
@@ -334,12 +349,10 @@ func (l *Library) Album(ctx context.Context, id int64) (AlbumDetail, error) {
 		return d, err
 	}
 	rows, err := l.pool.Query(ctx, `
-		SELECT `+trackCols+`
-		  FROM tracks t
-		  JOIN artists ar ON ar.id = t.artist_id
-		  JOIN albums al ON al.id = t.album_id
+		SELECT `+trackCols("$2")+`
+		  FROM tracks t`+trackJoins+`
 		 WHERE t.album_id = $1
-		 ORDER BY t.disc_no NULLS FIRST, t.track_no NULLS LAST, t.path`, id)
+		 ORDER BY t.disc_no NULLS FIRST, t.track_no NULLS LAST, t.path`, id, userID)
 	if err != nil {
 		return d, err
 	}
@@ -349,7 +362,7 @@ func (l *Library) Album(ctx context.Context, id int64) (AlbumDetail, error) {
 
 // Search matches every word of q against artists, albums and tracks,
 // ignoring case and accents.
-func (l *Library) Search(ctx context.Context, q string, limit int) (SearchResult, error) {
+func (l *Library) Search(ctx context.Context, q string, limit int, userID int64) (SearchResult, error) {
 	res := SearchResult{Artists: []Artist{}, Albums: []Album{}, Tracks: []Track{}}
 	tokens := textnorm.Tokens(q)
 	if len(tokens) == 0 {
@@ -407,13 +420,11 @@ func (l *Library) Search(ctx context.Context, q string, limit int) (SearchResult
 	}
 
 	rows, err = l.pool.Query(ctx, `
-		SELECT `+trackCols+`
-		  FROM tracks t
-		  JOIN artists ar ON ar.id = t.artist_id
-		  JOIN albums al ON al.id = t.album_id
+		SELECT `+trackCols("$5")+`
+		  FROM tracks t`+trackJoins+`
 		 WHERE t.search_key LIKE ALL ($1)
 		 ORDER BY `+order("t.search_key")+`, t.id
-		 LIMIT $4`, patterns, folded, prefix, limit)
+		 LIMIT $4`, patterns, folded, prefix, limit, userID)
 	if err != nil {
 		return res, err
 	}

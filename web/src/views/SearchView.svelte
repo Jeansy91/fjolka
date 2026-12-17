@@ -52,7 +52,7 @@
         <ol class="card tracks">
           {#each result.tracks as t, i (t.id)}
             <li>
-              <button type="button" onclick={() => player.playTracks(result!.tracks, i)}>
+              <button type="button" onclick={() => player.playTracks(result!.tracks, i, "search")}>
                 <Cover albumId={t.album.id} hasCover={t.hasCover} size="44px" radius="10px" />
                 <span class="t">
                   <span class="name">{t.title}</span>

@@ -16,6 +16,7 @@
 
   let picks = $state<Album[]>([]);
   let recent = $state<Album[]>([]);
+  let played = $state<Album[]>([]);
   let findIndex = $state(0);
   let loaded = $state(false);
   let failed = $state(false);
@@ -24,10 +25,15 @@
   $effect(() => {
     reload;
     const ctrl = new AbortController();
-    Promise.all([api.randomAlbums(13, ctrl.signal), api.albums("recent", undefined, 6, ctrl.signal)])
-      .then(([r, n]) => {
+    Promise.all([
+      api.randomAlbums(13, ctrl.signal),
+      api.albums("recent", undefined, 6, ctrl.signal),
+      api.recentlyPlayedAlbums(6, ctrl.signal),
+    ])
+      .then(([r, n, p]) => {
         picks = r;
         recent = n.items;
+        played = p;
         findIndex = 0;
         loaded = true;
         failed = false;
@@ -51,7 +57,7 @@
 
   async function playAlbum(id: number) {
     const album = await api.album(id);
-    player.playTracks(album.tracks);
+    player.playTracks(album.tracks, 0, `album:${id}`);
   }
 </script>
 
@@ -118,6 +124,20 @@
           </div>
           <div class="covers">
             {#each crate as album (album.id)}
+              <AlbumCard {album} />
+            {/each}
+          </div>
+        </section>
+      {/if}
+
+      {#if played.length}
+        <section class="row">
+          <div class="row-head">
+            <h2 class="section-title">{m.recently_played()}</h2>
+            <a class="muted see-all" href="/library/history">{m.see_all()}</a>
+          </div>
+          <div class="covers">
+            {#each played as album (album.id)}
               <AlbumCard {album} />
             {/each}
           </div>

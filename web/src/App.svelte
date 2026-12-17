@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { m } from "./lib/paraglide/messages.js";
   import { router } from "./lib/router.svelte";
   import { prefs } from "./lib/prefs.svelte";
@@ -21,7 +22,7 @@
   session.init();
   // Signing out stops the music and forgets the queue.
   $effect(() => {
-    if (session.state !== "ready") player.reset();
+    if (session.state !== "ready") untrack(() => player.reset());
   });
 </script>
 

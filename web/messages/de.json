@@ -130,5 +130,12 @@
   "scan_last": "Letzter Scan {date}: {added} neu, {updated} geändert, {removed} entfernt",
   "scan_never": "Noch kein Scan",
   "admin_badge": "Admin",
-  "password_section": "Passwort"
+  "password_section": "Passwort",
+  "like": "Gefällt mir",
+  "unlike": "Aus Lieblingssongs entfernen",
+  "liked_songs": "Lieblingssongs",
+  "liked_empty": "Songs, die dir gefallen, landen hier. Tipp auf das Herz im Player oder in einem Album.",
+  "recently_played": "Zuletzt gehört",
+  "history": "Verlauf",
+  "history_empty": "Noch nichts gehört."
 }

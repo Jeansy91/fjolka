@@ -109,6 +109,22 @@ After 10 failed logins within 15 minutes per IP or per username, logins are refu
 | `GET /api/me`, `PATCH /api/me`, `POST /api/me/password` | Own profile and password |
 | `GET/POST /api/users`, `PATCH/DELETE /api/users/{id}` | Admin: manage accounts |
 
+### Plays and likes
+
+The web app reports each play when a track ends or the listener moves on (`POST /api/plays`
+with `trackId`, `startedAt`, `playedMs`, `durationMs`, `skipped`, `context`). Only time
+actually listened counts, seeking doesn't. A play is `skipped` when the listener left before
+90 % of the track. Plays keep title, artist and album text, so history survives when a file
+is removed. These are the per-user signals for discovery later on.
+
+| Endpoint | |
+|----------|-|
+| `POST /api/plays`, `GET /api/plays?cursor=` | Report a play, listening history |
+| `GET /api/plays/albums?limit=` | Recently played albums |
+| `GET /api/likes?cursor=`, `PUT/DELETE /api/likes/{trackId}` | Liked songs |
+
+Tracks in API responses carry `liked` for the current user.
+
 Starting a scan is admin-only. The last admin can't be removed or demoted.
 
 ## Translations
