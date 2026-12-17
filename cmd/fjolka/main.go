@@ -71,6 +71,7 @@ func run(log *slog.Logger) error {
 		return fmt.Errorf("FJOLKA_TRUSTED_PROXIES: %w", err)
 	}
 	accounts := auth.New(pool)
+	var setupToken *auth.SetupToken
 	if cfg.AdminUser != "" {
 		created, err := accounts.EnsureAdmin(ctx, cfg.AdminUser, cfg.AdminPassword)
 		if err != nil {
@@ -80,8 +81,22 @@ func run(log *slog.Logger) error {
 			log.Info("created admin account", "username", cfg.AdminUser)
 		}
 	} else if setup, err := accounts.SetupRequired(ctx); err == nil && setup {
-		log.Warn("SETUP NOT FINISHED: no account exists yet, so the first visitor to the web app can create the admin account. " +
-			"Open the web app and finish the setup now, or set FJOLKA_ADMIN_USER and FJOLKA_ADMIN_PASSWORD")
+		if cfg.SetupToken != "" {
+			setupToken, err = auth.SetupTokenFrom(cfg.SetupToken)
+			if err != nil {
+				return fmt.Errorf("FJOLKA_SETUP_TOKEN: %w", err)
+			}
+			log.Warn("SETUP NOT FINISHED: no account exists yet. Open the web app and enter the setup token from FJOLKA_SETUP_TOKEN to create the admin account")
+		} else {
+			var shown string
+			setupToken, shown, err = auth.NewSetupToken()
+			if err != nil {
+				return fmt.Errorf("generate setup token: %w", err)
+			}
+			log.Warn("SETUP NOT FINISHED: no account exists yet. Open the web app and paste this setup token to create the admin account. "+
+				"It is valid until the setup is done or the server restarts. Or set FJOLKA_ADMIN_USER and FJOLKA_ADMIN_PASSWORD",
+				"setup_token", shown)
+		}
 	}
 	go sessionCleanup(ctx, accounts, log)
 	keys, err := auth.LoadKeys(ctx, pool, cfg.SecretKey, log)
@@ -170,7 +185,7 @@ func run(log *slog.Logger) error {
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
 			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
-			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies,
+			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies, SetupToken: setupToken,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyricsSvc,
 			Images: images,

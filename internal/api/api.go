@@ -62,6 +62,7 @@ type Server struct {
 	baseCtx context.Context
 	// proxies says which peers may set X-Forwarded-* headers; secureCookies
 	// forces the Secure flag on the session cookie.
+	setupToken    *auth.SetupToken
 	proxies       ProxyTrust
 	secureCookies bool
 }
@@ -106,6 +107,8 @@ type Deps struct {
 	TrustedProxies ProxyTrust
 	// SecureCookies always sets the Secure flag on the session cookie.
 	SecureCookies bool
+	// SetupToken is required by first-run setup; nil refuses setup over HTTP.
+	SetupToken *auth.SetupToken
 }
 
 func New(ctx context.Context, d Deps) *Server {
@@ -116,7 +119,7 @@ func New(ctx context.Context, d Deps) *Server {
 	srv := &Server{
 		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords,
-		proxies: d.TrustedProxies, secureCookies: d.SecureCookies,
+		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
 	if d.Pool != nil && d.AppPasswords != nil {
 		deps := subsonic.Deps{

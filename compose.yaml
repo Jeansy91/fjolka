@@ -15,6 +15,8 @@ services:
       FJOLKA_SCAN_INTERVAL: ${FJOLKA_SCAN_INTERVAL:-1h}
       FJOLKA_ADMIN_USER: ${FJOLKA_ADMIN_USER:-}
       FJOLKA_ADMIN_PASSWORD: ${FJOLKA_ADMIN_PASSWORD:-}
+      # One-time token for the web setup; empty = random, printed to the log.
+      FJOLKA_SETUP_TOKEN: ${FJOLKA_SETUP_TOKEN:-}
       # Encrypts Subsonic app passwords, see docs/subsonic.md; empty = generated and kept in the database.
       FJOLKA_SECRET_KEY: ${FJOLKA_SECRET_KEY:-}
       # Optional cover retouch service, e.g. http://retouch:8091 (profile "retouch"); empty = off.

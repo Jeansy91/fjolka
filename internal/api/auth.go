@@ -193,6 +193,8 @@ func (s *Server) authError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials):
 		writeError(w, http.StatusUnauthorized, err.Error())
+	case errors.Is(err, auth.ErrSetupToken):
+		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, auth.ErrTooManyAttempts):
 		w.Header().Set("Retry-After", "900")
 		writeError(w, http.StatusTooManyRequests, err.Error())
@@ -234,6 +236,8 @@ type credentials struct {
 	Username    string `json:"username"`
 	Password    string `json:"password"`
 	DisplayName string `json:"displayName"`
+	// SetupToken is only used by first-run setup.
+	SetupToken string `json:"setupToken"`
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
@@ -241,10 +245,26 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &c) {
 		return
 	}
+	required, err := s.auth.SetupRequired(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !required {
+		s.authError(w, r, auth.ErrSetupDone)
+		return
+	}
+	ip := s.clientIP(r)
+	if err := s.setupToken.Check(ip, c.SetupToken); err != nil {
+		s.log.Warn("failed setup attempt: wrong setup token", "ip", ip)
+		s.authError(w, r, err)
+		return
+	}
 	if _, err := s.auth.Setup(r.Context(), c.Username, c.DisplayName, c.Password); err != nil {
 		s.authError(w, r, err)
 		return
 	}
+	s.setupToken.Invalidate()
 	s.log.Info("created first admin account", "username", c.Username)
 	s.login(w, r.WithContext(context.WithValue(r.Context(), credentialsKey{}, c)))
 }
