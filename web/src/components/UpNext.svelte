@@ -198,7 +198,6 @@
   }
   li.suggestion {
     background: color-mix(in srgb, var(--fj-alt-tint) 70%, transparent);
-    box-shadow: inset 3px 0 0 var(--fj-alt);
   }
   li.suggestion .song:hover {
     background: var(--fj-alt-tint);

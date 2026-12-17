@@ -441,9 +441,6 @@
   }
   .blend.on {
     background: color-mix(in srgb, var(--fj-alt-tint) 70%, var(--fj-surface));
-    box-shadow:
-      0 0 0 1px var(--fj-line),
-      inset 3px 0 0 var(--fj-alt);
   }
   .spark {
     width: 40px;

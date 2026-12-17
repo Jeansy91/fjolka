@@ -49,7 +49,6 @@
     gap: 4px;
     border-radius: 14px;
     background: color-mix(in srgb, var(--fj-alt-tint) 70%, transparent);
-    box-shadow: inset 3px 0 0 var(--fj-alt);
   }
   .track {
     flex: 1;
@@ -152,6 +151,18 @@
     }
     .dur {
       display: none;
+    }
+    /* The reason wraps to a second line instead of being cut off. */
+    .by {
+      white-space: normal;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      line-height: 1.25;
+    }
+    .row {
+      min-height: 58px;
     }
     .track {
       gap: 10px;
