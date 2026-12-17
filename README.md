@@ -20,7 +20,8 @@ Fjolka is a self-hosted, Spotify-like music app for your own music library, simi
 
 ## Status
 
-Early. Library scanning, browsing, search, streaming and accounts work; see the
+Early. Library scanning, browsing, search, streaming with transcoding, accounts,
+likes, history and an editable queue work; see the
 [roadmap](docs/roadmap.md) for what comes next.
 
 ## Quick start
