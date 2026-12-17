@@ -105,6 +105,23 @@ export interface ArtistDetail extends Artist {
   topTracks: Track[];
   topScope: "you" | "everyone";
   appearsOn: Album[];
+  /** Artists that sound alike, those in the library first. */
+  similar: SimilarArtist[];
+}
+
+export type SimilaritySource = "listenbrainz" | "lastfm" | "local";
+
+/** An artist that sounds like another one; `id` and the picture fields are only set when it is in the library. */
+export interface SimilarArtist {
+  id?: number;
+  name: string;
+  mbid?: string;
+  inLibrary: boolean;
+  coverAlbumId?: number;
+  coverRev: number;
+  hasImage: boolean;
+  imageRev: number;
+  sources: SimilaritySource[];
 }
 
 export interface AlbumDetail extends Album {
@@ -176,6 +193,26 @@ export interface ArtistInfoStatus {
   failed: number;
   error?: string;
   artists: { eligible: number; withBio: number; withImage: number; pending: number };
+}
+
+export interface DiscoveryStatus {
+  online: boolean;
+  /** True when a Last.fm API key is configured. */
+  lastfm: boolean;
+  running: boolean;
+  startedAt?: string;
+  finishedAt?: string;
+  current?: string;
+  processed: number;
+  queued: number;
+  failed: number;
+  error?: string;
+  counts: { artistsTotal: number; artistsChecked: number; artistEdges: number; trackEdges: number; popularTracks: number };
+}
+
+export interface DiscoverySettings {
+  lastfm: boolean;
+  online: boolean;
 }
 
 export type CoverPreference = "local" | "fill" | "clean";
@@ -313,6 +350,11 @@ export const api = {
   setArtworkPreference: (preference: CoverPreference) =>
     request<ArtworkSettings>("PUT", "/api/settings/artwork", { preference }),
   startArtwork: () => request<void>("POST", "/api/artwork/run"),
+  discoveryStatus: () => get<DiscoveryStatus>("/api/discovery/status"),
+  startDiscovery: () => request<void>("POST", "/api/discovery/sync"),
+  discoverySettings: () => get<DiscoverySettings>("/api/settings/discovery"),
+  /** Stores the Last.fm API key; an empty string removes it. */
+  setLastfmKey: (lastfmKey: string) => request<DiscoverySettings>("PUT", "/api/settings/discovery", { lastfmKey }),
   coverCandidates: (albumId: number, signal?: AbortSignal) =>
     get<CoverCandidates>(`/api/albums/${albumId}/cover/candidates`, signal),
   setCover: (albumId: number, pick: { candidate: string } | { source: "local" | "auto" }) =>

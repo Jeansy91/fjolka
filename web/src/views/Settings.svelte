@@ -1,6 +1,6 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, accountError, ApiError, type ArtworkSettings, type CoverPreference, type MetadataStatus, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
+  import { api, accountError, ApiError, type ArtworkSettings, type CoverPreference, type DiscoverySettings, type DiscoveryStatus, type MetadataStatus, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
   import { number } from "../lib/format";
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
@@ -72,6 +72,7 @@
   let scan = $state<ScanStatus | null>(null);
   let stats = $state<Stats | null>(null);
   let meta = $state<MetadataStatus | null>(null);
+  let disc = $state<DiscoveryStatus | null>(null);
   $effect(() => {
     if (active !== "library") return;
     let timer: ReturnType<typeof setTimeout>;
@@ -90,7 +91,12 @@
       } catch {
         /* ignore */
       }
-      if (!stopped) timer = setTimeout(poll, scan?.running || meta?.running || meta?.artwork?.running || meta?.artistInfo?.running ? 1000 : 10000);
+      try {
+        disc = await api.discoveryStatus();
+      } catch {
+        /* ignore */
+      }
+      if (!stopped) timer = setTimeout(poll, scan?.running || meta?.running || meta?.artwork?.running || meta?.artistInfo?.running || disc?.running ? 1000 : 10000);
     };
     poll();
     return () => {
@@ -125,6 +131,28 @@
   async function startArtwork() {
     await api.startArtwork().catch(() => {});
     meta = await api.metadataStatus().catch(() => meta);
+  }
+  async function startDiscovery() {
+    await api.startDiscovery().catch(() => {});
+    disc = await api.discoveryStatus().catch(() => disc);
+  }
+  let discSettings = $state<DiscoverySettings | null>(null);
+  let lastfmKey = $state("");
+  let keyMsg = $state("");
+  $effect(() => {
+    if (active === "library") api.discoverySettings().then((d) => (discSettings = d)).catch(() => {});
+  });
+  async function saveLastfmKey(e: SubmitEvent, remove = false) {
+    e.preventDefault();
+    if (!remove && !lastfmKey.trim()) return;
+    try {
+      discSettings = await api.setLastfmKey(remove ? "" : lastfmKey.trim());
+      keyMsg = remove ? m.discovery_key_removed() : m.discovery_key_saved();
+      lastfmKey = "";
+      disc = await api.discoveryStatus().catch(() => disc);
+    } catch {
+      keyMsg = m.discovery_key_error();
+    }
   }
   const albumPercent = $derived(meta && meta.albums.total > 0 ? Math.round((meta.albums.matched / meta.albums.total) * 100) : 0);
 
@@ -423,6 +451,56 @@
                 {m.cover_run()}
               </button>
             </div>
+          {/if}
+        </section>
+        <section class="card">
+          <h2>{m.discovery_section()}</h2>
+          {#if disc}
+            {@const c = disc.counts}
+            <div class="progress" role="progressbar" aria-label={m.discovery_section()} aria-valuemin={0} aria-valuemax={100} aria-valuenow={c.artistsTotal > 0 ? Math.round((c.artistsChecked / c.artistsTotal) * 100) : 0}>
+              <span style:width={`${c.artistsTotal > 0 ? Math.round((c.artistsChecked / c.artistsTotal) * 100) : 0}%`}></span>
+            </div>
+            <p class="num">
+              <strong>{m.discovery_stats({ checked: number(c.artistsChecked, prefs.locale), total: number(c.artistsTotal, prefs.locale) })}</strong>
+              <span class="muted"> · {discSettings?.lastfm ?? disc.lastfm ? m.discovery_lastfm_on() : m.discovery_lastfm_off()}</span>
+            </p>
+            <p class="muted num">{m.discovery_edges({ artists: number(c.artistEdges, prefs.locale), tracks: number(c.trackEdges, prefs.locale), popular: number(c.popularTracks, prefs.locale) })}</p>
+            {#if disc.running}
+              <p class="muted num" role="status">
+                {m.discovery_running({ done: number(disc.processed, prefs.locale), total: number(disc.queued, prefs.locale) })}
+                {#if disc.current}<br />{m.metadata_current({ name: disc.current })}{/if}
+              </p>
+            {:else if disc.finishedAt}
+              <p class="muted">{m.discovery_last({ date: dateFmt.format(new Date(disc.finishedAt)) })}</p>
+            {/if}
+            {#if disc.error}<p class="note">{disc.error}</p>{/if}
+            <p class="muted">{m.discovery_hint()}</p>
+            {#if !disc.online}<p class="note">{m.discovery_offline()}</p>{/if}
+            <div class="row">
+              <button type="button" class="btn btn-primary" disabled={disc.running} onclick={startDiscovery}>{m.discovery_run()}</button>
+            </div>
+            <form onsubmit={saveLastfmKey}>
+              <label>
+                <span>{m.discovery_lastfm_label()}</span>
+                <input
+                  bind:value={lastfmKey}
+                  type="password"
+                  autocomplete="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  maxlength="128"
+                  placeholder={discSettings?.lastfm ? m.discovery_lastfm_placeholder_set() : m.discovery_lastfm_placeholder()}
+                />
+                <small class="muted">{m.discovery_lastfm_hint()}</small>
+              </label>
+              <div class="row">
+                <button type="submit" class="btn btn-secondary" disabled={!lastfmKey.trim()}>{m.save()}</button>
+                {#if discSettings?.lastfm}
+                  <button type="button" class="btn btn-quiet" onclick={(e) => saveLastfmKey(e as unknown as SubmitEvent, true)}>{m.discovery_key_remove()}</button>
+                {/if}
+                {#if keyMsg}<span class="muted" role="status">{keyMsg}</span>{/if}
+              </div>
+            </form>
           {/if}
         </section>
       {:else if active === "people"}
