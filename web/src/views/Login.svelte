@@ -4,6 +4,8 @@
   import { prefs } from "../lib/prefs.svelte";
   import { session } from "../lib/session.svelte";
   import Icon from "../components/Icon.svelte";
+  import LoginBackdrop from "../components/LoginBackdrop.svelte";
+  import LogoMark from "../components/LogoMark.svelte";
 
   // One form for both first-run setup and normal sign-in.
   let { mode }: { mode: "setup" | "login" } = $props();
@@ -30,6 +32,8 @@
   }
 </script>
 
+<LoginBackdrop />
+
 <div class="wrap">
   <div class="tools">
     <button type="button" class="icon-btn" aria-label={m.language_switch()} title={m.language_switch()} onclick={() => prefs.toggleLocale()}>
@@ -46,7 +50,7 @@
   </div>
 
   <main class="card box">
-    <div class="wordmark"><span class="mark" aria-hidden="true"></span>fjolka</div>
+    <div class="wordmark"><LogoMark size={30} />fjolka</div>
     <h1>{mode === "setup" ? m.setup_title() : m.login_title()}</h1>
     {#if mode === "setup"}<p class="muted">{m.setup_body()}</p>{/if}
 
@@ -88,11 +92,14 @@
     align-items: center;
     justify-content: center;
     padding: 24px 16px;
+    position: relative;
+    z-index: 1;
   }
   .tools {
     position: fixed;
     top: 16px;
     right: 16px;
+    z-index: 2;
     display: flex;
     gap: 8px;
   }
@@ -107,6 +114,7 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
+    box-shadow: 0 24px 60px -20px rgb(0 0 0 / 0.35);
   }
   .wordmark {
     display: flex;
@@ -116,12 +124,6 @@
     font-weight: 700;
     letter-spacing: -0.03em;
     margin-bottom: 12px;
-  }
-  .mark {
-    width: 26px;
-    height: 26px;
-    border-radius: 8px;
-    background: var(--fj-block);
   }
   h1 {
     font-size: 28px;

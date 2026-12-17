@@ -21,6 +21,13 @@
   // Members who open an admin section see their profile instead.
   const active = $derived(sections.some((s) => s.id === section) ? section : "profile");
 
+  // On narrow screens the section list scrolls sideways: keep the active one visible.
+  let sideNav = $state<HTMLElement>();
+  $effect(() => {
+    active;
+    sideNav?.querySelector<HTMLElement>("a.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
 
   // Profile
@@ -152,7 +159,7 @@
   <h1 class="page-title">{m.settings()}</h1>
 
   <div class="layout">
-    <nav class="side" aria-label={m.settings()}>
+    <nav class="side" bind:this={sideNav} aria-label={m.settings()}>
       {#each sections as s (s.id)}
         <a href={`/settings/${s.id}`} class:active={active === s.id} aria-current={active === s.id ? "page" : undefined}>
           <Icon name={s.icon} />
