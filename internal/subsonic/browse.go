@@ -192,12 +192,12 @@ func (s *Server) getMusicDirectory(c *call) error {
 }
 
 // getGenres counts songs and albums per genre; spellings that differ only
-// in case are one genre.
+// in case are one genre, shown in its most common spelling.
 func (s *Server) getGenres(c *call) error {
 	rows, err := s.db.Query(c.ctx(), `
-		SELECT min(genre), count(*), count(DISTINCT album_id)
+		SELECT mode() WITHIN GROUP (ORDER BY genre COLLATE "C"), count(*), count(DISTINCT album_id)
 		  FROM tracks WHERE genre IS NOT NULL AND genre <> ''
-		 GROUP BY lower(genre) ORDER BY lower(min(genre))`)
+		 GROUP BY lower(genre) ORDER BY lower(genre)`)
 	if err != nil {
 		return err
 	}
