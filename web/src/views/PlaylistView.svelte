@@ -1,0 +1,564 @@
+<script lang="ts">
+  // One playlist: cover, play and shuffle, the switch for suggestions, and its songs. With suggestions
+  // on, fitting songs that are not in the playlist sit between its songs (one after every few songs);
+  // "+" makes one a real entry at its place, "×" drops it. Suggestions are never saved by themselves.
+  import { untrack } from "svelte";
+  import { m } from "../lib/paraglide/messages.js";
+  import { api, ApiError, type Playlist, type Suggestion, type Track } from "../lib/api";
+  import { duration } from "../lib/format";
+  import { blendedEntries, blendEvery, interleave, playEntries, suggestionCount, type Entry, type Placed } from "../lib/playlists";
+  import { reasonText } from "../lib/reasons";
+  import { router } from "../lib/router.svelte";
+  import { session } from "../lib/session.svelte";
+  import { toast } from "../lib/toast.svelte";
+  import Icon from "../components/Icon.svelte";
+  import MixCover from "../components/MixCover.svelte";
+  import Modal from "../components/Modal.svelte";
+  import PlaylistNameDialog from "../components/PlaylistNameDialog.svelte";
+  import SuggestionRow from "../components/SuggestionRow.svelte";
+  import TrackRow from "../components/TrackRow.svelte";
+  import VirtualList from "../components/VirtualList.svelte";
+
+  let { id }: { id: number } = $props();
+
+  let playlist = $state<Playlist | null>(null);
+  let tracks = $state<Track[]>([]);
+  let status = $state<"loading" | "ok" | "missing" | "error">("loading");
+  let reload = $state(0);
+
+  let menuOpen = $state(false);
+  let renaming = $state(false);
+  let deleting = $state(false);
+  let menuRoot = $state<HTMLDivElement>();
+
+  $effect(() => {
+    reload;
+    const ctrl = new AbortController();
+    status = "loading";
+    api
+      .playlist(id, ctrl.signal)
+      .then((d) => {
+        const { tracks: list, ...meta } = d;
+        playlist = meta;
+        tracks = list;
+        status = "ok";
+      })
+      .catch((e) => {
+        if (e.name === "AbortError") return;
+        status = e.status === 404 ? "missing" : "error";
+      });
+    return () => ctrl.abort();
+  });
+
+  // --- Suggestions -------------------------------------------------------------------------
+
+  const level = $derived(session.user?.playlistBlend ?? 0);
+  const every = $derived(blendEvery(level));
+  const own = $derived(playlist?.own ?? false);
+  const active = $derived(own && !!playlist?.blend && every > 0 && tracks.length > 0);
+  const need = $derived(active ? suggestionCount(tracks.length, every) : 0);
+
+  let placed = $state<Placed[]>([]);
+  let dismissed: number[] = [];
+  let suggestionsFailed = $state(false);
+  let adding = $state<number | null>(null);
+  let gen = 0;
+  let loading = false;
+
+  // The spots for suggestions: after every `every` songs, the last one after the final songs.
+  function freeSpots(songs: number): number[] {
+    const spots = Array.from({ length: suggestionCount(songs, every) }, (_, j) => Math.min((j + 1) * every, songs));
+    for (const p of placed) {
+      const i = spots.indexOf(p.after);
+      if (i >= 0) spots.splice(i, 1);
+    }
+    return spots;
+  }
+
+  /** Fetches suggestions until every spot has one. */
+  async function fill() {
+    if (!active || loading || placed.length >= need) return;
+    const mine = gen;
+    loading = true;
+    try {
+      const wanted = need - placed.length;
+      const exclude = [...placed.map((p) => p.suggestion.track.id), ...dismissed].slice(-400);
+      const got = await api.playlistSuggestions(id, wanted, exclude);
+      if (mine !== gen) return;
+      const spots = freeSpots(tracks.length);
+      const next = got.slice(0, spots.length).map((suggestion, i) => ({ suggestion, after: spots[i] }));
+      placed = [...placed, ...next];
+      suggestionsFailed = false;
+    } catch {
+      if (mine === gen) suggestionsFailed = true;
+    } finally {
+      if (mine === gen) loading = false;
+    }
+  }
+
+  // Start over when suggestions are switched on or off, their frequency changes or another playlist opens.
+  $effect(() => {
+    active;
+    every;
+    id;
+    untrack(() => {
+      gen++;
+      loading = false;
+      placed = [];
+      dismissed = [];
+      suggestionsFailed = false;
+      if (active) fill();
+    });
+  });
+
+  // Songs were added or removed: drop what no longer has a spot, then fill up.
+  $effect(() => {
+    need;
+    untrack(() => {
+      if (placed.length > need) placed = placed.slice(0, need);
+      else fill();
+    });
+  });
+
+  const entries = $derived<Entry[]>(interleave(tracks, active ? placed : []));
+
+  function dismiss(s: Suggestion) {
+    dismissed.push(s.track.id);
+    placed = placed.filter((p) => p.suggestion !== s);
+    fill();
+  }
+
+  /** Makes a suggestion a real entry at the spot where it is shown. */
+  async function accept(p: Placed) {
+    const pl = playlist;
+    if (!pl || adding !== null) return;
+    adding = p.suggestion.track.id;
+    const at = Math.min(p.after, tracks.length);
+    try {
+      const updated = await api.addToPlaylist(pl.id, [p.suggestion.track.id], at);
+      playlist = updated;
+      tracks.splice(at, 0, p.suggestion.track);
+      // The others keep their place between the same songs.
+      placed = placed.filter((q) => q !== p).map((q) => (q.after > at ? { ...q, after: q.after + 1 } : q));
+      toast.show(m.playlist_added_one({ name: pl.name, title: p.suggestion.track.title }));
+      fill();
+    } catch {
+      toast.show(m.playlist_failed());
+    } finally {
+      adding = null;
+    }
+  }
+
+  async function removeAt(index: number) {
+    const pl = playlist;
+    const t = tracks[index];
+    if (!pl || !t) return;
+    try {
+      await api.removeFromPlaylist(pl.id, index, t.id);
+      tracks.splice(index, 1);
+      placed = placed.map((q) => (q.after > index ? { ...q, after: q.after - 1 } : q));
+      playlist = { ...pl, songCount: pl.songCount - 1, durationMs: Math.max(pl.durationMs - t.durationMs, 0) };
+      toast.show(m.playlist_removed());
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        toast.show(m.playlist_changed());
+        reload++;
+      } else toast.show(m.playlist_failed());
+    }
+  }
+
+  async function toggleBlend() {
+    const pl = playlist;
+    if (!pl) return;
+    const next = !pl.blend;
+    playlist = { ...pl, blend: next };
+    try {
+      playlist = await api.updatePlaylist(pl.id, { blend: next });
+    } catch {
+      playlist = pl;
+      toast.show(m.playlist_failed());
+    }
+  }
+
+  // --- Playing -----------------------------------------------------------------------------
+
+  function play(start = 0) {
+    playEntries(entries, start, id);
+  }
+
+  function shuffle() {
+    playEntries(
+      blendedEntries(
+        tracks,
+        placed.map((p) => p.suggestion),
+        active ? every : 0,
+        true,
+      ),
+      0,
+      id,
+    );
+  }
+
+  // --- Menu --------------------------------------------------------------------------------
+
+  async function confirmDelete() {
+    try {
+      await api.deletePlaylist(id);
+      deleting = false;
+      toast.show(m.playlist_deleted());
+      router.go("/playlists");
+    } catch {
+      deleting = false;
+      toast.show(m.playlist_failed());
+    }
+  }
+
+  function onfocusout(e: FocusEvent) {
+    if (menuRoot && !menuRoot.contains(e.relatedTarget as Node | null)) menuOpen = false;
+  }
+</script>
+
+{#if status === "missing"}
+  <div class="page gone">
+    <h1 class="page-title">{m.playlist_gone_title()}</h1>
+    <p class="muted">{m.playlist_gone_body()}</p>
+    <a class="btn btn-secondary" href="/playlists">{m.playlist_to_all()}</a>
+  </div>
+{:else if status === "error"}
+  <div class="page">
+    <p class="muted">{m.load_error()}</p>
+    <button type="button" class="btn btn-secondary" onclick={() => reload++}>{m.retry()}</button>
+  </div>
+{:else if playlist}
+  <div class="page">
+    <header class="head">
+      <div class="art">
+        <MixCover mix={playlist} size="clamp(168px, 24vw, 260px)" radius="26px" />
+      </div>
+      <div class="info">
+        <span class="kind muted">{m.playlist_kind()}{#if !own} · {m.playlist_by({ name: playlist.owner })}{/if}</span>
+        <h1 class="page-title">{playlist.name}</h1>
+        <p class="muted meta num">{m.track_count({ count: String(playlist.songCount) })} · {duration(playlist.durationMs)}</p>
+        <div class="actions">
+          <button type="button" class="btn btn-primary" disabled={entries.length === 0} onclick={() => play()}>
+            <Icon name="play" size={16} />
+            {m.play()}
+          </button>
+          <button type="button" class="btn btn-secondary" disabled={tracks.length === 0} onclick={shuffle}>
+            <Icon name="shuffle" size={16} />
+            {m.shuffle()}
+          </button>
+          {#if own}
+            <!-- svelte-ignore a11y_no_static_element_interactions (focus tracking only) -->
+            <div class="menu-root" bind:this={menuRoot} {onfocusout} onkeydown={(e) => e.key === "Escape" && (menuOpen = false)}>
+              <button
+                type="button"
+                class="icon-btn"
+                aria-label={m.playlist_menu()}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onclick={() => (menuOpen = !menuOpen)}
+              >
+                <Icon name="dots" />
+              </button>
+              {#if menuOpen}
+                <div class="menu card" role="menu">
+                  <button
+                    role="menuitem"
+                    type="button"
+                    onclick={() => {
+                      menuOpen = false;
+                      renaming = true;
+                    }}><Icon name="pencil" />{m.playlist_rename()}</button
+                  >
+                  <button
+                    role="menuitem"
+                    type="button"
+                    onclick={() => {
+                      menuOpen = false;
+                      deleting = true;
+                    }}><Icon name="close" />{m.playlist_delete()}</button
+                  >
+                </div>
+              {/if}
+            </div>
+          {/if}
+        </div>
+      </div>
+    </header>
+
+    {#if own}
+      <section class="blend card" class:on={active}>
+        <span class="spark" aria-hidden="true"><Icon name="sparkle" size={20} /></span>
+        <div class="blend-text">
+          <span class="blend-title" id="blend-label">{m.playlist_blend()}</span>
+          <span class="muted blend-hint">
+            {#if every === 0}
+              {m.playlist_blend_off_setting()} <a href="/settings/playback">{m.playlist_blend_change()}</a>
+            {:else if suggestionsFailed && active}
+              {m.playlist_suggestions_failed()}
+            {:else}
+              {m.playlist_blend_hint()}
+            {/if}
+          </span>
+        </div>
+        <button
+          type="button"
+          class="switch"
+          role="switch"
+          aria-checked={playlist.blend && every > 0}
+          aria-labelledby="blend-label"
+          disabled={every === 0}
+          onclick={toggleBlend}
+        >
+          <span class="knob"></span>
+        </button>
+      </section>
+    {/if}
+
+    {#if tracks.length === 0}
+      <section class="card empty">
+        <h2>{m.playlist_empty_title()}</h2>
+        <p class="muted">{m.playlist_empty_body()}</p>
+      </section>
+    {:else}
+      <VirtualList items={entries} key={(e, i) => (e.kind === "song" ? `s${e.index}:${e.track.id}` : `g${e.track.id}:${i}`)} tag="ol" frame="card" class="playlist-list">
+        {#snippet item(e, i)}
+          {#if e.kind === "song"}
+            <TrackRow track={e.track} number={e.index + 1} onplay={() => play(i)} onremove={own ? () => removeAt(e.index) : undefined} />
+          {:else}
+            {@const p = placed.find((q) => q.suggestion.track.id === e.track.id)}
+            <SuggestionRow
+              track={e.track}
+              reason={reasonText(e.reason)}
+              busy={adding !== null}
+              onplay={() => play(i)}
+              onadd={() => p && accept(p)}
+              ondismiss={() => p && dismiss(p.suggestion)}
+            />
+          {/if}
+        {/snippet}
+      </VirtualList>
+    {/if}
+  </div>
+
+  {#if renaming}
+    <PlaylistNameDialog
+      {playlist}
+      onclose={() => (renaming = false)}
+      ondone={(p) => {
+        renaming = false;
+        playlist = { ...playlist!, name: p.name };
+      }}
+    />
+  {/if}
+  {#if deleting}
+    <Modal title={m.playlist_delete_title({ name: playlist.name })} width={440} onclose={() => (deleting = false)}>
+      <p class="muted body">{m.playlist_delete_body()}</p>
+      {#snippet footer()}
+        <button type="button" class="btn btn-secondary" onclick={() => (deleting = false)}>{m.cancel()}</button>
+        <button type="button" class="btn btn-primary" onclick={confirmDelete}>{m.playlist_delete_confirm()}</button>
+      {/snippet}
+    </Modal>
+  {/if}
+{:else}
+  <div class="page" aria-busy="true"></div>
+{/if}
+
+<style>
+  .head {
+    display: flex;
+    gap: 32px;
+    align-items: flex-end;
+    margin-bottom: 20px;
+    padding: 20px;
+    border-radius: 32px;
+    background: color-mix(in srgb, var(--fj-block) 18%, var(--fj-surface));
+  }
+  .info {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .kind {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .page-title {
+    overflow-wrap: anywhere;
+  }
+  .meta {
+    margin: 0;
+    font-size: 15px;
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-top: 6px;
+  }
+  .menu-root {
+    position: relative;
+  }
+  .menu {
+    position: absolute;
+    left: 0;
+    top: 48px;
+    min-width: 220px;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    z-index: 20;
+    box-shadow: 0 16px 40px -16px rgb(0 0 0 / 0.35);
+  }
+  .menu button {
+    height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    text-align: left;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    white-space: nowrap;
+  }
+  .menu button:hover,
+  .menu button:focus-visible {
+    background: var(--fj-tint);
+  }
+
+  .blend {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 14px 18px;
+    margin-bottom: 20px;
+    border-radius: 20px;
+  }
+  .blend.on {
+    background: color-mix(in srgb, var(--fj-alt-tint) 70%, var(--fj-surface));
+    box-shadow:
+      0 0 0 1px var(--fj-line),
+      inset 3px 0 0 var(--fj-alt);
+  }
+  .spark {
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 20px;
+    background: var(--fj-alt-tint);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .blend-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .blend-title {
+    font-weight: 700;
+    font-size: 16px;
+  }
+  .blend-hint {
+    font-size: 14px;
+    line-height: 1.35;
+  }
+  .blend-hint a {
+    color: var(--fj-text);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .switch {
+    position: relative;
+    width: 52px;
+    height: 32px;
+    flex-shrink: 0;
+    border: 0;
+    border-radius: 16px;
+    background: var(--fj-track);
+    padding: 0;
+    transition: background 0.15s;
+  }
+  .switch[aria-checked="true"] {
+    background: var(--fj-block);
+  }
+  .switch:disabled {
+    opacity: 0.5;
+  }
+  .knob {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: var(--fj-surface);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+    transition: transform 0.15s;
+  }
+  .switch[aria-checked="true"] .knob {
+    transform: translateX(20px);
+  }
+  .switch:focus-visible {
+    outline: 3px solid var(--fj-text);
+    outline-offset: 2px;
+  }
+
+  :global(.playlist-list) {
+    list-style: none;
+    margin: 0;
+    padding: 12px;
+  }
+  .empty {
+    padding: 24px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .empty h2 {
+    font-size: 20px;
+  }
+  .empty p,
+  .body {
+    margin: 0;
+  }
+  .gone {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    align-items: flex-start;
+  }
+  @media (max-width: 720px) {
+    .head {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 18px;
+      padding: 16px;
+      border-radius: 26px;
+    }
+    .art {
+      align-self: center;
+    }
+    .page-title {
+      font-size: 30px;
+    }
+    .blend {
+      padding: 12px 14px;
+      gap: 12px;
+    }
+    .spark {
+      display: none;
+    }
+    :global(.playlist-list) {
+      padding: 6px;
+    }
+  }
+</style>

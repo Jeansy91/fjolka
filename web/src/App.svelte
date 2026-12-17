@@ -6,8 +6,9 @@
   import Header from "./components/Header.svelte";
   import PlayerBar from "./components/PlayerBar.svelte";
   import Toast from "./components/Toast.svelte";
-  import ComingSoon from "./components/ComingSoon.svelte";
   import MixView from "./views/MixView.svelte";
+  import Playlists from "./views/Playlists.svelte";
+  import PlaylistView from "./views/PlaylistView.svelte";
   import RadioView from "./views/RadioView.svelte";
   import Discover from "./views/Discover.svelte";
   import Requests from "./views/Requests.svelte";
@@ -63,7 +64,9 @@
     {:else if route.name === "radio"}
       <RadioView />
     {:else if route.name === "playlists"}
-      <ComingSoon title={m.playlists_soon_title()} body={m.playlists_soon_body()} />
+      <Playlists />
+    {:else if route.name === "playlist"}
+      <PlaylistView id={route.id} />
     {:else if route.name === "requests"}
       <Requests q={route.q} tab={route.tab} />
     {:else if route.name === "requestArtist"}

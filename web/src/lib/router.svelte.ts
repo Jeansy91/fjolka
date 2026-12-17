@@ -21,6 +21,7 @@ export type Route =
   | { name: "mix"; id: number }
   | { name: "radio" }
   | { name: "playlists" }
+  | { name: "playlist"; id: number }
   | { name: "requests"; q: string; tab: RequestsTab }
   | { name: "requestArtist"; mbid: string }
   | { name: "settings"; section: SettingsSection }
@@ -59,8 +60,10 @@ function parse(url: URL): Route {
         return { name: "requests", q: url.searchParams.get("q") ?? "", tab: name as RequestsTab };
       }
     case "radio":
-    case "playlists":
       return { name: parts[0] };
+    case "playlists":
+      if (parts.length === 1) return { name: "playlists" };
+      return Number.isInteger(id) && id > 0 && parts.length === 2 ? { name: "playlist", id } : { name: "notfound" };
     case "settings":
       return {
         name: "settings",

@@ -8,6 +8,7 @@
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
   import RadioChip from "./RadioChip.svelte";
+  import SuggestionChip from "./SuggestionChip.svelte";
   import { reasonText } from "../lib/reasons";
 
   // `onclose` turns the panel into the floating queue opened from the player.
@@ -89,8 +90,9 @@
   {:else}
     <ol class:dragging={!!drag}>
       {#each items as { track: t, index, key } (key)}
-        {@const why = reasonText(player.reasonAt(index))}
-        <li class:lifted={drag?.from === index} style:transform={shift(index)}>
+        {@const sug = player.suggestionAt(index)}
+        {@const why = reasonText(sug ?? player.reasonAt(index))}
+        <li class:lifted={drag?.from === index} class:suggestion={!!sug} style:transform={shift(index)}>
           <button
             type="button"
             class="handle"
@@ -104,7 +106,10 @@
           <button type="button" class="song" onclick={() => player.playAt(index)}>
             <Cover albumId={t.album.id} hasCover={t.hasCover} rev={t.coverRev} size="44px" radius="10px" />
             <span class="meta">
-              <span class="title">{t.title}</span>
+              <span class="head">
+                <span class="title">{t.title}</span>
+                {#if sug}<SuggestionChip />{/if}
+              </span>
               <span class="muted small">{t.artist.name}</span>
               {#if why}<span class="why">{why}</span>{/if}
             </span>
@@ -190,6 +195,19 @@
     gap: 2px;
     border-radius: 14px;
     background: var(--fj-surface);
+  }
+  li.suggestion {
+    background: color-mix(in srgb, var(--fj-alt-tint) 70%, transparent);
+    box-shadow: inset 3px 0 0 var(--fj-alt);
+  }
+  li.suggestion .song:hover {
+    background: var(--fj-alt-tint);
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
   }
   ol.dragging li {
     transition: transform 0.15s ease;
