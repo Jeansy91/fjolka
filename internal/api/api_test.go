@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/testaudio"
@@ -38,7 +40,12 @@ func setup(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
 			"title": fmt.Sprintf("Song %d", i), "artist": artist, "album": fmt.Sprintf("Album %d", i), "track": "1",
 		})
 	}
-	if err := os.WriteFile(filepath.Join(root, "Sigur Rós", "Album", "folder.png"), []byte("\x89PNG\r\n\x1a\nfake"), 0o600); err != nil {
+	if out, err := exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=600x600", "-frames:v", "1",
+		filepath.Join(root, "Sigur Rós", "Album", "folder.png")).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// A broken image: thumbnails fail and the original is sent instead.
+	if err := os.WriteFile(filepath.Join(root, "Artist 1", "Album", "folder.png"), []byte("\x89PNG\r\n\x1a\nfake"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	web := t.TempDir()
@@ -54,6 +61,7 @@ func setup(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
 	srv := httptest.NewServer(New(context.Background(), Deps{
 		Library: library.New(pool), Scanner: sc, Auth: auth.New(pool),
 		MusicDir: root, WebDir: web, Log: log,
+		Images:     imaging.New("ffmpeg", t.TempDir(), 2, log),
 		Transcoder: transcode.New(transcode.Options{FFmpeg: "ffmpeg", CacheDir: t.TempDir(), CacheSize: 1 << 30, Workers: 2, Log: log}),
 	}).Handler())
 	t.Cleanup(srv.Close)
@@ -209,6 +217,36 @@ func TestBrowseSearchStream(t *testing.T) {
 	cover := get(t, fmt.Sprintf("%s/api/albums/%d/cover", srv.URL, album.ID), nil)
 	if cover.StatusCode != 200 || cover.Header.Get("Content-Type") != "image/png" {
 		t.Fatalf("cover: %d %s", cover.StatusCode, cover.Header.Get("Content-Type"))
+	}
+	thumbURL := fmt.Sprintf("%s/api/albums/%d/cover?size=128", srv.URL, album.ID)
+	thumb := get(t, thumbURL, nil)
+	tb, _ := io.ReadAll(thumb.Body)
+	if thumb.StatusCode != 200 || thumb.Header.Get("Content-Type") != "image/webp" || !bytes.HasPrefix(tb, []byte("RIFF")) {
+		t.Fatalf("thumbnail: %d %s", thumb.StatusCode, thumb.Header.Get("Content-Type"))
+	}
+	if thumb.Header.Get("ETag") == cover.Header.Get("ETag") {
+		t.Error("thumbnail and original share an ETag")
+	}
+	if res := get(t, thumbURL, map[string]string{"If-None-Match": thumb.Header.Get("ETag")}); res.StatusCode != http.StatusNotModified {
+		t.Errorf("thumbnail revalidation: %d", res.StatusCode)
+	}
+	var all library.Page[library.Album]
+	getJSON(t, srv.URL+"/api/albums?limit=10", &all)
+	checked := false
+	for _, a := range all.Items {
+		if a.Artist.Name == "Artist 1" {
+			checked = true
+			res := get(t, fmt.Sprintf("%s/api/albums/%d/cover?size=64", srv.URL, a.ID), nil)
+			if res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/png" {
+				t.Errorf("broken cover fallback: %d %s", res.StatusCode, res.Header.Get("Content-Type"))
+			}
+		}
+	}
+	if !checked {
+		t.Error("album with the broken cover not found")
+	}
+	if res := get(t, strings.Replace(thumbURL, "128", "100", 1), nil); res.StatusCode != 400 {
+		t.Errorf("odd thumbnail size: %d, want 400", res.StatusCode)
 	}
 
 	for _, path := range []string{"/api/albums/999999", "/api/tracks/999999/stream", "/api/nope"} {

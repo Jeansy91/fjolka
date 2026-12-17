@@ -219,7 +219,12 @@ class Player {
         title: track.title,
         artist: track.artist.name,
         album: track.album.name,
-        artwork: track.hasCover ? [{ src: coverUrl(track.album.id) }] : [],
+        artwork: track.hasCover
+          ? [
+              { src: coverUrl(track.album.id, 256), sizes: "256x256", type: "image/webp" },
+              { src: coverUrl(track.album.id, 512), sizes: "512x512", type: "image/webp" },
+            ]
+          : [],
       });
     }
   }

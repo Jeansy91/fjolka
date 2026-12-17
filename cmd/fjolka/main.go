@@ -19,6 +19,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/config"
 	"github.com/jeansy91/fjolka/internal/db"
+	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/transcode"
@@ -72,8 +73,9 @@ func run(log *slog.Logger) error {
 		Handler: api.New(ctx, api.Deps{
 			Library: library.New(pool), Scanner: sc, Auth: accounts,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
+			Images: imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log),
 			Transcoder: transcode.New(transcode.Options{
-				FFmpeg: cfg.FFmpeg, CacheDir: transcodeCache(cfg.CacheDir),
+				FFmpeg: cfg.FFmpeg, CacheDir: subdir(cfg.CacheDir, "transcode"),
 				CacheSize: cfg.TranscodeCacheSize, Workers: cfg.TranscodeWorkers, Log: log,
 			}),
 		}).Handler(),
@@ -157,9 +159,10 @@ func sessionCleanup(ctx context.Context, accounts *auth.Service, log *slog.Logge
 	}
 }
 
-func transcodeCache(dir string) string {
+// subdir returns a folder inside the cache dir, or "" if there is none.
+func subdir(dir, name string) string {
 	if dir == "" {
 		return ""
 	}
-	return filepath.Join(dir, "transcode")
+	return filepath.Join(dir, name)
 }

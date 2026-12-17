@@ -40,7 +40,7 @@
 {:else if album}
   <div class="page">
     <header class="album-head">
-      <Cover albumId={album.id} hasCover={album.hasCover} size="clamp(160px, 22vw, 260px)" radius="24px" alt={album.title} />
+      <Cover albumId={album.id} hasCover={album.hasCover} size="clamp(160px, 22vw, 260px)" sizes="260px" radius="24px" alt={album.title} />
       <div class="info">
         <h1 class="page-title">{album.title}</h1>
         <p class="byline">

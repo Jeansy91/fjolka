@@ -20,6 +20,7 @@ import (
 	"go.senan.xyz/taglib"
 
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/transcode"
@@ -30,6 +31,7 @@ type Server struct {
 	scanner *scanner.Scanner
 	auth    *auth.Service
 	tc      *transcode.Service
+	img     *imaging.Service
 	// musicDir is the absolute library root; files outside it are never served.
 	musicDir string
 	webDir   string
@@ -45,9 +47,11 @@ type Deps struct {
 	Auth    *auth.Service
 	// Transcoder is optional; without it only original files are served.
 	Transcoder *transcode.Service
-	MusicDir   string
-	WebDir     string
-	Log        *slog.Logger
+	// Images is optional; without it covers are served at full size.
+	Images   *imaging.Service
+	MusicDir string
+	WebDir   string
+	Log      *slog.Logger
 }
 
 func New(ctx context.Context, d Deps) *Server {
@@ -56,7 +60,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	return &Server{
-		lib: d.Library, scanner: d.Scanner, auth: d.Auth, tc: d.Transcoder,
+		lib: d.Library, scanner: d.Scanner, auth: d.Auth, tc: d.Transcoder, img: d.Images,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx,
 	}
 }
@@ -381,7 +385,7 @@ func (s *Server) transcode(w http.ResponseWriter, r *http.Request, path string, 
 var imageTypes = map[string]string{".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 
 // cover serves a folder image, or the art embedded in an audio file.
-// Pre-scaled AVIF/WebP variants are planned for a later milestone.
+// With ?size=64|128|256|512 it sends a square WebP thumbnail instead.
 func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
@@ -403,12 +407,37 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "cover missing")
 		return
 	}
+	px, _ := strconv.Atoi(r.URL.Query().Get("size"))
+	if px != 0 && !imaging.ValidSize(px) {
+		writeError(w, http.StatusBadRequest, "size must be one of 64, 128, 256, 512")
+		return
+	}
+	// Thumbnails are made (or found in the cache) before the ETag check,
+	// because the ETag says which of the two variants is sent.
+	scaled := ""
+	if px != 0 && s.img.Available() {
+		if p, err := s.img.Scaled(r.Context(), imaging.Source{Path: path, ModTime: fi.ModTime(), Size: fi.Size()}, px); err == nil {
+			scaled = p
+		}
+	}
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	etag := `"` + strconv.FormatInt(fi.ModTime().UnixMicro(), 36) + "-" + strconv.FormatInt(fi.Size(), 36) + `"`
+	etag := strconv.FormatInt(fi.ModTime().UnixMicro(), 36) + "-" + strconv.FormatInt(fi.Size(), 36)
+	if scaled != "" {
+		etag += "-" + strconv.Itoa(px)
+	}
+	etag = `"` + etag + `"`
 	w.Header().Set("ETag", etag)
 	if r.Header.Get("If-None-Match") == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
+	}
+	if scaled != "" {
+		if f, err := os.Open(scaled); err == nil { //nolint:gosec // path built by imaging inside its cache dir
+			defer f.Close()
+			w.Header().Set("Content-Type", "image/webp")
+			http.ServeContent(w, r, "", fi.ModTime(), f)
+			return
+		}
 	}
 	ext := strings.ToLower(filepath.Ext(path))
 	if ct, ok := imageTypes[ext]; ok {

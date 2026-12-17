@@ -49,7 +49,7 @@ cd web && npm install && npm run dev
 | `FJOLKA_SCAN_WORKERS` | CPU count, max 8 | Files read in parallel |
 | `FJOLKA_ADMIN_USER`, `FJOLKA_ADMIN_PASSWORD` | unset | Create this admin on start if no account exists. Otherwise the web app asks for the first account. |
 | `FJOLKA_FFMPEG` | `ffmpeg` | ffmpeg binary for transcoding |
-| `FJOLKA_CACHE_DIR` | user cache dir + `/fjolka` (`/cache` in Docker) | Transcode cache and other derived files |
+| `FJOLKA_CACHE_DIR` | user cache dir + `/fjolka` (`/cache` in Docker) | Transcodes and cover thumbnails |
 | `FJOLKA_TRANSCODE_CACHE_SIZE` | `2G` | Limit for cached transcodes (`K`, `M`, `G`, `T`) |
 | `FJOLKA_TRANSCODE_WORKERS` | half the CPU count | Concurrent ffmpeg processes |
 
@@ -91,11 +91,20 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/albums?sort=title\|recent&cursor=&limit=` | Albums |
 | `GET /api/albums/random?limit=` | Random albums |
 | `GET /api/albums/{id}` | Album with tracks |
-| `GET /api/albums/{id}/cover` | Cover image |
+| `GET /api/albums/{id}/cover?size=` | Cover image; with `size` 64, 128, 256 or 512 a square WebP thumbnail |
 | `GET /api/tracks/{id}/stream` | Original audio file, supports `Range` |
 | `GET /api/tracks/{id}/stream?format=opus\|aac\|mp3&bitrate=&start=` | Transcoded audio, see below |
 | `GET /api/search?q=&limit=` | Artists, albums and tracks; case- and accent-insensitive |
 | `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan (admin) |
+
+### Cover thumbnails
+
+Thumbnails are made with ffmpeg on first request (scaled to fill, centre
+cropped, WebP quality 82) and kept under `$FJOLKA_CACHE_DIR/covers`, keyed by
+the source file's path, size and modification time. Parallel requests for
+the same image share one ffmpeg run; a source that fails is not retried for
+ten minutes and the original image is sent instead. The web app uses
+`srcset`, so the browser picks the size that fits the layout and screen.
 
 ### Transcoding
 
