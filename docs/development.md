@@ -16,6 +16,7 @@
 | `internal/listenbrainz` | ListenBrainz client: similar artists (labs API), top recordings (rate limit, retries) |
 | `internal/lastfm` | Last.fm client: similar artists and tracks (needs an API key) |
 | `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
+| `internal/discovery` | Radio engine: candidates, scoring by discovery range, sequencing, reasons; radio stations |
 | `internal/settings` | Server-wide settings stored in the database |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
@@ -130,6 +131,8 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/discovery/status` | Similarity job: `online`, `lastfm` (key set), running state, progress, `counts` (artists checked and total, artist and track links, popular tracks) |
 | `POST /api/discovery/sync` | Admin: run the similarity job now |
 | `GET/PUT /api/settings/discovery` | Admin: `{"lastfmKey": "<key>"}` stores the Last.fm key (`""` removes it, a missing field changes nothing); answers `{"lastfm": bool, "online": bool}`, never the key |
+| `GET /api/radio?seed=track:1\|artist:2&range=0..4&exclude=1,2&limit=20&after=7` | Next batch of a song or artist radio: `{seed, context, items: [{track, reason}]}`. `range` defaults to 2, `limit` to 20 (max 50), `exclude` takes at most 500 IDs (played or queued), `after` is the last queued track. 404 for an unknown seed, 400 for bad parameters. Never cached |
+| `GET /api/radio/stations` | Seeds for the radio page: `top` (most played artists of 90 days), `liked` (artists of recently liked songs), `fresh` (never played, similar to the top artists); each `{kind: "artist", artist, reason}` |
 | `POST /api/metadata/match` | Start matching (admin); body `{"retryUnmatched": true}` also retries recent misses |
 
 Albums, tracks and artists carry `coverRev` (see Cover art). The metadata status has an `artwork` object with the cover job's progress and an `artistInfo` object with the progress of the artist information job.
@@ -279,6 +282,54 @@ linked) and the text ("Text: Wikipedia (DE), CC BY-SA 4.0"). The fanart.tv backg
 `wikidata_qid`, `bio_de`, `bio_en`, `wikipedia_de_url`, `wikipedia_en_url`, `website`,
 `image_source`, `image_path`, `image_url`, `image_credit_url`, `image_rev` (grows when the stored
 picture changes), `background_url`, `checked_at`.
+
+### Radio
+
+`internal/discovery` builds a radio in four steps: seed, candidates, scoring, sequencing. It only
+reads the database; with an empty similarity graph it falls back to genre, decade and the person's
+favourites, so a fresh install works. Everything is a handful of queries and at most 2000 candidate
+rows (60 to 130 ms on 70,000 tracks).
+
+**Candidates.** Tracks of the seed artist; tracks of similar library artists (both directions,
+sources merged with the weights of the similarity section); with range 3 or more also of second-degree
+artists (similarity damped by half); `track_similarity` neighbours of the seed song (artist radio: of
+the artist's eight best known songs); same genre (track or album, case-insensitive) and same decade;
+the person's likes and most played songs (range 0 and 1, or when the graph is thin).
+
+**Score.** `sim` combines the relations as `1 - prod(1 - part)`: similar track, similar artist,
+same artist (0.65), genre (0.4), decade (0.15). `affinity` is 0.5 if liked, plus 0.3 and 0.2 for
+the track's and the artist's play counts (saturating). Then
+
+    score = wSim*sim + wAff*affinity*(0.35 + 0.65*sim) + wNewTrack*[never played] + wNewArtist*[artist never played]
+          + wDeep*deepness + wSecond*[second-degree only] - penalties + jitter
+
+| Range | wSim | wAff | wNewTrack | wNewArtist | wDeep | wSecond |
+|---|---|---|---|---|---|---|
+| 0 Favourites | 0.8 | 1.5 | -0.5 | -0.4 | 0 | 0 |
+| 1 Familiar | 1.0 | 1.0 | -0.2 | -0.1 | 0 | 0 |
+| 2 Close | 1.0 | 0.5 | 0 | 0 | 0 | 0 |
+| 3 New | 1.0 | 0 | 0.3 | 0.25 | 0.15 | 0.15 |
+| 4 Uncharted | 0.9 | -0.35 | 0.6 | 0.5 | 0.35 | 0.3 |
+
+`deepness` is 1 for a recording nobody plays on ListenBrainz and 0 for a hit (from
+`track_popularity`, 0.5 if unknown). Penalties: played in the last 2 hours (2.0), skipped in the last
+30 days (0.7). **Adaptation:** plays with the context of this radio (`radio:track:<id>` or
+`radio:artist:<id>`) in the last 6 hours: the track again (1.2), 0.9 per skip of the artist (at most 3),
++0.25 per song of the artist played to the end (at most 3). The web player reports that context with
+every play. Jitter up to 0.12 makes refreshes differ.
+
+**Sequencing.** Best score first, but never the same artist twice in a row and at most two tracks per
+artist in any window of 8 (three for the seed artist of an artist radio). Too few artists relax the
+window rule, then the back-to-back rule. Song radios start with the seed song, artist radios with one
+of the artist's three best known songs.
+
+**Reasons** (`reason.code`): `seed`, `similar_track`, `similar_artist`, `same_artist`, `co_listened`,
+`liked`, `often_played`, `new_to_you`, `deep_cut`, `genre`, `library` (filler). Own history comes
+first at range 0 and 1, deep cuts at range 3 and 4, relations in between.
+
+The web player starts a radio with the first batch, and when five or fewer songs are left it fetches
+the next one, excluding what was played and queued (the last 500). The range comes from the
+`fjolka.discoveryRange` value in local storage.
 
 ### Similarity
 
