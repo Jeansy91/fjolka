@@ -1,0 +1,81 @@
+# Cover check
+
+The cover check looks at the cover every album shows right now and flags covers that are not
+clean, so that an admin can fix them. It is part of the server, needs no extra service and
+**never changes a cover or a file**. It only fills a review queue in the admin settings.
+Fixing is up to you: pick another cover, restore the original after a retouch, or run the
+[retouch](retouch.md) feature.
+
+## What is checked
+
+The image checked is exactly what the cover endpoint serves: the stored cover in the artwork
+cache (downloaded or retouched) if there is one, else the folder image, else the picture
+embedded in an audio file. JPEG, PNG and WebP are read; images above 50 megapixels or 20 MiB are
+reported as failed instead of being decoded.
+
+| Issue | Severity | Value | When |
+|-------|----------|-------|------|
+| `low_resolution` | problem | shorter side in px | shorter side below the minimum size (setting, default 500, range 200 to 3000) |
+| `upscaled` | problem | estimated real size in px | image of 600 px or more that looks enlarged 2x or 4x (the finest detail is interpolated) |
+| `jpeg_quality` | problem below 60, hint below 75 | estimated quality | JPEG whose quantisation table is an IJG table scaled to a low quality; tables of other encoders are skipped |
+| `blocky` | hint | blockiness ratio | visible 8x8 blocks (step across block edges over step inside blocks above 1.5), for JPEGs below quality 75 and for images of unknown history with a size divisible by 8 (PNG and WebP only above 2.2, because minimalist art reaches 1.7 by chance) |
+| `not_square` | hint | width / height | aspect ratio more than 2 % away from 1 |
+| `border` | problem | depth in % of the side (largest) | photographed or scanned covers and covers with a frame: a plain background colour reaches at least 1.5 % (and less than 20 %) into the image on at least two sides, ending in a sharp edge |
+| `skewed` | problem | angle in degrees (positive = clockwise) | the straight edges of the border lean the same way by 0.7 degrees or more |
+| `uneven_edges` | problem | | the edge of a border is wavy or ragged instead of straight |
+| `parental_advisory` | problem | detector score | the retouch feature found the logo on this cover |
+| `explicit_edition` | hint | | the chosen online cover is known to be an explicit edition, so a clean edition may exist |
+
+The border, skew and uneven edge checks work on a copy scaled down to 512 px. The background
+colour is taken from the outer pixels of each side and followed inwards, tolerating noise and
+slight gradients. They report nothing for flat covers, when the background covers more than
+55 % of the image (minimal designs), when the edge is not one plain colour, or when the
+"border" is a large area of the design. Black or white borders only count if the interior
+differs clearly. A plain white or black frame with type or a logo in the margin (the
+background returns behind it on more than 30 % of the lines) is taken for design. Glare, stickers and other logos are not detected.
+
+`parental_advisory` uses the results of the retouch feature. If a retouch service is
+configured and reachable, a cover without a result is sent to its detection (nothing is
+painted) before it is judged; covers already marked as clean are skipped, like the retouch job
+does. Without that service only findings that are already stored are shown.
+
+Thresholds are chosen to be conservative: a wrong flag costs an admin more than a miss. They
+are named constants in `internal/covercheck`.
+
+## Review queue
+
+Admins find the flagged albums under Settings. Problems come first, then hints. Each entry
+can be checked again, ignored or unignored. An ignored album stays ignored while its cover
+stays the same; a new cover (or a changed file) is checked again from scratch.
+
+## When it runs
+
+- After every library scan and after the artwork job finishes.
+- On demand (`POST /api/covercheck/run`, or for one album `POST /api/albums/{id}/covercheck`).
+
+The job is incremental. Every result stores a fingerprint of the image: the cover revision
+(`albums.art_rev`) plus path, size and modification time of the file it was read from. An
+album is checked again only when the fingerprint changed, when the checks changed (a new
+`checkerVersion`), when a failed check is more than a day old, when the minimum size moved
+across the image's size, or when the retouch feature found a logo since. Finding the due albums
+takes one stat call per album.
+
+The minimum size takes effect on the next run. A cover whose retouch result appears while no
+cover changes is picked up on the next run too; albums checked before a retouch service was
+connected are looked at for logos only when their cover changes.
+
+## Performance
+
+The job runs sequentially, one album at a time, on the CPU only. On a development machine a
+1500x1500 JPEG takes about 50 ms (decoding is more than half of it) and a PNG of the same size
+about 80 ms, with a few MB of memory. For a library of 7,000 albums the first run therefore
+takes a few minutes, later runs only touch changed covers. Raspberry Pi 5 numbers are not
+measured yet.
+
+## API
+
+All endpoints are admin only. `GET /api/covercheck/status` returns the progress of the job, the
+counts of the review queue, the number of flagged albums per issue and the settings.
+`GET /api/covercheck/albums` lists results (`status`, `severity`, `issue`, `limit`,
+`offset`), `PUT /api/covercheck/settings` sets `minSize`. Per album: `GET`, `POST`,
+`POST .../ignore` and `POST .../unignore` on `/api/albums/{id}/covercheck`.

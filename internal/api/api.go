@@ -24,6 +24,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/artistinfo"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/covercheck"
 	"github.com/jeansy91/fjolka/internal/discovery"
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
@@ -45,11 +46,13 @@ type Server struct {
 	sim     *similarity.Service
 	disc    *discovery.Engine
 	retouch *retouch.Service
-	auth    *auth.Service
-	tc      *transcode.Service
-	img     *imaging.Service
-	lyrics  *lyrics.Service
-	apps    *auth.AppPasswords
+	// covercheck is nil when there is no cover check; its endpoints answer 404.
+	covercheck *covercheck.Service
+	auth       *auth.Service
+	tc         *transcode.Service
+	img        *imaging.Service
+	lyrics     *lyrics.Service
+	apps       *auth.AppPasswords
 	// subsonic serves /rest; nil when there is no database pool or app passwords.
 	subsonic http.Handler
 	// musicDir is the absolute library root; files outside it are never served.
@@ -83,6 +86,8 @@ type Deps struct {
 	// Retouch is optional; without it (or without a configured service) the
 	// retouch endpoints answer 404 and the status says it is off.
 	Retouch *retouch.Service
+	// CoverCheck is optional; without it the cover check endpoints answer 404.
+	CoverCheck *covercheck.Service
 	// Transcoder is optional; without it only original files are served.
 	Transcoder *transcode.Service
 	// Images is optional; without it covers are served at full size.
@@ -110,7 +115,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	srv := &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, covercheck: d.CoverCheck, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords,
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies,
 	}
@@ -198,6 +203,22 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/albums/{id}/retouch/accept", s.admin(s.retouchAction(s.retouch.Accept)))
 	api.HandleFunc("POST /api/albums/{id}/retouch/reject", s.admin(s.retouchAction(s.retouch.Reject)))
 	api.HandleFunc("POST /api/albums/{id}/retouch/restore", s.admin(s.retouchActionIf(s.retouch.Restore, func() bool { return s.retouch != nil })))
+	api.HandleFunc("GET /api/covercheck/status", s.admin(s.coverCheckStatus))
+	api.HandleFunc("POST /api/covercheck/run", s.admin(s.runCoverCheck))
+	api.HandleFunc("PUT /api/covercheck/settings", s.admin(s.setCoverCheckSettings))
+	api.HandleFunc("GET /api/covercheck/albums", s.admin(s.coverCheckAlbums))
+	api.HandleFunc("GET /api/albums/{id}/covercheck", s.admin(s.albumCoverCheck(func(c *covercheck.Service, r *http.Request, id int64) (covercheck.Flag, error) {
+		return c.Flag(r.Context(), id)
+	})))
+	api.HandleFunc("POST /api/albums/{id}/covercheck", s.admin(s.albumCoverCheck(func(c *covercheck.Service, r *http.Request, id int64) (covercheck.Flag, error) {
+		return c.Check(r.Context(), id)
+	})))
+	api.HandleFunc("POST /api/albums/{id}/covercheck/ignore", s.admin(s.albumCoverCheck(func(c *covercheck.Service, r *http.Request, id int64) (covercheck.Flag, error) {
+		return c.Ignore(r.Context(), id)
+	})))
+	api.HandleFunc("POST /api/albums/{id}/covercheck/unignore", s.admin(s.albumCoverCheck(func(c *covercheck.Service, r *http.Request, id int64) (covercheck.Flag, error) {
+		return c.Unignore(r.Context(), id)
+	})))
 	api.HandleFunc("POST /api/artistinfo/run", s.admin(s.runArtistInfo))
 	api.HandleFunc("POST /api/discovery/sync", s.admin(s.syncDiscovery))
 	api.HandleFunc("GET /api/settings/discovery", s.admin(s.discoverySettings))

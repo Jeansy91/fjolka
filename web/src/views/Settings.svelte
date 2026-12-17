@@ -8,6 +8,7 @@
   import { toast } from "../lib/toast.svelte";
   import { qualities, streaming, type Quality } from "../lib/stream.svelte";
   import Icon, { type IconName } from "../components/Icon.svelte";
+  import CoverCheckSection from "../components/CoverCheckSection.svelte";
   import RetouchCard from "../components/RetouchCard.svelte";
 
   let { section }: { section: SettingsSection } = $props();
@@ -20,6 +21,7 @@
       { id: "password", label: m.password_section(), icon: "lock", admin: false },
       { id: "apps", label: m.apps_section(), icon: "phone", admin: false },
       { id: "library", label: m.library_section(), icon: "disc", admin: true },
+      { id: "covers", label: m.covercheck_section(), icon: "imagecheck", admin: true },
       { id: "people", label: m.users_section(), icon: "people", admin: true },
     ].filter((s) => !s.admin || session.isAdmin) as { id: SettingsSection; label: string; icon: IconName }[],
   );
@@ -627,6 +629,8 @@
           {/if}
         </section>
         <RetouchCard />
+      {:else if active === "covers"}
+        <CoverCheckSection />
       {:else if active === "people"}
         <section class="card">
           <div class="head">

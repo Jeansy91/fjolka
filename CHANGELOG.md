@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Cover check: a background job looks at the current cover of every album after each scan and flags covers that are not clean (borders, skew, uneven edges, low resolution, upscaled images, JPEG artifacts, Parental Advisory logo, explicit edition). Admins review the flagged albums and can ignore them; nothing is changed automatically. See [docs/covercheck.md](docs/covercheck.md).
+
 ## [0.1.0] - 2026-12-17
 
 First public release. Fjolka is a self-hosted music server for your own library with a focus on discovery: radios, daily mixes and similar artists built from your own listening. This release covers milestones 1 to 5 of the [roadmap](docs/roadmap.md); downloading and requesting music is not part of it yet.
