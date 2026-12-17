@@ -224,7 +224,7 @@
     justify-content: flex-start;
   }
   /* Status left, action right, so the buttons line up whatever the status. */
-  .req .side > :last-child:not(:first-child) {
+  .req .side > .chip:first-child ~ :last-child {
     margin-left: auto;
   }
   .req .row.act {
