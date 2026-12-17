@@ -521,9 +521,25 @@ export interface AcqArtistHit {
   requested: boolean;
 }
 
+/** A recording found at MusicBrainz. */
+export interface AcqSongHit {
+  mbid: string;
+  title: string;
+  artist: string;
+  artistMbid: string | null;
+  lengthMs: number;
+  score: number;
+  /** The album the song is best known from; null when MusicBrainz lists no release. */
+  album: AcqAlbum | null;
+  /** Set when a track of the library is this recording. */
+  libraryTrackId: number | null;
+}
+
 export interface AcqSearch {
   artists: AcqArtistHit[];
   albums: AcqAlbum[];
+  /** Only filled when the search asked for songs. */
+  songs: AcqSongHit[];
 }
 
 export interface AcqArtist {
@@ -1119,7 +1135,8 @@ export const api = {
   startMatching: (retryUnmatched = false) => request<void>("POST", "/api/metadata/match", { retryUnmatched }),
 
   requestsInfo: (signal?: AbortSignal) => get<RequestsInfo>("/api/acquisition/info", signal),
-  acqSearch: (q: string, limit = 8, signal?: AbortSignal) => get<AcqSearch>(`/api/acquisition/search${qs({ q, limit })}`, signal),
+  acqSearch: (q: string, limit = 8, opts: { songs?: boolean; signal?: AbortSignal } = {}) =>
+    get<AcqSearch>(`/api/acquisition/search${qs({ q, limit, songs: opts.songs ? 1 : undefined })}`, opts.signal),
   acqArtist: (mbid: string, signal?: AbortSignal) => get<Discography>(`/api/acquisition/artists/${mbid}`, signal),
   missingAlbums: (artistId: number, signal?: AbortSignal) => get<MissingAlbums>(`/api/artists/${artistId}/missing`, signal),
   /** `all` lists everybody's requests (admin). */

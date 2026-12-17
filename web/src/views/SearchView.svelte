@@ -6,9 +6,13 @@
   import AlbumCard from "../components/AlbumCard.svelte";
   import ArtistAvatar from "../components/ArtistAvatar.svelte";
   import Cover from "../components/Cover.svelte";
+  import SearchBeyond from "../components/SearchBeyond.svelte";
 
   let { q }: { q: string } = $props();
   let result = $state<SearchResult | null>(null);
+  // Hits at MusicBrainz that the library doesn't have, shown below the local ones.
+  let beyondBusy = $state(false);
+  let beyondCount = $state(0);
 
   $effect(() => {
     const ctrl = new AbortController();
@@ -21,7 +25,7 @@
 <div class="page">
   <h1 class="page-title">{m.search_title({ query: q })}</h1>
   {#if result}
-    {#if !result.artists.length && !result.albums.length && !result.tracks.length}
+    {#if !result.artists.length && !result.albums.length && !result.tracks.length && !beyondBusy && !beyondCount}
       <p class="muted">{m.search_empty({ query: q })}</p>
     {/if}
     {#if result.artists.length}
@@ -67,6 +71,7 @@
       </section>
     {/if}
   {/if}
+  <SearchBeyond {q} bind:busy={beyondBusy} bind:count={beyondCount} />
 </div>
 
 <style>

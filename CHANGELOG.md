@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The search page also finds artists, albums and songs that are not in the library yet. Below the library results, "Not in your library" lists hits from MusicBrainz that can be wished for or requested (for a song, its album). The search box in the header links to it. Only shown when wishes are set up and the server is online.
+
 ### Changed
 
 - The discovery range slider can be dragged with mouse or finger; it snaps to the nearest stop when released.
