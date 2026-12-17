@@ -64,6 +64,16 @@ type ArtistHit struct {
 type SearchResult struct {
 	Artists []ArtistHit `json:"artists"`
 	Albums  []Album     `json:"albums"`
+	// Songs are recordings; only searched when SearchOptions.Songs is set.
+	Songs []SongHit `json:"songs"`
+}
+
+// SearchOptions say what to search for.
+type SearchOptions struct {
+	// Limit is the number of hits per kind; 1 to 25.
+	Limit int
+	// Songs also searches recordings. It costs one more MusicBrainz request.
+	Songs bool
 }
 
 // luceneSpecial are the characters that mean something in a Lucene query.
@@ -87,10 +97,10 @@ func searchQuery(text string, fields ...string) string {
 	return strings.Join(parts, " AND ")
 }
 
-// Search looks up artists and release groups at MusicBrainz and marks which
-// are already in the library, wanted, requested or monitored.
-func (s *Service) Search(ctx context.Context, q string, limit int) (SearchResult, error) {
-	res := SearchResult{Artists: []ArtistHit{}, Albums: []Album{}}
+// Search looks up artists and release groups (and, if asked, recordings) at
+// MusicBrainz and marks which are already in the library, wanted, requested or monitored.
+func (s *Service) Search(ctx context.Context, q string, opt SearchOptions) (SearchResult, error) {
+	res := SearchResult{Artists: []ArtistHit{}, Albums: []Album{}, Songs: []SongHit{}}
 	q = strings.TrimSpace(q)
 	if q == "" {
 		return res, nil
@@ -98,7 +108,7 @@ func (s *Service) Search(ctx context.Context, q string, limit int) (SearchResult
 	if !s.online {
 		return res, ErrOffline
 	}
-	limit = min(max(limit, 1), 25)
+	limit := min(max(opt.Limit, 1), 25)
 	artists, err := s.mb.SearchArtists(ctx, searchQuery(q, "artist", "alias", "sortname"), limit)
 	if err != nil {
 		return res, s.mbError(ctx, err)
@@ -140,6 +150,11 @@ func (s *Service) Search(ctx context.Context, q string, limit int) (SearchResult
 		return res, err
 	}
 	res.Albums = albums
+	if opt.Songs {
+		if res.Songs, err = s.searchSongs(ctx, q, limit); err != nil {
+			return res, err
+		}
+	}
 	return res, nil
 }
 

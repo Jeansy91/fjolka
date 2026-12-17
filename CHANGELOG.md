@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The search page also finds artists, albums and songs that are not in the library yet. Below the library results, "Not in your library" lists hits from MusicBrainz that can be wished for or requested (for a song, its album). The search box in the header links to it. Only shown when wishes are set up and the server is online.
+- The search page has filter chips (All, Artists, Albums, Songs; the choice is in the address, so the back button works). "All" is a short overview with a row of artists, a row of albums and a few songs, each with a "Show all" link. A single kind lists all library matches page by page ("Load more"). `GET /api/search` takes `type` (`artists`, `albums`, `tracks`) and `offset` and then also returns `total`; without them it works as before.
 - New music for your mixes: people without request limits (admins, or members whose approval is off and whose weekly limit is unlimited) get up to 3 albums a week from their weekly picks downloaded automatically. They are mixed into the discovery mix (up to 8 songs, marked "Neu für dich geladen" / "Fetched for you"), and lifted a little in daily mixes and radios. The new switch under Settings, Playback turns it off; it is only available with downloads set up. No request is created, so nothing counts against a limit. Migration `0019` adds `users.discovery_fetch` and the wanted source `discovery`.
 - "Neu in deiner Bibliothek" lists automatically loaded albums too, marked as loaded automatically; the wanted list shows them as "Für deine Mixe".
 

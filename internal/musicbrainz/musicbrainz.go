@@ -1,6 +1,6 @@
 // Package musicbrainz is a small client for the MusicBrainz web service (WS/2).
 //
-// It only offers what Fjolka needs: release, release group and artist search,
+// It only offers what Fjolka needs: release, release group, recording and artist search,
 // a release lookup with its tracks, and the release groups of an artist. Requests are paced to the configured rate (one per
 // second on the public server) and retried with a back-off when the server
 // answers 503 or 429. A local mirror can be used by changing the base URL
@@ -169,6 +169,12 @@ type Recording struct {
 	Title        string   `json:"title"`
 	Length       int      `json:"length"` // milliseconds, 0 if unknown
 	ArtistCredit []Credit `json:"artist-credit"`
+	// The rest only comes with search results.
+	// Score is the search ranking, 0 to 100.
+	Score            int    `json:"score"`
+	FirstReleaseDate string `json:"first-release-date"`
+	// Releases are the releases the recording is on, each with its release group.
+	Releases []Release `json:"releases"`
 }
 
 // Track is a track on a medium of a release. Its ID is the "release track" ID.
@@ -264,6 +270,19 @@ func (c *Client) SearchReleases(ctx context.Context, query string, limit int) ([
 		return nil, err
 	}
 	return out.Releases, nil
+}
+
+// SearchRecordings runs a Lucene query against the recording index, for
+// example `recording:"Karma Police" AND artist:"Radiohead"`. Each hit lists
+// the releases it appears on.
+func (c *Client) SearchRecordings(ctx context.Context, query string, limit int) ([]Recording, error) {
+	var out struct {
+		Recordings []Recording `json:"recordings"`
+	}
+	if err := c.get(ctx, "/ws/2/recording", search(query, limit), &out); err != nil {
+		return nil, err
+	}
+	return out.Recordings, nil
 }
 
 // SearchArtists runs a Lucene query against the artist index.

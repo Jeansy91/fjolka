@@ -57,7 +57,7 @@
     {:else if route.name === "artistAlbums"}
       <ArtistAlbums id={route.id} />
     {:else if route.name === "search"}
-      <SearchView q={route.q} />
+      <SearchView q={route.q} type={route.type} />
     {:else if route.name === "mix"}
       <MixView id={route.id} />
     {:else if route.name === "radio"}

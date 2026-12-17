@@ -523,7 +523,16 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	if limit == 0 {
 		limit = 10
 	}
-	res, err := s.lib.Search(r.Context(), q, limit, currentUser(r).ID)
+	// Without "type" all three kinds are searched (the search box); with
+	// "type" (artists, albums, tracks) one kind is paged with "offset".
+	kind := r.URL.Query().Get("type")
+	switch kind {
+	case "", library.SearchArtists, library.SearchAlbums, library.SearchTracks:
+	default:
+		writeError(w, http.StatusBadRequest, "unknown type")
+		return
+	}
+	res, err := s.lib.SearchPage(r.Context(), q, kind, limit, queryInt(r, "offset"), currentUser(r).ID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
