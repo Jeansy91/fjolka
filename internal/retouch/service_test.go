@@ -355,8 +355,9 @@ func TestScanOnlyProposes(t *testing.T) {
 	if p, _ := e.svc.Proposal(ctx, broken); p.Status != StatusFailed || p.Error == "" {
 		t.Errorf("broken image: %+v", p)
 	}
-	if got := e.detects.Load(); got != 3 {
-		t.Errorf("detect calls %d, want 3 (two dirty, one broken)", got)
+	// The broken one is refused before it reaches the service.
+	if got := e.detects.Load(); got != 2 {
+		t.Errorf("detect calls %d, want 2 (two dirty)", got)
 	}
 	if got := e.inpaints.Load(); got != 2 {
 		t.Errorf("inpaint calls %d, want 2", got)
