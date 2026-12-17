@@ -31,8 +31,13 @@ services:
       #   - "127.0.0.1:${FJOLKA_PORT:-8090}:8090"
       - "${FJOLKA_PORT:-8090}:8090"
     volumes:
-      # Fjolka only reads your music in this milestone.
+      # Read-only is enough to listen. To import downloads (Wishes, Downloads) the
+      # library must be writable for user 1000: remove ":ro" and see docs/acquisition.md.
       - ${MUSIC_DIR:-./music}:/music:ro
+      # The folder your download client saves finished downloads in, as Fjolka sees it.
+      # Set a path mapping on the client in Settings, Downloads, for example
+      # "/downloads" (client) to "/data/downloads" (Fjolka). Add :ro when the importer copies only.
+      # - ${DOWNLOADS_DIR:-./downloads}:/data/downloads
       # Transcoded files; safe to delete, they are recreated on demand.
       - cache:/cache
 

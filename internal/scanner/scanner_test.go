@@ -116,3 +116,109 @@ func TestIncrementalScan(t *testing.T) {
 		t.Fatalf("tracks = %d after failed scan, want 2", got)
 	}
 }
+
+func TestScanOneFolder(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s := New(pool, root, 2, log)
+
+	old := filepath.Join(root, "Old", "Album", "01.flac")
+	testaudio.Write(t, old, map[string]string{"title": "Old Song", "artist": "Old", "album": "Album"})
+	if err := s.Run(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Something new in one folder, and something gone elsewhere: only the folder is looked at.
+	fresh := filepath.Join(root, "New", "Record", "01.flac")
+	testaudio.Write(t, fresh, map[string]string{"title": "New Song", "artist": "New", "album": "Record"})
+	if err := os.Remove(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RunPath(ctx, filepath.Join(root, "New", "Record")); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.Status(); st.Added != 1 || st.Removed != 0 || st.Seen != 1 {
+		t.Fatalf("folder scan: %+v", st)
+	}
+	if got := count(t, pool, "tracks"); got != 2 {
+		t.Fatalf("tracks = %d, want the old one kept and the new one added", got)
+	}
+	if got := count(t, pool, "albums"); got != 2 {
+		t.Fatalf("albums = %d", got)
+	}
+
+	// What is gone from the folder is removed, nothing else.
+	if err := os.Remove(fresh); err != nil {
+		t.Fatal(err)
+	}
+	testaudio.Write(t, filepath.Join(root, "New", "Record", "02.flac"), map[string]string{"title": "Another", "artist": "New", "album": "Record"})
+	if err := s.RunPath(ctx, filepath.Join(root, "New", "Record")); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.Status(); st.Added != 1 || st.Removed != 1 {
+		t.Fatalf("second folder scan: %+v", st)
+	}
+	if got := count(t, pool, "tracks"); got != 2 {
+		t.Fatalf("tracks = %d", got)
+	}
+
+	// Outside of the library, or not there: refused.
+	if err := s.RunPath(ctx, t.TempDir()); err == nil {
+		t.Error("folder outside of the library accepted")
+	}
+	if err := s.RunPath(ctx, filepath.Join(root, "..", filepath.Base(root)+"x")); err == nil {
+		t.Error("sibling folder accepted")
+	}
+	if err := s.RunPath(ctx, filepath.Join(root, "missing")); err == nil {
+		t.Error("missing folder accepted")
+	}
+	if got := count(t, pool, "tracks"); got != 2 {
+		t.Fatalf("a refused scan changed the library: %d", got)
+	}
+}
+
+func TestRescanPathFindsNewFolderCover(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	s := New(pool, root, 2, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	dir := filepath.Join(root, "A", "B")
+	testaudio.Write(t, filepath.Join(dir, "01.flac"), map[string]string{"title": "Song", "artist": "A", "album": "B"})
+	if err := s.RunPath(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	cover := func() string {
+		var c *string
+		if err := pool.QueryRow(ctx, `SELECT cover_path FROM albums`).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		if c == nil {
+			return ""
+		}
+		return filepath.Base(*c)
+	}
+	if got := cover(); got != "" {
+		t.Fatalf("cover before: %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cover.jpg"), []byte("jpg"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The unchanged file isn't read again, so a quick scan doesn't see the image.
+	if err := s.RunPath(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := cover(); got != "" {
+		t.Fatalf("a quick scan found the cover: %q", got)
+	}
+	if err := s.RescanPath(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := cover(); got != "cover.jpg" {
+		t.Errorf("cover after rescan: %q", got)
+	}
+	if err := s.RescanPath(ctx, filepath.Join(t.TempDir(), "elsewhere")); err == nil {
+		t.Error("a folder outside the library was scanned")
+	}
+}

@@ -2,6 +2,7 @@ package acquisition
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"time"
@@ -49,23 +50,32 @@ type Download struct {
 	CompletedAt *time.Time `json:"completedAt"`
 	// Path is where the client keeps the finished download; admins only.
 	Path string `json:"path,omitempty"`
+	// Summary tells what the import did besides placing files; admins only.
+	Summary *ImportSummary `json:"summary,omitempty"`
 }
 
 // Redact removes what only admins may see.
 func (d Download) Redact() Download {
-	d.Title, d.Indexer, d.Client, d.Error, d.Path, d.Score = "", "", "", "", "", 0
+	d.Title, d.Indexer, d.Client, d.Error, d.Path, d.Score, d.Summary = "", "", "", "", "", 0, nil
 	return d
 }
 
 const downloadCols = `d.id, d.release_group_mbid::text, w.title, w.artist_name, d.title, d.indexer, d.protocol, d.format, d.score, d.size,
-	d.client_name, d.status, d.progress, d.speed, d.eta, d.error, d.manual, d.created_at, d.updated_at, d.completed_at, d.client_path`
+	d.client_name, d.status, d.progress, d.speed, d.eta, d.error, d.manual, d.created_at, d.updated_at, d.completed_at, d.client_path, d.import_summary`
 
 const downloadFrom = `downloads d JOIN wanted_albums w ON w.release_group_mbid = d.release_group_mbid`
 
 func scanDownload(row pgx.Row) (Download, error) {
 	var d Download
+	var summary []byte
 	err := row.Scan(&d.ID, &d.MBID, &d.Album, &d.Artist, &d.Title, &d.Indexer, &d.Protocol, &d.Format, &d.Score, &d.Size,
-		&d.Client, &d.Status, &d.Progress, &d.Speed, &d.ETA, &d.Error, &d.Manual, &d.CreatedAt, &d.UpdatedAt, &d.CompletedAt, &d.Path)
+		&d.Client, &d.Status, &d.Progress, &d.Speed, &d.ETA, &d.Error, &d.Manual, &d.CreatedAt, &d.UpdatedAt, &d.CompletedAt, &d.Path, &summary)
+	if len(summary) > 0 {
+		d.Summary = &ImportSummary{}
+		if json.Unmarshal(summary, d.Summary) != nil {
+			d.Summary = nil
+		}
+	}
 	d.FormatLabel = release.Label(d.Format)
 	if d.Format == "" {
 		d.FormatLabel = ""
@@ -87,8 +97,8 @@ func (s *Service) Downloads(ctx context.Context, userID int64) ([]Download, erro
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+downloadCols+` FROM `+downloadFrom+`
 		 WHERE ($1 = 0 OR w.requested_by = $1)
-		   AND (d.status IN ('queued', 'downloading', 'completed') OR d.updated_at > $2)
-		 ORDER BY (d.status IN ('queued', 'downloading')) DESC, (d.status = 'completed') DESC, d.updated_at DESC, d.id DESC
+		   AND (d.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked') OR d.updated_at > $2)
+		 ORDER BY (d.status IN ('queued', 'downloading')) DESC, (d.status IN ('completed', 'importing', 'import_blocked')) DESC, d.updated_at DESC, d.id DESC
 		 LIMIT 100`, userID, s.now().Add(-7*24*time.Hour))
 	if err != nil {
 		return nil, err
@@ -117,7 +127,7 @@ func (s *Service) CancelDownload(ctx context.Context, id int64, deleteFiles bool
 	if err != nil {
 		return err
 	}
-	if d.Status == DownloadImported {
+	if d.Status == DownloadImported || d.Status == DownloadImporting {
 		return ErrNotCancellable
 	}
 	if d.Status == DownloadFailed {
@@ -191,7 +201,7 @@ func (s *Service) Retry(ctx context.Context, mbid string, clearBlocklist bool) e
 		return err
 	}
 	var active bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM downloads WHERE release_group_mbid = $1 AND status IN ('queued', 'downloading', 'completed'))`, mbid).Scan(&active); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM downloads WHERE release_group_mbid = $1 AND status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked'))`, mbid).Scan(&active); err != nil {
 		return err
 	}
 	if active || status == "imported" {

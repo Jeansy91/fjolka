@@ -26,6 +26,8 @@
   let secret = $state("");
   let category = $state(start?.category ?? "fjolka");
   let savePath = $state(start?.savePath ?? "");
+  let remotePath = $state(start?.remotePath ?? "");
+  let localPath = $state(start?.localPath ?? "");
   let priority = $state(String(start?.priority ?? 1));
   let enabled = $state(start?.enabled ?? true);
   let busy = $state<"save" | "test" | null>(null);
@@ -52,6 +54,8 @@
     secret,
     category: category.trim(),
     savePath: isSab ? "" : savePath.trim(),
+    remotePath: remotePath.trim(),
+    localPath: localPath.trim(),
     enabled,
     priority: Number.parseInt(priority, 10) || 1,
   });
@@ -61,7 +65,7 @@
     error = "";
     try {
       const f = form();
-      test = await api.testDownloadClient({ id: client?.id, kind: f.kind, url: f.url, username: f.username, secret: f.secret, category: f.category });
+      test = await api.testDownloadClient({ id: client?.id, kind: f.kind, url: f.url, username: f.username, secret: f.secret, category: f.category, remotePath: f.remotePath, localPath: f.localPath });
     } catch {
       test = null;
       error = m.error_generic();
@@ -72,8 +76,12 @@
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    busy = "save";
     error = "";
+    if ((remotePath.trim() === "") !== (localPath.trim() === "")) {
+      error = m.imp_err_map_both();
+      return;
+    }
+    busy = "save";
     try {
       if (client) await api.updateDownloadClient(client.id, form());
       else await api.createDownloadClient(form());
@@ -125,6 +133,20 @@
         <small class="muted">{m.dl_client_savepath_hint()}</small>
       </label>
     {/if}
+    <fieldset class="mapping">
+      <legend>{m.imp_map_title()}</legend>
+      <p class="muted hint">{m.imp_map_hint()}</p>
+      <div class="two">
+        <label>
+          <span>{m.imp_map_remote()}</span>
+          <input bind:value={remotePath} maxlength="300" autocomplete="off" spellcheck="false" placeholder="/downloads" />
+        </label>
+        <label>
+          <span>{m.imp_map_local()}</span>
+          <input bind:value={localPath} maxlength="300" autocomplete="off" spellcheck="false" placeholder="/data/downloads" />
+        </label>
+      </div>
+    </fieldset>
     <div class="two">
       <label>
         <span>{m.dl_client_priority()}</span>
@@ -174,6 +196,17 @@
     font-size: 14px;
     padding: 0;
     margin-bottom: 8px;
+  }
+  .mapping {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 4px;
+  }
+  .hint {
+    margin: 0;
+    font-size: 13px;
+    max-width: 62ch;
   }
   .choices {
     display: flex;

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -232,4 +233,60 @@ func encode(lines []Line) string {
 		fmt.Fprintf(&b, "[%02d:%02d.%02d]%s\n", l.Start/60000, l.Start/1000%60, l.Start%1000/10, l.Text)
 	}
 	return b.String()
+}
+
+// What Sidecar did for a track.
+const (
+	// SidecarHave means the track has lyrics already (a .lrc file or tags); nothing was done.
+	SidecarHave = "have"
+	// SidecarWritten means lyrics were found and saved as a .lrc file.
+	SidecarWritten = "written"
+	// SidecarNone means LRCLIB has no lyrics, or the song is instrumental.
+	SidecarNone = "none"
+	// SidecarOffline means online lookups are switched off.
+	SidecarOffline = "offline"
+)
+
+// Sidecar saves the lyrics of a track as a .lrc file next to the audio, so
+// they live with the files: synced lyrics if LRCLIB has them, else the plain
+// text (the library reads both from a .lrc). Lyrics that are there already, as
+// a file or in the tags, are never touched. It needs neither the database nor
+// a scanned track, and doesn't touch the cache of Get. The error is only about
+// the lookup or the write; callers treat it as "no lyrics".
+func (s *Service) Sidecar(ctx context.Context, t Track) (string, error) {
+	if _, ok := fromFile(t.Path); ok {
+		return SidecarHave, nil
+	}
+	if _, ok := fromTags(t.Path); ok {
+		return SidecarHave, nil
+	}
+	if !s.online {
+		return SidecarOffline, nil
+	}
+	l, err := s.fetch(ctx, t)
+	if err != nil {
+		return SidecarNone, err
+	}
+	var text string
+	switch {
+	case l.Instrumental:
+		return SidecarNone, nil
+	case len(l.Lines) > 0:
+		text = encode(l.Lines)
+	case strings.TrimSpace(l.Text) != "":
+		text = strings.TrimSpace(l.Text) + "\n"
+	default:
+		return SidecarNone, nil
+	}
+	dst := strings.TrimSuffix(t.Path, extOf(t.Path)) + ".lrc"
+	tmp := filepath.Join(filepath.Dir(dst), ".fjolka-"+filepath.Base(dst))
+	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return SidecarNone, err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return SidecarNone, err
+	}
+	return SidecarWritten, nil
 }

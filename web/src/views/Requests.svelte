@@ -7,11 +7,12 @@
     type AcqRequest,
     type AcqSearch,
     type Download,
+    type ImportItem,
     type MonitoredArtist,
     type RequestStatus,
     type WantedAlbum,
   } from "../lib/api";
-  import { downloadStatusText, etaText, isLive, wantedChip } from "../lib/downloads";
+  import { downloadStatusText, etaText, importErrorText, importSummaryParts, isLive, wantedChip } from "../lib/downloads";
   import { ago, fileSize } from "../lib/format";
   import { prefs } from "../lib/prefs.svelte";
   import { requests } from "../lib/requests.svelte";
@@ -20,6 +21,7 @@
   import { toast } from "../lib/toast.svelte";
   import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
+  import ImportReview from "../components/ImportReview.svelte";
   import NameTile from "../components/NameTile.svelte";
   import ReleaseCard from "../components/ReleaseCard.svelte";
   import ReleaseSearchDialog from "../components/ReleaseSearchDialog.svelte";
@@ -72,22 +74,25 @@
   let monitored = $state<MonitoredArtist[] | null>(null);
   let wanted = $state<WantedAlbum[] | null>(null);
   let downloads = $state<Download[]>([]);
+  let imports = $state<ImportItem[]>([]);
   let failed = $state(false);
 
   async function reload() {
     try {
-      const [a, mo, w, p, d] = await Promise.all([
+      const [a, mo, w, p, d, im] = await Promise.all([
         api.requests(),
         api.monitored(),
         api.wanted(),
         admin ? api.requests({ scope: "all", status: "pending" }) : Promise.resolve([] as AcqRequest[]),
         api.downloads().catch(() => [] as Download[]),
+        admin ? api.imports().catch(() => [] as ImportItem[]) : Promise.resolve([] as ImportItem[]),
       ]);
       mine = a;
       monitored = mo;
       wanted = w;
       pending = p;
       downloads = d;
+      imports = im;
       failed = false;
     } catch {
       failed = true;
@@ -99,7 +104,7 @@
   });
 
   // While something is being searched or downloaded, look again every few seconds.
-  const busy = $derived(!!wanted?.some((w) => w.status === "searching" || (w.download && isLive(w.download))));
+  const busy = $derived(!!wanted?.some((w) => w.status === "searching" || (w.download && (isLive(w.download) || w.download.status === "completed" || w.download.status === "importing"))));
   $effect(() => {
     if (!busy) return;
     const timer = setInterval(() => {
@@ -126,6 +131,20 @@
   };
   const percent = (f: number) => Math.round(f * 100);
   const speedText = (bytes: number) => (bytes > 0 ? `${fileSize(bytes, prefs.locale)}/s` : "");
+
+  const activityTone = (d: Download): "ok" | "info" | "wait" | "muted" => {
+    switch (d.status) {
+      case "failed":
+        return "muted";
+      case "completed":
+      case "imported":
+        return "ok";
+      case "import_blocked":
+        return admin ? "info" : "wait";
+      default:
+        return "wait";
+    }
+  };
 
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium" }));
 
@@ -323,7 +342,7 @@
             </div>
             <div class="side">
               {#if r.status === "approved" && r.kind === "album" && r.releaseGroupMbid && wantedByMbid.get(r.releaseGroupMbid)}
-                {@const chip = wantedChip(wantedByMbid.get(r.releaseGroupMbid)!)}
+                {@const chip = wantedChip(wantedByMbid.get(r.releaseGroupMbid)!, admin)}
                 <StatusChip tone={chip.tone} label={chip.label} />
               {:else}
                 <StatusChip tone={statusTone[r.status]} label={statusText[r.status]()} />
@@ -348,7 +367,7 @@
     {#if wanted?.length}
       <ul class="card rows">
         {#each wanted as w (w.mbid)}
-          {@const chip = wantedChip(w)}
+          {@const chip = wantedChip(w, admin)}
           {@const d = w.download}
           <li class="row wrow">
             <Cover albumId={w.mbid.charCodeAt(0) + w.mbid.charCodeAt(1)} hasCover={online} src={releaseCoverUrl(w.mbid)} size="48px" radius="12px" />
@@ -362,6 +381,10 @@
                 <span class="meta small">{[d.formatLabel, speedText(d.speed), d.eta > 0 ? m.dl_eta({ time: etaText(d.eta) }) : ""].filter(Boolean).join(" · ")}</span>
               {:else if d && d.status === "completed"}
                 <span class="meta small">{[d.formatLabel, m.dl_waiting_import()].filter(Boolean).join(" · ")}</span>
+              {:else if d && d.status === "importing"}
+                <span class="meta small">{[d.formatLabel, m.dl_s_importing()].filter(Boolean).join(" · ")}</span>
+              {:else if d && d.status === "import_blocked"}
+                <span class="meta small">{[d.formatLabel, admin ? m.dl_s_import_blocked() : m.dl_s_importing()].filter(Boolean).join(" · ")}</span>
               {:else if w.status === "wanted" && w.nextSearchAt && w.attempts > 0}
                 <span class="meta small">{m.dl_next_search({ when: ago(w.nextSearchAt, prefs.locale) })}</span>
               {:else if w.status === "failed"}
@@ -397,6 +420,10 @@
     {/if}
   </section>
 
+  {#if admin && imports.length}
+    <ImportReview items={imports} {online} onchange={reload} />
+  {/if}
+
   {#if downloads.length}
     <section aria-labelledby="req-activity">
       <h2 class="section-title" id="req-activity">{m.dl_activity()}</h2>
@@ -414,12 +441,16 @@
                 <span class="meta small">{[`${percent(d.progress)} %`, speedText(d.speed), d.eta > 0 ? m.dl_eta({ time: etaText(d.eta) }) : ""].filter(Boolean).join(" · ")}</span>
               {:else if d.status === "failed" && admin && d.error}
                 <span class="meta small err">{d.error === "cancelled" ? m.dl_reason_cancelled() : d.error}</span>
+              {:else if d.status === "completed" && admin && d.error}
+                <span class="meta small err">{importErrorText(d.error)}</span>
+              {:else if d.status === "imported" && admin && importSummaryParts(d.summary).length}
+                <span class="meta small wrap">{[d.completedAt ? ago(d.completedAt, prefs.locale) : ago(d.updatedAt, prefs.locale), ...importSummaryParts(d.summary)].join(" · ")}</span>
               {:else}
                 <span class="meta small">{d.completedAt ? ago(d.completedAt, prefs.locale) : ago(d.updatedAt, prefs.locale)}</span>
               {/if}
             </div>
             <div class="side">
-              <StatusChip tone={d.status === "failed" ? "muted" : d.status === "completed" || d.status === "imported" ? "ok" : "wait"} label={d.status === "downloading" ? m.dl_s_downloading({ percent: String(percent(d.progress)) }) : downloadStatusText[d.status]()} />
+              <StatusChip tone={activityTone(d)} label={d.status === "downloading" ? m.dl_s_downloading({ percent: String(percent(d.progress)) }) : d.status === "import_blocked" && !admin ? m.dl_s_importing() : downloadStatusText[d.status]()} />
             </div>
           </li>
         {/each}
@@ -647,6 +678,9 @@
   }
   .meta.rel {
     font-size: 13px;
+  }
+  .meta.wrap {
+    white-space: normal;
   }
   .meta.err {
     color: var(--fj-text);

@@ -21,6 +21,7 @@
 | `internal/prowlarr` | Prowlarr client: search, indexer list, release fetch (rate limit) |
 | `internal/downloadclient` | qBittorrent WebUI v2 and SABnzbd clients behind one interface |
 | `internal/release` | Release title parsing, quality profiles, scoring and rejection reasons |
+| `internal/importer` | Import of finished downloads: reading the files, matching them to a MusicBrainz release, tags and tag policy, one tag block per file, file name template, cover files, copy, move or hard link, path mapping (files only, no database) |
 | `internal/settings` | Server-wide settings stored in the database |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
@@ -54,7 +55,7 @@ cd web && npm install && npm run dev
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `FJOLKA_DATABASE_URL` | `postgres://fjolka:fjolka@localhost:5432/fjolka` | PostgreSQL connection |
-| `FJOLKA_MUSIC_DIR` | `/music` | Library root, read-only is fine |
+| `FJOLKA_MUSIC_DIR` | `/music` | Library root. Read-only is fine as long as nothing is downloaded; the importer needs write access, see [acquisition.md](acquisition.md#import) |
 | `FJOLKA_LISTEN` | `:8090` | HTTP address |
 | `FJOLKA_WEB_DIR` | `web/dist` | Built web app; empty disables it |
 | `FJOLKA_SCAN_ON_START` | `true` | Scan when the server starts |
@@ -68,7 +69,7 @@ cd web && npm install && npm run dev
 | `FJOLKA_CACHE_DIR` | user cache dir + `/fjolka` (`/cache` in Docker) | Transcodes and cover thumbnails |
 | `FJOLKA_TRANSCODE_CACHE_SIZE` | `2G` | Limit for cached transcodes (`K`, `M`, `G`, `T`) |
 | `FJOLKA_TRANSCODE_WORKERS` | half the CPU count | Concurrent ffmpeg processes |
-| `FJOLKA_LYRICS_ONLINE` | `true` | Look up lyrics on LRCLIB when there are no local ones (sends title, artist, album and length) |
+| `FJOLKA_LYRICS_ONLINE` | `true` | Look up lyrics on LRCLIB when there are no local ones (sends title, artist, album and length); the importer also saves them as `.lrc` files |
 | `FJOLKA_LRCLIB_URL` | `https://lrclib.net` | LRCLIB instance, can be self-hosted |
 | `FJOLKA_METADATA_ONLINE` | `true` | Look up MusicBrainz IDs for music without them (sends album titles and artist names) |
 | `FJOLKA_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz server, a local mirror works too |
