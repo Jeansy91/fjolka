@@ -82,6 +82,9 @@ cd web && npm install && npm run dev
 | `FJOLKA_MUSICBRAINZ_RATE` | `1` | Requests per second to that server, `0` for no limit (mirror) |
 | `FJOLKA_COVERART_URL` | `https://coverartarchive.org` | Cover Art Archive (also used when `FJOLKA_METADATA_ONLINE` is on) |
 | `FJOLKA_FANARTTV_KEY` | unset | fanart.tv API key; without it fanart.tv is skipped |
+| `FJOLKA_APPLE_MUSIC` | `true` | Offer Apple Music (iTunes Search API, no key) as a cover source in the manual cover picker; sends artist and album title; follows `FJOLKA_METADATA_ONLINE` |
+| `FJOLKA_APPLE_MUSIC_COUNTRY` | `us` | Two-letter Apple Music store searched for covers |
+| `FJOLKA_APPLE_MUSIC_URL` | `https://itunes.apple.com` | iTunes Search API, for mirrors and testing |
 | `FJOLKA_WIKIDATA_URL` | `https://www.wikidata.org` | Wikidata, for artist information (follows `FJOLKA_METADATA_ONLINE`) |
 | `FJOLKA_WIKIPEDIA_URL` | `https://{lang}.wikipedia.org` | Wikipedia; `{lang}` becomes `de` or `en` |
 | `FJOLKA_LISTENBRAINZ_URL` | `https://api.listenbrainz.org` | ListenBrainz API (top recordings; follows `FJOLKA_METADATA_ONLINE`) |

@@ -60,6 +60,13 @@ type Config struct {
 	MusicBrainzRate float64
 	// CoverArtURL is the Cover Art Archive (a mirror works too).
 	CoverArtURL string
+	// AppleMusic switches the Apple Music cover source of the manual cover
+	// picker on; it only has an effect while MetadataOnline is on.
+	AppleMusic bool
+	// AppleMusicURL is the iTunes Search API (for mirrors and tests).
+	AppleMusicURL string
+	// AppleMusicCountry is the two-letter store searched for covers.
+	AppleMusicCountry string
 	// WikidataURL is the Wikidata site, used for artist information.
 	WikidataURL string
 	// WikipediaURL is the Wikipedia address with a {lang} placeholder.
@@ -115,6 +122,9 @@ func Load() (Config, error) {
 		MusicBrainzURL:     env("FJOLKA_MUSICBRAINZ_URL", "https://musicbrainz.org"),
 		MusicBrainzRate:    1,
 		CoverArtURL:        env("FJOLKA_COVERART_URL", "https://coverartarchive.org"),
+		AppleMusic:         true,
+		AppleMusicURL:      env("FJOLKA_APPLE_MUSIC_URL", "https://itunes.apple.com"),
+		AppleMusicCountry:  strings.ToLower(strings.TrimSpace(env("FJOLKA_APPLE_MUSIC_COUNTRY", "us"))),
 		WikidataURL:        env("FJOLKA_WIKIDATA_URL", "https://www.wikidata.org"),
 		WikipediaURL:       env("FJOLKA_WIKIPEDIA_URL", "https://{lang}.wikipedia.org"),
 		FanartKey:          os.Getenv("FJOLKA_FANARTTV_KEY"),
@@ -163,6 +173,14 @@ func Load() (Config, error) {
 		if c.MetadataOnline, err = strconv.ParseBool(v); err != nil {
 			return c, fmt.Errorf("FJOLKA_METADATA_ONLINE: %w", err)
 		}
+	}
+	if v := os.Getenv("FJOLKA_APPLE_MUSIC"); v != "" {
+		if c.AppleMusic, err = strconv.ParseBool(v); err != nil {
+			return c, fmt.Errorf("FJOLKA_APPLE_MUSIC: %w", err)
+		}
+	}
+	if len(c.AppleMusicCountry) != 2 {
+		return c, fmt.Errorf("FJOLKA_APPLE_MUSIC_COUNTRY: must be a two-letter country code such as us or de")
 	}
 	if v := os.Getenv("FJOLKA_MUSICBRAINZ_RATE"); v != "" {
 		if c.MusicBrainzRate, err = strconv.ParseFloat(v, 64); err != nil || c.MusicBrainzRate < 0 {

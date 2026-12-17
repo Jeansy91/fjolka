@@ -57,8 +57,20 @@ type caaRelease struct {
 // Fronts returns the front images of a release, in the Cover Art Archive's
 // order. A release without artwork gives ErrNotFound.
 func (c *CAA) Fronts(ctx context.Context, releaseMBID string) ([]Image, error) {
+	return c.fronts(ctx, "/release/"+url.PathEscape(releaseMBID))
+}
+
+// GroupFronts returns the front images the Cover Art Archive has chosen for a
+// release group (usually one). It is the fallback when MusicBrainz can't list
+// the releases of the group. No release is known for these images. A group
+// without artwork gives ErrNotFound.
+func (c *CAA) GroupFronts(ctx context.Context, releaseGroupMBID string) ([]Image, error) {
+	return c.fronts(ctx, "/release-group/"+url.PathEscape(releaseGroupMBID))
+}
+
+func (c *CAA) fronts(ctx context.Context, path string) ([]Image, error) {
 	var r caaRelease
-	if err := getJSON(ctx, c.http, c.ua, c.base+"/release/"+url.PathEscape(releaseMBID), &r); err != nil {
+	if err := getJSON(ctx, c.http, c.ua, c.base+path, &r); err != nil {
 		return nil, err
 	}
 	var out []Image
