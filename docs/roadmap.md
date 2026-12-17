@@ -1,0 +1,18 @@
+# Roadmap
+
+Milestones in planned order. Each one ships as a set of small pull requests.
+
+1. **Foundation** *(in progress)*: Go server, PostgreSQL migrations, incremental library
+   scanner, browse and search API, streaming with range requests, web app shell
+   (header, player, three themes in light and dark, German and English).
+2. **Users and playback**: login and per-user profiles, play queue, play history and likes,
+   on-demand transcoding (Opus/AAC), pre-scaled cover images, virtualized lists.
+3. **Metadata**: MusicBrainz matching, Cover Art Archive and fanart.tv, artist and album
+   pages with rich data, lyrics (embedded tags, `.lrc` files next to the audio, and LRCLIB
+   as an online source; time-synced lyrics scroll along in the player).
+4. **Discovery v1**: similarity from ListenBrainz and Last.fm, song and artist radios,
+   daily mixes, the discovery range control, "why this?" reasons.
+5. **Subsonic API**: OpenSubsonic-compatible endpoints for mobile apps.
+6. **Acquisition**: Prowlarr search, qBittorrent/SABnzbd, importer, requests and quotas.
+7. **Extras**: audio analyzer (embeddings, BPM, key), Spotify taste import, smart
+   playlists, offline PWA.

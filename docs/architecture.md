@@ -55,7 +55,7 @@ The Go binary is split into internal packages with clear boundaries, so a module
 - **auth**: local users with Admin and User roles; OIDC/SSO later.
 - **scanner**: incremental library scan (fsnotify plus mtime/size checks), tag reading, AcoustID fingerprinting for untagged files.
 - **stream**: HTTP range requests, on-demand transcoding, ReplayGain, prefetch of the next track for gapless playback.
-- **metadata**: MusicBrainz as the source of truth (MBIDs are the primary keys), optional local MusicBrainz mirror to avoid the 1 req/s limit, covers from Cover Art Archive and fanart.tv. Images are pre-scaled to several sizes as AVIF/WebP.
+- **metadata**: lyrics from embedded tags, `.lrc` sidecar files or LRCLIB (synced where available, also exposed via the Subsonic lyrics endpoints); MusicBrainz as the source of truth (MBIDs are the primary keys), optional local MusicBrainz mirror to avoid the 1 req/s limit, covers from Cover Art Archive and fanart.tv. Images are pre-scaled to several sizes as AVIF/WebP.
 - **discovery**: candidate generation, scoring, radios, mixes (see below).
 - **acquisition**: monitoring, searching via Prowlarr (and optionally slskd), download client control, quality profiles, upgrades.
 - **importer**: matches finished downloads against MusicBrainz, writes tags, renames and moves files into the library.
@@ -120,4 +120,4 @@ Without the analyzer (e.g. on a Pi), discovery keeps working through tags and th
 
 - Exact embedding model for the analyzer (quality vs. CPU cost on arm64).
 - Whether to ship a local MusicBrainz mirror as an optional fourth container.
-- Lyrics and scrobbling to external services (ListenBrainz/Last.fm) as later additions.
+- Scrobbling to external services (ListenBrainz/Last.fm) as a later addition.

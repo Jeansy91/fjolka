@@ -1,0 +1,99 @@
+# Development
+
+## Layout
+
+| Path | What |
+|------|------|
+| `cmd/fjolka` | Server entry point |
+| `internal/config` | Settings from environment variables |
+| `internal/db` | Connection pool and embedded SQL migrations (`internal/db/migrations`) |
+| `internal/scanner` | Incremental library scanner |
+| `internal/library` | Read queries (browse, search) with cursor pagination |
+| `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
+| `internal/textnorm` | Accent-folding and sort keys |
+| `web/` | Svelte 5 web app (Vite, Paraglide i18n) |
+
+## Requirements
+
+- Go (version in `go.mod`)
+- Node.js 22 or newer and npm
+- PostgreSQL 16 or newer with the `pg_trgm` extension (bundled with PostgreSQL)
+- ffmpeg, only for the tests (they generate small audio files)
+
+## Running locally
+
+```sh
+# Database (any way you like; this uses Docker)
+docker run -d --name fjolka-db -p 5432:5432 \
+  -e POSTGRES_USER=fjolka -e POSTGRES_PASSWORD=fjolka -e POSTGRES_DB=fjolka \
+  pgvector/pgvector:pg17
+
+# Server on :8090
+FJOLKA_MUSIC_DIR=/path/to/music go run ./cmd/fjolka
+
+# Web app with hot reload on :5173, proxying /api to :8090
+cd web && npm install && npm run dev
+```
+
+## Configuration
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `FJOLKA_DATABASE_URL` | `postgres://fjolka:fjolka@localhost:5432/fjolka` | PostgreSQL connection |
+| `FJOLKA_MUSIC_DIR` | `/music` | Library root, read-only is fine |
+| `FJOLKA_LISTEN` | `:8090` | HTTP address |
+| `FJOLKA_WEB_DIR` | `web/dist` | Built web app; empty disables it |
+| `FJOLKA_SCAN_ON_START` | `true` | Scan when the server starts |
+| `FJOLKA_SCAN_INTERVAL` | `1h` | Periodic scan, `0` disables |
+| `FJOLKA_SCAN_WORKERS` | CPU count, max 8 | Files read in parallel |
+
+## Tests
+
+```sh
+createdb fjolka_test   # a dedicated database: tests wipe it
+FJOLKA_TEST_DATABASE_URL=postgres://fjolka:fjolka@localhost:5432/fjolka_test \
+  go test -p 1 ./...
+cd web && npm run check && npm run build
+```
+
+`-p 1` is needed because the database tests share one database.
+Tests that need PostgreSQL or ffmpeg are skipped when those aren't available.
+
+## Scanner
+
+A scan walks the music folder and compares each audio file's size and modification time
+with the database. Only new or changed files are read (TagLib, compiled to WebAssembly, so
+the binary stays pure Go). Tags are written in batches of 250 per transaction. Files that
+disappeared are removed afterwards, then album totals and covers are refreshed. If the music
+folder is missing (for example an unmounted network share) the scan aborts instead of
+emptying the library.
+
+Albums are grouped by MusicBrainz album ID when the tags have one, otherwise by album artist
+and album title. Covers come from `cover.*`, `folder.*`, `front.*` images next to the files,
+or from embedded art.
+
+## API
+
+All list endpoints use cursor pagination: pass `next` from the response as `cursor`.
+JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
+
+| Endpoint | |
+|----------|-|
+| `GET /api/stats` | Library totals |
+| `GET /api/artists?cursor=&limit=` | Album artists A–Z |
+| `GET /api/artists/{id}` | Artist with albums |
+| `GET /api/albums?sort=title\|recent&cursor=&limit=` | Albums |
+| `GET /api/albums/random?limit=` | Random albums |
+| `GET /api/albums/{id}` | Album with tracks |
+| `GET /api/albums/{id}/cover` | Cover image |
+| `GET /api/tracks/{id}/stream` | Original audio file, supports `Range` |
+| `GET /api/search?q=&limit=` | Artists, albums and tracks; case- and accent-insensitive |
+| `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan |
+
+There is no authentication yet; it arrives with milestone 2. Don't expose this version to
+the internet.
+
+## Translations
+
+UI strings live in `web/messages/en.json` and `web/messages/de.json`. Add every new key to
+both files. Paraglide compiles them to typed functions (`m.key()`) during the build.

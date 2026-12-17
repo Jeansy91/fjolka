@@ -1,0 +1,528 @@
+// Package scanner keeps the database in sync with the music folder.
+//
+// A scan walks the library, skips files whose size and modification time are
+// unchanged, reads tags of new or changed files in parallel and writes them in
+// batches. Files that disappeared are removed, then album totals are refreshed.
+package scanner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jeansy91/fjolka/internal/textnorm"
+)
+
+// ErrRunning is returned when a scan is requested while one is in progress.
+var ErrRunning = errors.New("scan already running")
+
+const batchSize = 250
+
+// Status describes the current or most recent scan.
+type Status struct {
+	Running    bool       `json:"running"`
+	Full       bool       `json:"full"`
+	StartedAt  *time.Time `json:"startedAt,omitempty"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	Seen       int64      `json:"seen"`
+	Added      int64      `json:"added"`
+	Updated    int64      `json:"updated"`
+	Removed    int64      `json:"removed"`
+	Failed     int64      `json:"failed"`
+	Error      string     `json:"error,omitempty"`
+}
+
+type Scanner struct {
+	pool    *pgxpool.Pool
+	root    string
+	workers int
+	log     *slog.Logger
+
+	running atomic.Bool
+	mu      sync.Mutex
+	status  Status
+
+	seen, added, updated, removed, failed atomic.Int64
+}
+
+func New(pool *pgxpool.Pool, root string, workers int, log *slog.Logger) *Scanner {
+	if workers < 1 {
+		workers = 1
+	}
+	return &Scanner{pool: pool, root: root, workers: workers, log: log}
+}
+
+// Status returns a snapshot of the scan progress.
+func (s *Scanner) Status() Status {
+	s.mu.Lock()
+	st := s.status
+	s.mu.Unlock()
+	if st.Running {
+		st.Seen, st.Added, st.Updated = s.seen.Load(), s.added.Load(), s.updated.Load()
+		st.Removed, st.Failed = s.removed.Load(), s.failed.Load()
+	}
+	return st
+}
+
+// Start runs a scan in the background. It returns ErrRunning if one is active.
+func (s *Scanner) Start(ctx context.Context, full bool) error {
+	if !s.running.CompareAndSwap(false, true) {
+		return ErrRunning
+	}
+	go func() {
+		defer s.running.Store(false)
+		if err := s.run(ctx, full); err != nil {
+			s.log.Error("library scan failed", "err", err)
+		}
+	}()
+	return nil
+}
+
+// Run scans synchronously. It returns ErrRunning if a scan is active.
+func (s *Scanner) Run(ctx context.Context, full bool) error {
+	if !s.running.CompareAndSwap(false, true) {
+		return ErrRunning
+	}
+	defer s.running.Store(false)
+	return s.run(ctx, full)
+}
+
+type known struct {
+	id      int64
+	size    int64
+	mtimeUS int64
+}
+
+func (s *Scanner) run(ctx context.Context, full bool) (err error) {
+	start := time.Now()
+	s.seen.Store(0)
+	s.added.Store(0)
+	s.updated.Store(0)
+	s.removed.Store(0)
+	s.failed.Store(0)
+	s.mu.Lock()
+	s.status = Status{Running: true, Full: full, StartedAt: &start}
+	s.mu.Unlock()
+
+	defer func() {
+		end := time.Now()
+		st := Status{
+			Full: full, StartedAt: &start, FinishedAt: &end,
+			Seen: s.seen.Load(), Added: s.added.Load(), Updated: s.updated.Load(),
+			Removed: s.removed.Load(), Failed: s.failed.Load(),
+		}
+		if err != nil {
+			st.Error = err.Error()
+		}
+		s.mu.Lock()
+		s.status = st
+		s.mu.Unlock()
+		if err == nil {
+			s.log.Info("library scan finished", "took", end.Sub(start).Round(time.Millisecond),
+				"seen", st.Seen, "added", st.Added, "updated", st.Updated,
+				"removed", st.Removed, "failed", st.Failed)
+		}
+	}()
+
+	root, err := filepath.Abs(s.root)
+	if err != nil {
+		return err
+	}
+	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
+		// Never treat a missing mount as an empty library.
+		return fmt.Errorf("music folder %q is not available", root)
+	}
+
+	existing, err := s.loadKnown(ctx)
+	if err != nil {
+		return fmt.Errorf("load known files: %w", err)
+	}
+	s.log.Info("library scan started", "root", root, "full", full, "known", len(existing))
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	jobs := make(chan fileInfo, s.workers*4)
+	results := make(chan trackMeta, batchSize)
+
+	covers := newCoverCache()
+	var readers sync.WaitGroup
+	for range s.workers {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for f := range jobs {
+				m, err := readTrack(f, covers.get)
+				if err != nil {
+					s.failed.Add(1)
+					s.log.Warn("cannot read file", "path", f.path, "err", err)
+					continue
+				}
+				select {
+				case results <- m:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
+
+	writeErr := make(chan error, 1)
+	go func() {
+		writeErr <- s.writeAll(ctx, results, cancel)
+	}()
+
+	seenPaths := make(map[string]struct{}, len(existing))
+	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if path == root {
+				return err
+			}
+			s.log.Warn("cannot access path", "path", path, "err", err)
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != root && strings.HasPrefix(name, ".") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(name, ".") || !audioExts[strings.ToLower(filepath.Ext(name))] {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		s.seen.Add(1)
+		seenPaths[path] = struct{}{}
+		f := fileInfo{path: path, size: info.Size(), mtimeUS: info.ModTime().UnixMicro()}
+		if k, ok := existing[path]; ok && !full && k.size == f.size && k.mtimeUS == f.mtimeUS {
+			return nil
+		}
+		select {
+		case jobs <- f:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return nil
+	})
+	close(jobs)
+	readers.Wait()
+	close(results)
+	if err := <-writeErr; err != nil {
+		return err
+	}
+	if walkErr != nil {
+		return fmt.Errorf("walk library: %w", walkErr)
+	}
+
+	var gone []int64
+	for path, k := range existing {
+		if _, ok := seenPaths[path]; !ok {
+			gone = append(gone, k.id)
+		}
+	}
+	if len(gone) > 0 {
+		tag, err := s.pool.Exec(ctx, `DELETE FROM tracks WHERE id = ANY($1)`, gone)
+		if err != nil {
+			return fmt.Errorf("remove missing files: %w", err)
+		}
+		s.removed.Store(tag.RowsAffected())
+	}
+	if s.added.Load()+s.updated.Load()+s.removed.Load() > 0 {
+		if err := s.refreshAggregates(ctx); err != nil {
+			return fmt.Errorf("refresh albums: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *Scanner) loadKnown(ctx context.Context) (map[string]known, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, path, size, mtime_us FROM tracks`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]known)
+	for rows.Next() {
+		var k known
+		var path string
+		if err := rows.Scan(&k.id, &path, &k.size, &k.mtimeUS); err != nil {
+			return nil, err
+		}
+		out[path] = k
+	}
+	return out, rows.Err()
+}
+
+// writeAll consumes read results and stores them in batched transactions.
+// On error it cancels the scan and keeps draining so the readers can exit.
+func (s *Scanner) writeAll(ctx context.Context, results <-chan trackMeta, cancel context.CancelFunc) error {
+	w := &writer{artists: map[string]int64{}, albums: map[string]int64{}}
+	batch := make([]trackMeta, 0, batchSize)
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		added, updated, err := w.write(ctx, s.pool, batch)
+		if err != nil {
+			return err
+		}
+		s.added.Add(added)
+		s.updated.Add(updated)
+		batch = batch[:0]
+		return nil
+	}
+	var err error
+	for m := range results {
+		if err != nil {
+			continue // drain so readers can finish
+		}
+		batch = append(batch, m)
+		if len(batch) == batchSize {
+			if err = flush(); err != nil {
+				cancel()
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return flush()
+}
+
+type writer struct {
+	artists map[string]int64 // name_key -> id
+	albums  map[string]int64 // album_key -> id
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func nullableInt(n int) any {
+	if n == 0 {
+		return nil
+	}
+	return n
+}
+
+func (w *writer) artistID(ctx context.Context, tx pgx.Tx, name, sortTag, mbid string) (int64, error) {
+	key := textnorm.Fold(name)
+	if id, ok := w.artists[key]; ok {
+		return id, nil
+	}
+	var id int64
+	err := tx.QueryRow(ctx, `
+		INSERT INTO artists (name, name_key, sort_key, search_key, mbid)
+		VALUES ($1, $2, $3, $2, $4)
+		ON CONFLICT (name_key) DO UPDATE
+		   SET mbid = coalesce(artists.mbid, excluded.mbid)
+		RETURNING id`,
+		name, key, textnorm.SortKey(name, sortTag), nullable(mbid)).Scan(&id)
+	if err != nil {
+		return 0, fmt.Errorf("upsert artist %q: %w", name, err)
+	}
+	w.artists[key] = id
+	return id, nil
+}
+
+func albumKey(m trackMeta) string {
+	if m.albumMBID != "" {
+		return "mb:" + m.albumMBID
+	}
+	if m.album == unknownAlbum {
+		// Don't merge every untagged folder into one album.
+		return "dir:" + filepath.Dir(m.path)
+	}
+	return textnorm.Fold(m.albumArtist) + "\x1f" + textnorm.Fold(m.album)
+}
+
+func (w *writer) albumID(ctx context.Context, tx pgx.Tx, m trackMeta, artistID int64) (int64, error) {
+	key := albumKey(m)
+	if id, ok := w.albums[key]; ok {
+		return id, nil
+	}
+	var id int64
+	err := tx.QueryRow(ctx, `
+		INSERT INTO albums (title, artist_id, album_key, sort_key, search_key, year, genre,
+		                    compilation, mbid, release_group_mbid)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		ON CONFLICT (album_key) DO UPDATE SET
+		    title = excluded.title,
+		    artist_id = excluded.artist_id,
+		    sort_key = excluded.sort_key,
+		    search_key = excluded.search_key,
+		    year = coalesce(excluded.year, albums.year),
+		    genre = coalesce(excluded.genre, albums.genre),
+		    compilation = excluded.compilation,
+		    mbid = coalesce(excluded.mbid, albums.mbid),
+		    release_group_mbid = coalesce(excluded.release_group_mbid, albums.release_group_mbid),
+		    updated_at = now()
+		RETURNING id`,
+		m.album, artistID, key, textnorm.SortKey(m.album, ""),
+		textnorm.Fold(m.album+" "+m.albumArtist), m.year, nullable(m.genre),
+		m.compilation, nullable(m.albumMBID), nullable(m.releaseGroupMBID)).Scan(&id)
+	if err != nil {
+		return 0, fmt.Errorf("upsert album %q: %w", m.album, err)
+	}
+	w.albums[key] = id
+	return id, nil
+}
+
+func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMeta) (added, updated int64, err error) {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	// The caches may hold ids created in this transaction; drop them if it fails.
+	committed := false
+	defer func() {
+		if !committed {
+			clear(w.artists)
+			clear(w.albums)
+		}
+	}()
+
+	var b pgx.Batch
+	for _, m := range batch {
+		artistID, err := w.artistID(ctx, tx, m.artist, m.artistSort, m.artistMBID)
+		if err != nil {
+			return 0, 0, err
+		}
+		albumArtistID, err := w.artistID(ctx, tx, m.albumArtist, m.albumArtistSort, m.albumArtistMBID)
+		if err != nil {
+			return 0, 0, err
+		}
+		albumID, err := w.albumID(ctx, tx, m, albumArtistID)
+		if err != nil {
+			return 0, 0, err
+		}
+		b.Queue(`
+			INSERT INTO tracks (path, size, mtime_us, title, album_id, artist_id, disc_no, track_no,
+			                    year, genre, duration_ms, format, codec, bitrate, sample_rate,
+			                    bit_depth, channels, mbid, release_track_mbid, cover_path, search_key)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+			        $18, $19, $20, $21)
+			ON CONFLICT (path) DO UPDATE SET
+			    size = excluded.size, mtime_us = excluded.mtime_us, title = excluded.title,
+			    album_id = excluded.album_id, artist_id = excluded.artist_id,
+			    disc_no = excluded.disc_no, track_no = excluded.track_no, year = excluded.year,
+			    genre = excluded.genre, duration_ms = excluded.duration_ms,
+			    format = excluded.format, codec = excluded.codec, bitrate = excluded.bitrate,
+			    sample_rate = excluded.sample_rate, bit_depth = excluded.bit_depth,
+			    channels = excluded.channels, mbid = excluded.mbid,
+			    release_track_mbid = excluded.release_track_mbid,
+			    cover_path = excluded.cover_path, search_key = excluded.search_key,
+			    updated_at = now()
+			RETURNING (xmax = 0)`,
+			m.path, m.size, m.mtimeUS, m.title, albumID, artistID, m.discNo, m.trackNo,
+			m.year, nullable(m.genre), m.durationMS, m.format, nullable(m.codec),
+			nullableInt(m.bitrate), nullableInt(m.sampleRate), nullableInt(m.bitDepth),
+			nullableInt(m.channels), nullable(m.mbid), nullable(m.releaseTrackMBID),
+			nullable(m.coverPath), textnorm.Fold(m.title+" "+m.artist+" "+m.album),
+		).QueryRow(func(row pgx.Row) error {
+			var inserted bool
+			if err := row.Scan(&inserted); err != nil {
+				return err
+			}
+			if inserted {
+				added++
+			} else {
+				updated++
+			}
+			return nil
+		})
+	}
+	if err := tx.SendBatch(ctx, &b).Close(); err != nil {
+		return 0, 0, fmt.Errorf("upsert tracks: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, 0, err
+	}
+	committed = true
+	return added, updated, nil
+}
+
+// refreshAggregates recomputes album totals and covers and removes
+// albums and artists that no longer have any tracks.
+func (s *Scanner) refreshAggregates(ctx context.Context) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	stmts := []string{
+		`UPDATE albums a
+		    SET track_count = s.n, duration_ms = s.d, cover_path = s.cover,
+		        year = coalesce(a.year, s.year)
+		   FROM (SELECT album_id,
+		                count(*) AS n,
+		                coalesce(sum(duration_ms), 0) AS d,
+		                min(year) AS year,
+		                (array_agg(cover_path ORDER BY
+		                     (cover_path ~* '\.(jpe?g|png|webp)$') DESC,
+		                     disc_no NULLS LAST, track_no NULLS LAST, id)
+		                 FILTER (WHERE cover_path IS NOT NULL))[1] AS cover
+		           FROM tracks GROUP BY album_id) s
+		  WHERE a.id = s.album_id
+		    AND (a.track_count, a.duration_ms, a.cover_path, a.year)
+		        IS DISTINCT FROM (s.n, s.d, s.cover, coalesce(a.year, s.year))`,
+		`DELETE FROM albums a WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)`,
+		`DELETE FROM artists ar
+		  WHERE NOT EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)
+		    AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = ar.id)`,
+	}
+	for _, q := range stmts {
+		if _, err := tx.Exec(ctx, q); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// coverCache remembers the folder image of each directory during a scan.
+type coverCache struct {
+	mu   sync.Mutex
+	dirs map[string]string
+}
+
+func newCoverCache() *coverCache { return &coverCache{dirs: map[string]string{}} }
+
+func (c *coverCache) get(dir string) string {
+	c.mu.Lock()
+	v, ok := c.dirs[dir]
+	c.mu.Unlock()
+	if ok {
+		return v
+	}
+	v = findCover(dir)
+	c.mu.Lock()
+	c.dirs[dir] = v
+	c.mu.Unlock()
+	return v
+}

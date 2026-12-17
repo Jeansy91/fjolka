@@ -1,0 +1,171 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jeansy91/fjolka/internal/library"
+	"github.com/jeansy91/fjolka/internal/scanner"
+	"github.com/jeansy91/fjolka/internal/testaudio"
+	"github.com/jeansy91/fjolka/internal/testdb"
+)
+
+func setup(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
+	t.Helper()
+	pool := testdb.New(t)
+	root := t.TempDir()
+	for i := 1; i <= 5; i++ {
+		artist := fmt.Sprintf("Artist %d", i)
+		if i == 3 {
+			artist = "Sigur Rós"
+		}
+		testaudio.Write(t, filepath.Join(root, artist, "Album", "01.mp3"), map[string]string{
+			"title": fmt.Sprintf("Song %d", i), "artist": artist, "album": fmt.Sprintf("Album %d", i), "track": "1",
+		})
+	}
+	if err := os.WriteFile(filepath.Join(root, "Sigur Rós", "Album", "folder.png"), []byte("\x89PNG\r\n\x1a\nfake"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	web := t.TempDir()
+	if err := os.WriteFile(filepath.Join(web, "index.html"), []byte("<!doctype html><title>Fjolka</title>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	sc := scanner.New(pool, root, 2, log)
+	if err := sc.Run(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(New(context.Background(), library.New(pool), sc, root, web, log).Handler())
+	t.Cleanup(srv.Close)
+	return srv, pool
+}
+
+func get(t *testing.T, url string, hdr map[string]string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest("GET", url, nil)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { res.Body.Close() })
+	return res
+}
+
+func getJSON(t *testing.T, url string, v any) {
+	t.Helper()
+	res := get(t, url, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("GET %s: %d", url, res.StatusCode)
+	}
+	if err := json.NewDecoder(res.Body).Decode(v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBrowseSearchStream(t *testing.T) {
+	srv, pool := setup(t)
+
+	// Cursor pagination visits every artist exactly once.
+	var names []string
+	cursor := ""
+	for range 10 {
+		var page library.Page[library.Artist]
+		getJSON(t, srv.URL+"/api/artists?limit=2&cursor="+cursor, &page)
+		for _, a := range page.Items {
+			names = append(names, a.Name)
+		}
+		if page.Next == "" {
+			break
+		}
+		cursor = page.Next
+	}
+	if len(names) != 5 || names[0] != "Artist 1" || names[4] != "Sigur Rós" {
+		t.Fatalf("artists = %v", names)
+	}
+
+	var recent library.Page[library.Album]
+	getJSON(t, srv.URL+"/api/albums?sort=recent&limit=3", &recent)
+	if len(recent.Items) != 3 || recent.Next == "" {
+		t.Fatalf("recent page = %+v", recent)
+	}
+	var rest library.Page[library.Album]
+	getJSON(t, srv.URL+"/api/albums?sort=recent&limit=3&cursor="+recent.Next, &rest)
+	if len(rest.Items) != 2 || rest.Next != "" {
+		t.Fatalf("recent rest = %+v", rest)
+	}
+
+	// Accent-insensitive search across artist and title.
+	var res library.SearchResult
+	getJSON(t, srv.URL+"/api/search?q=sigur+ros+song", &res)
+	if len(res.Tracks) != 1 || res.Tracks[0].Artist.Name != "Sigur Rós" {
+		t.Fatalf("search = %+v", res)
+	}
+	getJSON(t, srv.URL+"/api/search?q=SIGUR", &res)
+	if len(res.Artists) != 1 || !res.Albums[0].HasCover {
+		t.Fatalf("search = %+v", res)
+	}
+
+	var album library.AlbumDetail
+	getJSON(t, fmt.Sprintf("%s/api/albums/%d", srv.URL, res.Albums[0].ID), &album)
+	if len(album.Tracks) != 1 {
+		t.Fatalf("album = %+v", album)
+	}
+
+	// ETag revalidation.
+	first := get(t, srv.URL+"/api/stats", nil)
+	again := get(t, srv.URL+"/api/stats", map[string]string{"If-None-Match": first.Header.Get("ETag")})
+	if again.StatusCode != http.StatusNotModified {
+		t.Fatalf("revalidate: %d", again.StatusCode)
+	}
+
+	// Range requests for seeking.
+	stream := get(t, fmt.Sprintf("%s/api/tracks/%d/stream", srv.URL, album.Tracks[0].ID), map[string]string{"Range": "bytes=100-199"})
+	body, _ := io.ReadAll(stream.Body)
+	if stream.StatusCode != http.StatusPartialContent || len(body) != 100 || stream.Header.Get("Content-Type") != "audio/mpeg" {
+		t.Fatalf("stream: %d, %d bytes, %s", stream.StatusCode, len(body), stream.Header.Get("Content-Type"))
+	}
+
+	cover := get(t, fmt.Sprintf("%s/api/albums/%d/cover", srv.URL, album.ID), nil)
+	if cover.StatusCode != 200 || cover.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("cover: %d %s", cover.StatusCode, cover.Header.Get("Content-Type"))
+	}
+
+	for _, path := range []string{"/api/albums/999999", "/api/tracks/999999/stream", "/api/nope"} {
+		if res := get(t, srv.URL+path, nil); res.StatusCode != 404 {
+			t.Errorf("%s: %d, want 404", path, res.StatusCode)
+		}
+	}
+	if res := get(t, srv.URL+"/api/artists?cursor=bad!cursor", nil); res.StatusCode != 400 {
+		t.Errorf("bad cursor: %d", res.StatusCode)
+	}
+
+	// Paths outside the music folder are never served, even if the database says so.
+	if _, err := pool.Exec(context.Background(), `UPDATE tracks SET path = '/etc/hostname' WHERE id = $1`, album.Tracks[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if res := get(t, fmt.Sprintf("%s/api/tracks/%d/stream", srv.URL, album.Tracks[0].ID), nil); res.StatusCode != 404 {
+		t.Errorf("stream outside library: %d, want 404", res.StatusCode)
+	}
+	if res := get(t, srv.URL+"/../../etc/hostname", nil); res.StatusCode != 200 || res.Header.Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Errorf("static traversal: %d %s", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+
+	// Client-side routes fall back to the app shell.
+	if res := get(t, srv.URL+"/library/albums", nil); res.StatusCode != 200 {
+		t.Errorf("spa fallback: %d", res.StatusCode)
+	}
+}

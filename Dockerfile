@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+
+# Build stages run on the build machine's architecture and cross-compile,
+# so multi-arch builds (amd64 + arm64) don't need emulation.
+
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS server
+ARG TARGETOS TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/ cmd/
+COPY internal/ internal/
+# Pure Go (tag reading runs TagLib as WebAssembly), so no cgo toolchain is needed.
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" -o /out/fjolka ./cmd/fjolka
+
+FROM alpine:3.22
+RUN apk add --no-cache ca-certificates tzdata \
+ && adduser -D -H -u 1000 fjolka
+COPY --from=server /out/fjolka /usr/local/bin/fjolka
+COPY --from=web /src/web/dist /app/web
+ENV FJOLKA_LISTEN=:8090 \
+    FJOLKA_WEB_DIR=/app/web \
+    FJOLKA_MUSIC_DIR=/music
+USER fjolka
+EXPOSE 8090
+HEALTHCHECK --interval=30s --timeout=3s --start-period=30s \
+  CMD wget -qO- http://127.0.0.1:8090/api/health >/dev/null || exit 1
+ENTRYPOINT ["/usr/local/bin/fjolka"]

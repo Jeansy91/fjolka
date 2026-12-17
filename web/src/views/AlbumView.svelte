@@ -1,0 +1,175 @@
+<script lang="ts">
+  import { m } from "../lib/paraglide/messages.js";
+  import { api, type AlbumDetail } from "../lib/api";
+  import { duration } from "../lib/format";
+  import { player } from "../lib/player.svelte";
+  import Cover from "../components/Cover.svelte";
+  import Icon from "../components/Icon.svelte";
+  import NotFound from "./NotFound.svelte";
+
+  let { id }: { id: number } = $props();
+
+  let album = $state<AlbumDetail | null>(null);
+  let status = $state<"loading" | "ok" | "missing" | "error">("loading");
+
+  $effect(() => {
+    const ctrl = new AbortController();
+    status = "loading";
+    api
+      .album(id, ctrl.signal)
+      .then((a) => {
+        album = a;
+        status = "ok";
+      })
+      .catch((e) => {
+        if (e.name === "AbortError") return;
+        status = e.status === 404 ? "missing" : "error";
+      });
+    return () => ctrl.abort();
+  });
+
+  const multiDisc = $derived(album ? new Set(album.tracks.map((t) => t.discNo ?? 1)).size > 1 : false);
+  const playingHere = $derived(player.current && album && player.current.album.id === album.id ? player.current.id : null);
+</script>
+
+{#if status === "missing"}
+  <NotFound />
+{:else if status === "error"}
+  <div class="page"><p class="muted">{m.load_error()}</p></div>
+{:else if album}
+  <div class="page">
+    <header class="album-head">
+      <Cover albumId={album.id} hasCover={album.hasCover} size="clamp(160px, 22vw, 260px)" radius="24px" alt={album.title} />
+      <div class="info">
+        <h1 class="page-title">{album.title}</h1>
+        <p class="byline">
+          <a href={`/artists/${album.artist.id}`}>{album.artist.name}</a>
+          {#if album.year}<span class="muted"> · {album.year}</span>{/if}
+          <span class="muted num"> · {m.track_count({ count: String(album.trackCount) })} · {duration(album.durationMs)}</span>
+        </p>
+        <div class="actions">
+          <button type="button" class="btn btn-primary" onclick={() => player.playTracks(album!.tracks)}>
+            <Icon name="play" size={16} />
+            {m.play_all()}
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <ol class="tracks card">
+      {#each album.tracks as t, i (t.id)}
+        {#if multiDisc && (i === 0 || (album.tracks[i - 1].discNo ?? 1) !== (t.discNo ?? 1))}
+          <li class="disc muted">{m.disc({ number: String(t.discNo ?? 1) })}</li>
+        {/if}
+        <li>
+          <button type="button" class="track" class:current={playingHere === t.id} onclick={() => player.playTracks(album!.tracks, i)}>
+            <span class="no num muted">{t.trackNo ?? "–"}</span>
+            <span class="t">
+              <span class="title">{t.title}</span>
+              {#if t.artist.id !== album.artist.id}<span class="muted small">{t.artist.name}</span>{/if}
+            </span>
+            <span class="fmt muted small">{t.format.toUpperCase()}</span>
+            <span class="num muted small">{duration(t.durationMs)}</span>
+          </button>
+        </li>
+      {/each}
+    </ol>
+  </div>
+{/if}
+
+<style>
+  .album-head {
+    display: flex;
+    gap: 32px;
+    align-items: flex-end;
+    margin-bottom: 32px;
+  }
+  .info {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .page-title {
+    overflow-wrap: anywhere;
+  }
+  .byline {
+    margin: 0;
+    font-size: 16px;
+  }
+  .byline a {
+    font-weight: 600;
+  }
+  .byline a:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .actions {
+    margin-top: 8px;
+  }
+  .tracks {
+    list-style: none;
+    margin: 0;
+    padding: 8px;
+  }
+  .disc {
+    padding: 14px 12px 6px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .track {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr) auto 52px;
+    align-items: center;
+    gap: 12px;
+    min-height: 52px;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 14px;
+    background: transparent;
+    text-align: left;
+  }
+  .track:hover {
+    background: var(--fj-bg);
+  }
+  .track.current {
+    background: var(--fj-tint);
+  }
+  .track.current .title {
+    font-weight: 700;
+  }
+  .no {
+    text-align: right;
+  }
+  .t {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .title {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .small {
+    font-size: 13px;
+  }
+  .num.small {
+    text-align: right;
+  }
+  @media (max-width: 720px) {
+    .album-head {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 20px;
+    }
+    .fmt {
+      display: none;
+    }
+    .track {
+      grid-template-columns: 28px minmax(0, 1fr) 48px;
+    }
+  }
+</style>
