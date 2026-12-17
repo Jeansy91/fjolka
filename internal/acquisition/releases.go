@@ -345,6 +345,30 @@ const recentWindow = 56 * 24 * time.Hour
 
 // Releases lists upcoming and recent releases of the monitored artists.
 func (s *Service) Releases(ctx context.Context) (ReleaseList, error) {
+	return s.releaseLists(ctx, true)
+}
+
+// ReleasesPage pages one of the lists of Releases: kind is "upcoming" or
+// "recent" (not capped here, the eight weeks bound it); the limit defaults to 50.
+func (s *Service) ReleasesPage(ctx context.Context, kind string, limit int, cursor string) (Paged[ReleaseEvent], error) {
+	if kind != "upcoming" && kind != "recent" {
+		return Paged[ReleaseEvent]{}, ErrBadFilter
+	}
+	p, err := newPageSpec(limit, cursor, 50, 200)
+	if err != nil {
+		return Paged[ReleaseEvent]{}, err
+	}
+	l, err := s.releaseLists(ctx, false)
+	if err != nil {
+		return Paged[ReleaseEvent]{}, err
+	}
+	if kind == "upcoming" {
+		return slice(p, l.Upcoming), nil
+	}
+	return slice(p, l.Recent), nil
+}
+
+func (s *Service) releaseLists(ctx context.Context, capRecent bool) (ReleaseList, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT e.release_group_mbid::text, e.title, e.artist_name, e.artist_mbid::text, e.primary_type, e.first_release_date, e.detected_at, e.auto_wanted
 		  FROM release_events e JOIN monitored_artists m ON m.artist_mbid = e.artist_mbid
@@ -392,7 +416,7 @@ func (s *Service) Releases(ctx context.Context) (ReleaseList, error) {
 		}
 	}
 	sort.SliceStable(out.Upcoming, func(i, j int) bool { return out.Upcoming[i].FirstReleaseDate < out.Upcoming[j].FirstReleaseDate })
-	if len(out.Recent) > 30 {
+	if capRecent && len(out.Recent) > 30 {
 		out.Recent = out.Recent[:30]
 	}
 	return out, nil

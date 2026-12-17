@@ -9,7 +9,18 @@ import (
 // releaseList shows upcoming and recent releases of the monitored artists.
 //
 //	GET /api/releases → {"upcoming": [...], "recent": [...]}
+//	GET /api/releases?kind=upcoming|recent&limit=&cursor= → {"items": [...], "next": "<cursor>", "total": 0}
 func (s *Server) releaseList(w http.ResponseWriter, r *http.Request) {
+	if kind := r.URL.Query().Get("kind"); kind != "" {
+		page, err := s.acq.ReleasesPage(r.Context(), kind, queryInt(r, "limit"), r.URL.Query().Get("cursor"))
+		if err != nil {
+			s.acqFail(w, r, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, r, page)
+		return
+	}
 	l, err := s.acq.Releases(r.Context())
 	if err != nil {
 		s.acqFail(w, r, err)
@@ -48,15 +59,15 @@ func (s *Server) weekly(w http.ResponseWriter, r *http.Request) {
 
 // arrivals lists the person's wishes that reached the library lately.
 //
-//	GET /api/arrivals → {"items": [...]}
+//	GET /api/arrivals?limit=&cursor= → {"items": [...], "next": "<cursor>", "total": 0}
 func (s *Server) arrivals(w http.ResponseWriter, r *http.Request) {
-	items, err := s.acq.Arrivals(r.Context(), currentUser(r).ID)
+	page, err := s.acq.ArrivalsPage(r.Context(), currentUser(r).ID, queryInt(r, "limit"), r.URL.Query().Get("cursor"))
 	if err != nil {
 		s.acqFail(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, r, map[string]any{"items": items})
+	writeJSON(w, r, page)
 }
 
 // releaseSettings are the settings for the release check and upgrades (admin).

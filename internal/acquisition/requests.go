@@ -70,31 +70,50 @@ type ListOptions struct {
 	Status string
 	// Limit defaults to 100 and is at most 200.
 	Limit int
+	// Cursor continues after a page (Paged.Next of RequestsPage).
+	Cursor string
 }
 
 // Requests lists requests, newest first.
 func (s *Service) Requests(ctx context.Context, o ListOptions) ([]Request, error) {
-	limit := o.Limit
-	if limit <= 0 || limit > 200 {
-		limit = 100
+	pg, err := s.RequestsPage(ctx, o)
+	return pg.Items, err
+}
+
+// RequestsPage lists requests, newest first, one page at a time.
+func (s *Service) RequestsPage(ctx context.Context, o ListOptions) (Paged[Request], error) {
+	p, err := newPageSpec(o.Limit, o.Cursor, 100, 200)
+	if err != nil {
+		return Paged[Request]{}, err
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT `+requestCols+` FROM `+requestFrom+`
+		SELECT `+requestCols+`, count(*) OVER() FROM `+requestFrom+`
 		 WHERE ($1 = 0 OR r.user_id = $1) AND ($2 = '' OR r.status = $2)
-		 ORDER BY r.created_at DESC, r.id DESC LIMIT $3`, o.UserID, o.Status, limit)
+		 ORDER BY r.created_at DESC, r.id DESC LIMIT $3 OFFSET $4`, o.UserID, o.Status, p.sqlLimit(), p.offset)
 	if err != nil {
-		return nil, err
+		return Paged[Request]{}, err
 	}
 	defer rows.Close()
 	out := []Request{}
+	total := 0
 	for rows.Next() {
-		r, err := scanRequest(rows)
-		if err != nil {
-			return nil, err
+		var r Request
+		var did *int64
+		var dname *string
+		if err := rows.Scan(&r.ID, &r.Kind, &r.ReleaseGroupMBID, &r.ArtistMBID, &r.Title, &r.Artist, &r.Status,
+			&r.User.ID, &r.User.Name, &did, &dname, &r.DecidedAt, &r.Note, &r.CreatedAt, &total); err != nil {
+			return Paged[Request]{}, err
+		}
+		if did != nil && dname != nil {
+			r.DecidedBy = &Person{ID: *did, Name: *dname}
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return Paged[Request]{}, err
+	}
+	out, next := cut(p, out)
+	return Paged[Request]{Items: out, Next: next, Total: total}, nil
 }
 
 func (s *Service) request(ctx context.Context, q interface {

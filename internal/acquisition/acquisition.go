@@ -61,6 +61,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrBadID means a MusicBrainz ID is malformed.
 	ErrBadID = errors.New("invalid musicbrainz id")
+	// ErrBadFilter means a list was asked for with a filter it doesn't have.
+	ErrBadFilter = errors.New("invalid filter")
 	// ErrBadKind means a request is neither for an album nor for an artist.
 	ErrBadKind = errors.New("kind must be album or artist")
 	// ErrNoMBID means a library artist has no MusicBrainz ID yet.

@@ -90,6 +90,28 @@ export interface Page<T> {
   next?: string;
 }
 
+/** A page of a list of the wishes page; `total` counts the whole (filtered) list. */
+export interface PagedList<T> extends Page<T> {
+  total: number;
+}
+
+/** The numbers behind the badges and tabs of the wishes page. */
+export interface AcqCounts {
+  /** Requests waiting for a decision (admins). */
+  pending: number;
+  /** Downloads whose import waits for an admin (admins). */
+  blocked: number;
+  wanted: number;
+  downloads: number;
+  /** Downloads that are still on their way. */
+  active: number;
+  monitored: number;
+  releases: number;
+  arrivals: number;
+}
+
+export type ListFilter = "" | "active" | "failed" | "done";
+
 export interface ArtistDetail extends Artist {
   /** Wikipedia summary and the articles it is from (attribution). */
   bio: Localized;
@@ -952,16 +974,18 @@ export const api = {
   acqArtist: (mbid: string, signal?: AbortSignal) => get<Discography>(`/api/acquisition/artists/${mbid}`, signal),
   missingAlbums: (artistId: number, signal?: AbortSignal) => get<MissingAlbums>(`/api/artists/${artistId}/missing`, signal),
   /** `all` lists everybody's requests (admin). */
-  requests: (o: { scope?: "all"; status?: RequestStatus } = {}, signal?: AbortSignal) =>
-    get<{ items: AcqRequest[] }>(`/api/requests${qs(o)}`, signal).then((r) => r.items),
+  requests: (o: { scope?: "all"; status?: RequestStatus; limit?: number; cursor?: string } = {}, signal?: AbortSignal) =>
+    get<PagedList<AcqRequest>>(`/api/requests${qs(o)}`, signal),
+  acqCounts: (signal?: AbortSignal) => get<AcqCounts>("/api/acquisition/counts", signal),
   createRequest: (kind: "album" | "artist", mbid: string) => request<AcqRequest>("POST", "/api/requests", { kind, mbid }),
   cancelRequest: (id: number) => request<void>("DELETE", `/api/requests/${id}`),
   approveRequest: (id: number) => request<AcqRequest>("POST", `/api/requests/${id}/approve`),
   rejectRequest: (id: number, note: string) => request<AcqRequest>("POST", `/api/requests/${id}/reject`, { note }),
-  monitored: (signal?: AbortSignal) => get<{ items: MonitoredArtist[] }>("/api/monitored", signal).then((r) => r.items),
+  monitored: (limit?: number, cursor?: string, signal?: AbortSignal) => get<PagedList<MonitoredArtist>>(`/api/monitored${qs({ limit, cursor })}`, signal),
   setMonitorNew: (mbid: string, monitorNew: boolean) => request<void>("PATCH", `/api/monitored/${mbid}`, { monitorNew }),
   removeMonitored: (mbid: string) => request<void>("DELETE", `/api/monitored/${mbid}`),
-  wanted: (signal?: AbortSignal) => get<{ items: WantedAlbum[] }>("/api/wanted", signal).then((r) => r.items),
+  wanted: (o: { filter?: ListFilter; mbids?: string[]; limit?: number; cursor?: string } = {}, signal?: AbortSignal) =>
+    get<PagedList<WantedAlbum>>(`/api/wanted${qs({ filter: o.filter, mbids: o.mbids?.join(","), limit: o.limit, cursor: o.cursor })}`, signal),
   removeWanted: (mbid: string) => request<void>("DELETE", `/api/wanted/${mbid}`),
   importSettings: () => get<ImportInfo>("/api/settings/import"),
   setImportSettings: (s: Partial<ImportSettings>) => request<ImportInfo>("PUT", "/api/settings/import", s),
@@ -970,7 +994,8 @@ export const api = {
   importWith: (id: number, releaseMbid: string) => request<void>("POST", `/api/downloads/${id}/import`, { releaseMbid }),
   recheckImport: (id: number) => request<void>("POST", `/api/downloads/${id}/recheck`),
   discardImport: (id: number) => request<void>("POST", `/api/downloads/${id}/discard`),
-  downloads: (signal?: AbortSignal) => get<{ items: Download[] }>("/api/downloads", signal).then((r) => r.items),
+  downloads: (o: { filter?: ListFilter; limit?: number; cursor?: string } = {}, signal?: AbortSignal) =>
+    get<PagedList<Download>>(`/api/downloads${qs(o)}`, signal),
   cancelDownload: (id: number, deleteFiles: boolean) => request<void>("DELETE", `/api/downloads/${id}${qs({ files: deleteFiles ? 1 : undefined })}`),
   searchReleases: (mbid: string, signal?: AbortSignal) => request<ReleaseSearch>("POST", `/api/wanted/${mbid}/search`, undefined, signal),
   grabRelease: (mbid: string, c: Pick<ReleaseCandidate, "indexerId" | "guid">) =>
@@ -990,10 +1015,11 @@ export const api = {
   updateQualityProfile: (id: number, p: Partial<ProfileInput>) => request<QualityProfile>("PATCH", `/api/quality-profiles/${id}`, p),
   deleteQualityProfile: (id: number) => request<void>("DELETE", `/api/quality-profiles/${id}`),
   setDefaultQualityProfile: (id: number) => request<void>("POST", `/api/quality-profiles/${id}/default`),
-  releases: (signal?: AbortSignal) => get<ReleaseList>("/api/releases", signal),
+  releases: (kind: "upcoming" | "recent", limit?: number, cursor?: string, signal?: AbortSignal) =>
+    get<PagedList<ReleaseEvent>>(`/api/releases${qs({ kind, limit, cursor })}`, signal),
   radar: (signal?: AbortSignal) => get<{ items: RadarItem[]; online: boolean }>("/api/discover/radar", signal),
   weekly: (signal?: AbortSignal) => get<WeeklyList>("/api/discover/weekly", signal),
-  arrivals: (signal?: AbortSignal) => get<{ items: Arrival[] }>("/api/arrivals", signal).then((r) => r.items),
+  arrivals: (limit?: number, cursor?: string, signal?: AbortSignal) => get<PagedList<Arrival>>(`/api/arrivals${qs({ limit, cursor })}`, signal),
   releaseSettings: () => get<ReleaseSettings>("/api/settings/releases"),
   setReleaseSettings: (s: Partial<ReleaseSettings>) => request<ReleaseSettings>("PUT", "/api/settings/releases", s),
   albumUpgrade: (id: number, signal?: AbortSignal) => get<UpgradeState>(`/api/albums/${id}/upgrade`, signal),

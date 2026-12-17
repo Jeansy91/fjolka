@@ -193,6 +193,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/acquisition/info", s.authed(s.acqRoute(s.acquisitionInfo)))
 	api.HandleFunc("GET /api/acquisition/search", s.authed(s.acqRoute(s.acquisitionSearch)))
 	api.HandleFunc("GET /api/acquisition/artists/{mbid}", s.authed(s.acqRoute(s.acquisitionArtist)))
+	api.HandleFunc("GET /api/acquisition/counts", s.authed(s.acqRoute(s.acquisitionCounts)))
 	api.HandleFunc("GET /api/requests", s.authed(s.acqRoute(s.listRequests)))
 	api.HandleFunc("POST /api/requests", s.authed(s.acqRoute(s.createRequest)))
 	api.HandleFunc("DELETE /api/requests/{id}", s.authed(s.acqRoute(s.cancelRequest)))

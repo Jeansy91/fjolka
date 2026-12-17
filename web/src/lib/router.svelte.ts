@@ -6,6 +6,11 @@ const settingsSections: SettingsSection[] = ["profile", "appearance", "playback"
 export type LibraryTab = "albums" | "artists" | "liked" | "history";
 const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history"];
 
+/** The tabs of the wishes page: /requests, /requests/wanted, /requests/downloads, … */
+export type RequestsTab = "wishes" | "wanted" | "downloads" | "releases" | "monitored";
+export const requestsTabs: RequestsTab[] = ["wishes", "wanted", "downloads", "releases", "monitored"];
+export const requestsTabPath = (tab: RequestsTab) => (tab === "wishes" ? "/requests" : `/requests/${tab}`);
+
 export type Route =
   | { name: "discover" }
   | { name: "library"; tab: LibraryTab; sort: "title" | "recent" }
@@ -15,7 +20,7 @@ export type Route =
   | { name: "mix"; id: number }
   | { name: "radio" }
   | { name: "playlists" }
-  | { name: "requests"; q: string }
+  | { name: "requests"; q: string; tab: RequestsTab }
   | { name: "requestArtist"; mbid: string }
   | { name: "settings"; section: SettingsSection }
   | { name: "notfound" };
@@ -44,7 +49,12 @@ function parse(url: URL): Route {
       if (parts[1] === "artist" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parts[2] ?? "")) {
         return { name: "requestArtist", mbid: parts[2].toLowerCase() };
       }
-      return parts.length > 1 ? { name: "notfound" } : { name: "requests", q: url.searchParams.get("q") ?? "" };
+      {
+        // /requests/<tab>; ?tab=<tab> works as well, for links that are typed by hand.
+        const name = parts[1] ?? url.searchParams.get("tab") ?? "wishes";
+        if (parts.length > 2 || !requestsTabs.includes(name as RequestsTab)) return { name: "notfound" };
+        return { name: "requests", q: url.searchParams.get("q") ?? "", tab: name as RequestsTab };
+      }
     case "radio":
     case "playlists":
       return { name: parts[0] };
