@@ -68,6 +68,9 @@ type Config struct {
 	// or stored by an admin in the web app) Last.fm is not used.
 	LastfmURL string
 	LastfmKey string
+	// RetouchURL is the optional cover retouch service (see docs/retouch.md);
+	// empty switches the feature off.
+	RetouchURL string
 }
 
 func Load() (Config, error) {
@@ -101,6 +104,7 @@ func Load() (Config, error) {
 		ListenBrainzToken:   os.Getenv("FJOLKA_LISTENBRAINZ_TOKEN"),
 		LastfmURL:           env("FJOLKA_LASTFM_URL", "https://ws.audioscrobbler.com/2.0/"),
 		LastfmKey:           os.Getenv("FJOLKA_LASTFM_KEY"),
+		RetouchURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("FJOLKA_RETOUCH_URL")), "/"),
 	}
 	if c.CacheDir == "" {
 		if dir, err := os.UserCacheDir(); err == nil {
