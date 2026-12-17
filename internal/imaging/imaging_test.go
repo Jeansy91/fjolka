@@ -107,3 +107,40 @@ func TestJPEG(t *testing.T) {
 		t.Errorf("nil service: %v", err)
 	}
 }
+
+func TestSniffType(t *testing.T) {
+	for b, want := range map[string]bool{"\xff\xd8\xff\xe0abc": true, "\x89PNG\r\n\x1a\n": true, "<svg/>": false, "GIF89a": false, "": false} {
+		if _, ok := SniffType([]byte(b)); ok != want {
+			t.Errorf("SniffType(%q) = %v", b, ok)
+		}
+	}
+}
+
+func TestScaledPercentInName(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "cover%d.png")
+	if out, err := exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=300x300", "-frames:v", "1", "-update", "1", src).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	fi, err := os.Stat(src)
+	if err != nil {
+		t.Skip("could not create a literal percent file")
+	}
+	s := New("ffmpeg", filepath.Join(dir, "cache"), 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if _, err := s.Scaled(context.Background(), Source{Path: src, ModTime: fi.ModTime(), Size: fi.Size()}, 64); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMakeWaitsForSlotWithContext(t *testing.T) {
+	s := New("ffmpeg", t.TempDir(), 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.slots <- struct{}{} // the only worker is busy
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := s.make(ctx, "x.png", filepath.Join(t.TempDir(), "o.webp"), 64); err == nil {
+		t.Fatal("expected context error")
+	}
+}

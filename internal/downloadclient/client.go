@@ -157,6 +157,14 @@ func cleanError(err error) error {
 	return err
 }
 
+// noRedirect stops the HTTP clients from following redirects: the answer is
+// returned as it is. Go would otherwise resend credentials (SABnzbd's API key
+// is in the URL and goes along as Referer) to wherever the server points.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 func httpError(res *http.Response) error {
+	if res.StatusCode >= 300 && res.StatusCode < 400 {
+		return fmt.Errorf("the client answered %s; redirects are not followed, check the address (http or https, path prefix)", res.Status)
+	}
 	return fmt.Errorf("the client answered %s", res.Status)
 }

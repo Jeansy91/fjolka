@@ -25,7 +25,7 @@ type QBittorrent struct {
 
 func newQBittorrent(c Config) *QBittorrent {
 	jar, _ := cookiejar.New(nil)
-	return &QBittorrent{cfg: c, http: &http.Client{Timeout: c.Timeout, Jar: jar}}
+	return &QBittorrent{cfg: c, http: &http.Client{Timeout: c.Timeout, Jar: jar, CheckRedirect: noRedirect}}
 }
 
 // login gets the session cookie. qBittorrent answers 200 with "Ok." or

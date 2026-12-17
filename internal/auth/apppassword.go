@@ -176,8 +176,9 @@ func (a *AppPasswords) Revoke(ctx context.Context, userID, id int64) error {
 // Reencrypt re-encrypts app passwords that were sealed with another key than
 // the current one, for example after FJOLKA_SECRET_KEY was set. Values whose
 // key is unknown are left alone (token logins fail for them; the other two
-// ways keep working, and the old key can be put back). When nothing is left
-// that needs the key stored in the database, that key is removed.
+// ways keep working, and the old key can be put back). The key stored in the
+// database is not removed here, other secrets (download clients, Prowlarr)
+// may still use it; see Keys.RemoveDBKeyIfUnused.
 func (a *AppPasswords) Reencrypt(ctx context.Context) error {
 	rows, err := a.svc.pool.Query(ctx, `SELECT id, secret_enc, key_id FROM subsonic_app_passwords WHERE key_id <> $1`, a.keys.ID())
 	if err != nil {
@@ -226,18 +227,6 @@ func (a *AppPasswords) Reencrypt(ctx context.Context) error {
 		a.log.Warn("some app passwords were encrypted with a key this server does not have; "+
 			"they still work as plain password or API key, token logins need the old FJOLKA_SECRET_KEY", "count", unreadable)
 	}
-	if a.keys.dbKeyID != "" && unreadable == 0 {
-		var left int
-		if err := a.svc.pool.QueryRow(ctx, `SELECT count(*) FROM subsonic_app_passwords WHERE key_id = $1`, a.keys.dbKeyID).Scan(&left); err != nil {
-			return err
-		}
-		if left == 0 {
-			if _, err := a.svc.pool.Exec(ctx, `DELETE FROM settings WHERE key = $1`, dbKeySetting); err != nil {
-				return err
-			}
-			a.log.Info("removed the encryption key that was stored in the database; FJOLKA_SECRET_KEY is in use")
-		}
-	}
 	return nil
 }
 
@@ -252,10 +241,20 @@ type Credentials struct {
 }
 
 // Authenticate checks Subsonic credentials and returns the person. Failures
-// are counted per client address and username (and per address overall); too many make later
+// are counted per client address and username, per address overall and per
+// username across addresses (separate from the web login's counters); successes
+// give their count back, so a client that sends a fresh salt with every request
+// doesn't use up its budget. Too many failures make later
 // attempts fail with ErrTooManyAttempts until the window passes.
 func (a *AppPasswords) Authenticate(ctx context.Context, c Credentials, clientIP string) (User, error) {
-	userKey := strings.ToLower(strings.TrimSpace(c.Username))
+	userKey := ""
+	if c.APIKey == "" {
+		// Names that can't exist are rejected before any limiter entry.
+		var valid bool
+		if userKey, valid = loginName(c.Username); !valid {
+			return User{}, ErrInvalidCredentials
+		}
+	}
 	var ck [32]byte
 	switch {
 	case c.APIKey != "":
@@ -275,11 +274,13 @@ func (a *AppPasswords) Authenticate(ctx context.Context, c Credentials, clientIP
 
 	// The attempt is counted before the lookup, so parallel guesses can't
 	// overshoot the limit. API keys have no username: only the address counts.
+	// The Subsonic API has its own limiters, apart from the web login's.
 	pairKey := "sub:" + clientIP + "\x00" + userKey
+	limitUser := "s:" + userKey
 	if c.APIKey != "" {
-		pairKey = "subkey:" + clientIP
+		pairKey, limitUser = "subkey:"+clientIP, ""
 	}
-	done, allowed := a.svc.reserve(pairKey, clientIP)
+	done, allowed := a.svc.sub.reserve(pairKey, clientIP, limitUser)
 	if !allowed {
 		return User{}, ErrTooManyAttempts
 	}

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // params are the request parameters of a GET query or a form-encoded POST
@@ -18,9 +19,32 @@ func parseParams(w http.ResponseWriter, r *http.Request) (params, error) {
 		if err := r.ParseForm(); err != nil {
 			return nil, err
 		}
-		return params(r.Form), nil
+		return cleanClient(params(r.Form)), nil
 	}
-	return params(r.URL.Query()), nil
+	return cleanClient(params(r.URL.Query())), nil
+}
+
+// maxClientRunes caps the client name ("c"), which is stored and shown.
+const maxClientRunes = 64
+
+// cleanClient strips control characters from the client name and cuts it to
+// maxClientRunes, so every later use of p.str("c") is safe.
+func cleanClient(p params) params {
+	vals := url.Values(p)
+	if !vals.Has("c") {
+		return p
+	}
+	name := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, vals.Get("c"))
+	if r := []rune(name); len(r) > maxClientRunes {
+		name = string(r[:maxClientRunes])
+	}
+	vals.Set("c", name)
+	return p
 }
 
 func (p params) str(name string) string { return url.Values(p).Get(name) }

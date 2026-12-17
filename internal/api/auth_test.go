@@ -24,17 +24,29 @@ func TestAuth(t *testing.T) {
 			t.Errorf("%s without login: %d", path, res.StatusCode)
 		}
 	}
-	if res := send(t, anon, "POST", srv.URL+"/api/auth/setup", map[string]string{"username": "jens", "password": "short"}); res.StatusCode != 400 {
+	if res := send(t, anon, "POST", srv.URL+"/api/auth/setup", map[string]string{"username": "jens", "password": "short", "setupToken": testSetupToken}); res.StatusCode != 400 {
 		t.Errorf("weak password: %d", res.StatusCode)
 	}
 
+	// Setup needs the token: missing, wrong and mistyped ones are refused.
+	for name, tok := range map[string]string{"missing": "", "wrong": "WRONG-TOKEN-0000-1111"} {
+		res := send(t, anon, "POST", srv.URL+"/api/auth/setup", map[string]string{"username": "jens", "password": "correct horse", "setupToken": tok})
+		if res.StatusCode != http.StatusForbidden {
+			t.Errorf("%s token: %d", name, res.StatusCode)
+		}
+	}
+	if st := authStatusOf(t, anon, srv.URL); !st.SetupRequired {
+		t.Fatal("setup finished with a wrong token")
+	}
+
+	// Now the right token.
 	loginAdmin(t, srv)
 	admin := client
 	if res := send(t, admin, "GET", srv.URL+"/api/albums", nil); res.StatusCode != 200 {
 		t.Fatalf("albums as admin: %d", res.StatusCode)
 	}
 	// Setup only works once.
-	if res := send(t, anon, "POST", srv.URL+"/api/auth/setup", map[string]string{"username": "mallory", "password": "password123"}); res.StatusCode != http.StatusConflict {
+	if res := send(t, anon, "POST", srv.URL+"/api/auth/setup", map[string]string{"username": "mallory", "password": "password123", "setupToken": testSetupToken}); res.StatusCode != http.StatusConflict {
 		t.Errorf("second setup: %d", res.StatusCode)
 	}
 
@@ -120,5 +132,47 @@ func TestLoginRateLimit(t *testing.T) {
 	// Even the right password is refused while locked.
 	if res := send(t, c, "POST", srv.URL+"/api/auth/login", map[string]string{"username": "jens", "password": "correct horse"}); res.StatusCode != http.StatusTooManyRequests {
 		t.Errorf("locked login: %d", res.StatusCode)
+	}
+}
+
+func authStatusOf(t *testing.T, c *http.Client, base string) authStatus {
+	t.Helper()
+	var st authStatus
+	if err := json.NewDecoder(send(t, c, "GET", base+"/api/auth/status", nil).Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func TestSetupTokenNormalizedAndSingleUse(t *testing.T) {
+	srv, _ := setup(t)
+	anon := newClient(t)
+	body := func(user, tok string) map[string]string {
+		return map[string]string{"username": user, "password": "correct horse", "setupToken": tok}
+	}
+	// The same token typed with other grouping and case.
+	res := send(t, anon, "POST", srv.URL+"/api/auth/setup", body("jens", "  test setup token 1234 "))
+	if res.StatusCode != 200 {
+		t.Fatalf("setup with regrouped token: %d", res.StatusCode)
+	}
+	// The token is spent, even if the table were empty again it is invalid.
+	if res := send(t, newClient(t), "POST", srv.URL+"/api/auth/setup", body("mallory", testSetupToken)); res.StatusCode != http.StatusConflict {
+		t.Errorf("second setup: %d", res.StatusCode)
+	}
+}
+
+func TestSetupTokenRateLimit(t *testing.T) {
+	srv, _ := setup(t)
+	anon := newClient(t)
+	var last int
+	for i := 0; i < 12; i++ {
+		last = send(t, anon, "POST", srv.URL+"/api/auth/setup", map[string]string{"username": "jens", "password": "correct horse", "setupToken": fmt.Sprintf("guess-%d-aaaaaaaaaaaa", i)}).StatusCode
+	}
+	if last != http.StatusTooManyRequests {
+		t.Fatalf("after many wrong tokens: %d", last)
+	}
+	// Even the right token is refused while locked.
+	if res := send(t, anon, "POST", srv.URL+"/api/auth/setup", map[string]string{"username": "jens", "password": "correct horse", "setupToken": testSetupToken}); res.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("right token while locked: %d", res.StatusCode)
 	}
 }
