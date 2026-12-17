@@ -5,6 +5,7 @@
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
   import LikeButton from "./LikeButton.svelte";
+  import RadioChip from "./RadioChip.svelte";
   import UpNext from "./UpNext.svelte";
 
   import LyricsPanel from "./LyricsPanel.svelte";
@@ -121,7 +122,11 @@
     >
       <Icon name="queue" />
     </button>
-    <span class="status">{m.radio_off()}</span>
+    {#if player.radio}
+      <RadioChip compact />
+    {:else}
+      <span class="status">{m.radio_off()}</span>
+    {/if}
     <label class="vol">
       <Icon name={player.volume === 0 ? "mute" : "volume"} />
       <span class="visually-hidden">{m.volume()}</span>
@@ -154,7 +159,7 @@
     z-index: 20;
     height: var(--fj-player-h);
     display: grid;
-    grid-template-columns: minmax(0, 300px) minmax(0, 1fr) minmax(0, 300px);
+    grid-template-columns: minmax(0, 280px) minmax(0, 1fr) minmax(0, 440px);
     align-items: center;
     gap: 32px;
     padding: 0 var(--fj-gutter);
@@ -322,7 +327,8 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    width: 140px;
+    width: 110px;
+    flex-shrink: 0;
     color: var(--fj-text);
   }
 

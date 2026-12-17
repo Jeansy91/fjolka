@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/discovery"
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/lyrics"
@@ -68,7 +69,7 @@ func setupWith(t *testing.T, tweak func(d *Deps, pool *pgxpool.Pool, log *slog.L
 		t.Fatal(err)
 	}
 	deps := Deps{
-		Library: library.New(pool), Scanner: sc, Auth: auth.New(pool),
+		Library: library.New(pool), Discovery: discovery.New(pool, library.New(pool)), Scanner: sc, Auth: auth.New(pool),
 		Metadata: metadata.New(pool, musicbrainz.New(musicbrainz.Options{}), false, log),
 		MusicDir: root, WebDir: web, Log: log,
 		Images:     imaging.New("ffmpeg", t.TempDir(), 2, log),

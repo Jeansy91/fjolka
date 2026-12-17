@@ -21,6 +21,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/config"
 	"github.com/jeansy91/fjolka/internal/db"
+	"github.com/jeansy91/fjolka/internal/discovery"
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/lastfm"
 	"github.com/jeansy91/fjolka/internal/library"
@@ -100,7 +101,7 @@ func run(log *slog.Logger) error {
 		ListenBrainz: listenbrainz.New(listenbrainz.Options{
 			BaseURL: cfg.ListenBrainzURL, LabsURL: cfg.ListenBrainzLabsURL, Token: cfg.ListenBrainzToken, Version: version,
 		}),
-		Lastfm: lastfm.New(lastfm.Options{BaseURL: cfg.LastfmURL, Version: version}),
+		Lastfm: lastfm.New(lastfm.Options{BaseURL: cfg.LastfmURL, Version: version, Log: log}),
 	})
 	go similarityLoop(ctx, sim, log)
 	var rc *retouch.Client
@@ -127,7 +128,7 @@ func run(log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Auth: accounts,
+			Library: library.New(pool), Discovery: discovery.New(pool, library.New(pool)), Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Auth: accounts,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL),
 			Images: imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log),

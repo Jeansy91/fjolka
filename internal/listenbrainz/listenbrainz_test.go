@@ -62,6 +62,25 @@ func TestSimilarArtistsShapes(t *testing.T) {
 	}
 }
 
+// realLabsAnswer is a response of the labs API as seen in the wild: a plain
+// array of rows with extra fields (comment, type, gender). The scores are
+// session co-occurrence counts and skew towards very popular artists
+// (Radiohead gives Nirvana, Coldplay, the Beatles), which is why the merge of
+// the similarity sources must not trust them alone.
+const realLabsAnswer = `[{"artist_mbid": "5b11f4ce-a62d-471e-81fc-a69a8278c7da", "name": "Nirvana", "comment": "1980s\u20131990s US grunge band", "type": "Group", "gender": null, "score": 11782, "reference_mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711"}, {"artist_mbid": "8bfac288-ccc5-448d-9573-c33ea2aa5c30", "name": "Red Hot Chili Peppers", "comment": "", "type": "Group", "gender": null, "score": 11140, "reference_mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711"}]`
+
+func TestSimilarArtistsRealAnswer(t *testing.T) {
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(realLabsAnswer)) })
+	got, err := c.SimilarArtists(context.Background(), other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Name != "Nirvana" || got[0].MBID != "5b11f4ce-a62d-471e-81fc-a69a8278c7da" ||
+		got[0].Score != 11782 || got[1].Name != "Red Hot Chili Peppers" || got[1].Score != 11140 {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestSimilarArtistsEmptyAndUnknown(t *testing.T) {
 	for name, tc := range map[string]struct {
 		status int
@@ -93,7 +112,11 @@ func TestTopRecordings(t *testing.T) {
 		path, auth = r.URL.Path, r.Header.Get("Authorization")
 		_, _ = w.Write([]byte(`[{"artist_mbids":["` + seed + `"],"artist_name":"Björk","recording_mbid":"` + other + `",
 			"recording_name":"Army of Me","release_mbid":"` + third + `","release_name":"Post","length":234000,
-			"total_listen_count":123456,"total_user_count":7890}]`))
+			"total_listen_count":123456,"total_user_count":7890,
+			"artists":[{"artist_credit_name":"Björk","artist_mbid":"` + seed + `","join_phrase":""}],
+			"release_color":{"blue":120,"green":80,"red":200},"tags":["art pop","electronic"]},
+			{"artist_mbids":["` + seed + `"],"recording_mbid":"` + third + `","recording_name":"Hyperballad","release_color":null,"tags":[],
+			"total_listen_count":99,"total_user_count":9}]`))
 	})
 	c.token = "secret"
 	got, err := c.TopRecordingsForArtist(context.Background(), seed)
@@ -103,7 +126,7 @@ func TestTopRecordings(t *testing.T) {
 	if path != "/1/popularity/top-recordings-for-artist/"+seed || auth != "Token secret" {
 		t.Errorf("request: %s %q", path, auth)
 	}
-	if len(got) != 1 || got[0].MBID != other || got[0].Name != "Army of Me" || got[0].Listens != 123456 || got[0].Listeners != 7890 || got[0].Length != 234000 {
+	if len(got) != 2 || got[1].Name != "Hyperballad" || got[0].MBID != other || got[0].Name != "Army of Me" || got[0].Listens != 123456 || got[0].Listeners != 7890 || got[0].Length != 234000 {
 		t.Errorf("got %+v", got)
 	}
 

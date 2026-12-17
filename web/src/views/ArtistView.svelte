@@ -3,6 +3,7 @@
   import { api, type ArtistDetail, type SimilaritySource } from "../lib/api";
   import { player } from "../lib/player.svelte";
   import { prefs } from "../lib/prefs.svelte";
+  import { toast } from "../lib/toast.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
   import ArtistAvatar from "../components/ArtistAvatar.svelte";
   import Icon from "../components/Icon.svelte";
@@ -77,6 +78,18 @@
   };
   const sourceNames = (sources: SimilaritySource[]) => sources.map((s) => sourceLabel[s]()).join(", ");
 
+  async function artistRadio() {
+    if (!artist || busy) return;
+    busy = true;
+    try {
+      if (!(await player.startRadio("artist", artist.id))) toast.show(m.radio_nothing());
+    } catch {
+      toast.show(m.radio_failed());
+    } finally {
+      busy = false;
+    }
+  }
+
   async function playAll(shuffle: boolean) {
     if (!artist || busy) return;
     busy = true;
@@ -118,6 +131,9 @@
           </button>
           <button type="button" class="btn btn-secondary" disabled={busy} onclick={() => playAll(true)}>
             <Icon name="shuffle" size={16} />{m.shuffle()}
+          </button>
+          <button type="button" class="btn btn-secondary" disabled={busy} onclick={artistRadio}>
+            <Icon name="radio" size={16} />{m.artist_radio()}
           </button>
         </div>
       </div>
@@ -261,6 +277,7 @@
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     margin-top: 4px;
   }

@@ -34,6 +34,15 @@
     );
   }
 
+  async function startRadio() {
+    open = false;
+    try {
+      if (!(await player.startRadio("track", tracks[0].id))) toast.show(m.radio_nothing());
+    } catch {
+      toast.show(m.radio_failed());
+    }
+  }
+
   function onfocusout(e: FocusEvent) {
     if (!root.contains(e.relatedTarget as Node | null)) open = false;
   }
@@ -55,6 +64,9 @@
     <div class="menu card" role="menu">
       <button role="menuitem" type="button" onclick={() => act(true)}><Icon name="playnext" />{m.play_next()}</button>
       <button role="menuitem" type="button" onclick={() => act(false)}><Icon name="queue" />{m.add_to_queue()}</button>
+      {#if tracks.length === 1}
+        <button role="menuitem" type="button" onclick={startRadio}><Icon name="radio" />{m.radio_song_start()}</button>
+      {/if}
       {#if onchangecover}
         <button
           role="menuitem"

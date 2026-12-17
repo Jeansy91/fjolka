@@ -2,8 +2,8 @@
   import { m } from "../lib/paraglide/messages.js";
 
   // Five stops from "only what you love" to "never heard of it".
-  // The value is stored per device until profiles exist.
-  let { value = $bindable(2) }: { value?: number } = $props();
+  // The value is stored per device (see lib/discoveryRange.svelte.ts).
+  let { value = 2, onchange }: { value?: number; onchange: (value: number) => void } = $props();
 
   const labels = $derived([m.range_favourites(), m.range_familiar(), m.range_close(), m.range_new(), m.range_uncharted()]);
 </script>
@@ -21,13 +21,15 @@
         role="radio"
         aria-checked={i === value}
         class:on={i === value}
-        onclick={() => (value = i)}
+        onclick={() => onchange(i)}
         onkeydown={(e) => {
-          if (e.key === "ArrowRight" || e.key === "ArrowUp") value = Math.min(4, value + 1);
-          else if (e.key === "ArrowLeft" || e.key === "ArrowDown") value = Math.max(0, value - 1);
+          let next = value;
+          if (e.key === "ArrowRight" || e.key === "ArrowUp") next = Math.min(4, value + 1);
+          else if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = Math.max(0, value - 1);
           else return;
           e.preventDefault();
-          (e.currentTarget.parentElement?.children[value] as HTMLElement | undefined)?.focus();
+          onchange(next);
+          (e.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
         }}
         tabindex={i === value ? 0 : -1}>{label}</button
       >

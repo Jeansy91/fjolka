@@ -7,6 +7,8 @@
   import { toast } from "../lib/toast.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
+  import RadioChip from "./RadioChip.svelte";
+  import { reasonText } from "../lib/reasons";
 
   // `onclose` turns the panel into the floating queue opened from the player.
   let { onclose }: { onclose?: () => void } = $props();
@@ -73,7 +75,7 @@
     <div class="head-actions">
       {#if items.length}
         <button type="button" class="link" onclick={() => player.clearUpcoming()}>{m.queue_clear()}</button>
-      {:else}
+      {:else if !player.radio}
         <span class="muted small">{m.radio_off()}</span>
       {/if}
       {#if onclose}
@@ -81,11 +83,13 @@
       {/if}
     </div>
   </div>
+  <RadioChip />
   {#if items.length === 0}
     <p class="muted">{m.up_next_empty()}</p>
   {:else}
     <ol class:dragging={!!drag}>
       {#each items as { track: t, index, key } (key)}
+        {@const why = reasonText(player.reasonAt(index))}
         <li class:lifted={drag?.from === index} style:transform={shift(index)}>
           <button
             type="button"
@@ -102,6 +106,7 @@
             <span class="meta">
               <span class="title">{t.title}</span>
               <span class="muted small">{t.artist.name}</span>
+              {#if why}<span class="why">{why}</span>{/if}
             </span>
             <span class="muted small num">{duration(t.durationMs)}</span>
           </button>
@@ -262,9 +267,22 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .why {
+    font-size: 12px;
+    line-height: 1.3;
+    color: var(--fj-muted);
+    opacity: 0.9;
+  }
   .meta .muted {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .why {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
   }
 </style>

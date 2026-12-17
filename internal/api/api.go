@@ -23,6 +23,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/artistinfo"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/discovery"
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/lyrics"
@@ -40,6 +41,7 @@ type Server struct {
 	art     *artwork.Service
 	info    *artistinfo.Service
 	sim     *similarity.Service
+	disc    *discovery.Engine
 	retouch *retouch.Service
 	auth    *auth.Service
 	tc      *transcode.Service
@@ -66,7 +68,9 @@ type Deps struct {
 	ArtistInfo *artistinfo.Service
 	// Similarity is optional; without it the discovery endpoints answer 404.
 	Similarity *similarity.Service
-	Auth       *auth.Service
+	// Discovery is optional; without it the radio endpoints answer 404.
+	Discovery *discovery.Engine
+	Auth      *auth.Service
 	// Retouch is optional; without it (or without a configured service) the
 	// retouch endpoints answer 404 and the status says it is off.
 	Retouch *retouch.Service
@@ -86,7 +90,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	return &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx,
 	}
 }
@@ -127,6 +131,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/scan", s.authed(s.scanStatus))
 	api.HandleFunc("GET /api/metadata/status", s.authed(s.metadataStatus))
 	api.HandleFunc("GET /api/discovery/status", s.authed(s.discoveryStatus))
+	api.HandleFunc("GET /api/radio", s.authed(s.radio))
+	api.HandleFunc("GET /api/radio/stations", s.authed(s.radioStations))
 	api.HandleFunc("GET /api/albums/{id}/cover/candidates", s.authed(s.coverCandidates))
 	api.HandleFunc("GET /api/tracks/{id}/lyrics", s.authed(s.trackLyrics))
 	api.HandleFunc("POST /api/plays", s.authed(s.recordPlay))
@@ -207,7 +213,9 @@ func writeJSON(w http.ResponseWriter, r *http.Request, v any) {
 	etag := `W/"` + strconv.FormatUint(h.Sum64(), 36) + `"`
 	hdr := w.Header()
 	hdr.Set("Content-Type", "application/json; charset=utf-8")
-	hdr.Set("Cache-Control", "private, no-cache")
+	if hdr.Get("Cache-Control") == "" {
+		hdr.Set("Cache-Control", "private, no-cache")
+	}
 	hdr.Set("ETag", etag)
 	if start, ok := r.Context().Value(ctxKey{}).(time.Time); ok {
 		hdr.Set("Server-Timing", "app;dur="+strconv.FormatFloat(float64(time.Since(start).Microseconds())/1000, 'f', 1, 64))

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -46,6 +47,8 @@ type Options struct {
 	// Backoff is the wait before the first retry; it doubles each time.
 	// Default 2 seconds.
 	Backoff time.Duration
+	// Log, if set, gets debug messages about answers that are treated as empty.
+	Log *slog.Logger
 }
 
 // Client talks to Last.fm. It is safe for concurrent use; all callers share
@@ -55,6 +58,7 @@ type Client struct {
 	http     *http.Client
 	retries  int
 	backoff  time.Duration
+	log      *slog.Logger
 
 	interval time.Duration
 	mu       sync.Mutex
@@ -87,7 +91,7 @@ func New(o Options) *Client {
 	}
 	return &Client{
 		base: o.BaseURL, ua: "Fjolka/" + o.Version + " ( https://github.com/Jeansy91/fjolka )",
-		http: &http.Client{Timeout: o.Timeout}, retries: o.Retries, backoff: o.Backoff, interval: o.Interval,
+		http: &http.Client{Timeout: o.Timeout}, retries: o.Retries, backoff: o.Backoff, interval: o.Interval, log: o.Log,
 	}
 }
 
@@ -197,7 +201,7 @@ type apiError struct {
 }
 
 // call runs one method and decodes the answer into out. found is false when
-// Last.fm says it doesn't know the artist or track (error 6).
+// Last.fm says it has nothing for the artist or track (error 6, "Invalid parameters").
 func (c *Client) call(ctx context.Context, key, method string, q url.Values, out any) (found bool, err error) {
 	q.Set("method", method)
 	q.Set("api_key", key)
@@ -228,7 +232,11 @@ func (c *Client) call(ctx context.Context, key, method string, q url.Values, out
 		var ae apiError
 		if rerr == nil && json.Unmarshal(body, &ae) == nil && ae.Code != 0 {
 			switch ae.Code {
-			case 6: // artist or track not found
+			case 6: // "Invalid parameters": not found when the key is valid, but a
+				// missing or malformed parameter gives it too. Treated as empty.
+				if c.log != nil {
+					c.log.Debug("lastfm: error 6", "method", method, "message", ae.Message)
+				}
 				return false, nil
 			case 4, 10, 26: // authentication failed, invalid key, key suspended
 				return false, fmt.Errorf("%w: %s", ErrBadKey, ae.Message)

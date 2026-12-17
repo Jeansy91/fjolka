@@ -1,0 +1,57 @@
+package library
+
+import (
+	"context"
+)
+
+// TracksByIDs returns the tracks with the given IDs in that order, with the
+// liked flag of the user. Unknown IDs are left out.
+func (l *Library) TracksByIDs(ctx context.Context, userID int64, ids []int64) ([]Track, error) {
+	out := make([]Track, 0, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := l.pool.Query(ctx, `
+		SELECT `+trackCols("$1")+`
+		  FROM unnest($2::bigint[]) WITH ORDINALITY AS want(id, pos)
+		  JOIN tracks t ON t.id = want.id`+trackJoins+`
+		 ORDER BY want.pos`, userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t Track
+		if err := scanTrack(rows, &t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ArtistsByIDs returns the artists with the given IDs in that order. Unknown
+// IDs are left out.
+func (l *Library) ArtistsByIDs(ctx context.Context, ids []int64) ([]Artist, error) {
+	out := make([]Artist, 0, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := l.pool.Query(ctx, `
+		SELECT `+artistCols+`
+		  FROM unnest($1::bigint[]) WITH ORDINALITY AS want(id, pos)
+		  JOIN artists ar ON ar.id = want.id
+		 ORDER BY want.pos`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a Artist
+		if err := scanArtist(rows, &a); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
