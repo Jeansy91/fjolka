@@ -246,7 +246,10 @@ func (s *Server) getArtistInfo(id3 bool) handler {
 			Biography: bio, MusicBrainzID: deref(a.MBID),
 			SmallImageURL: deref(imageURL), MediumImageURL: deref(imageURL), LargeImageURL: deref(imageURL),
 		}
+		// Similar artists in the library come first (as the artist list shows
+		// them); with includeNotPresent the others follow with a name only.
 		var similar []artistRow
+		var absent []string
 		if n := clamp(c.p.int("count", 20), 0, 100); n > 0 {
 			sims, err := s.lib.SimilarArtists(c.ctx(), id, n)
 			if err != nil {
@@ -254,8 +257,11 @@ func (s *Server) getArtistInfo(id3 bool) handler {
 			}
 			var ids []int64
 			for _, sa := range sims {
-				if sa.ID != nil {
+				switch {
+				case sa.ID != nil:
 					ids = append(ids, *sa.ID)
+				case c.p.str("includeNotPresent") == "true":
+					absent = append(absent, sa.Name)
 				}
 			}
 			if similar, err = s.artistsByIDs(c.ctx(), c.user.ID, ids); err != nil {
@@ -267,11 +273,17 @@ func (s *Server) getArtistInfo(id3 bool) handler {
 			for _, r := range similar {
 				out.SimilarArtist = append(out.SimilarArtist, r.id3())
 			}
+			for _, name := range absent {
+				out.SimilarArtist = append(out.SimilarArtist, ArtistID3{Name: name})
+			}
 			c.resp.ArtistInfo2 = out
 		} else {
 			out := &ArtistInfo{ArtistInfoBase: base}
 			for _, r := range similar {
 				out.SimilarArtist = append(out.SimilarArtist, r.folder())
+			}
+			for _, name := range absent {
+				out.SimilarArtist = append(out.SimilarArtist, Artist{Name: name})
 			}
 			c.resp.ArtistInfo = out
 		}

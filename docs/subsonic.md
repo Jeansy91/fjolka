@@ -79,10 +79,13 @@ new ones or put the old key back.
 | `savePlayQueue`, `getPlayQueue`, `savePlayQueueByIndex`, `getPlayQueueByIndex` | supported |
 | `getLyrics`, `getLyricsBySongId` | supported |
 | `getBookmarks`, `createBookmark`, `deleteBookmark` | supported |
-| `getSimilarSongs`, `getSimilarSongs2`, `getTopSongs` | later (milestone 5, part 3) |
-| podcasts, internet radio, shares, chat, jukebox, video, `getScanStatus`, `startScan` | not planned for now |
+| `getSimilarSongs`, `getSimilarSongs2`, `getTopSongs` | supported, see "Discovery in apps" |
+| `getInternetRadioStations`, `getPodcasts`, `getNewestPodcasts`, `getShares`, `getChatMessages` | answer with an empty list |
 
-Unknown methods answer error 0 ("Unknown method").
+Not supported: podcasts (managing and downloading), internet radio (managing), shares, chat, jukebox, video,
+`getScanStatus`, `startScan` and user management through the API (`createUser`, `updateUser`, `deleteUser`,
+`changePassword`). Unknown and unsupported methods answer error 0 ("Unknown method"); the server logs them at
+debug level with the app's name, which helps to see what an app is missing.
 
 OpenSubsonic extensions: `formPost`, `apiKeyAuthentication`, `transcodeOffset`, `songLyrics`, `indexBasedQueue`.
 
@@ -117,8 +120,36 @@ OpenSubsonic extensions: `formPost`, `apiKeyAuthentication`, `transcodeOffset`, 
   snaps to the nearest pre-scaled size (64, 128, 256, 512; larger asks for 512; no size sends the original).
   Thumbnails are WebP. Responses carry an `ETag` and `Cache-Control`.
 - **`getArtistInfo(2)`** returns the biography (English first, German first if the client sends
-  `Accept-Language: de`), the MusicBrainz id, the photo URL and similar artists that are in your library.
-  Similar artists that are not in the library are left out.
+  `Accept-Language: de`), the MusicBrainz id, the photo URL and similar artists (`count`, default 20, at most
+  100) from the similarity graph (ListenBrainz, Last.fm and what people on the server listen to). Artists in your
+  library come first. With `includeNotPresent=true` the others follow, with a name and no id.
+- **JSON** answers never contain `null`: an empty list is left out (or `[]` where the OpenSubsonic specification
+  requires the key, such as `structuredLyrics`), so apps that read lists directly don't trip over it.
+
+### Discovery in apps
+
+Fjolka's radio is the engine behind the "radio" or "instant mix" button of most apps:
+
+| App button | Request | What Fjolka does |
+| --- | --- | --- |
+| Symfonium "Instant mix" (song, album, artist), Feishin "Play similar" | `getSimilarSongs2` / `getSimilarSongs` | the discovery radio for that seed |
+| DSub "Radio" / "Play similar" | `getSimilarSongs` | the same |
+| Artist page "Top songs" | `getTopSongs` | the artist's most played songs |
+| Artist page "Similar artists" | `getArtistInfo2` | similar artists from the similarity graph |
+| Playlists tab | `getPlaylists` | your daily mixes and the discovery mix, read-only |
+
+- **`getSimilarSongs(2)`** takes `id` of a song (`tr-`), album (`al-`) or artist (`ar-`) and `count` (default 50, at
+  most 500). It runs the same radio as the web app, for you: your discovery range from the profile, your plays and
+  likes, and the similarity graph (the radio works without it through genre and decade). A song radio starts with
+  the song itself, as in the web app. An album starts the radio of its artist, a compilation the radio of its
+  first song. The engine makes 50 songs per round; a longer list takes several rounds, which don't repeat songs.
+  Songs carry your stars and ratings like everywhere else. Apps ask once and play the list, so the radio can't
+  adapt to skips on the way as it does in the web app, but songs you skipped recently still rank lower.
+- **`getTopSongs`** takes the artist's `name` as `artist` and `count` (default 50, at most 500). Songs are ordered
+  by your own plays, then everybody's plays on the server, then ListenBrainz listens (if the similarity job
+  stored them), then album order. Nothing is fetched online during a request. An unknown artist gives an empty list.
+- **Mixes** are made when an app asks for the playlists and you have none from today, exactly as the web app
+  makes them (see Playlists).
 
 ### Search
 
@@ -191,7 +222,8 @@ OpenSubsonic extensions: `formPost`, `apiKeyAuthentication`, `transcodeOffset`, 
 ## Tested clients
 
 - py-sonic (libsonic) 1.0.3: token and legacy (`enc:`) login, browsing, streaming (original and converted),
-  covers (automated end-to-end run against a generated library).
+  covers, search, stars, playlists, similar songs, top songs and similar artists (automated end-to-end run
+  against a generated library).
 - Further clients are added here as they are tried.
 
 ## For developers

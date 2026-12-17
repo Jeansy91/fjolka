@@ -72,6 +72,14 @@ type Response struct {
 	AlbumList2             *AlbumList2             `xml:"albumList2,omitempty" json:"albumList2,omitempty"`
 	RandomSongs            *Songs                  `xml:"randomSongs,omitempty" json:"randomSongs,omitempty"`
 	SongsByGenre           *Songs                  `xml:"songsByGenre,omitempty" json:"songsByGenre,omitempty"`
+	SimilarSongs           *Songs                  `xml:"similarSongs,omitempty" json:"similarSongs,omitempty"`
+	SimilarSongs2          *Songs                  `xml:"similarSongs2,omitempty" json:"similarSongs2,omitempty"`
+	TopSongs               *Songs                  `xml:"topSongs,omitempty" json:"topSongs,omitempty"`
+	InternetRadioStations  *Empty                  `xml:"internetRadioStations,omitempty" json:"internetRadioStations,omitempty"`
+	Podcasts               *Empty                  `xml:"podcasts,omitempty" json:"podcasts,omitempty"`
+	NewestPodcasts         *Empty                  `xml:"newestPodcasts,omitempty" json:"newestPodcasts,omitempty"`
+	Shares                 *Empty                  `xml:"shares,omitempty" json:"shares,omitempty"`
+	ChatMessages           *Empty                  `xml:"chatMessages,omitempty" json:"chatMessages,omitempty"`
 	ArtistInfo             *ArtistInfo             `xml:"artistInfo,omitempty" json:"artistInfo,omitempty"`
 	ArtistInfo2            *ArtistInfo2            `xml:"artistInfo2,omitempty" json:"artistInfo2,omitempty"`
 	Lyrics                 *LyricsText             `xml:"lyrics,omitempty" json:"lyrics,omitempty"`
@@ -91,6 +99,10 @@ type Response struct {
 	OpenSubsonicExtensions []OpenSubsonicExtension `xml:"openSubsonicExtensions,omitempty" json:"openSubsonicExtensions,omitempty"`
 }
 
+// Empty is a list element without items (internet radio stations, podcasts,
+// shares and chat messages, which Fjolka doesn't have).
+type Empty struct{}
+
 type License struct {
 	Valid bool `xml:"valid,attr" json:"valid"`
 }
@@ -106,7 +118,8 @@ type MusicFolder struct {
 
 // Artist is the folder-style artist of getIndexes and directory listings.
 type Artist struct {
-	ID         string `xml:"id,attr" json:"id"`
+	// ID is empty for a similar artist that is not in the library.
+	ID         string `xml:"id,attr,omitempty" json:"id,omitempty"`
 	Name       string `xml:"name,attr" json:"name"`
 	Starred    string `xml:"starred,attr,omitempty" json:"starred,omitempty"`
 	UserRating int    `xml:"userRating,attr,omitempty" json:"userRating,omitempty"`
@@ -145,7 +158,8 @@ type Genres struct {
 
 // ArtistID3 is an artist of the tag-based (ID3) browsing endpoints.
 type ArtistID3 struct {
-	ID         string `xml:"id,attr" json:"id"`
+	// ID is empty for a similar artist that is not in the library.
+	ID         string `xml:"id,attr,omitempty" json:"id,omitempty"`
 	Name       string `xml:"name,attr" json:"name"`
 	CoverArt   string `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
 	AlbumCount int    `xml:"albumCount,attr" json:"albumCount"`

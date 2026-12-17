@@ -307,6 +307,19 @@ func TestSubsonicSharesStateWithWebApp(t *testing.T) {
 		t.Errorf("web app sees likes %+v and plays %+v for %q", liked, plays, title)
 	}
 
+	// The discovery radio answers getSimilarSongs: it starts with the song itself, as /api/radio does.
+	var sim struct {
+		R struct {
+			S struct {
+				Song []struct{ ID string } `json:"song"`
+			} `json:"similarSongs"`
+		} `json:"subsonic-response"`
+	}
+	_, body = rest(t, srv, "getSimilarSongs", mergeQ(q, "id", id, "count", "3"))
+	if err := json.Unmarshal([]byte(body), &sim); err != nil || len(sim.R.S.Song) != 3 || sim.R.S.Song[0].ID != id {
+		t.Errorf("getSimilarSongs: %v %s", err, body)
+	}
+
 	// The mixes of the discovery engine are playlists (maybe none yet), and lyrics answer.
 	for _, call := range []string{"getPlaylists", "getLyricsBySongId", "getNowPlaying", "getStarred2", "getPlayQueue", "getBookmarks"} {
 		if _, body := rest(t, srv, call, mergeQ(q, "id", id)); !strings.Contains(body, `"status":"ok"`) {

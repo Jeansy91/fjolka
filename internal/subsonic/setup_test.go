@@ -181,7 +181,7 @@ func newEnv(t *testing.T) *env {
 	mixer := &fakeMixer{mixes: map[int64][]discovery.Mix{}}
 	s := New(Deps{
 		Pool: pool, Library: library.New(pool), Auth: apps, Media: media, Version: "test-1.2.3", Log: log,
-		Mixer: mixer, Lyrics: lyrics.New(pool, false, ""),
+		Mixer: mixer, Radio: discovery.New(pool, library.New(pool)), Lyrics: lyrics.New(pool, false, ""),
 		Transcoder: transcode.New(transcode.Options{FFmpeg: "ffmpeg", CacheDir: t.TempDir(), CacheSize: 1 << 30, Workers: 2, Log: log}),
 	})
 	mux := http.NewServeMux()
@@ -206,6 +206,8 @@ func newEnv(t *testing.T) *env {
 		{"Joga", `SELECT id FROM tracks WHERE title = 'Joga'`},
 		{"Human Behaviour", `SELECT id FROM tracks WHERE title = 'Human Behaviour'`},
 		{"Zed Song", `SELECT id FROM tracks WHERE title = 'Zed Song'`},
+		{"Venus as a Boy", `SELECT id FROM tracks WHERE title = 'Venus as a Boy'`},
+		{"Amy Song", `SELECT id FROM tracks WHERE title = 'Amy Song'`},
 	} {
 		var id int64
 		if err := pool.QueryRow(ctx, q.sql).Scan(&id); err != nil {

@@ -216,6 +216,14 @@ func TestInfo(t *testing.T) {
 			t.Errorf("%s similar = %v", m, sim)
 		}
 	}
+	// includeNotPresent adds the artists that are not in the library, with a name only.
+	sim := e.ok("getArtistInfo2", "id", bjork, "includeNotPresent", "true").obj("artistInfo2").list("similarArtist")
+	if len(sim) != 2 || sim[0].str("name") != "The Beatles" || sim[1].str("name") != "Faye Wong" || sim[1].str("id") != "" {
+		t.Errorf("includeNotPresent = %v", sim)
+	}
+	if sim := e.ok("getArtistInfo", "id", bjork, "includeNotPresent", "true", "count", "1").obj("artistInfo").list("similarArtist"); len(sim) != 1 || sim[0].str("name") != "The Beatles" {
+		t.Errorf("includeNotPresent, count=1 = %v", sim)
+	}
 	// German bio for German clients.
 	_, body := e.rawAs(e.authParams(), "getArtistInfo2", "f", "json", "id", bjork)
 	if strings.Contains(string(body), "Isländische") {

@@ -14,7 +14,8 @@ Milestones in planned order. Each one ships as a set of small pull requests.
 4. **Discovery v1** *(done)*: similarity graph from ListenBrainz, Last.fm and local listening, song and artist radios,
    daily mixes and a discovery mix, the discovery range control (stored per profile), "why this?" reasons.
    Weekly discovery of music outside the library (previews, request button) and the release radar come with milestone 6.
-5. **Subsonic API**: OpenSubsonic-compatible endpoints for mobile apps.
+5. **Subsonic API** *(done)*: OpenSubsonic-compatible endpoints for mobile apps, with app passwords, search, stars,
+   playlists (mixes included), play queue, lyrics, and the discovery radio behind the apps' "instant mix" buttons.
 6. **Acquisition**: Prowlarr search, qBittorrent/SABnzbd, importer, requests and quotas.
 7. **Extras**: audio analyzer (embeddings, BPM, key), Spotify taste import, smart
    playlists, offline PWA.
