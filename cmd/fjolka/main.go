@@ -26,6 +26,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
+	"github.com/jeansy91/fjolka/internal/retouch"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/settings"
 	"github.com/jeansy91/fjolka/internal/transcode"
@@ -91,6 +92,14 @@ func run(log *slog.Logger) error {
 		Pool: pool, MB: mb, Fanart: fanart, Dir: subdir(cfg.CacheDir, "artists"), Online: cfg.MetadataOnline, Log: log,
 		Wiki: artistinfo.NewWiki(artistinfo.WikiOptions{WikidataURL: cfg.WikidataURL, WikipediaURL: cfg.WikipediaURL, UserAgent: mb.UserAgent()}),
 	})
+	var rc *retouch.Client
+	if cfg.RetouchURL != "" {
+		rc = retouch.NewClient(cfg.RetouchURL, nil)
+		log.Info("cover retouch enabled", "url", cfg.RetouchURL)
+	}
+	retouching := retouch.New(retouch.Options{
+		Pool: pool, Client: rc, Dir: subdir(cfg.CacheDir, "artwork"), MusicDir: cfg.MusicDir, FFmpeg: cfg.FFmpeg, Log: log,
+	})
 	// One chain: scan, then matching, then artwork, then artist information.
 	art.OnFinish(func(ctx context.Context) {
 		if err := info.Start(ctx); err != nil && !errors.Is(err, artistinfo.ErrRunning) && !errors.Is(err, artistinfo.ErrOffline) {
@@ -107,7 +116,7 @@ func run(log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Auth: accounts,
+			Library: library.New(pool), Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Retouch: retouching, Auth: accounts,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL),
 			Images: imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log),

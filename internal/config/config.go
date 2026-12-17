@@ -59,6 +59,9 @@ type Config struct {
 	WikipediaURL string
 	// FanartKey is the fanart.tv API key; without it fanart.tv is not used.
 	FanartKey string
+	// RetouchURL is the optional cover retouch service (see docs/retouch.md);
+	// empty switches the feature off.
+	RetouchURL string
 }
 
 func Load() (Config, error) {
@@ -86,6 +89,7 @@ func Load() (Config, error) {
 		WikidataURL:        env("FJOLKA_WIKIDATA_URL", "https://www.wikidata.org"),
 		WikipediaURL:       env("FJOLKA_WIKIPEDIA_URL", "https://{lang}.wikipedia.org"),
 		FanartKey:          os.Getenv("FJOLKA_FANARTTV_KEY"),
+		RetouchURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("FJOLKA_RETOUCH_URL")), "/"),
 	}
 	if c.CacheDir == "" {
 		if dir, err := os.UserCacheDir(); err == nil {

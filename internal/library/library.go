@@ -102,6 +102,9 @@ type Album struct {
 	// CoverRev changes whenever the cover image changes; it goes into the
 	// cover URL so browsers don't show an outdated image.
 	CoverRev int `json:"coverRev"`
+	// CoverRetouched is true when the cover is a retouched image (logo
+	// removed); the original can be restored.
+	CoverRetouched bool `json:"coverRetouched"`
 	// MBID is the MusicBrainz release ID, ReleaseGroupMBID the release
 	// group's; from the tags or matched online.
 	MBID             *string `json:"mbid"`
@@ -185,11 +188,11 @@ func clampLimit(n int) int {
 }
 
 const albumCols = `al.id, al.title, ar.id, ar.name, al.year, al.genre, al.track_count, al.duration_ms, (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL),
-	al.mbid::text, al.release_group_mbid::text, al.art_rev`
+	al.mbid::text, al.release_group_mbid::text, al.art_rev, al.art_source IS NOT DISTINCT FROM 'retouch'`
 
 func scanAlbum(row pgx.Row, a *Album, extra ...any) error {
 	return row.Scan(append([]any{&a.ID, &a.Title, &a.Artist.ID, &a.Artist.Name, &a.Year, &a.Genre,
-		&a.TrackCount, &a.DurationMS, &a.HasCover, &a.MBID, &a.ReleaseGroupMBID, &a.CoverRev}, extra...)...)
+		&a.TrackCount, &a.DurationMS, &a.HasCover, &a.MBID, &a.ReleaseGroupMBID, &a.CoverRev, &a.CoverRetouched}, extra...)...)
 }
 
 const artistCols = `ar.id, ar.name,
