@@ -175,12 +175,13 @@ func (s *Service) resolveArtist(ctx context.Context, mbid string) (target, error
 
 // CreateRequest records a wish for an album (release group) or an artist.
 //
-// Requests of admins are approved right away, so are those of members when
-// approval is switched off; otherwise they wait for an admin. An approved
+// Requests of admins are approved right away, so are those of members whose
+// effective approval rule is "never" (their own override, else the server
+// default); otherwise they wait for an admin. An approved
 // album request makes the album wanted, an approved artist request makes the
 // artist monitored. Refused with ErrInLibrary, ErrWanted, ErrMonitored or
 // ErrRequested for things that are there or asked for already, and with a
-// *QuotaError (ErrQuota) when a member has used up the weekly quota.
+// *QuotaError (ErrQuota) when a member has used up their weekly quota (own override, else default).
 func (s *Service) CreateRequest(ctx context.Context, who Actor, kind, mbid string) (Request, error) {
 	if kind != KindAlbum && kind != KindArtist {
 		return Request{}, ErrBadKind
@@ -198,7 +199,7 @@ func (s *Service) CreateRequest(ctx context.Context, who Actor, kind, mbid strin
 	if err != nil {
 		return Request{}, err
 	}
-	st, err := s.Settings(ctx)
+	rules, err := s.rulesFor(ctx, s.pool, who)
 	if err != nil {
 		return Request{}, err
 	}
@@ -217,7 +218,7 @@ func (s *Service) CreateRequest(ctx context.Context, who Actor, kind, mbid strin
 	if err := s.checkDuplicate(ctx, tx, kind, mbid); err != nil {
 		return Request{}, err
 	}
-	if !who.Admin && st.WeeklyQuota > 0 {
+	if rules.WeeklyQuota > 0 {
 		var used int
 		var oldest *time.Time
 		if err := tx.QueryRow(ctx, `
@@ -225,8 +226,8 @@ func (s *Service) CreateRequest(ctx context.Context, who Actor, kind, mbid strin
 			 WHERE user_id = $1 AND status <> 'cancelled' AND created_at > $2`, who.ID, s.now().Add(-QuotaWindow)).Scan(&used, &oldest); err != nil {
 			return Request{}, err
 		}
-		if used >= st.WeeklyQuota {
-			qe := &QuotaError{Limit: st.WeeklyQuota, Used: used}
+		if used >= rules.WeeklyQuota {
+			qe := &QuotaError{Limit: rules.WeeklyQuota, Used: used}
 			if oldest != nil {
 				qe.ResetsAt = oldest.Add(QuotaWindow)
 			}
@@ -235,7 +236,7 @@ func (s *Service) CreateRequest(ctx context.Context, who Actor, kind, mbid strin
 	}
 
 	status := RequestPending
-	if who.Admin || st.Approval == ApprovalNever {
+	if who.Admin || rules.Approval == ApprovalNever {
 		status = RequestApproved
 	}
 	var rg, am *string

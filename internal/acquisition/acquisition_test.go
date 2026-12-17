@@ -732,3 +732,97 @@ func TestTitleKey(t *testing.T) {
 		t.Errorf("only brackets: %q", got)
 	}
 }
+
+func TestUserOverrides(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+	e.exec(t, `INSERT INTO catalog_release_groups (mbid, title, artist_name) VALUES ($1, 'Kid A', 'Radiohead'), ($2, 'Creep', 'Radiohead')`, kidA, creep)
+	always, never, one, zero, two := ApprovalAlways, ApprovalNever, 1, 0, 2
+	bella := Actor{ID: e.user(t, "bella", "user")}
+
+	// NULL inherits the defaults.
+	in, err := e.svc.Info(ctx, e.anna)
+	if err != nil || in.Approval != ApprovalAlways || in.WeeklyQuota != 0 || in.Remaining != -1 {
+		t.Fatalf("inherit: %+v %v", in, err)
+	}
+	if err := e.svc.SetSettings(ctx, &always, &two); err != nil {
+		t.Fatal(err)
+	}
+	if in, _ = e.svc.Info(ctx, e.anna); in.WeeklyQuota != 2 || in.Remaining != 2 {
+		t.Errorf("default quota: %+v", in)
+	}
+
+	// Override beats the default, in both directions; others are unaffected.
+	if err := e.svc.SetUserOverride(ctx, e.anna.ID, Override{Approval: &never, WeeklyQuota: &one}); err != nil {
+		t.Fatal(err)
+	}
+	in, _ = e.svc.Info(ctx, e.anna)
+	if in.Approval != ApprovalNever || in.WeeklyQuota != 1 || in.Remaining != 1 {
+		t.Errorf("override info: %+v", in)
+	}
+	if in, _ = e.svc.Info(ctx, bella); in.Approval != ApprovalAlways || in.WeeklyQuota != 2 {
+		t.Errorf("bella: %+v", in)
+	}
+	r, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac)
+	if err != nil || r.Status != RequestApproved {
+		t.Fatalf("auto-approved: %+v %v", r, err)
+	}
+	_, err = e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA)
+	var qe *QuotaError
+	if !errors.As(err, &qe) || qe.Limit != 1 || qe.Used != 1 || qe.ResetsAt.IsZero() {
+		t.Fatalf("own limit: %v", err)
+	}
+	if r, err = e.svc.CreateRequest(ctx, bella, KindAlbum, kidA); err != nil || r.Status != RequestPending {
+		t.Errorf("bella default approval: %+v %v", r, err)
+	}
+
+	// 0 = unlimited beats a default quota; "always" beats default "never".
+	if err := e.svc.SetUserOverride(ctx, e.anna.ID, Override{Approval: &always, WeeklyQuota: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	if in, _ = e.svc.Info(ctx, e.anna); in.Remaining != -1 || in.WeeklyQuota != 0 || in.Approval != ApprovalAlways || in.Used != 1 {
+		t.Errorf("unlimited: %+v", in)
+	}
+	if err := e.svc.SetSettings(ctx, &never, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep); err != nil || r.Status != RequestPending {
+		t.Errorf("needs approval despite default never: %+v %v", r, err)
+	}
+
+	// Admins ignore overrides.
+	if err := e.svc.SetUserOverride(ctx, e.admin.ID, Override{Approval: &always, WeeklyQuota: &one}); err != nil {
+		t.Fatal(err)
+	}
+	in, _ = e.svc.Info(ctx, e.admin)
+	if in.Approval != ApprovalNever || in.WeeklyQuota != 0 || in.Remaining != -1 {
+		t.Errorf("admin info: %+v", in)
+	}
+	for _, mbid := range []string{amnesiac, kidA} {
+		e.exec(t, `DELETE FROM wanted_albums; DELETE FROM requests`)
+		if r, err = e.svc.CreateRequest(ctx, e.admin, KindAlbum, mbid); err != nil || r.Status != RequestApproved {
+			t.Errorf("admin: %+v %v", r, err)
+		}
+	}
+
+	// Listing, reset to default, validation, unknown person.
+	if l, err := e.svc.UserOverrides(ctx); err != nil || len(l) != 2 {
+		t.Errorf("list: %+v %v", l, err)
+	}
+	if err := e.svc.SetUserOverride(ctx, e.anna.ID, Override{}); err != nil {
+		t.Fatal(err)
+	}
+	if in, _ = e.svc.Info(ctx, e.anna); in.Approval != ApprovalNever || in.WeeklyQuota != 2 {
+		t.Errorf("reset: %+v", in)
+	}
+	bad, neg := "maybe", -1
+	if err := e.svc.SetUserOverride(ctx, e.anna.ID, Override{Approval: &bad}); !errors.Is(err, ErrBadSettings) {
+		t.Errorf("bad approval: %v", err)
+	}
+	if err := e.svc.SetUserOverride(ctx, e.anna.ID, Override{WeeklyQuota: &neg}); !errors.Is(err, ErrBadSettings) {
+		t.Errorf("bad quota: %v", err)
+	}
+	if err := e.svc.SetUserOverride(ctx, 99999, Override{}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown: %v", err)
+	}
+}

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
@@ -201,7 +202,122 @@ func (s *Service) SetSettings(ctx context.Context, approval *string, quota *int)
 	return nil
 }
 
+// Rules are the rules that apply to one person: their own override where
+// set, else the server default.
+type Rules struct {
+	// Approval is ApprovalAlways or ApprovalNever; admins always get never.
+	Approval string
+	// WeeklyQuota is the requests per seven days, 0 = unlimited; admins 0.
+	WeeklyQuota int
+}
+
+// queryRower is satisfied by the pool and by transactions.
+type queryRower interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+// Override is a person's own request rules; nil fields use the default.
+type Override struct {
+	// Approval is nil, ApprovalAlways or ApprovalNever.
+	Approval *string `json:"approval"`
+	// WeeklyQuota is nil (default), 0 (unlimited) or N per seven days.
+	WeeklyQuota *int `json:"weeklyQuota"`
+}
+
+func (o Override) valid() bool {
+	if o.Approval != nil && *o.Approval != ApprovalAlways && *o.Approval != ApprovalNever {
+		return false
+	}
+	return o.WeeklyQuota == nil || (*o.WeeklyQuota >= 0 && *o.WeeklyQuota <= MaxWeeklyQuota)
+}
+
+// resolve applies the override to the defaults. Admins ignore both.
+func resolve(def Settings, o Override, admin bool) Rules {
+	if admin {
+		return Rules{Approval: ApprovalNever}
+	}
+	r := Rules{Approval: def.Approval, WeeklyQuota: def.WeeklyQuota}
+	if o.Approval != nil {
+		r.Approval = *o.Approval
+	}
+	if o.WeeklyQuota != nil {
+		r.WeeklyQuota = *o.WeeklyQuota
+	}
+	return r
+}
+
+func (s *Service) override(ctx context.Context, q queryRower, userID int64) (Override, error) {
+	var o Override
+	err := q.QueryRow(ctx, `SELECT request_approval, request_weekly_quota FROM users WHERE id = $1`, userID).
+		Scan(&o.Approval, &o.WeeklyQuota)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return o, ErrNotFound
+	}
+	return o, err
+}
+
+// rulesFor returns the effective rules of a person.
+func (s *Service) rulesFor(ctx context.Context, q queryRower, who Actor) (Rules, error) {
+	def, err := s.Settings(ctx)
+	if err != nil {
+		return Rules{}, err
+	}
+	if who.Admin {
+		return resolve(def, Override{}, true), nil
+	}
+	o, err := s.override(ctx, q, who.ID)
+	if err != nil {
+		return Rules{}, err
+	}
+	return resolve(def, o, false), nil
+}
+
+// UserOverride is a person's override as listed for admins.
+type UserOverride struct {
+	ID int64 `json:"id"`
+	Override
+}
+
+// UserOverrides lists the overrides of everybody who has one or more.
+func (s *Service) UserOverrides(ctx context.Context) ([]UserOverride, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, request_approval, request_weekly_quota FROM users
+		 WHERE request_approval IS NOT NULL OR request_weekly_quota IS NOT NULL ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []UserOverride{}
+	for rows.Next() {
+		var u UserOverride
+		if err := rows.Scan(&u.ID, &u.Approval, &u.WeeklyQuota); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// SetUserOverride replaces a person's override; nil fields go back to the
+// default. ErrNotFound for unknown people, ErrBadSettings for bad values.
+func (s *Service) SetUserOverride(ctx context.Context, userID int64, o Override) error {
+	if !o.valid() {
+		return ErrBadSettings
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE users SET request_approval = $2, request_weekly_quota = $3 WHERE id = $1`,
+		userID, o.Approval, o.WeeklyQuota)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // Info is what the web app needs to know before offering request buttons.
+// Approval and WeeklyQuota are the person's effective rules.
 type Info struct {
 	// Online is false when MusicBrainz lookups are switched off.
 	Online      bool   `json:"online"`
@@ -216,20 +332,21 @@ type Info struct {
 	Pending int `json:"pending"`
 }
 
-// Info returns the rules and how much of the quota a person has used.
+// Info returns the person's effective rules and how much of the quota they
+// have used.
 func (s *Service) Info(ctx context.Context, who Actor) (Info, error) {
-	st, err := s.Settings(ctx)
+	rules, err := s.rulesFor(ctx, s.pool, who)
 	if err != nil {
 		return Info{}, err
 	}
-	in := Info{Online: s.online, Approval: st.Approval, WeeklyQuota: st.WeeklyQuota, Remaining: -1}
+	in := Info{Online: s.online, Approval: rules.Approval, WeeklyQuota: rules.WeeklyQuota, Remaining: -1}
 	used, resets, err := s.quotaUsed(ctx, who.ID)
 	if err != nil {
 		return Info{}, err
 	}
 	in.Used = used
-	if !who.Admin && st.WeeklyQuota > 0 {
-		in.Remaining = max(st.WeeklyQuota-used, 0)
+	if rules.WeeklyQuota > 0 {
+		in.Remaining = max(rules.WeeklyQuota-used, 0)
 		if used > 0 {
 			in.ResetsAt = &resets
 		}

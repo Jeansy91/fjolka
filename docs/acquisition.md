@@ -13,7 +13,7 @@ approved albums wait on a list. Nothing is searched or downloaded yet.
    soundtrack, remix ...). Library artist pages have a lazily loaded "Missing from your
    library" section (`GET /api/artists/{id}/missing`) with albums and EPs.
 3. **Request.** A person requests an album, or asks to monitor an artist. Admins, and everybody
-   when approval is off, are approved immediately.
+   whose effective approval rule is "no approval", are approved immediately.
 4. **Approval.** Admins approve or reject (with an optional note) in the "Approvals" section.
 5. **Result.** An approved album request creates a row in `wanted_albums`. An approved artist
    request adds the artist to `monitored_artists`. It does **not** make all of the artist's
@@ -21,10 +21,16 @@ approved albums wait on a list. Nothing is searched or downloaded yet.
 
 ## Rules (Settings, Requests, admin)
 
+The two settings are the **defaults for everyone**. Each member can have their own override
+(Settings, People: "Wishes need approval" Default/Yes/No and "Weekly limit"
+Default/Unlimited/number). Effective rule = the person's override, else the default. Admins
+are always approved and have no quota, whatever is stored.
+
 | Setting | Values |
 |---------|--------|
 | `requests.approval` | `always` (default): requests of members wait for an admin. `never`: approved at once |
 | `requests.weekly_quota` | Requests per member in the last 7 days, `0` = unlimited. Withdrawn requests don't count, rejected ones do. Admins have no quota |
+| `users.request_approval`, `users.request_weekly_quota` | Per-person overrides, `NULL` = use the default; quota `0` = unlimited |
 
 Refused with a code: `already_in_library`, `already_wanted`, `already_monitored`,
 `already_requested` (409), `quota_exceeded` (429, with `limit`, `used`, `resetsAt`), `offline` (503).
@@ -51,7 +57,7 @@ Covers of albums outside the library come from the Cover Art Archive through
 
 | Endpoint | |
 |----------|-|
-| `GET /api/acquisition/info` | Rules, the person's quota usage, `online`, and (admin) `pending` |
+| `GET /api/acquisition/info` | The person's effective rules (override or default), quota usage, `online`, and (admin) `pending` |
 | `GET /api/acquisition/search?q=&limit=` | `{artists, albums}` from MusicBrainz with library/wanted/requested/monitored marks |
 | `GET /api/acquisition/artists/{mbid}` | Cached discography `{artist, groups: {albums, eps, singles, others}, fetchedAt, stale, online}`; admins can add `?refresh=1` |
 | `GET /api/artists/{id}/missing` | Same for a library artist, without what the library has; `{available: false}` without an MBID |
@@ -62,7 +68,9 @@ Covers of albums outside the library come from the Cover Art Archive through
 | `POST /api/requests/{id}/approve`, `.../reject` | Admin; reject takes `{"note"}` |
 | `GET /api/monitored`, `PATCH`/`DELETE /api/monitored/{mbid}` | List; admin: `{"monitorNew"}`, remove |
 | `GET /api/wanted`, `DELETE /api/wanted/{mbid}` | List; admin: remove |
-| `GET`/`PUT /api/settings/requests` | Admin: `{approval, weeklyQuota}` |
+| `GET`/`PUT /api/settings/requests` | Admin: the defaults `{approval, weeklyQuota}` |
+| `GET /api/settings/requests/users` | Admin: people with overrides, `{items: [{id, approval, weeklyQuota}]}` |
+| `PUT /api/settings/requests/users/{id}` | Admin: `{approval: "always"\|"never"\|null, weeklyQuota: null\|0\|N}`; null = default |
 
 ## What comes next
 

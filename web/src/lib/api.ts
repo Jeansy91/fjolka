@@ -511,6 +511,13 @@ export interface RequestSettings {
   weeklyQuota: number;
 }
 
+/** A person's own request rules; null = the server default applies. */
+export interface RequestOverride {
+  approval: "always" | "never" | null;
+  /** 0 = unlimited. */
+  weeklyQuota: number | null;
+}
+
 export interface MonitoredArtist {
   mbid: string;
   name: string;
@@ -659,6 +666,10 @@ export const api = {
   removeWanted: (mbid: string) => request<void>("DELETE", `/api/wanted/${mbid}`),
   requestSettings: () => get<RequestSettings>("/api/settings/requests"),
   setRequestSettings: (s: Partial<RequestSettings>) => request<RequestSettings>("PUT", "/api/settings/requests", s),
+  requestOverrides: () =>
+    get<{ items: (RequestOverride & { id: number })[] }>("/api/settings/requests/users").then((r) => r.items),
+  setRequestOverride: (id: number, o: RequestOverride) =>
+    request<RequestOverride>("PUT", `/api/settings/requests/users/${id}`, o),
 
   likes: (cursor?: string, limit = 100, signal?: AbortSignal) =>
     get<Page<Track>>(`/api/likes${qs({ cursor, limit })}`, signal),

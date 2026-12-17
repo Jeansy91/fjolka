@@ -1,6 +1,6 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, accountError, ApiError, type AppPassword, type ArtworkSettings, type CoverPreference, type DiscoverySettings, type DiscoveryStatus, type MetadataStatus, type RequestSettings, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
+  import { api, accountError, ApiError, type AppPassword, type ArtworkSettings, type CoverPreference, type DiscoverySettings, type DiscoveryStatus, type MetadataStatus, type RequestOverride, type RequestSettings, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
   import { number } from "../lib/format";
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
@@ -251,9 +251,58 @@
   let users = $state<User[]>([]);
   let usersMsg = $state("");
   const loadUsers = () => api.users().then((u) => (users = u));
+  // Per-person request rules; the server settings are the defaults.
+  let overrides = $state<Record<number, RequestOverride>>({});
+  let defaults = $state<RequestSettings | null>(null);
+  async function loadOverrides() {
+    try {
+      const [list, def] = await Promise.all([api.requestOverrides(), api.requestSettings()]);
+      overrides = Object.fromEntries(list.map((o) => [o.id, { approval: o.approval, weeklyQuota: o.weeklyQuota }]));
+      defaults = def;
+    } catch {
+      /* acquisition is off on this server: no controls */
+    }
+  }
   $effect(() => {
-    if (active === "people") loadUsers();
+    if (active === "people") {
+      loadUsers();
+      loadOverrides();
+    }
   });
+  const ovr = (id: number): RequestOverride => overrides[id] ?? { approval: null, weeklyQuota: null };
+  async function saveOverride(u: User, next: RequestOverride) {
+    const before = overrides[u.id];
+    overrides[u.id] = next;
+    try {
+      overrides[u.id] = await api.setRequestOverride(u.id, next);
+      usersMsg = "";
+    } catch {
+      if (before) overrides[u.id] = before;
+      else delete overrides[u.id];
+      usersMsg = m.error_generic();
+    }
+  }
+  function pickApproval(u: User, e: Event) {
+    const v = (e.currentTarget as HTMLSelectElement).value;
+    saveOverride(u, { ...ovr(u.id), approval: v === "default" ? null : (v as "always" | "never") });
+  }
+  function pickQuota(u: User, e: Event) {
+    const v = (e.currentTarget as HTMLSelectElement).value;
+    const n = v === "default" ? null : v === "unlimited" ? 0 : Math.max(defaults?.weeklyQuota ?? 0, 5);
+    saveOverride(u, { ...ovr(u.id), weeklyQuota: n });
+  }
+  function typeQuota(u: User, e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const n = Number(input.value);
+    if (!Number.isInteger(n) || n < 1 || n > 1000) {
+      input.value = String(ovr(u.id).weeklyQuota ?? "");
+      return;
+    }
+    if (n !== ovr(u.id).weeklyQuota) saveOverride(u, { ...ovr(u.id), weeklyQuota: n });
+  }
+  const quotaMode = (o: RequestOverride) => (o.weeklyQuota === null ? "default" : o.weeklyQuota === 0 ? "unlimited" : "number");
+  const defaultApprovalText = (d: RequestSettings) => (d.approval === "always" ? m.user_req_yes() : m.user_req_no());
+  const defaultQuotaText = (d: RequestSettings) => (d.weeklyQuota === 0 ? m.user_req_unlimited() : String(d.weeklyQuota));
 
   let adding = $state(false);
   let nu = $state({ username: "", displayName: "", password: "", role: "user" as Role });
@@ -768,6 +817,37 @@
                     </div>
                   {/if}
                 </div>
+                {#if defaults}
+                  <div class="rules">
+                    {#if u.role === "admin"}
+                      <p class="muted small">{m.user_req_admin()}</p>
+                    {:else}
+                      {@const o = ovr(u.id)}
+                      <label>
+                        <span class="small">{m.user_req_approval()}</span>
+                        <select value={o.approval ?? "default"} onchange={(e) => pickApproval(u, e)}>
+                          <option value="default">{m.user_req_default({ value: defaultApprovalText(defaults) })}</option>
+                          <option value="always">{m.user_req_yes()}</option>
+                          <option value="never">{m.user_req_no()}</option>
+                        </select>
+                      </label>
+                      <label>
+                        <span class="small">{m.user_req_quota()}</span>
+                        <span class="pair">
+                          <select value={quotaMode(o)} onchange={(e) => pickQuota(u, e)}>
+                            <option value="default">{m.user_req_default({ value: defaultQuotaText(defaults) })}</option>
+                            <option value="unlimited">{m.user_req_unlimited()}</option>
+                            <option value="number">{m.user_req_number()}</option>
+                          </select>
+                          {#if o.weeklyQuota !== null && o.weeklyQuota > 0}
+                            <input type="number" inputmode="numeric" min="1" max="1000" step="1" value={o.weeklyQuota} aria-label={m.user_req_quota()} onchange={(e) => typeQuota(u, e)} />
+                            <span class="muted small">{m.user_req_per_week()}</span>
+                          {/if}
+                        </span>
+                      </label>
+                    {/if}
+                  </div>
+                {/if}
                 {#if confirmDelete === u.id}
                   <div class="inline">
                     <p class="small">{m.delete_user_confirm({ name: u.displayName })}</p>
@@ -1094,6 +1174,36 @@
   .menu button:hover,
   .menu button:focus-visible {
     background: var(--fj-tint);
+  }
+  .rules {
+    grid-column: 2 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+  }
+  .rules label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    flex: 1 1 200px;
+  }
+  .rules select,
+  .rules input {
+    height: 44px;
+    min-width: 0;
+  }
+  .rules .pair {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .rules .pair select {
+    flex: 1 1 0;
+  }
+  .rules .pair input {
+    flex: 0 0 84px;
+    width: 84px;
   }
   .inline {
     grid-column: 2 / -1;

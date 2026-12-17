@@ -405,3 +405,52 @@ func TestRequestRulesOverHTTP(t *testing.T) {
 		t.Errorf("auto-approve: %d %v", code, r)
 	}
 }
+
+func TestRequestUserOverridesOverHTTP(t *testing.T) {
+	srv, _, admin, anna := setupAcquisition(t, true)
+	_, me := call(t, anna, "GET", srv.URL+"/api/me", nil)
+	annaID := int64(me["id"].(float64))
+	url := fmt.Sprintf("%s/api/settings/requests/users/%d", srv.URL, annaID)
+
+	// Admin only.
+	if code, _ := call(t, anna, "GET", srv.URL+"/api/settings/requests/users", nil); code != 403 {
+		t.Errorf("member list: %d", code)
+	}
+	if code, _ := call(t, anna, "PUT", url, map[string]any{"weeklyQuota": 100}); code != 403 {
+		t.Errorf("member put: %d", code)
+	}
+	if code, _ := call(t, admin, "PUT", url, map[string]any{"weeklyQuota": -1}); code != 400 {
+		t.Errorf("bad quota: %d", code)
+	}
+	if code, _ := call(t, admin, "PUT", url, map[string]any{"approval": "x"}); code != 400 {
+		t.Errorf("bad approval: %d", code)
+	}
+	if code, _ := call(t, admin, "PUT", srv.URL+"/api/settings/requests/users/99999", map[string]any{}); code != 404 {
+		t.Errorf("unknown: %d", code)
+	}
+
+	if code, res := call(t, admin, "PUT", url, map[string]any{"approval": "never", "weeklyQuota": 1}); code != 200 || res["approval"] != "never" || res["weeklyQuota"] != float64(1) {
+		t.Fatalf("put: %d %v", code, res)
+	}
+	_, l := call(t, admin, "GET", srv.URL+"/api/settings/requests/users", nil)
+	if len(items(l)) != 1 || items(l)[0].(map[string]any)["id"] != float64(annaID) {
+		t.Errorf("list: %v", l)
+	}
+	_, in := call(t, anna, "GET", srv.URL+"/api/acquisition/info", nil)
+	if in["approval"] != "never" || in["weeklyQuota"] != float64(1) || in["remaining"] != float64(1) {
+		t.Errorf("info: %v", in)
+	}
+	if code, r := call(t, anna, "POST", srv.URL+"/api/requests", map[string]string{"kind": "album", "mbid": acqAmn}); code != 201 || r["status"] != "approved" {
+		t.Errorf("auto-approved: %d %v", code, r)
+	}
+	code, res := call(t, anna, "POST", srv.URL+"/api/requests", map[string]string{"kind": "album", "mbid": acqKidA})
+	if code != http.StatusTooManyRequests || res["limit"] != float64(1) || res["used"] != float64(1) || res["resetsAt"] == nil {
+		t.Errorf("quota: %d %v", code, res)
+	}
+	// Back to the defaults.
+	call(t, admin, "PUT", url, map[string]any{"approval": nil, "weeklyQuota": nil})
+	_, in = call(t, anna, "GET", srv.URL+"/api/acquisition/info", nil)
+	if in["approval"] != "always" || in["weeklyQuota"] != float64(0) {
+		t.Errorf("reset info: %v", in)
+	}
+}

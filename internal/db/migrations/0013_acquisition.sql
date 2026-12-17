@@ -5,6 +5,17 @@
 -- Everything is keyed by MusicBrainz IDs, because the things people ask for
 -- are by definition not in the library (so there is no artists/albums row).
 
+-- Per-person overrides of the request rules (server settings
+-- requests.approval and requests.weekly_quota are the defaults). NULL means
+-- "use the default". Admins are always approved and have no quota.
+--
+--   request_approval      'always' = requests wait for an admin,
+--                         'never'  = requests are approved right away
+--   request_weekly_quota  0 = unlimited, N = N requests per 7 days
+ALTER TABLE users
+    ADD COLUMN request_approval text CHECK (request_approval IN ('always', 'never')),
+    ADD COLUMN request_weekly_quota integer CHECK (request_weekly_quota BETWEEN 0 AND 1000);
+
 -- Cache of MusicBrainz artists and release groups that may not be in the
 -- library: search results and artist discographies, so a page view doesn't
 -- cost MusicBrainz requests (1 per second on the public server).

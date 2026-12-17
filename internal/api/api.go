@@ -204,6 +204,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /api/wanted/{mbid}", s.admin(s.acqRoute(s.removeWanted)))
 	api.HandleFunc("GET /api/settings/requests", s.admin(s.acqRoute(s.requestSettings)))
 	api.HandleFunc("PUT /api/settings/requests", s.admin(s.acqRoute(s.setRequestSettings)))
+	api.HandleFunc("GET /api/settings/requests/users", s.admin(s.acqRoute(s.requestUserOverrides)))
+	api.HandleFunc("PUT /api/settings/requests/users/{id}", s.admin(s.acqRoute(s.setRequestUserOverride)))
 	api.HandleFunc("POST /api/scan", s.admin(s.startScan))
 	api.HandleFunc("POST /api/metadata/match", s.admin(s.startMatching))
 	api.HandleFunc("PUT /api/albums/{id}/cover", s.admin(s.setCover))

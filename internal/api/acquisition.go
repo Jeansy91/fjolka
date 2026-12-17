@@ -370,3 +370,38 @@ func (s *Server) setRequestSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.requestSettings(w, r)
 }
+
+// requestUserOverrides lists the people who have their own request rules (admin).
+//
+//	GET /api/settings/requests/users → {"items": [{"id": 3, "approval": "never"|"always"|null, "weeklyQuota": null|0|N}]}
+func (s *Server) requestUserOverrides(w http.ResponseWriter, r *http.Request) {
+	items, err := s.acq.UserOverrides(r.Context())
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
+
+// setRequestUserOverride sets a person's own request rules (admin); null
+// (or a missing field) means the server default.
+//
+//	PUT /api/settings/requests/users/{id} {"approval": "always", "weeklyQuota": 5}
+func (s *Server) setRequestUserOverride(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var body acquisition.Override
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.acq.SetUserOverride(r.Context(), id, body); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	writeJSON(w, r, acquisition.UserOverride{ID: id, Override: body})
+}
