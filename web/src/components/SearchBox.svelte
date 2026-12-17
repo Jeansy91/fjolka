@@ -3,6 +3,7 @@
   import { api, type SearchResult } from "../lib/api";
   import { router } from "../lib/router.svelte";
   import { player } from "../lib/player.svelte";
+  import ArtistAvatar from "./ArtistAvatar.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
 
@@ -80,8 +81,8 @@
         <h2>{m.search_artists()}</h2>
         {#each result.artists as a (a.id)}
           <a class="row" href={`/artists/${a.id}`} onclick={onclose}>
-            {#if a.coverAlbumId}
-              <Cover albumId={a.coverAlbumId} hasCover rev={a.coverRev} size="40px" radius="20px" />
+            {#if a.hasImage || a.coverAlbumId}
+              <ArtistAvatar artist={a} size="40px" />
             {:else}
               <span class="dot" aria-hidden="true"></span>
             {/if}

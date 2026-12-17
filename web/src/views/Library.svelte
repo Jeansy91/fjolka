@@ -7,7 +7,7 @@
   import { prefs } from "../lib/prefs.svelte";
   import type { LibraryTab } from "../lib/router.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
-  import Cover from "../components/Cover.svelte";
+  import ArtistAvatar from "../components/ArtistAvatar.svelte";
   import Icon from "../components/Icon.svelte";
   import LoadMore from "../components/LoadMore.svelte";
   import TrackRow from "../components/TrackRow.svelte";
@@ -131,7 +131,7 @@
     <VirtualList items={artists} key={(a) => a.id} class="album-grid">
       {#snippet item(artist)}
         <a class="artist" href={`/artists/${artist.id}`}>
-          <Cover albumId={artist.coverAlbumId ?? artist.id} hasCover={artist.coverAlbumId !== null} rev={artist.coverRev} radius="50%" />
+          <ArtistAvatar {artist} />
           <span class="name">{artist.name}</span>
           <span class="muted small">{m.album_count({ count: String(artist.albumCount) })}</span>
         </a>

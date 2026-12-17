@@ -232,5 +232,12 @@
   "cover_running": "Suche Cover … {done} von {total}",
   "cover_run": "Jetzt nach Covern suchen",
   "cover_last": "Letzter Lauf {date}",
-  "cover_hint": "Nach dem Abgleich fragt Fjolka beim Cover Art Archive nach Covern für Alben mit MusicBrainz-Release-Group. Von Hand gewählte Cover werden nie ersetzt."
+  "cover_hint": "Nach dem Abgleich fragt Fjolka beim Cover Art Archive nach Covern für Alben mit MusicBrainz-Release-Group. Von Hand gewählte Cover werden nie ersetzt.",
+  "artist_bio_more": "Mehr anzeigen",
+  "artist_bio_less": "Weniger anzeigen",
+  "artist_website": "Website",
+  "artist_credit_text": "Text:",
+  "artist_credit_image": "Bild:",
+  "artistinfo_stats": "{bios} von {total} Künstlern haben eine Biografie, {images} ein Foto",
+  "artistinfo_running": "Künstlerinfos werden gesucht… {done} von {total}"
 }

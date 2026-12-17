@@ -12,7 +12,20 @@
     radius = "var(--fj-radius-cover)",
     alt = "",
     sizes,
-  }: { albumId: number; hasCover: boolean; rev?: number; size?: string; radius?: string; alt?: string; sizes?: string } = $props();
+    src,
+    srcset,
+  }: {
+    albumId: number;
+    hasCover: boolean;
+    rev?: number;
+    size?: string;
+    radius?: string;
+    alt?: string;
+    sizes?: string;
+    /** Show this image (and its srcset) instead of the cover of the album; `albumId` then only picks the placeholder. */
+    src?: string;
+    srcset?: string;
+  } = $props();
 
   // How wide the image is shown, so the browser can pick a thumbnail.
   // Fixed pixel sizes speak for themselves; grids pass a hint.
@@ -28,13 +41,14 @@
   const v = $derived(variants[albumId % variants.length]);
 
   const version = $derived(covers.rev(albumId, rev));
+  const imgSrc = $derived(src ?? coverUrl(albumId, 256, version));
+  const imgSrcset = $derived(src ? srcset : coverSrcset(albumId, version));
 
   let loaded = $state(false);
   let failed = $state(false);
   // Reset when the component is reused for another album.
   $effect(() => {
-    albumId;
-    version;
+    imgSrc;
     loaded = false;
     failed = false;
   });
@@ -46,8 +60,8 @@
   {/if}
   {#if hasCover && !failed}
     <img
-      src={coverUrl(albumId, 256, version)}
-      srcset={coverSrcset(albumId, version)}
+      src={imgSrc}
+      srcset={imgSrcset}
       sizes={shownSizes}
       {alt}
       loading="lazy"

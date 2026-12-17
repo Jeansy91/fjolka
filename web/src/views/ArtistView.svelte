@@ -2,8 +2,9 @@
   import { m } from "../lib/paraglide/messages.js";
   import { api, type ArtistDetail } from "../lib/api";
   import { player } from "../lib/player.svelte";
+  import { prefs } from "../lib/prefs.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
-  import Cover from "../components/Cover.svelte";
+  import ArtistAvatar from "../components/ArtistAvatar.svelte";
   import Icon from "../components/Icon.svelte";
   import MusicBrainzLink from "../components/MusicBrainzLink.svelte";
   import TrackRow from "../components/TrackRow.svelte";
@@ -29,6 +30,34 @@
         status = e.status === 404 ? "missing" : "error";
       });
     return () => ctrl.abort();
+  });
+
+  // The biography in the UI language, else in the other one.
+  const bioLang = $derived<"de" | "en" | null>(
+    !artist ? null : artist.bio[prefs.locale] ? prefs.locale : artist.bio.de ? "de" : artist.bio.en ? "en" : null,
+  );
+  const bio = $derived(artist && bioLang ? artist.bio[bioLang] : null);
+  const bioSource = $derived(artist && bioLang ? artist.wikipediaUrl[bioLang] : null);
+
+  // The text shows three lines; a button reveals the rest when there is more.
+  let bioEl = $state<HTMLElement>();
+  let expanded = $state(false);
+  let clamped = $state(false);
+  $effect(() => {
+    id;
+    expanded = false;
+  });
+  $effect(() => {
+    bio;
+    const el = bioEl;
+    if (!el) return;
+    const measure = () => {
+      if (!expanded) clamped = el.scrollHeight > el.clientHeight + 1;
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
   });
 
   function longDuration(ms: number) {
@@ -61,20 +90,14 @@
 {:else if artist}
   <div class="page">
     <header class="hero">
-      <Cover
-        albumId={artist.coverAlbumId ?? artist.id}
-        hasCover={artist.coverAlbumId !== null}
-        rev={artist.coverRev}
-        size="clamp(140px, 18vw, 220px)"
-        sizes="220px"
-        radius="50%"
-      />
+      <ArtistAvatar {artist} size="clamp(140px, 18vw, 220px)" sizes="220px" />
       <div class="info">
         <h1 class="page-title">{artist.name}</h1>
         <p class="meta muted num">
           {m.album_count({ count: String(artist.albums.length) })} · {m.track_count({ count: String(artist.trackCount) })} · {longDuration(
             artist.durationMs,
           )}{years ? ` · ${years}` : ""}
+          {#if artist.website}<span> ·&nbsp;</span><a class="ext muted" href={artist.website} target="_blank" rel="noopener noreferrer">{m.artist_website()}</a>{/if}
           {#if artist.mbid}<span> ·&nbsp;</span><MusicBrainzLink kind="artist" mbid={artist.mbid} name={artist.name} />{/if}
         </p>
         {#if artist.genres.length}
@@ -92,6 +115,30 @@
         </div>
       </div>
     </header>
+
+    {#if bio || (artist.hasImage && artist.imageCreditUrl)}
+      <section class="bio">
+        {#if bio}
+          <p class="text" class:clamp={!expanded} lang={bioLang} bind:this={bioEl} id="artist-bio">{bio}</p>
+          {#if clamped || expanded}
+            <button type="button" class="more" aria-expanded={expanded} aria-controls="artist-bio" onclick={() => (expanded = !expanded)}>
+              {expanded ? m.artist_bio_less() : m.artist_bio_more()}
+            </button>
+          {/if}
+        {/if}
+        <p class="credit muted">
+          {#if bio && bioSource}
+            {m.artist_credit_text()} <a href={bioSource} target="_blank" rel="noopener noreferrer">Wikipedia ({bioLang?.toUpperCase()})</a>,
+            <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>
+          {/if}
+          {#if artist.hasImage && artist.imageCreditUrl}
+            {#if bio && bioSource}·{/if}
+            {m.artist_credit_image()}
+            <a href={artist.imageCreditUrl} target="_blank" rel="noopener noreferrer">{artist.imageSource === "fanart" ? "fanart.tv" : "Wikipedia"}</a>
+          {/if}
+        </p>
+      </section>
+    {/if}
 
     {#if artist.topTracks.length}
       <section>
@@ -170,6 +217,58 @@
     display: flex;
     gap: 8px;
     margin-top: 4px;
+  }
+  .ext {
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .ext:hover {
+    color: var(--fj-text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .bio {
+    max-width: 760px;
+    margin-top: -8px;
+  }
+  .bio .text {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
+  .bio .text.clamp {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
+  .more {
+    min-height: 44px;
+    padding: 0;
+    background: none;
+    border: 0;
+    color: var(--fj-text);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .credit {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .credit a {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .credit a:hover {
+    color: var(--fj-text);
   }
   section {
     margin-bottom: 40px;
