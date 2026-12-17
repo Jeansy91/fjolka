@@ -13,6 +13,9 @@
 | `internal/metadata` | Matching job that fills in MusicBrainz IDs |
 | `internal/artwork` | Online cover art: Cover Art Archive, fanart.tv, clean-first ranking, cover job |
 | `internal/artistinfo` | Artist biographies and photos: Wikidata, Wikipedia, fanart.tv, the job |
+| `internal/listenbrainz` | ListenBrainz client: similar artists (labs API), top recordings (rate limit, retries) |
+| `internal/lastfm` | Last.fm client: similar artists and tracks (needs an API key) |
+| `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
 | `internal/settings` | Server-wide settings stored in the database |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
@@ -66,6 +69,11 @@ cd web && npm install && npm run dev
 | `FJOLKA_FANARTTV_KEY` | unset | fanart.tv API key; without it fanart.tv is skipped |
 | `FJOLKA_WIKIDATA_URL` | `https://www.wikidata.org` | Wikidata, for artist information (follows `FJOLKA_METADATA_ONLINE`) |
 | `FJOLKA_WIKIPEDIA_URL` | `https://{lang}.wikipedia.org` | Wikipedia; `{lang}` becomes `de` or `en` |
+| `FJOLKA_LISTENBRAINZ_URL` | `https://api.listenbrainz.org` | ListenBrainz API (top recordings; follows `FJOLKA_METADATA_ONLINE`) |
+| `FJOLKA_LISTENBRAINZ_LABS_URL` | `https://labs.api.listenbrainz.org` | ListenBrainz labs API (similar artists) |
+| `FJOLKA_LISTENBRAINZ_TOKEN` | unset | Optional ListenBrainz user token, sent as `Authorization: Token <t>` |
+| `FJOLKA_LASTFM_URL` | `https://ws.audioscrobbler.com/2.0/` | Last.fm API |
+| `FJOLKA_LASTFM_KEY` | unset | Last.fm API key; an admin can also store one in Settings (that one wins). Without a key Last.fm is skipped |
 
 ## Tests
 
@@ -119,6 +127,9 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan (admin) |
 | `GET /api/metadata/status` | MusicBrainz matching: counts of matched, unmatched and pending albums and artists, running state, current item |
 | `POST /api/artistinfo/run` | Admin: run the artist information job now |
+| `GET /api/discovery/status` | Similarity job: `online`, `lastfm` (key set), running state, progress, `counts` (artists checked and total, artist and track links, popular tracks) |
+| `POST /api/discovery/sync` | Admin: run the similarity job now |
+| `GET/PUT /api/settings/discovery` | Admin: `{"lastfmKey": "<key>"}` stores the Last.fm key (`""` removes it, a missing field changes nothing); answers `{"lastfm": bool, "online": bool}`, never the key |
 | `POST /api/metadata/match` | Start matching (admin); body `{"retryUnmatched": true}` also retries recent misses |
 
 Albums, tracks and artists carry `coverRev` (see Cover art). The metadata status has an `artwork` object with the cover job's progress and an `artistInfo` object with the progress of the artist information job.
@@ -268,6 +279,44 @@ linked) and the text ("Text: Wikipedia (DE), CC BY-SA 4.0"). The fanart.tv backg
 `wikidata_qid`, `bio_de`, `bio_en`, `wikipedia_de_url`, `wikipedia_en_url`, `website`,
 `image_source`, `image_path`, `image_url`, `image_credit_url`, `image_rev` (grows when the stored
 picture changes), `background_url`, `checked_at`.
+
+### Similarity
+
+`GET /api/artists/{id}` has `similar`: up to 12 artists, merged over all sources. Each source's
+score counts with a weight (ListenBrainz 1.0, Last.fm 0.9, local 0.7) and the weighted scores are
+added up. Artists in the library come first, then the others; items carry `id`, `name`, `mbid`,
+`inLibrary`, the picture fields of an artist list item and `sources`.
+
+**Tables** (migration `0009`). `artist_similarity` (artist, source, similar artist; the similar artist
+is identified by MusicBrainz ID, else folded name; `similar_artist_id` points to the library artist,
+found by ID and then by name, and is filled in again after every job for artists added later;
+`score` 0..1 relative to the artist's best neighbour in that source), `track_similarity` (both tracks
+in the library; sources `lastfm` and `local`), `track_similarity_checked` (when Last.fm was asked
+about a track), `track_popularity` (ListenBrainz listener and listen counts per track, by recording
+MBID) and `artists.similarity_checked_at`. Rows of one source are replaced as a whole.
+
+**Job.** Runs 3 minutes after start, every 6 hours and from Settings → Library → Discovery. For every
+library artist (not "Various Artists") that is due, i.e. never checked or not for 30 days, never
+checked first: ListenBrainz similar artists and top recordings (artists with a MusicBrainz ID),
+Last.fm `artist.getSimilar` (with a key; by MBID, falling back to the name). Then Last.fm
+`track.getSimilar` for up to 200 tracks per run that someone played at least 3 times (skips don't
+count) or liked, matched to library tracks by recording MBID or folded artist and title. A failed
+request leaves the old rows and the artist due; five failures in a row stop the online part. With
+`FJOLKA_METADATA_ONLINE=false` only the local source runs.
+
+**ListenBrainz parsing.** The labs answer is not documented and was not checked against the live
+service. The parser accepts a plain array of rows, an array of objects with a `data` array, or an
+object with `data`, nested as needed; a row has `artist_mbid` and/or `name` and a `score` (number or
+numeric string). Rows equal to the seed are dropped. The algorithm name is in
+`listenbrainz.SimilarAlgorithm` and may need updating.
+
+**Local source.** A listening session is a run of one user's plays, each starting less than 30
+minutes after the previous one; skipped plays are ignored. Items (artists, or tracks) in the same
+session are related with the strength `cos = sessions(a, b) / sqrt(sessions(a) * sessions(b))`,
+scaled by the best neighbour so the top one is 1. Sessions with more than 100 distinct artists (or
+tracks) are ignored, tracks on the same album are not related, "Various Artists" is left out. Kept:
+the 30 best artists per artist and the 20 best tracks per track. It is plain SQL, recomputed in one
+transaction at the end of every job, with no network.
 
 ### Lyrics
 

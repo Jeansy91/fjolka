@@ -22,13 +22,16 @@ import (
 	"github.com/jeansy91/fjolka/internal/config"
 	"github.com/jeansy91/fjolka/internal/db"
 	"github.com/jeansy91/fjolka/internal/imaging"
+	"github.com/jeansy91/fjolka/internal/lastfm"
 	"github.com/jeansy91/fjolka/internal/library"
+	"github.com/jeansy91/fjolka/internal/listenbrainz"
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/retouch"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/settings"
+	"github.com/jeansy91/fjolka/internal/similarity"
 	"github.com/jeansy91/fjolka/internal/transcode"
 )
 
@@ -92,6 +95,14 @@ func run(log *slog.Logger) error {
 		Pool: pool, MB: mb, Fanart: fanart, Dir: subdir(cfg.CacheDir, "artists"), Online: cfg.MetadataOnline, Log: log,
 		Wiki: artistinfo.NewWiki(artistinfo.WikiOptions{WikidataURL: cfg.WikidataURL, WikipediaURL: cfg.WikipediaURL, UserAgent: mb.UserAgent()}),
 	})
+	sim := similarity.New(similarity.Options{
+		Pool: pool, Settings: settings.New(pool), Online: cfg.MetadataOnline, Log: log, LastfmKey: cfg.LastfmKey,
+		ListenBrainz: listenbrainz.New(listenbrainz.Options{
+			BaseURL: cfg.ListenBrainzURL, LabsURL: cfg.ListenBrainzLabsURL, Token: cfg.ListenBrainzToken, Version: version,
+		}),
+		Lastfm: lastfm.New(lastfm.Options{BaseURL: cfg.LastfmURL, Version: version}),
+	})
+	go similarityLoop(ctx, sim, log)
 	var rc *retouch.Client
 	if cfg.RetouchURL != "" {
 		rc = retouch.NewClient(cfg.RetouchURL, nil)
@@ -116,7 +127,7 @@ func run(log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Retouch: retouching, Auth: accounts,
+			Library: library.New(pool), Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Auth: accounts,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL),
 			Images: imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log),
@@ -197,6 +208,24 @@ func scanLoop(ctx context.Context, sc *scanner.Scanner, mt *metadata.Matcher, cf
 		case <-t.C:
 			scan()
 		}
+	}
+}
+
+// similarityLoop updates the similarity graph a few minutes after start, so
+// the first scan can settle, and then every few hours. Only artists that
+// are due are looked up, so most runs only rebuild the local source.
+func similarityLoop(ctx context.Context, sim *similarity.Service, log *slog.Logger) {
+	wait := 3 * time.Minute
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		if err := sim.Start(ctx); err != nil && !errors.Is(err, similarity.ErrRunning) {
+			log.Error("similarity job failed to start", "err", err)
+		}
+		wait = 6 * time.Hour
 	}
 }
 

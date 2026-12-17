@@ -1,6 +1,6 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, type ArtistDetail } from "../lib/api";
+  import { api, type ArtistDetail, type SimilaritySource } from "../lib/api";
   import { player } from "../lib/player.svelte";
   import { prefs } from "../lib/prefs.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
@@ -69,6 +69,13 @@
   const years = $derived(
     artist?.firstYear ? (artist.firstYear === artist.lastYear ? `${artist.firstYear}` : `${artist.firstYear}–${artist.lastYear}`) : "",
   );
+
+  const sourceLabel: Record<SimilaritySource, () => string> = {
+    listenbrainz: () => "ListenBrainz",
+    lastfm: () => "Last.fm",
+    local: () => m.similar_source_local(),
+  };
+  const sourceNames = (sources: SimilaritySource[]) => sources.map((s) => sourceLabel[s]()).join(", ");
 
   async function playAll(shuffle: boolean) {
     if (!artist || busy) return;
@@ -159,6 +166,45 @@
             <AlbumCard {album} />
           {/each}
         </div>
+      </section>
+    {/if}
+
+    {#if artist.similar.length}
+      {@const inLibrary = artist.similar.filter((s) => s.inLibrary && s.id !== undefined)}
+      {@const others = artist.similar.filter((s) => !s.inLibrary || s.id === undefined)}
+      <section aria-labelledby="similar-title">
+        <h2 class="section-title" id="similar-title">{m.similar_artists()}</h2>
+        {#if inLibrary.length}
+          <ul class="similar">
+            {#each inLibrary as s (s.id)}
+              <li>
+                <a href={`/artists/${s.id}`} title={m.similar_in_library_title({ sources: sourceNames(s.sources) })}>
+                  <ArtistAvatar artist={{ id: s.id!, coverAlbumId: s.coverAlbumId ?? null, coverRev: s.coverRev, hasImage: s.hasImage, imageRev: s.imageRev }} size="112px" sizes="112px" />
+                  <span class="name">{s.name}</span>
+                </a>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        {#if others.length}
+          <ul class="chips" aria-label={m.similar_not_in_library()}>
+            {#each others as s (s.mbid ?? s.name)}
+              <li>
+                {#if s.mbid}
+                  <a
+                    class="chip"
+                    href={`https://musicbrainz.org/artist/${s.mbid}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={`${m.musicbrainz_open({ name: s.name })} · ${m.similar_in_library_title({ sources: sourceNames(s.sources) })}`}>{s.name}</a
+                  >
+                {:else}
+                  <span class="chip" title={m.similar_in_library_title({ sources: sourceNames(s.sources) })}>{s.name}</span>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
       </section>
     {/if}
 
@@ -275,6 +321,68 @@
   }
   .section-title {
     margin-bottom: 16px;
+  }
+  .similar {
+    list-style: none;
+    margin: 0;
+    padding: 4px 0 8px;
+    display: flex;
+    gap: 20px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .similar li {
+    flex: 0 0 112px;
+    min-width: 0;
+  }
+  .similar a {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    text-align: center;
+  }
+  .similar .name {
+    max-width: 100%;
+    font-size: 14px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .similar a:hover .name {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .chips {
+    list-style: none;
+    margin: 16px 0 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    padding: 0 14px;
+    border-radius: 16px;
+    box-shadow: 0 0 0 1px var(--fj-line);
+    color: var(--fj-muted);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  a.chip {
+    position: relative;
+  }
+  a.chip::after {
+    content: "";
+    position: absolute;
+    inset: -6px -2px; /* a 44 px touch target around the small chip */
+  }
+  a.chip:hover {
+    color: var(--fj-text);
   }
   .list {
     list-style: none;

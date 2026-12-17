@@ -11,7 +11,7 @@ Milestones in planned order. Each one ships as a set of small pull requests.
    (clean first, done); artist biographies and photos from Wikipedia and fanart.tv (done). Artist and album
    pages with rich data, lyrics (embedded tags, `.lrc` files next to the audio, and LRCLIB
    as an online source; time-synced lyrics scroll along in the player).
-4. **Discovery v1**: similarity from ListenBrainz and Last.fm, song and artist radios,
+4. **Discovery v1** *(in progress)*: similarity graph from ListenBrainz, Last.fm and local listening (done), song and artist radios,
    daily mixes, the discovery range control, "why this?" reasons.
 5. **Subsonic API**: OpenSubsonic-compatible endpoints for mobile apps.
 6. **Acquisition**: Prowlarr search, qBittorrent/SABnzbd, importer, requests and quotas.
