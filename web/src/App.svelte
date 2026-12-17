@@ -5,6 +5,7 @@
   import { prefs } from "./lib/prefs.svelte";
   import Header from "./components/Header.svelte";
   import PlayerBar from "./components/PlayerBar.svelte";
+  import Toast from "./components/Toast.svelte";
   import ComingSoon from "./components/ComingSoon.svelte";
   import Discover from "./views/Discover.svelte";
   import Library from "./views/Library.svelte";
@@ -63,6 +64,7 @@
     {/if}
   </main>
   <PlayerBar />
+  <Toast />
   {/if}
 {/key}
 

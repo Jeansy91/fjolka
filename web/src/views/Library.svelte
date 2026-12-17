@@ -11,6 +11,7 @@
   import Icon from "../components/Icon.svelte";
   import LoadMore from "../components/LoadMore.svelte";
   import TrackRow from "../components/TrackRow.svelte";
+  import VirtualList from "../components/VirtualList.svelte";
 
   let { tab, sort }: { tab: LibraryTab; sort: "title" | "recent" } = $props();
 
@@ -121,44 +122,44 @@
   </div>
 
   {#if tab === "albums"}
-    <div class="album-grid">
-      {#each albums as album (album.id)}
+    <VirtualList items={albums} key={(a) => a.id} class="album-grid">
+      {#snippet item(album)}
         <AlbumCard {album} />
-      {/each}
-    </div>
+      {/snippet}
+    </VirtualList>
   {:else if tab === "artists"}
-    <div class="album-grid">
-      {#each artists as artist (artist.id)}
+    <VirtualList items={artists} key={(a) => a.id} class="album-grid">
+      {#snippet item(artist)}
         <a class="artist" href={`/artists/${artist.id}`}>
           <Cover albumId={artist.coverAlbumId ?? artist.id} hasCover={artist.coverAlbumId !== null} radius="50%" />
           <span class="name">{artist.name}</span>
           <span class="muted small">{m.album_count({ count: String(artist.albumCount) })}</span>
         </a>
-      {/each}
-    </div>
+      {/snippet}
+    </VirtualList>
   {:else if tab === "liked"}
     {#if done && !liked.length}
       <p class="muted empty">{m.liked_empty()}</p>
     {:else}
-      <ol class="card list">
-        {#each liked as t, i (t.id)}
+      <VirtualList items={liked} key={(t) => t.id} tag="ol" frame="card" class="library-list">
+        {#snippet item(t, i)}
           <TrackRow track={t} onplay={() => player.playTracks(liked, i, "liked")} />
-        {/each}
-      </ol>
+        {/snippet}
+      </VirtualList>
     {/if}
   {:else}
     {#if done && !history.length}
       <p class="muted empty">{m.history_empty()}</p>
     {:else}
-      <ol class="card list">
-        {#each history as h, i (i)}
+      <VirtualList items={history} key={(_, i) => i} tag="ol" frame="card" class="library-list">
+        {#snippet item(h)}
           <TrackRow
             track={h.track}
             meta={timeFmt.format(new Date(h.startedAt))}
             onplay={() => player.playTracks([h.track], 0, "history")}
           />
-        {/each}
-      </ol>
+        {/snippet}
+      </VirtualList>
     {/if}
   {/if}
 
@@ -258,7 +259,7 @@
     text-decoration: underline;
     text-underline-offset: 3px;
   }
-  .list {
+  :global(.library-list) {
     list-style: none;
     margin: 0;
     padding: 8px;

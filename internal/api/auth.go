@@ -149,6 +149,8 @@ func (s *Server) authError(w http.ResponseWriter, r *http.Request, err error) {
 type authStatus struct {
 	SetupRequired bool       `json:"setupRequired"`
 	User          *auth.User `json:"user"`
+	// Transcode tells the client whether ?format= works on streams.
+	Transcode bool `json:"transcode"`
 }
 
 func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +159,7 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	st := authStatus{SetupRequired: setup}
+	st := authStatus{SetupRequired: setup, Transcode: s.tc.Available()}
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		if u, _, err := s.auth.Authenticate(r.Context(), c.Value); err == nil {
 			st.User = &u

@@ -104,6 +104,7 @@ export interface User {
 export interface AuthStatus {
   setupRequired: boolean;
   user: User | null;
+  transcode: boolean;
 }
 
 export class ApiError extends Error {
@@ -206,5 +207,10 @@ export function accountError(e: unknown): "login_failed" | "login_locked" | "use
   return "error_generic";
 }
 
-export const coverUrl = (albumId: number) => `/api/albums/${albumId}/cover`;
-export const streamUrl = (trackId: number) => `/api/tracks/${trackId}/stream`;
+/** Cover URL; with `size` a square WebP thumbnail (64, 128, 256 or 512 px). */
+export const coverUrl = (albumId: number, size?: 64 | 128 | 256 | 512) =>
+  `/api/albums/${albumId}/cover${size ? `?size=${size}` : ""}`;
+
+/** srcset with all thumbnail sizes; the browser picks one for the shown size and pixel density. */
+export const coverSrcset = (albumId: number) =>
+  ([64, 128, 256, 512] as const).map((px) => `${coverUrl(albumId, px)} ${px}w`).join(", ");

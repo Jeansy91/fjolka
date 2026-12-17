@@ -4,8 +4,10 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -28,6 +30,14 @@ type Config struct {
 	// when no account exists yet. Optional; otherwise the web app asks.
 	AdminUser     string
 	AdminPassword string
+	// FFmpeg is the ffmpeg binary used for transcoding.
+	FFmpeg string
+	// CacheDir holds transcoded files and other derived data.
+	CacheDir string
+	// TranscodeCacheSize limits the transcode cache, in bytes.
+	TranscodeCacheSize int64
+	// TranscodeWorkers limits concurrent ffmpeg processes.
+	TranscodeWorkers int
 }
 
 func Load() (Config, error) {
@@ -41,6 +51,16 @@ func Load() (Config, error) {
 		ScanWorkers:   min(runtime.NumCPU(), 8),
 		AdminUser:     os.Getenv("FJOLKA_ADMIN_USER"),
 		AdminPassword: os.Getenv("FJOLKA_ADMIN_PASSWORD"),
+		FFmpeg:        env("FJOLKA_FFMPEG", "ffmpeg"),
+		CacheDir:      os.Getenv("FJOLKA_CACHE_DIR"),
+		// 2 GiB hold roughly 300 hours of Opus at 128 kbit/s.
+		TranscodeCacheSize: 2 << 30,
+		TranscodeWorkers:   max(runtime.NumCPU()/2, 1),
+	}
+	if c.CacheDir == "" {
+		if dir, err := os.UserCacheDir(); err == nil {
+			c.CacheDir = filepath.Join(dir, "fjolka")
+		}
 	}
 	var err error
 	if v := os.Getenv("FJOLKA_SCAN_ON_START"); v != "" {
@@ -58,7 +78,43 @@ func Load() (Config, error) {
 			return c, fmt.Errorf("FJOLKA_SCAN_WORKERS: must be a positive number")
 		}
 	}
+	if v := os.Getenv("FJOLKA_TRANSCODE_CACHE_SIZE"); v != "" {
+		if c.TranscodeCacheSize, err = parseSize(v); err != nil {
+			return c, fmt.Errorf("FJOLKA_TRANSCODE_CACHE_SIZE: %w", err)
+		}
+	}
+	if v := os.Getenv("FJOLKA_TRANSCODE_WORKERS"); v != "" {
+		if c.TranscodeWorkers, err = strconv.Atoi(v); err != nil || c.TranscodeWorkers < 1 {
+			return c, fmt.Errorf("FJOLKA_TRANSCODE_WORKERS: must be a positive number")
+		}
+	}
 	return c, nil
+}
+
+// parseSize reads sizes like "500M", "2G" or "1073741824" (binary units).
+func parseSize(v string) (int64, error) {
+	v = strings.TrimSuffix(strings.ToUpper(strings.TrimSpace(v)), "B")
+	mult := int64(1)
+	if n := len(v); n > 0 {
+		switch v[n-1] {
+		case 'K':
+			mult = 1 << 10
+		case 'M':
+			mult = 1 << 20
+		case 'G':
+			mult = 1 << 30
+		case 'T':
+			mult = 1 << 40
+		}
+		if mult > 1 {
+			v = strings.TrimSpace(v[:n-1])
+		}
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("invalid size %q", v)
+	}
+	return n * mult, nil
 }
 
 func env(key, def string) string {

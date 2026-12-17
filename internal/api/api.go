@@ -20,14 +20,18 @@ import (
 	"go.senan.xyz/taglib"
 
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/scanner"
+	"github.com/jeansy91/fjolka/internal/transcode"
 )
 
 type Server struct {
 	lib     *library.Library
 	scanner *scanner.Scanner
 	auth    *auth.Service
+	tc      *transcode.Service
+	img     *imaging.Service
 	// musicDir is the absolute library root; files outside it are never served.
 	musicDir string
 	webDir   string
@@ -38,9 +42,13 @@ type Server struct {
 
 // Deps are the services the HTTP layer needs.
 type Deps struct {
-	Library  *library.Library
-	Scanner  *scanner.Scanner
-	Auth     *auth.Service
+	Library *library.Library
+	Scanner *scanner.Scanner
+	Auth    *auth.Service
+	// Transcoder is optional; without it only original files are served.
+	Transcoder *transcode.Service
+	// Images is optional; without it covers are served at full size.
+	Images   *imaging.Service
 	MusicDir string
 	WebDir   string
 	Log      *slog.Logger
@@ -52,7 +60,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	return &Server{
-		lib: d.Library, scanner: d.Scanner, auth: d.Auth,
+		lib: d.Library, scanner: d.Scanner, auth: d.Auth, tc: d.Transcoder, img: d.Images,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx,
 	}
 }
@@ -301,8 +309,10 @@ var audioTypes = map[string]string{
 	".ape": "audio/x-ape", ".wma": "audio/x-ms-wma", ".mpc": "audio/x-musepack", ".dsf": "audio/x-dsf",
 }
 
-// stream serves the original file. http.ServeContent handles Range,
-// If-Range and conditional requests, so browsers can seek.
+// stream serves a track. Without a format parameter it sends the original
+// file; http.ServeContent handles Range, If-Range and conditional requests,
+// so browsers can seek. With ?format=opus|aac|mp3 (plus optional bitrate in
+// kbit/s and start in seconds) the file is transcoded with ffmpeg.
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
@@ -332,6 +342,10 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if name := r.URL.Query().Get("format"); name != "" && name != "raw" {
+		s.transcode(w, r, path, fi, name)
+		return
+	}
 	if ct, ok := audioTypes[strings.ToLower(filepath.Ext(path))]; ok {
 		w.Header().Set("Content-Type", ct)
 	}
@@ -339,10 +353,39 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
 
+func (s *Server) transcode(w http.ResponseWriter, r *http.Request, path string, fi os.FileInfo, name string) {
+	f, ok := transcode.Lookup(name)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "unknown format")
+		return
+	}
+	if !s.tc.Available() {
+		writeError(w, http.StatusServiceUnavailable, "transcoding unavailable")
+		return
+	}
+	q := r.URL.Query()
+	kbps, _ := strconv.Atoi(q.Get("bitrate"))
+	start, err := strconv.ParseFloat(q.Get("start"), 64)
+	if err != nil || start < 0 || start > 86400 {
+		start = 0
+	}
+	err = s.tc.Serve(w, r, transcode.Request{
+		Source: path, ModTime: fi.ModTime(), Size: fi.Size(),
+		Format: f, Bitrate: transcode.NormalizeBitrate(f, kbps), Start: start,
+	})
+	switch {
+	case errors.Is(err, transcode.ErrNoOutput):
+		w.Header().Del("X-Transcode")
+		writeError(w, http.StatusUnprocessableEntity, "cannot transcode this file")
+	case err != nil && r.Context().Err() == nil:
+		s.log.Warn("transcode", "path", path, "err", err)
+	}
+}
+
 var imageTypes = map[string]string{".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 
 // cover serves a folder image, or the art embedded in an audio file.
-// Pre-scaled AVIF/WebP variants are planned for a later milestone.
+// With ?size=64|128|256|512 it sends a square WebP thumbnail instead.
 func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
@@ -364,12 +407,37 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "cover missing")
 		return
 	}
+	px, _ := strconv.Atoi(r.URL.Query().Get("size"))
+	if px != 0 && !imaging.ValidSize(px) {
+		writeError(w, http.StatusBadRequest, "size must be one of 64, 128, 256, 512")
+		return
+	}
+	// Thumbnails are made (or found in the cache) before the ETag check,
+	// because the ETag says which of the two variants is sent.
+	scaled := ""
+	if px != 0 && s.img.Available() {
+		if p, err := s.img.Scaled(r.Context(), imaging.Source{Path: path, ModTime: fi.ModTime(), Size: fi.Size()}, px); err == nil {
+			scaled = p
+		}
+	}
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	etag := `"` + strconv.FormatInt(fi.ModTime().UnixMicro(), 36) + "-" + strconv.FormatInt(fi.Size(), 36) + `"`
+	etag := strconv.FormatInt(fi.ModTime().UnixMicro(), 36) + "-" + strconv.FormatInt(fi.Size(), 36)
+	if scaled != "" {
+		etag += "-" + strconv.Itoa(px)
+	}
+	etag = `"` + etag + `"`
 	w.Header().Set("ETag", etag)
 	if r.Header.Get("If-None-Match") == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
+	}
+	if scaled != "" {
+		if f, err := os.Open(scaled); err == nil { //nolint:gosec // path built by imaging inside its cache dir
+			defer f.Close()
+			w.Header().Set("Content-Type", "image/webp")
+			http.ServeContent(w, r, "", fi.ModTime(), f)
+			return
+		}
 	}
 	ext := strings.ToLower(filepath.Ext(path))
 	if ct, ok := imageTypes[ext]; ok {

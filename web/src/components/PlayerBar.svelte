@@ -5,12 +5,16 @@
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
   import LikeButton from "./LikeButton.svelte";
+  import UpNext from "./UpNext.svelte";
+
+  let queueOpen = $state(false);
 
   const track = $derived(player.current);
   const progress = $derived(player.duration > 0 ? (player.currentTime / player.duration) * 100 : 0);
 
   // Space toggles playback unless the user is typing or on a control.
   function onKeydown(e: KeyboardEvent) {
+    if (e.key === "Escape" && queueOpen) queueOpen = false;
     const t = e.target as HTMLElement;
     if (e.code !== "Space" || t.closest("input, textarea, button, a, [contenteditable]")) return;
     e.preventDefault();
@@ -66,9 +70,31 @@
       oninput={(e) => player.seek(Number(e.currentTarget.value))}
     />
     <span class="time num">{duration(player.duration * 1000)}</span>
+    <button
+      type="button"
+      class="queue-btn mobile-only"
+      class:on={queueOpen}
+      aria-label={m.queue()}
+      title={m.queue()}
+      aria-expanded={queueOpen}
+      onclick={() => (queueOpen = !queueOpen)}
+    >
+      <Icon name="queue" />
+    </button>
   </div>
 
   <div class="side">
+    <button
+      type="button"
+      class="queue-btn "
+      class:on={queueOpen}
+      aria-label={m.queue()}
+      title={m.queue()}
+      aria-expanded={queueOpen}
+      onclick={() => (queueOpen = !queueOpen)}
+    >
+      <Icon name="queue" />
+    </button>
     <span class="status">{m.radio_off()}</span>
     <label class="vol">
       <Icon name={player.volume === 0 ? "mute" : "volume"} />
@@ -85,6 +111,10 @@
     </label>
   </div>
 </footer>
+
+{#if queueOpen}
+  <UpNext onclose={() => (queueOpen = false)} />
+{/if}
 
 <style>
   footer {
@@ -235,6 +265,27 @@
     font-size: 14px;
     color: var(--fj-muted);
   }
+  .queue-btn {
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 22px;
+    background: transparent;
+    color: var(--fj-text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .queue-btn:hover {
+    background: var(--fj-bg);
+  }
+  .queue-btn.on {
+    background: var(--fj-tint);
+  }
+  .mobile-only {
+    display: none;
+  }
   .status {
     white-space: nowrap;
   }
@@ -250,6 +301,9 @@
     footer {
       grid-template-columns: minmax(0, 1fr) auto;
       gap: 12px;
+    }
+    .mobile-only {
+      display: flex;
     }
     .side,
     .time,

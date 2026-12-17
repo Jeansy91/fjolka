@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { coverUrl } from "../lib/api";
+  import { coverSrcset, coverUrl } from "../lib/api";
 
   // Shows album art, with a geometric placeholder in theme colours until
   // (or instead of, if missing) the real image is loaded.
@@ -9,7 +9,12 @@
     size = "100%",
     radius = "var(--fj-radius-cover)",
     alt = "",
-  }: { albumId: number; hasCover: boolean; size?: string; radius?: string; alt?: string } = $props();
+    sizes,
+  }: { albumId: number; hasCover: boolean; size?: string; radius?: string; alt?: string; sizes?: string } = $props();
+
+  // How wide the image is shown, so the browser can pick a thumbnail.
+  // Fixed pixel sizes speak for themselves; grids pass a hint.
+  const shownSizes = $derived(sizes ?? (/^\d+px$/.test(size) ? size : "200px"));
 
   const variants = [
     { bg: "var(--fj-text)", fg: "var(--fj-block)", shape: "50%" },
@@ -36,7 +41,9 @@
   {/if}
   {#if hasCover && !failed}
     <img
-      src={coverUrl(albumId)}
+      src={coverUrl(albumId, 256)}
+      srcset={coverSrcset(albumId)}
+      sizes={shownSizes}
       {alt}
       loading="lazy"
       decoding="async"

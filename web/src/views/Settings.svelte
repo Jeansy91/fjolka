@@ -5,6 +5,7 @@
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
   import { session } from "../lib/session.svelte";
+  import { qualities, streaming, type Quality } from "../lib/stream.svelte";
   import Icon, { type IconName } from "../components/Icon.svelte";
 
   let { section }: { section: SettingsSection } = $props();
@@ -13,6 +14,7 @@
     [
       { id: "profile", label: m.profile_section(), icon: "user", admin: false },
       { id: "appearance", label: m.appearance_section(), icon: "palette", admin: false },
+      { id: "playback", label: m.playback_section(), icon: "headphones", admin: false },
       { id: "password", label: m.password_section(), icon: "lock", admin: false },
       { id: "library", label: m.library_section(), icon: "disc", admin: true },
       { id: "people", label: m.users_section(), icon: "people", admin: true },
@@ -27,6 +29,14 @@
     active;
     sideNav?.querySelector<HTMLElement>("a.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
+
+  const qualityText: Record<Quality, () => [string, string]> = {
+    original: () => [m.quality_original(), m.quality_original_hint()],
+    max: () => [m.quality_max(), m.quality_max_hint()],
+    high: () => [m.quality_high(), m.quality_high_hint()],
+    normal: () => [m.quality_normal(), m.quality_normal_hint()],
+    low: () => [m.quality_low(), m.quality_low_hint()],
+  };
 
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
 
@@ -223,6 +233,30 @@
               <button type="button" class="choice" aria-pressed={prefs.locale === "de"} onclick={() => prefs.setLocale("de")}>Deutsch</button>
               <button type="button" class="choice" aria-pressed={prefs.locale === "en"} onclick={() => prefs.setLocale("en")}>English</button>
             </div>
+          </fieldset>
+        </section>
+      {:else if active === "playback"}
+        <section class="card">
+          <h2>{m.playback_section()}</h2>
+          <fieldset>
+            <legend>{m.quality_label()}</legend>
+            <div class="options">
+              {#each qualities as q (q)}
+                {@const [label, hint] = qualityText[q]()}
+                <label class="option" class:on={streaming.quality === q}>
+                  <input
+                    type="radio"
+                    name="quality"
+                    value={q}
+                    checked={streaming.quality === q}
+                    disabled={q !== "original" && !streaming.available}
+                    onchange={() => streaming.setQuality(q)}
+                  />
+                  <span><strong>{label}</strong><small class="muted">{hint}</small></span>
+                </label>
+              {/each}
+            </div>
+            <small class="muted">{streaming.available ? m.quality_device() : m.transcode_unavailable()}</small>
           </fieldset>
         </section>
       {:else if active === "password"}
@@ -506,6 +540,40 @@
   .choice[aria-pressed="true"] {
     box-shadow: 0 0 0 2px var(--fj-text);
     font-weight: 600;
+  }
+  .options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .option {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: var(--fj-bg);
+    box-shadow: 0 0 0 1px var(--fj-line);
+    cursor: pointer;
+  }
+  .option.on {
+    box-shadow: 0 0 0 2px var(--fj-text);
+  }
+  .option:has(input:disabled) {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .option input {
+    flex-shrink: 0;
+    margin: 3px 0 0;
+    accent-color: var(--fj-text);
+    width: 18px;
+    height: 18px;
+  }
+  .option span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
   .swatch {
     width: 18px;
