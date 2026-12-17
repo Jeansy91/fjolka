@@ -451,6 +451,10 @@ type Info struct {
 	// DownloadsConfigured is true when Prowlarr and a download client are
 	// set up, so wanted albums are searched and downloaded.
 	DownloadsConfigured bool `json:"downloadsConfigured"`
+	// AutoFetch is true when new music can be loaded for the person's mixes
+	// automatically: no request limits and downloads set up. Whether it
+	// happens depends on their own switch (users.discovery_fetch).
+	AutoFetch bool `json:"autoFetch"`
 }
 
 // Info returns the person's effective rules and how much of the quota they
@@ -480,6 +484,7 @@ func (s *Service) Info(ctx context.Context, who Actor) (Info, error) {
 	if in.DownloadsConfigured, err = s.Configured(ctx); err != nil {
 		return Info{}, err
 	}
+	in.AutoFetch = in.DownloadsConfigured && rules.Approval == ApprovalNever && rules.WeeklyQuota == 0
 	return in, nil
 }
 

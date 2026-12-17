@@ -54,6 +54,9 @@ type seedCtx struct {
 	discovery bool
 	// thin is set when the similarity graph has little to offer for this seed.
 	thin bool
+	// fresh are the tracks of fresh fetched albums of the person (see freshFetched);
+	// nil until score or buildMix has loaded them.
+	fresh map[int64]freshTrack
 }
 
 // cand is a track that might go into the radio, with everything scoring
@@ -84,6 +87,8 @@ type cand struct {
 	last        *time.Time
 	recentSkip  bool
 	listens     *int64
+	// fresh is set for a track of a fresh fetched album (see freshFetched).
+	fresh *freshTrack
 
 	sim   float64
 	score float64
