@@ -1,0 +1,507 @@
+package artwork
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jeansy91/fjolka/internal/settings"
+	"github.com/jeansy91/fjolka/internal/testdb"
+)
+
+type env struct {
+	*fakes
+	pool *pgxpool.Pool
+	svc  *Service
+	dir  string
+}
+
+func newEnv(t *testing.T, key string) *env {
+	t.Helper()
+	pool := testdb.New(t)
+	f := newFakes(t)
+	dir := filepath.Join(t.TempDir(), "artwork")
+	svc := New(Options{
+		Pool: pool, Finder: f.finder(key), Settings: settings.New(pool), Dir: dir, Online: true,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Version: "test",
+	})
+	return &env{fakes: f, pool: pool, svc: svc, dir: dir}
+}
+
+// album inserts an album; rg and local may be empty.
+func (e *env) album(t *testing.T, title, rg, release, local string) int64 {
+	t.Helper()
+	ctx := context.Background()
+	var artist int64
+	if err := e.pool.QueryRow(ctx, `
+		INSERT INTO artists (name, name_key, sort_key, search_key) VALUES ('Artist '||$1::text, 'artist '||$1::text, $1::text, $1::text)
+		ON CONFLICT (name_key) DO UPDATE SET name = excluded.name RETURNING id`, title).Scan(&artist); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	err := e.pool.QueryRow(ctx, `
+		INSERT INTO albums (title, artist_id, album_key, sort_key, search_key, release_group_mbid, mbid, cover_path)
+		VALUES ($1, $2, $1, $1, $1, nullif($3, '')::uuid, nullif($4, '')::uuid, nullif($5, '')) RETURNING id`,
+		title, artist, rg, release, local).Scan(&id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+type art struct {
+	Source    *string
+	Manual    bool
+	Path, URL *string
+	Release   *string
+	Clean     *bool
+	Checked   bool
+	Rev       int
+	HasLocal  bool
+	DueInDays *float64
+}
+
+func (e *env) art(t *testing.T, id int64) art {
+	t.Helper()
+	var a art
+	err := e.pool.QueryRow(context.Background(), `
+		SELECT art_source, art_manual, art_path, art_url, art_release_mbid::text, art_clean, art_checked_at IS NOT NULL, art_rev, cover_path IS NOT NULL
+		  FROM albums WHERE id = $1`, id).Scan(&a.Source, &a.Manual, &a.Path, &a.URL, &a.Release, &a.Clean, &a.Checked, &a.Rev, &a.HasLocal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func (a art) source() string {
+	if a.Source == nil {
+		return ""
+	}
+	return *a.Source
+}
+
+func (e *env) prefer(t *testing.T, p Preference) {
+	t.Helper()
+	if err := e.svc.set.Set(context.Background(), preferenceKey, string(p)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *env) run(t *testing.T) {
+	t.Helper()
+	if err := e.svc.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *env) age(t *testing.T, id int64) {
+	t.Helper()
+	if _, err := e.pool.Exec(context.Background(), `UPDATE albums SET art_checked_at = now() - interval '40 days' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func files(t *testing.T, dir string) int {
+	t.Helper()
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	return len(es)
+}
+
+func TestDefaultPreferenceIsClean(t *testing.T) {
+	e := newEnv(t, "")
+	p, err := e.svc.Preference(context.Background())
+	if err != nil || p != PrefClean {
+		t.Errorf("%v %v", p, err)
+	}
+}
+
+func TestJobCleanPreference(t *testing.T) {
+	e := newEnv(t, "")
+	ctx := context.Background()
+	withLocal := e.album(t, "Damn With Local", rgDamn, relExplicit, "/music/a/cover.jpg")
+	noLocal := e.album(t, "Damn Without Local", rgDamn, "", "")
+	onlyLocal := e.album(t, "Plain With Local", rgOnlyPlain, "", "/music/b/cover.jpg")
+	onlyOnline := e.album(t, "Plain Without Local", rgOnlyPlain, "", "")
+	nothing := e.album(t, "Nothing", rgNothing, "", "")
+	noGroup := e.album(t, "No Group", "", "", "")
+	e.run(t)
+
+	// A clean edition exists: it replaces the local cover and is stored.
+	for _, id := range []int64{withLocal, noLocal} {
+		a := e.art(t, id)
+		if a.source() != "caa" || a.Clean == nil || !*a.Clean || a.Path == nil || a.Release == nil || *a.Release != relClean || a.Rev != 1 || a.Manual {
+			t.Errorf("album %d: %+v", id, a)
+		}
+		if _, err := os.Stat(filepath.Join(e.dir, *a.Path)); err != nil {
+			t.Errorf("album %d: stored file: %v", id, err)
+		}
+	}
+	// Nothing known to be clean: keep local.
+	if a := e.art(t, onlyLocal); a.source() != "local" || a.Path != nil || a.Clean != nil || !a.Checked || a.Rev != 0 {
+		t.Errorf("local kept: %+v", a)
+	}
+	// No local cover: the best online one, clean unknown.
+	if a := e.art(t, onlyOnline); a.source() != "caa" || a.Path == nil || a.Clean != nil {
+		t.Errorf("best online: %+v", a)
+	}
+	// No art anywhere: remembered as checked.
+	if a := e.art(t, nothing); a.source() != "" || !a.Checked {
+		t.Errorf("nothing: %+v", a)
+	}
+	if a := e.art(t, noGroup); a.Checked {
+		t.Errorf("album without release group was looked at: %+v", a)
+	}
+	// The same file serves both albums with the same image.
+	if n := files(t, e.dir); n != 2 {
+		t.Errorf("stored files: %d", n)
+	}
+
+	st, err := e.svc.Status(ctx)
+	if err != nil || st.Albums.Eligible != 5 || st.Albums.Online != 3 || st.Albums.Clean != 2 || st.Albums.Pending != 0 || st.Preference != PrefClean || st.Processed != 5 || st.Chosen != 3 || st.Clean != 2 {
+		t.Errorf("status: %+v %v", st, err)
+	}
+
+	// A second run finds nothing to do and asks nobody.
+	before := e.count("/")
+	e.run(t)
+	if e.count("/") != before {
+		t.Error("second run made requests")
+	}
+
+	// Unknown results are checked again after 30 days, clean ones never.
+	e.age(t, onlyLocal)
+	e.age(t, withLocal)
+	e.run(t)
+	if e.count("/") == before {
+		t.Error("aged unknown album not rechecked")
+	}
+	if a := e.art(t, withLocal); a.Rev != 1 {
+		t.Errorf("unchanged art bumped its revision: %+v", a)
+	}
+	st, _ = e.svc.Status(ctx)
+	if st.Processed != 1 {
+		t.Errorf("only the unknown one is due: %+v", st)
+	}
+}
+
+func TestJobFillPreference(t *testing.T) {
+	e := newEnv(t, "")
+	e.prefer(t, PrefFill)
+	withLocal := e.album(t, "A", rgDamn, "", "/music/a/cover.jpg")
+	without := e.album(t, "B", rgDamn, "", "")
+	e.run(t)
+	if a := e.art(t, withLocal); a.Checked || a.source() != "" || a.Path != nil {
+		t.Errorf("local cover must be left alone: %+v", a)
+	}
+	// Without a local cover the best one is taken: the clean edition.
+	if a := e.art(t, without); a.source() != "caa" || a.Clean == nil || !*a.Clean {
+		t.Errorf("fill: %+v", a)
+	}
+}
+
+func TestJobLocalPreference(t *testing.T) {
+	e := newEnv(t, "")
+	e.prefer(t, PrefLocal)
+	id := e.album(t, "A", rgDamn, "", "")
+	e.run(t)
+	if a := e.art(t, id); a.Checked || e.count("/") != 0 {
+		t.Errorf("local-only must not go online: %+v, %d requests", a, e.count("/"))
+	}
+}
+
+func TestJobUsesFanartWhenNothingElse(t *testing.T) {
+	e := newEnv(t, fanartKey)
+	// rgNothing has neither CAA nor fanart.tv images.
+	id := e.album(t, "A", rgDamn, "", "")
+	e.run(t)
+	a := e.art(t, id)
+	// The clean CAA cover still wins over fanart.tv's neutral one.
+	if a.source() != "caa" || a.Clean == nil || !*a.Clean {
+		t.Errorf("%+v", a)
+	}
+	if e.count("/v3/music/albums/") != 1 {
+		t.Error("fanart.tv not asked")
+	}
+}
+
+func TestJobFailureLeavesAlbumDue(t *testing.T) {
+	e := newEnv(t, "")
+	e.failCAA = true
+	id := e.album(t, "A", rgDamn, "", "")
+	e.run(t)
+	if a := e.art(t, id); a.Checked {
+		t.Errorf("failed lookup must not be remembered: %+v", a)
+	}
+	st, _ := e.svc.Status(context.Background())
+	if st.Failed != 1 || st.Albums.Pending != 1 {
+		t.Errorf("status: %+v", st)
+	}
+	e.failCAA = false
+	e.run(t)
+	if a := e.art(t, id); a.source() != "caa" {
+		t.Errorf("retry: %+v", a)
+	}
+}
+
+func TestManualPickIsNeverReplaced(t *testing.T) {
+	e := newEnv(t, "")
+	ctx := context.Background()
+	id := e.album(t, "A", rgDamn, relExplicit, "/music/a/cover.jpg")
+
+	list, err := e.svc.Candidates(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var explicit Candidate
+	for _, c := range list.Candidates {
+		if c.ReleaseMBID == relExplicit {
+			explicit = c
+		}
+	}
+	if explicit.ID == "" {
+		t.Fatalf("no explicit candidate: %+v", list)
+	}
+	if err := e.svc.Choose(ctx, id, explicit.ID); err != nil {
+		t.Fatal(err)
+	}
+	a := e.art(t, id)
+	if !a.Manual || a.source() != "caa" || a.Clean == nil || *a.Clean || a.Path == nil || a.Rev != 1 {
+		t.Fatalf("pick: %+v", a)
+	}
+	e.run(t)
+	e.age(t, id)
+	e.run(t)
+	if b := e.art(t, id); b.Rev != 1 || b.Release == nil || *b.Release != relExplicit || !b.Manual {
+		t.Errorf("job replaced a manual pick: %+v", b)
+	}
+	// Changing the preference keeps it too.
+	if err := e.svc.SetPreference(ctx, ctx, PrefFill); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, e.svc)
+	if b := e.art(t, id); !b.Manual || b.Path == nil || b.Rev != 1 {
+		t.Errorf("preference change dropped a manual pick: %+v", b)
+	}
+
+	// Local on purpose.
+	if err := e.svc.ChooseLocal(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if b := e.art(t, id); !b.Manual || b.source() != "local" || b.Path != nil || b.Rev != 2 {
+		t.Errorf("local pick: %+v", b)
+	}
+	list, _ = e.svc.Candidates(ctx, id)
+	if list.Mode != ModeManual || !currentIs(list, LocalID) {
+		t.Errorf("list after local pick: %+v", list)
+	}
+
+	// Back to automatic: with "fill" the local cover stays, the pick is gone.
+	if err := e.svc.Auto(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if b := e.art(t, id); b.Manual || b.source() != "local" {
+		t.Errorf("auto (fill): %+v", b)
+	}
+	e.prefer(t, PrefClean)
+	if err := e.svc.Auto(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if b := e.art(t, id); b.Manual || b.source() != "caa" || b.Clean == nil || !*b.Clean {
+		t.Errorf("auto (clean): %+v", b)
+	}
+
+	// Albums without a local cover can't pick it.
+	none := e.album(t, "B", rgDamn, "", "")
+	if err := e.svc.ChooseLocal(ctx, none); err != ErrNoLocal {
+		t.Errorf("choose local without cover: %v", err)
+	}
+	if err := e.svc.Choose(ctx, none, "nope"); err != ErrNoCandidate {
+		t.Errorf("unknown candidate: %v", err)
+	}
+	if err := e.svc.Choose(ctx, 99999, "nope"); err != ErrNoAlbum {
+		t.Errorf("unknown album: %v", err)
+	}
+}
+
+func currentIs(l List, id string) bool {
+	n := 0
+	cur := ""
+	for _, c := range l.Candidates {
+		if c.Current {
+			n++
+			cur = c.ID
+		}
+	}
+	return n == 1 && cur == id
+}
+
+func TestPreferenceChangeResetsAutomaticDecisions(t *testing.T) {
+	e := newEnv(t, "")
+	ctx := context.Background()
+	id := e.album(t, "A", rgDamn, "", "/music/a/cover.jpg")
+	e.run(t)
+	if a := e.art(t, id); a.source() != "caa" {
+		t.Fatalf("setup: %+v", a)
+	}
+	// To "local": the online cover is dropped at once. (The job has nothing to do.)
+	if err := e.svc.SetPreference(ctx, ctx, PrefLocal); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, e.svc)
+	a := e.art(t, id)
+	if a.source() != "" || a.Path != nil || a.Rev != 2 || a.Checked {
+		t.Errorf("after switching to local: %+v", a)
+	}
+	// Orphaned file is swept once it is an hour old.
+	e.svc.sweep(ctx)
+	if files(t, e.dir) != 1 {
+		t.Error("a fresh file must survive the sweep")
+	}
+	old := filepath.Join(e.dir, mustFile(t, e.dir))
+	past := timeHourAgo()
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.sweep(ctx)
+	if files(t, e.dir) != 0 {
+		t.Error("orphan not removed")
+	}
+
+	// Back to "clean": the job runs on its own and finds the clean cover again.
+	if err := e.svc.SetPreference(ctx, ctx, PrefClean); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, e.svc)
+	if a := e.art(t, id); a.source() != "caa" || a.Rev != 3 {
+		t.Errorf("after switching back: %+v", a)
+	}
+}
+
+func TestCandidatesList(t *testing.T) {
+	e := newEnv(t, fanartKey)
+	ctx := context.Background()
+	local := filepath.Join(t.TempDir(), "cover.png")
+	if err := os.WriteFile(local, pngBytes(3), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id := e.album(t, "A", rgDamn, relExplicit, local)
+
+	l, err := e.svc.Candidates(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Mode != ModeAuto || !l.Online || !l.Fanart {
+		t.Errorf("list: %+v", l)
+	}
+	// clean edition, local cover, plain, fanart.tv, explicit edition.
+	var order []string
+	for _, c := range l.Candidates {
+		switch {
+		case c.Source == SourceLocal:
+			order = append(order, "local")
+		case c.Source == SourceFanart:
+			order = append(order, "fanart")
+		default:
+			order = append(order, c.Disambiguation+"/"+c.Country)
+		}
+	}
+	want := []string{"clean/US", "local", "/GB", "fanart", "explicit/US"}
+	if len(order) != len(want) {
+		t.Fatalf("order %v", order)
+	}
+	for i := range want {
+		if order[i] != want[i] {
+			t.Fatalf("order %v, want %v", order, want)
+		}
+	}
+	if !currentIs(l, LocalID) {
+		t.Errorf("local is current by default: %+v", l.Candidates)
+	}
+	if lc := l.Candidates[1]; lc.Width != 8 || lc.Height != 8 {
+		t.Errorf("local size: %+v", lc)
+	}
+
+	// The second call comes from the cache.
+	n := e.count("/")
+	if _, err := e.svc.Candidates(ctx, id); err != nil || e.count("/") != n {
+		t.Errorf("not cached: %v", err)
+	}
+
+	// Picking marks it current; the list reflects it.
+	if err := e.svc.Choose(ctx, id, l.Candidates[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	l, _ = e.svc.Candidates(ctx, id)
+	if l.Mode != ModeManual || !currentIs(l, l.Candidates[0].ID) {
+		t.Errorf("after pick: %+v", l)
+	}
+
+	b, ct, err := e.svc.Preview(ctx, id, l.Candidates[0].ID)
+	if err != nil || ct != "image/png" || len(b) == 0 {
+		t.Errorf("preview: %d %q %v", len(b), ct, err)
+	}
+	if _, _, err := e.svc.Preview(ctx, id, "nope"); err != ErrNoCandidate {
+		t.Errorf("preview of unknown candidate: %v", err)
+	}
+}
+
+func TestCandidatesOffline(t *testing.T) {
+	e := newEnv(t, "")
+	e.svc.online = false
+	id := e.album(t, "A", rgDamn, "", "/nonexistent/cover.jpg")
+	l, err := e.svc.Candidates(context.Background(), id)
+	if err != nil || l.Online || len(l.Candidates) != 1 || l.Candidates[0].Source != SourceLocal {
+		t.Errorf("%+v %v", l, err)
+	}
+	if e.count("/") != 0 {
+		t.Error("went online")
+	}
+	if err := e.svc.Run(context.Background()); err != ErrOffline {
+		t.Errorf("run offline: %v", err)
+	}
+}
+
+func TestDownloadRejectsNonImages(t *testing.T) {
+	e := newEnv(t, "")
+	// The fake answers unknown paths with 404; a JSON document is no image either.
+	if _, err := e.svc.download(context.Background(), e.URL+"/ws/2/release?release-group="+rgNothing); err != ErrNotImage {
+		t.Errorf("json as image: %v", err)
+	}
+	if _, err := e.svc.download(context.Background(), e.URL+"/missing.png"); err == nil {
+		t.Error("404 accepted")
+	}
+	if files(t, e.dir) != 0 {
+		t.Error("files left behind")
+	}
+}
+
+func waitIdle(t *testing.T, s *Service) {
+	t.Helper()
+	for i := 0; i < 500; i++ {
+		if !s.running.Load() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("job did not finish")
+}
+
+func mustFile(t *testing.T, dir string) string {
+	t.Helper()
+	es, err := os.ReadDir(dir)
+	if err != nil || len(es) != 1 {
+		t.Fatalf("want one file in %s: %v %v", dir, es, err)
+	}
+	return es[0].Name()
+}
+
+func timeHourAgo() time.Time { return time.Now().Add(-2 * time.Hour) }
