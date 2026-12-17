@@ -1017,5 +1017,12 @@
   "cl_err_nothing": "There is nothing to apply.",
   "cl_err_library": "The music folder is not writable.",
   "cl_err_generic": "That didn’t work.",
-  "cl_skip_with_tags": "Settled by “Remove tags”"
+  "cl_skip_with_tags": "Settled by “Remove tags”",
+  "reason_fetched": "Fetched for you, similar to {artist}",
+  "reason_fetched_plain": "Fetched for you",
+  "fetch_label": "Load new music for my mixes automatically",
+  "fetch_hint": "Up to 3 albums a week from your weekly picks are downloaded and mixed into your mixes and radios.",
+  "fetch_unavailable": "Only available without request limits and with downloads set up.",
+  "req_source_discovery": "For your mixes",
+  "req_arrival_auto": "loaded automatically"
 }

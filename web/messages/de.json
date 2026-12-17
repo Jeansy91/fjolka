@@ -1017,5 +1017,12 @@
   "cl_err_nothing": "Es gibt nichts anzuwenden.",
   "cl_err_library": "Der Musikordner ist nicht beschreibbar.",
   "cl_err_generic": "Das hat nicht geklappt.",
-  "cl_skip_with_tags": "Mit „Tags entfernen“ erledigt"
+  "cl_skip_with_tags": "Mit „Tags entfernen“ erledigt",
+  "reason_fetched": "Neu für dich geladen, ähnlich wie {artist}",
+  "reason_fetched_plain": "Neu für dich geladen",
+  "fetch_label": "Neue Musik für Mixe automatisch laden",
+  "fetch_hint": "Bis zu 3 Alben pro Woche aus deinen Wochentipps werden geladen und in deine Mixe und Radios eingebaut.",
+  "fetch_unavailable": "Nur ohne Wunsch-Limits und mit eingerichteten Downloads verfügbar.",
+  "req_source_discovery": "Für deine Mixe",
+  "req_arrival_auto": "automatisch geladen"
 }
