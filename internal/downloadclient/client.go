@@ -37,6 +37,9 @@ var (
 	ErrAuth = errors.New("the download client refused the login")
 	// ErrRefused means the client didn't take the release.
 	ErrRefused = errors.New("the download client refused the release")
+	// ErrAddOnly means the client's key only lets Fjolka add downloads (SABnzbd's
+	// NZB key): they can't be listed.
+	ErrAddOnly = errors.New("the key of the download client only allows adding downloads")
 	// ErrNotClient means the address answered, but not like this kind of client.
 	ErrNotClient = errors.New("unexpected answer, is this the right kind of client and address?")
 )
@@ -46,7 +49,7 @@ type Config struct {
 	Kind     string
 	URL      string
 	Username string
-	// Secret is the password (qBittorrent) or the API key (SABnzbd).
+	// Secret is the password (qBittorrent) or the API key or NZB key (SABnzbd).
 	Secret string
 	// Category is the one releases are added to; the connection test checks it exists (SABnzbd).
 	Category string
@@ -56,6 +59,10 @@ type Config struct {
 // NoteCategoryMissing is a test finding: SABnzbd doesn't know the category,
 // so downloads would land in the default one.
 const NoteCategoryMissing = "category_missing"
+
+// NoteNZBKeyOnly is a test finding: the key is SABnzbd's NZB key. Fjolka can
+// send downloads, but not read their progress, and the category isn't checked.
+const NoteNZBKeyOnly = "nzb_key_only"
 
 // State of a download.
 type State string

@@ -571,7 +571,6 @@
   "dl_cancel_confirm_yes": "Ja, abbrechen",
   "dl_client_active": "{n} laufen",
   "dl_client_add": "Client hinzufügen",
-  "dl_client_apikey": "API-Schlüssel",
   "dl_client_category": "Kategorie",
   "dl_client_category_hint": "Mit dieser Kategorie legt Fjolka seine Downloads an und findet sie wieder.",
   "dl_client_category_line": "Kategorie {category}",
@@ -1000,5 +999,14 @@
   "cl_err_nothing": "Es gibt nichts anzuwenden.",
   "cl_err_library": "Der Musikordner ist nicht beschreibbar.",
   "cl_err_generic": "Das hat nicht geklappt.",
-  "cl_skip_with_tags": "Mit „Tags entfernen“ erledigt"
+  "cl_skip_with_tags": "Mit „Tags entfernen“ erledigt",
+  "dl_client_apikey": "API- oder NZB-Schlüssel",
+  "dl_client_apikey_hint": "Mit dem NZB-Schlüssel kann Fjolka nur Downloads senden. Der API-Schlüssel kann mehr.",
+  "dl_note_nzb_key_only": "NZB-Schlüssel erkannt: Fjolka kann Downloads senden, aber Fortschritt nicht abfragen und nichts in SABnzbd löschen. Die Kategorie lässt sich damit auch nicht prüfen. Fertige Downloads erkennt Fjolka am Fertig-Ordner. Mit dem API-Schlüssel klappt alles.",
+  "dl_note_complete_folder_missing": "Den Fertig-Ordner findet Fjolka nicht. Ohne ihn erkennt Fjolka fertige Downloads nicht. Trag den Ordner ein, in dem SABnzbd fertige Downloads ablegt (Fertig-Ordner samt Kategorie-Unterordner), so wie Fjolka ihn sieht.",
+  "dl_note_complete_folder_unreadable": "Fjolka darf den Fertig-Ordner nicht lesen. Prüfe die Rechte des Volumes.",
+  "dl_client_complete": "Fertig-Ordner",
+  "dl_client_complete_hint": "Nur für den NZB-Schlüssel: der Ordner, in dem SABnzbd fertige Downloads ablegt, samt Kategorie-Unterordner, so wie Fjolka ihn sieht. Er muss im Download-Ordner von Fjolka liegen.",
+  "dl_progress_unknown": "Fortschritt unbekannt",
+  "dl_reason_not_in_complete_folder": "Nicht im Fertig-Ordner aufgetaucht."
 }

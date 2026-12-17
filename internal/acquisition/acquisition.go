@@ -123,16 +123,21 @@ type Service struct {
 	tagPolicy      *importer.TagPolicy
 	searchInterval time.Duration
 	clientTimeout  time.Duration
-	wake           chan struct{}
-	releaseWake    chan struct{}
-	radarWake      chan struct{}
-	releasePause   time.Duration
+	// folderSettle is how long a download in the completed folder must stay
+	// unchanged before it counts as finished; zero = defaultFolderSettle.
+	folderSettle time.Duration
+	wake         chan struct{}
+	releaseWake  chan struct{}
+	radarWake    chan struct{}
+	releasePause time.Duration
 
 	// mu guards the fields below.
-	mu              sync.Mutex
-	prowlarr        *prowlarr.Client
-	prowlarrURL     string
-	prowlarrKey     string
+	mu          sync.Mutex
+	prowlarr    *prowlarr.Client
+	prowlarrURL string
+	prowlarrKey string
+	// folderSeen is what the last check saw of downloads that are looked up in the completed folder.
+	folderSeen      map[int64]folderState
 	searches        map[string]cachedSearch
 	clientDown      map[int64]bool
 	releaseFail     map[string]time.Time

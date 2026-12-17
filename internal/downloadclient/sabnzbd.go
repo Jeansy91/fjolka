@@ -11,13 +11,28 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // SABnzbd uses the HTTP API at /api with mode=..., apikey=... and output=json.
 type SABnzbd struct {
 	cfg  Config
 	http *http.Client
+
+	mu  sync.Mutex
+	key keyKind
 }
+
+// keyKind is what SABnzbd says about the key: the full API key, or the NZB
+// key that may only add downloads.
+type keyKind int
+
+const (
+	keyUnknown keyKind = iota
+	keyAPI
+	keyNZB
+	keyBad
+)
 
 func newSABnzbd(c Config) *SABnzbd {
 	return &SABnzbd{cfg: c, http: &http.Client{Timeout: c.Timeout, CheckRedirect: noRedirect}}
@@ -26,8 +41,12 @@ func newSABnzbd(c Config) *SABnzbd {
 // call runs one API call and decodes the JSON answer. SABnzbd reports errors
 // as {"status": false, "error": "..."}, mostly with status 200.
 func (s *SABnzbd) call(ctx context.Context, params url.Values, file []byte, out any) error {
-	params.Set("output", "json")
 	params.Set("apikey", s.cfg.Secret)
+	return s.do(ctx, params, file, out)
+}
+
+func (s *SABnzbd) do(ctx context.Context, params url.Values, file []byte, out any) error {
+	params.Set("output", "json")
 	var body io.Reader
 	method := http.MethodGet
 	contentType := ""
@@ -83,6 +102,41 @@ func (s *SABnzbd) call(ctx context.Context, params url.Values, file []byte, out 
 	return nil
 }
 
+// keyType asks SABnzbd what kind of key this is (mode=auth, which needs no
+// key to ask). Older versions don't know the mode; then the key counts as the
+// full one and the calls that need it decide. An empty key is never sent,
+// SABnzbd would call it a valid API key when none is required. The answer is
+// kept for the life of the client.
+func (s *SABnzbd) keyType(ctx context.Context) (keyKind, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.key != keyUnknown {
+		return s.key, nil
+	}
+	if s.cfg.Secret == "" {
+		return keyBad, nil
+	}
+	var a struct {
+		Auth string `json:"auth"`
+	}
+	err := s.do(ctx, url.Values{"mode": {"auth"}, "key": {s.cfg.Secret}}, nil, &a)
+	if err != nil {
+		if ctx.Err() != nil {
+			return keyUnknown, ctx.Err()
+		}
+		return keyAPI, nil // not cached: the next call asks again
+	}
+	switch strings.ToLower(a.Auth) {
+	case "nzbkey":
+		s.key = keyNZB
+	case "badkey":
+		s.key = keyBad
+	default:
+		s.key = keyAPI
+	}
+	return s.key, nil
+}
+
 func (s *SABnzbd) Test(ctx context.Context) (Info, error) {
 	// version needs no API key, so the key is checked with a call that does.
 	var v struct {
@@ -93,6 +147,17 @@ func (s *SABnzbd) Test(ctx context.Context) (Info, error) {
 	}
 	if v.Version == "" {
 		return Info{}, ErrNotClient
+	}
+	kind, err := s.keyType(ctx)
+	if err != nil {
+		return Info{}, err
+	}
+	switch kind {
+	case keyBad:
+		return Info{}, ErrAuth
+	case keyNZB:
+		// The NZB key can only add downloads: no categories, no queue.
+		return Info{Version: v.Version, Notes: []string{NoteNZBKeyOnly}}, nil
 	}
 	var c struct {
 		Categories []string `json:"categories"`
@@ -149,7 +214,13 @@ type sabSlot struct {
 	Bytes      int64  `json:"bytes"`
 }
 
+// List reports ErrAddOnly with an NZB key: SABnzbd answers neither queue nor history then.
 func (s *SABnzbd) List(ctx context.Context, f Query) ([]Item, error) {
+	if kind, err := s.keyType(ctx); err != nil {
+		return nil, err
+	} else if kind == keyNZB {
+		return nil, ErrAddOnly
+	}
 	p := url.Values{"mode": {"queue"}}
 	if len(f.Refs) > 0 {
 		p.Set("nzo_ids", strings.Join(f.Refs, ","))
@@ -213,7 +284,13 @@ func (s *SABnzbd) List(ctx context.Context, f Query) ([]Item, error) {
 	return items, nil
 }
 
+// Remove does nothing with an NZB key, which may not delete.
 func (s *SABnzbd) Remove(ctx context.Context, ref string, deleteFiles bool) error {
+	if kind, err := s.keyType(ctx); err != nil {
+		return err
+	} else if kind == keyNZB {
+		return nil
+	}
 	del := "0"
 	if deleteFiles {
 		del = "1"

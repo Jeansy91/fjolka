@@ -94,7 +94,8 @@ Everything is configured in the web app (Settings, Downloads, admin only).
 - `internal/downloadclient`: qBittorrent WebUI v2 (cookie login, logs in again on 403, torrent
   hash computed from the file or magnet so the download can be found again, tag `fjolka-<id>`)
   and SABnzbd (`/api?mode=...`, `nzo_id`). Both have a connection test that also reports a
-  missing category.
+  missing category. SABnzbd accepts its API key or its restricted NZB key, see
+  [SABnzbd with the NZB key](#sabnzbd-with-the-nzb-key).
 - `internal/release`: parses release titles (format, bit depth, bitrate, year, source, flags) and
   scores them against a quality profile. Pure logic, table-tested.
 - `internal/acquisition`: search, grab, poll and the job.
@@ -208,6 +209,39 @@ services:
       - /mnt/usenet:/downloads/usenet
 # qBittorrent: /data/torrents -> /downloads/torrents; SABnzbd: /data/complete -> /downloads/usenet
 ```
+
+### SABnzbd with the NZB key
+
+SABnzbd has two keys. The **API key** can do everything. The **NZB key** may only add downloads
+(`addfile`, `addurl`, `addlocalfile`) and ask `version` and `auth`; queue, history, categories and
+deleting are refused. Enter either one as "API or NZB key" in the client dialog. The connection
+test asks `mode=auth` (which needs no key to ask) to see which one it is; `badkey` is refused as a
+wrong key, and an empty key is never sent. Older SABnzbd versions that don't know `mode=auth` are
+treated as having a full key.
+
+With the NZB key Fjolka runs in add-only mode:
+
+- It sends downloads as usual, but never calls queue, history or delete. Removing a download in
+  Fjolka (cancel, import with "remove from client") only drops Fjolka's own record; the job stays in SABnzbd.
+- The category isn't checked by the test.
+- **Fjolka finds finished downloads in the completed folder.** Enter the **Fertig-Ordner** (completed
+  folder) in the client dialog, as Fjolka sees it and including SABnzbd's category subfolder, for
+  example `/downloads/usenet/fjolka` when SABnzbd's completed folder is `/data/complete` and the
+  category `fjolka`. It must be inside `FJOLKA_DOWNLOADS_DIR`; the field is stored as the client's
+  `save_path` (SABnzbd ignores it otherwise), so there is no extra column or migration. The path
+  mapping of the client is not needed for it.
+- SABnzbd names the job folder after the name Fjolka sent (the release title). Fjolka looks for a
+  folder of that name, ignoring case and any characters SABnzbd replaced, and accepts SABnzbd's
+  `.1`, `.2` suffix for names that exist already. Only folders with changes since the download was
+  sent count, so an older job of the same name is not taken.
+- A folder counts as finished when its files have not changed for two minutes (SABnzbd may still be
+  unpacking or moving). Then the download is completed with that folder as its path and the importer
+  runs as for any other download.
+- Until then the download shows "Lädt" with unknown progress (stored as progress -1). If it doesn't
+  show up within three days it fails with "Nicht im Fertig-Ordner aufgetaucht" and the album goes
+  back to the search.
+- All reads go through the downloads folders (`os.Root`): a link in the completed folder that leads
+  out is not followed, and a folder outside `FJOLKA_DOWNLOADS_DIR` is not read.
 
 ### Steps
 

@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, releaseCoverUrl, type ListFilter, type WantedAlbum } from "../lib/api";
-  import { etaText, isLive, isImporting, wantedChip } from "../lib/downloads";
+  import { etaText, isLive, isImporting, progressKnown, wantedChip } from "../lib/downloads";
   import { ago, fileSize } from "../lib/format";
   import { PagedItems } from "../lib/paged.svelte";
   import { prefs } from "../lib/prefs.svelte";
@@ -91,10 +91,14 @@
               <span class="title">{w.title}</span>
               <span class="meta">{[w.artist, w.year, w.upgrade ? m.req_upgrade_tag() : "", w.requestedBy ? m.req_by({ name: w.requestedBy.name }) : ""].filter(Boolean).join(" · ")}</span>
               {#if d && (d.status === "downloading" || d.status === "queued")}
-                <div class="bar" role="progressbar" aria-label={m.dl_progress_aria({ title: w.title })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent(d.progress)}>
-                  <span style:width="{percent(d.progress)}%"></span>
-                </div>
-                <span class="meta small">{[d.formatLabel, speedText(d.speed), d.eta > 0 ? m.dl_eta({ time: etaText(d.eta) }) : ""].filter(Boolean).join(" · ")}</span>
+                {#if progressKnown(d)}
+                  <div class="bar" role="progressbar" aria-label={m.dl_progress_aria({ title: w.title })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent(d.progress)}>
+                    <span style:width="{percent(d.progress)}%"></span>
+                  </div>
+                  <span class="meta small">{[d.formatLabel, speedText(d.speed), d.eta > 0 ? m.dl_eta({ time: etaText(d.eta) }) : ""].filter(Boolean).join(" · ")}</span>
+                {:else}
+                  <span class="meta small">{[d.formatLabel, m.dl_progress_unknown()].filter(Boolean).join(" · ")}</span>
+                {/if}
               {:else if d && d.status === "completed"}
                 <span class="meta small">{[d.formatLabel, m.dl_waiting_import()].filter(Boolean).join(" · ")}</span>
               {:else if d && d.status === "importing"}

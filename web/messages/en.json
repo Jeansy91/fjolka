@@ -571,7 +571,6 @@
   "dl_cancel_confirm_yes": "Yes, cancel it",
   "dl_client_active": "{n} running",
   "dl_client_add": "Add client",
-  "dl_client_apikey": "API key",
   "dl_client_category": "Category",
   "dl_client_category_hint": "Fjolka adds its downloads with this category and finds them by it.",
   "dl_client_category_line": "Category {category}",
@@ -1000,5 +999,14 @@
   "cl_err_nothing": "There is nothing to apply.",
   "cl_err_library": "The music folder is not writable.",
   "cl_err_generic": "That didn’t work.",
-  "cl_skip_with_tags": "Settled by “Remove tags”"
+  "cl_skip_with_tags": "Settled by “Remove tags”",
+  "dl_client_apikey": "API or NZB key",
+  "dl_client_apikey_hint": "With the NZB key Fjolka can only send downloads. The API key can do more.",
+  "dl_note_nzb_key_only": "NZB key detected: Fjolka can send downloads, but can’t read their progress or delete anything in SABnzbd. The category can’t be checked with it either. Fjolka spots finished downloads in the completed folder. With the API key everything works.",
+  "dl_note_complete_folder_missing": "Fjolka can’t find the completed folder. Without it Fjolka doesn’t notice finished downloads. Enter the folder where SABnzbd puts finished downloads (completed folder including the category subfolder), as Fjolka sees it.",
+  "dl_note_complete_folder_unreadable": "Fjolka may not read the completed folder. Check the permissions of the volume.",
+  "dl_client_complete": "Completed folder",
+  "dl_client_complete_hint": "Only for the NZB key: the folder where SABnzbd puts finished downloads, including the category subfolder, as Fjolka sees it. It must be inside Fjolka’s downloads folder.",
+  "dl_progress_unknown": "Progress unknown",
+  "dl_reason_not_in_complete_folder": "Never showed up in the completed folder."
 }

@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, type Download, type ImportItem, type ListFilter } from "../lib/api";
-  import { downloadStatusText, etaText, importErrorText, importSummaryParts, isImporting, isLive } from "../lib/downloads";
+  import { downloadStatusText, etaText, importErrorText, importSummaryParts, isImporting, isLive, progressKnown } from "../lib/downloads";
   import { ago, fileSize } from "../lib/format";
   import { PagedItems } from "../lib/paged.svelte";
   import { prefs } from "../lib/prefs.svelte";
@@ -96,12 +96,16 @@
               <span class="meta">{[d.artist, d.formatLabel, d.size > 0 ? fileSize(d.size, prefs.locale) : "", admin && d.client ? m.dl_via({ client: d.client }) : ""].filter(Boolean).join(" · ")}</span>
               {#if admin && d.title}<span class="meta rel">{d.title}{d.indexer ? ` · ${d.indexer}` : ""}</span>{/if}
               {#if isLive(d)}
-                <div class="bar" role="progressbar" aria-label={m.dl_progress_aria({ title: d.album })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent(d.progress)}>
-                  <span style:width="{percent(d.progress)}%"></span>
-                </div>
-                <span class="meta small">{[`${percent(d.progress)} %`, speedText(d.speed), d.eta > 0 ? m.dl_eta({ time: etaText(d.eta) }) : ""].filter(Boolean).join(" · ")}</span>
+                {#if progressKnown(d)}
+                  <div class="bar" role="progressbar" aria-label={m.dl_progress_aria({ title: d.album })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent(d.progress)}>
+                    <span style:width="{percent(d.progress)}%"></span>
+                  </div>
+                  <span class="meta small">{[`${percent(d.progress)} %`, speedText(d.speed), d.eta > 0 ? m.dl_eta({ time: etaText(d.eta) }) : ""].filter(Boolean).join(" · ")}</span>
+                {:else}
+                  <span class="meta small">{m.dl_progress_unknown()}</span>
+                {/if}
               {:else if d.status === "failed" && admin && d.error}
-                <span class="meta small err">{d.error === "cancelled" ? m.dl_reason_cancelled() : d.error}</span>
+                <span class="meta small err">{d.error === "cancelled" ? m.dl_reason_cancelled() : d.error === "not_in_complete_folder" ? m.dl_reason_not_in_complete_folder() : d.error}</span>
               {:else if d.status === "completed" && admin && d.error}
                 <span class="meta small err">{importErrorText(d.error)}</span>
               {:else if d.status === "imported" && admin && importSummaryParts(d.summary).length}
@@ -111,7 +115,7 @@
               {/if}
             </div>
             <div class="side">
-              <StatusChip tone={activityTone(d)} label={d.status === "downloading" ? m.dl_s_downloading({ percent: String(percent(d.progress)) }) : d.status === "import_blocked" && !admin ? m.dl_s_importing() : downloadStatusText[d.status]()} />
+              <StatusChip tone={activityTone(d)} label={d.status === "downloading" && progressKnown(d) ? m.dl_s_downloading({ percent: String(percent(d.progress)) }) : d.status === "import_blocked" && !admin ? m.dl_s_importing() : downloadStatusText[d.status]()} />
             </div>
           </li>
         {/each}
