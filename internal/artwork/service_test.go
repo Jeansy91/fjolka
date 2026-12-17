@@ -2,6 +2,7 @@ package artwork
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -321,13 +322,13 @@ func TestManualPickIsNeverReplaced(t *testing.T) {
 
 	// Albums without a local cover can't pick it.
 	none := e.album(t, "B", rgDamn, "", "")
-	if err := e.svc.ChooseLocal(ctx, none); err != ErrNoLocal {
+	if err := e.svc.ChooseLocal(ctx, none); !errors.Is(err, ErrNoLocal) {
 		t.Errorf("choose local without cover: %v", err)
 	}
-	if err := e.svc.Choose(ctx, none, "nope"); err != ErrNoCandidate {
+	if err := e.svc.Choose(ctx, none, "nope"); !errors.Is(err, ErrNoCandidate) {
 		t.Errorf("unknown candidate: %v", err)
 	}
-	if err := e.svc.Choose(ctx, 99999, "nope"); err != ErrNoAlbum {
+	if err := e.svc.Choose(ctx, 99999, "nope"); !errors.Is(err, ErrNoAlbum) {
 		t.Errorf("unknown album: %v", err)
 	}
 }
@@ -405,10 +406,10 @@ func TestCandidatesList(t *testing.T) {
 	// clean edition, local cover, plain, fanart.tv, explicit edition.
 	var order []string
 	for _, c := range l.Candidates {
-		switch {
-		case c.Source == SourceLocal:
+		switch c.Source {
+		case SourceLocal:
 			order = append(order, "local")
-		case c.Source == SourceFanart:
+		case SourceFanart:
 			order = append(order, "fanart")
 		default:
 			order = append(order, c.Disambiguation+"/"+c.Country)
@@ -449,7 +450,7 @@ func TestCandidatesList(t *testing.T) {
 	if err != nil || ct != "image/png" || len(b) == 0 {
 		t.Errorf("preview: %d %q %v", len(b), ct, err)
 	}
-	if _, _, err := e.svc.Preview(ctx, id, "nope"); err != ErrNoCandidate {
+	if _, _, err := e.svc.Preview(ctx, id, "nope"); !errors.Is(err, ErrNoCandidate) {
 		t.Errorf("preview of unknown candidate: %v", err)
 	}
 }
@@ -465,7 +466,7 @@ func TestCandidatesOffline(t *testing.T) {
 	if e.count("/") != 0 {
 		t.Error("went online")
 	}
-	if err := e.svc.Run(context.Background()); err != ErrOffline {
+	if err := e.svc.Run(context.Background()); !errors.Is(err, ErrOffline) {
 		t.Errorf("run offline: %v", err)
 	}
 }
@@ -473,7 +474,7 @@ func TestCandidatesOffline(t *testing.T) {
 func TestDownloadRejectsNonImages(t *testing.T) {
 	e := newEnv(t, "")
 	// The fake answers unknown paths with 404; a JSON document is no image either.
-	if _, err := e.svc.download(context.Background(), e.URL+"/ws/2/release?release-group="+rgNothing); err != ErrNotImage {
+	if _, err := e.svc.download(context.Background(), e.URL+"/ws/2/release?release-group="+rgNothing); !errors.Is(err, ErrNotImage) {
 		t.Errorf("json as image: %v", err)
 	}
 	if _, err := e.svc.download(context.Background(), e.URL+"/missing.png"); err == nil {

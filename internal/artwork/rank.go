@@ -139,12 +139,10 @@ func CleanStatus(text string) *bool {
 			}
 		}
 	}
-	switch {
-	case clean == explicit:
+	if clean == explicit {
 		return nil
-	default:
-		return &clean
 	}
+	return &clean
 }
 
 // CleanOf combines the verdicts for an image: its own comment wins over the

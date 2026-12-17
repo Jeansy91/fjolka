@@ -91,6 +91,7 @@ type Matcher struct {
 	running atomic.Bool
 	mu      sync.Mutex
 	st      Status
+	after   func(context.Context)
 
 	processed, queued, matched, unmatched, failed atomic.Int64
 }
@@ -99,6 +100,11 @@ type Matcher struct {
 func New(pool *pgxpool.Pool, mb *musicbrainz.Client, online bool, log *slog.Logger) *Matcher {
 	return &Matcher{pool: pool, mb: mb, online: online, log: log}
 }
+
+// OnFinish sets a function that Start calls in the background after every
+// run that ended without error, for follow-up jobs such as artwork. Set it
+// before the first Start.
+func (m *Matcher) OnFinish(fn func(context.Context)) { m.after = fn }
 
 // Status returns the progress of the current or last run together with the
 // counts from the database.
@@ -139,9 +145,16 @@ func (m *Matcher) Start(ctx context.Context, o Options) error {
 		return ErrRunning
 	}
 	go func() {
-		defer m.running.Store(false)
-		if err := m.run(ctx, o); err != nil && ctx.Err() == nil {
-			m.log.Error("metadata matching failed", "err", err)
+		err := m.run(ctx, o)
+		m.running.Store(false)
+		if err != nil {
+			if ctx.Err() == nil {
+				m.log.Error("metadata matching failed", "err", err)
+			}
+			return
+		}
+		if m.after != nil && ctx.Err() == nil {
+			m.after(ctx)
 		}
 	}()
 	return nil

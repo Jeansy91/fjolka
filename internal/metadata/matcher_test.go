@@ -489,3 +489,23 @@ func TestRescanKeepsMatches(t *testing.T) {
 		t.Errorf("tag ID: %s %s %s", rec, rt, src)
 	}
 }
+
+func TestOnFinishRunsAfterMatching(t *testing.T) {
+	pool := testdb.New(t)
+	m := New(pool, musicbrainz.New(musicbrainz.Options{BaseURL: "http://127.0.0.1:1"}), true, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	done := make(chan struct{})
+	m.OnFinish(func(context.Context) {
+		if m.running.Load() {
+			t.Error("follow-up started while matching still counts as running")
+		}
+		close(done)
+	})
+	if err := m.Start(context.Background(), Options{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("follow-up job not started")
+	}
+}

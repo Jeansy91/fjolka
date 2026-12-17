@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/api"
+	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/config"
 	"github.com/jeansy91/fjolka/internal/db"
@@ -25,6 +26,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/metadata"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/scanner"
+	"github.com/jeansy91/fjolka/internal/settings"
 	"github.com/jeansy91/fjolka/internal/transcode"
 )
 
@@ -76,15 +78,27 @@ func run(log *slog.Logger) error {
 	if cfg.MusicBrainzRate > 0 {
 		interval = time.Duration(float64(time.Second) / cfg.MusicBrainzRate)
 	}
-	matcher := metadata.New(pool, musicbrainz.New(musicbrainz.Options{
-		BaseURL: cfg.MusicBrainzURL, Interval: interval, Version: version,
-	}), cfg.MetadataOnline, log)
+	// One MusicBrainz client, so matching and artwork share the rate limit.
+	mb := musicbrainz.New(musicbrainz.Options{BaseURL: cfg.MusicBrainzURL, Interval: interval, Version: version})
+	matcher := metadata.New(pool, mb, cfg.MetadataOnline, log)
+	art := artwork.New(artwork.Options{
+		Pool: pool, Settings: settings.New(pool), Dir: subdir(cfg.CacheDir, "artwork"), Online: cfg.MetadataOnline, Log: log, Version: version,
+		Finder: &artwork.Finder{
+			MB: mb, CAA: artwork.NewCAA(cfg.CoverArtURL, version), Fanart: artwork.NewFanart("", cfg.FanartKey, version), Log: log,
+		},
+	})
+	// One chain: scan, then matching, then artwork.
+	matcher.OnFinish(func(ctx context.Context) {
+		if err := art.Start(ctx); err != nil && !errors.Is(err, artwork.ErrRunning) && !errors.Is(err, artwork.ErrOffline) {
+			log.Error("artwork job failed to start", "err", err)
+		}
+	})
 	go scanLoop(ctx, sc, matcher, cfg, log)
 
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Scanner: sc, Metadata: matcher, Auth: accounts,
+			Library: library.New(pool), Scanner: sc, Metadata: matcher, Artwork: art, Auth: accounts,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL),
 			Images: imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log),

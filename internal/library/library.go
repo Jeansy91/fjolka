@@ -45,6 +45,8 @@ type Artist struct {
 	AlbumCount int    `json:"albumCount"`
 	// CoverAlbumID is an album whose cover can stand in for the artist.
 	CoverAlbumID *int64 `json:"coverAlbumId"`
+	// CoverRev is that album's cover revision, see Album.CoverRev.
+	CoverRev int `json:"coverRev"`
 	// MBID is the MusicBrainz artist ID, from the tags or matched online.
 	MBID *string `json:"mbid"`
 }
@@ -75,6 +77,9 @@ type Album struct {
 	TrackCount int     `json:"trackCount"`
 	DurationMS int64   `json:"durationMs"`
 	HasCover   bool    `json:"hasCover"`
+	// CoverRev changes whenever the cover image changes; it goes into the
+	// cover URL so browsers don't show an outdated image.
+	CoverRev int `json:"coverRev"`
 	// MBID is the MusicBrainz release ID, ReleaseGroupMBID the release
 	// group's; from the tags or matched online.
 	MBID             *string `json:"mbid"`
@@ -99,6 +104,7 @@ type Track struct {
 	Format     string `json:"format"`
 	Bitrate    *int   `json:"bitrate"`
 	HasCover   bool   `json:"hasCover"`
+	CoverRev   int    `json:"coverRev"`
 	// Liked is true when the current user likes the track.
 	Liked bool `json:"liked"`
 }
@@ -156,30 +162,32 @@ func clampLimit(n int) int {
 	return min(n, MaxLimit)
 }
 
-const albumCols = `al.id, al.title, ar.id, ar.name, al.year, al.genre, al.track_count, al.duration_ms, al.cover_path IS NOT NULL,
-	al.mbid::text, al.release_group_mbid::text`
+const albumCols = `al.id, al.title, ar.id, ar.name, al.year, al.genre, al.track_count, al.duration_ms, (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL),
+	al.mbid::text, al.release_group_mbid::text, al.art_rev`
 
 func scanAlbum(row pgx.Row, a *Album, extra ...any) error {
 	return row.Scan(append([]any{&a.ID, &a.Title, &a.Artist.ID, &a.Artist.Name, &a.Year, &a.Genre,
-		&a.TrackCount, &a.DurationMS, &a.HasCover, &a.MBID, &a.ReleaseGroupMBID}, extra...)...)
+		&a.TrackCount, &a.DurationMS, &a.HasCover, &a.MBID, &a.ReleaseGroupMBID, &a.CoverRev}, extra...)...)
 }
 
 const artistCols = `ar.id, ar.name,
 	(SELECT count(*) FROM albums al WHERE al.artist_id = ar.id),
-	(SELECT al.id FROM albums al WHERE al.artist_id = ar.id AND al.cover_path IS NOT NULL
+	(SELECT al.id FROM albums al WHERE al.artist_id = ar.id AND (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL)
 	  ORDER BY al.year DESC NULLS LAST, al.id LIMIT 1),
-	ar.mbid::text`
+	ar.mbid::text,
+	coalesce((SELECT al.art_rev FROM albums al WHERE al.artist_id = ar.id AND (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL)
+	  ORDER BY al.year DESC NULLS LAST, al.id LIMIT 1), 0)`
 
 func scanArtist(row pgx.Row, a *Artist, extra ...any) error {
-	return row.Scan(append([]any{&a.ID, &a.Name, &a.AlbumCount, &a.CoverAlbumID, &a.MBID}, extra...)...)
+	return row.Scan(append([]any{&a.ID, &a.Name, &a.AlbumCount, &a.CoverAlbumID, &a.MBID, &a.CoverRev}, extra...)...)
 }
 
 // trackCols selects a Track; userParam is the query placeholder holding the
 // current user's id, used for the "liked" flag.
 func trackCols(userParam string) string {
 	return `t.id, t.title, ar.id, ar.name, al.id, al.title, t.disc_no, t.track_no,
-	t.duration_ms, t.format, t.bitrate, al.cover_path IS NOT NULL,
-	EXISTS (SELECT 1 FROM likes lk WHERE lk.user_id = ` + userParam + ` AND lk.track_id = t.id)`
+	t.duration_ms, t.format, t.bitrate, (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL),
+	EXISTS (SELECT 1 FROM likes lk WHERE lk.user_id = ` + userParam + ` AND lk.track_id = t.id), al.art_rev`
 }
 
 // trackJoins joins the artist and album of t.
@@ -189,7 +197,7 @@ const trackJoins = `
 
 func scanTrack(row pgx.Row, t *Track, extra ...any) error {
 	return row.Scan(append([]any{&t.ID, &t.Title, &t.Artist.ID, &t.Artist.Name, &t.Album.ID, &t.Album.Name,
-		&t.DiscNo, &t.TrackNo, &t.DurationMS, &t.Format, &t.Bitrate, &t.HasCover, &t.Liked}, extra...)...)
+		&t.DiscNo, &t.TrackNo, &t.DurationMS, &t.Format, &t.Bitrate, &t.HasCover, &t.Liked, &t.CoverRev}, extra...)...)
 }
 
 // Artists lists album artists alphabetically.
@@ -584,16 +592,32 @@ func (l *Library) TrackSummary(ctx context.Context, id int64) (TrackSummary, err
 	return t, err
 }
 
-// AlbumCover returns the image file, or the audio file with embedded art,
-// for an album.
-func (l *Library) AlbumCover(ctx context.Context, id int64) (string, error) {
-	var path *string
-	err := l.pool.QueryRow(ctx, `SELECT cover_path FROM albums WHERE id = $1`, id).Scan(&path)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && path == nil) {
-		return "", ErrNotFound
+// Cover says where an album's cover image is.
+type Cover struct {
+	// Local is the image file, or the audio file with embedded art, in the
+	// music folder; empty if there is none.
+	Local string
+	// Art is the file name of a downloaded cover in the artwork cache; when
+	// set it takes precedence over Local.
+	Art string
+}
+
+// AlbumCover returns where to find the cover of an album.
+func (l *Library) AlbumCover(ctx context.Context, id int64) (Cover, error) {
+	var local, art *string
+	err := l.pool.QueryRow(ctx, `SELECT cover_path, art_path FROM albums WHERE id = $1`, id).Scan(&local, &art)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && local == nil && art == nil) {
+		return Cover{}, ErrNotFound
 	}
 	if err != nil {
-		return "", err
+		return Cover{}, err
 	}
-	return *path, nil
+	var c Cover
+	if local != nil {
+		c.Local = *local
+	}
+	if art != nil {
+		c.Art = *art
+	}
+	return c, nil
 }

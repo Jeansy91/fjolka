@@ -386,7 +386,7 @@ func (s *Service) run(ctx context.Context) (err error) {
 // process decides the cover of one album by looking online and stores it.
 func (s *Service) process(ctx context.Context, a albumRow, pref Preference) (Decision, error) {
 	var cands []Candidate
-	if pref != PrefLocal && a.rg != "" && !(pref == PrefFill && a.hasLocal) {
+	if pref != PrefLocal && a.rg != "" && (pref != PrefFill || !a.hasLocal) {
 		var err error
 		cands, err = s.finder.Find(ctx, Query{ReleaseGroup: a.rg, Release: a.mbid})
 		if err != nil {
@@ -492,10 +492,6 @@ func (s *Service) download(ctx context.Context, url string) (string, error) {
 	if werr != nil || cerr != nil {
 		_ = os.Remove(tmp.Name())
 		return "", errors.Join(werr, cerr)
-	}
-	if err := os.Chmod(tmp.Name(), 0o640); err != nil {
-		_ = os.Remove(tmp.Name())
-		return "", err
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		_ = os.Remove(tmp.Name())

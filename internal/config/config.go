@@ -51,6 +51,10 @@ type Config struct {
 	// MusicBrainzRate is the maximum number of requests per second; 0 means
 	// unlimited, for a mirror. The public server allows one per second.
 	MusicBrainzRate float64
+	// CoverArtURL is the Cover Art Archive (a mirror works too).
+	CoverArtURL string
+	// FanartKey is the fanart.tv API key; without it fanart.tv is not used.
+	FanartKey string
 }
 
 func Load() (Config, error) {
@@ -74,6 +78,8 @@ func Load() (Config, error) {
 		MetadataOnline:     true,
 		MusicBrainzURL:     env("FJOLKA_MUSICBRAINZ_URL", "https://musicbrainz.org"),
 		MusicBrainzRate:    1,
+		CoverArtURL:        env("FJOLKA_COVERART_URL", "https://coverartarchive.org"),
+		FanartKey:          os.Getenv("FJOLKA_FANARTTV_KEY"),
 	}
 	if c.CacheDir == "" {
 		if dir, err := os.UserCacheDir(); err == nil {

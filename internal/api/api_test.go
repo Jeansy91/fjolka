@@ -32,6 +32,12 @@ import (
 
 func setup(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
 	t.Helper()
+	return setupWith(t, nil)
+}
+
+// setupWith is setup with a chance to change the services before the server starts.
+func setupWith(t *testing.T, tweak func(d *Deps, pool *pgxpool.Pool, log *slog.Logger)) (*httptest.Server, *pgxpool.Pool) {
+	t.Helper()
 	pool := testdb.New(t)
 	root := t.TempDir()
 	for i := 1; i <= 5; i++ {
@@ -61,14 +67,18 @@ func setup(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
 	if err := sc.Run(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(New(context.Background(), Deps{
+	deps := Deps{
 		Library: library.New(pool), Scanner: sc, Auth: auth.New(pool),
 		Metadata: metadata.New(pool, musicbrainz.New(musicbrainz.Options{}), false, log),
 		MusicDir: root, WebDir: web, Log: log,
 		Images:     imaging.New("ffmpeg", t.TempDir(), 2, log),
 		Lyrics:     lyrics.New(pool, false, ""),
 		Transcoder: transcode.New(transcode.Options{FFmpeg: "ffmpeg", CacheDir: t.TempDir(), CacheSize: 1 << 30, Workers: 2, Log: log}),
-	}).Handler())
+	}
+	if tweak != nil {
+		tweak(&deps, pool, log)
+	}
+	srv := httptest.NewServer(New(context.Background(), deps).Handler())
 	t.Cleanup(srv.Close)
 	return srv, pool
 }

@@ -76,12 +76,6 @@ func (s *Service) liveCandidates(ctx context.Context, a albumRow) ([]Candidate, 
 	return cands, nil
 }
 
-func (s *Service) forget(id int64) {
-	s.mu.Lock()
-	delete(s.cache, id)
-	s.mu.Unlock()
-}
-
 // Candidates lists the covers an album could have: the local cover and the
 // online ones, clean first. The online part is fetched live and cached for a
 // few minutes.
@@ -227,4 +221,13 @@ func (s *Service) Auto(ctx context.Context, albumID int64) error {
 		_, _ = s.pool.Exec(context.WithoutCancel(ctx), `UPDATE albums SET art_manual = true WHERE id = $1`, albumID)
 	}
 	return err
+}
+
+// State returns an album's cover revision and whether it has a cover.
+func (s *Service) State(ctx context.Context, albumID int64) (rev int, hasCover bool, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT art_rev, cover_path IS NOT NULL OR art_path IS NOT NULL FROM albums WHERE id = $1`, albumID).Scan(&rev, &hasCover)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = ErrNoAlbum
+	}
+	return rev, hasCover, err
 }
