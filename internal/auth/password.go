@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -23,8 +24,32 @@ const (
 
 var errBadHash = errors.New("malformed password hash")
 
+// argonSlots bounds concurrent Argon2 runs: each needs 19 MiB, so a flood of
+// logins must not be able to allocate without limit.
+var argonSlots = make(chan struct{}, 3)
+
+// acquireArgon waits for a free Argon2 slot or the end of ctx.
+func acquireArgon(ctx context.Context) (release func(), err error) {
+	select {
+	case argonSlots <- struct{}{}:
+		return func() { <-argonSlots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // HashPassword returns an Argon2id hash in PHC string format.
 func HashPassword(password string) (string, error) {
+	return HashPasswordContext(context.Background(), password)
+}
+
+// HashPasswordContext is HashPassword; it waits for a free Argon2 slot until ctx ends.
+func HashPasswordContext(ctx context.Context, password string) (string, error) {
+	release, err := acquireArgon(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	salt := make([]byte, saltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
@@ -37,6 +62,11 @@ func HashPassword(password string) (string, error) {
 
 // CheckPassword reports whether password matches the PHC-encoded hash.
 func CheckPassword(hash, password string) (bool, error) {
+	return CheckPasswordContext(context.Background(), hash, password)
+}
+
+// CheckPasswordContext is CheckPassword; it waits for a free Argon2 slot until ctx ends.
+func CheckPasswordContext(ctx context.Context, hash, password string) (bool, error) {
 	parts := strings.Split(hash, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
 		return false, errBadHash
@@ -59,6 +89,11 @@ func CheckPassword(hash, password string) (bool, error) {
 	if err != nil || len(want) == 0 {
 		return false, errBadHash
 	}
+	release, err := acquireArgon(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	got := argon2.IDKey([]byte(password), salt, time, memory, threads, uint32(len(want))) //nolint:gosec // len of a decoded hash, tiny
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }

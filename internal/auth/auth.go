@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -57,8 +58,11 @@ type User struct {
 func (u User) IsAdmin() bool { return u.Role == RoleAdmin }
 
 type Service struct {
-	pool    *pgxpool.Pool
-	limiter *limiter
+	pool *pgxpool.Pool
+	// limiter counts failures per client address and username; ipLimiter is
+	// the looser limit for an address across all usernames.
+	limiter   *limiter
+	ipLimiter *limiter
 
 	// Sessions are looked up on every request (streams and covers too),
 	// so recent lookups are cached for a short time.
@@ -77,7 +81,7 @@ type cachedSession struct {
 const cacheTTL = time.Minute
 
 func New(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, limiter: newLimiter(10, 15*time.Minute), cache: map[[32]byte]cachedSession{}}
+	return &Service{pool: pool, limiter: newLimiter(10, 15*time.Minute), ipLimiter: newLimiter(30, 15*time.Minute), cache: map[[32]byte]cachedSession{}}
 }
 
 var usernameRe = regexp.MustCompile(`^[\p{L}\p{N}._@-]{1,64}$`)
@@ -180,7 +184,7 @@ func createUser(ctx context.Context, q querier, username, displayName, password 
 	if role != RoleAdmin && role != RoleUser {
 		return User{}, fmt.Errorf("invalid role %q", role)
 	}
-	hash, err := HashPassword(password)
+	hash, err := HashPasswordContext(ctx, password)
 	if err != nil {
 		return User{}, err
 	}
@@ -195,37 +199,63 @@ func createUser(ctx context.Context, q querier, username, displayName, password 
 	return u, err
 }
 
+// attemptKeys are the limiter keys of a login attempt: failures count per
+// client address and username, so somebody guessing from one address can't lock
+// the real user out from another, plus a looser limit per address.
+func attemptKeys(prefix, clientIP, userKey string) (pair, ip string) {
+	return prefix + clientIP + "\x00" + userKey, clientIP
+}
+
+// reserve counts an attempt before the password is checked, so parallel
+// guesses can't overshoot the limit. done(true) takes the count back after a
+// success.
+func (s *Service) reserve(pairKey, ipKey string) (done func(ok bool), allowed bool) {
+	if !s.limiter.reserve(pairKey) {
+		return nil, false
+	}
+	if !s.ipLimiter.reserve(ipKey) {
+		s.limiter.release(pairKey)
+		return nil, false
+	}
+	return func(ok bool) {
+		if ok {
+			s.limiter.reset(pairKey)
+			s.ipLimiter.release(ipKey)
+		}
+	}, true
+}
+
 // Login checks the credentials and creates a session. The returned token
 // goes into the session cookie.
 func (s *Service) Login(ctx context.Context, username, password, clientIP, userAgent string) (string, User, error) {
 	key := strings.ToLower(strings.TrimSpace(username))
-	if !s.limiter.allow(clientIP) || !s.limiter.allow("u:"+key) {
+	pairKey, ipKey := attemptKeys("u:", clientIP, key)
+	done, allowed := s.reserve(pairKey, ipKey)
+	if !allowed {
 		return "", User{}, ErrTooManyAttempts
 	}
+	ok := false
+	defer func() { done(ok) }()
 	var u User
 	var hash string
 	err := s.pool.QueryRow(ctx, `SELECT `+userCols+`, password_hash FROM users WHERE username_key = $1`, key).
 		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Spend the same time as a real check so usernames can't be probed by timing.
-		_, _ = CheckPassword(dummyHash, password)
-		s.limiter.fail(clientIP)
-		s.limiter.fail("u:" + key)
+		_, _ = CheckPasswordContext(ctx, dummyHash, password)
 		return "", User{}, ErrInvalidCredentials
 	}
 	if err != nil {
 		return "", User{}, err
 	}
-	ok, err := CheckPassword(hash, password)
+	match, err := CheckPasswordContext(ctx, hash, password)
 	if err != nil {
 		return "", User{}, err
 	}
-	if !ok {
-		s.limiter.fail(clientIP)
-		s.limiter.fail("u:" + key)
+	if !match {
 		return "", User{}, ErrInvalidCredentials
 	}
-	s.limiter.reset("u:" + key)
+	ok = true
 
 	token, err := newToken()
 	if err != nil {
@@ -412,19 +442,28 @@ func (s *Service) UpdateUser(ctx context.Context, id int64, upd UserUpdate) (Use
 }
 
 // ChangePassword lets users change their own password. Other sessions of
-// the user are signed out; keepToken stays valid.
-func (s *Service) ChangePassword(ctx context.Context, id int64, current, next, keepToken string) error {
+// the user are signed out; keepToken stays valid. Wrong current passwords
+// count against the same limit as logins (per client address and account).
+func (s *Service) ChangePassword(ctx context.Context, id int64, current, next, keepToken, clientIP string) error {
+	pairKey, ipKey := attemptKeys("pw:", clientIP, strconv.FormatInt(id, 10))
+	done, allowed := s.reserve(pairKey, ipKey)
+	if !allowed {
+		return ErrTooManyAttempts
+	}
+	ok := false
+	defer func() { done(ok) }()
 	var hash string
 	if err := s.pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, id).Scan(&hash); err != nil {
 		return err
 	}
-	ok, err := CheckPassword(hash, current)
+	match, err := CheckPasswordContext(ctx, hash, current)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if !match {
 		return ErrInvalidCredentials
 	}
+	ok = true
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -451,7 +490,7 @@ func setPassword(ctx context.Context, tx pgx.Tx, id int64, password string) erro
 	if err := checkPassword(password); err != nil {
 		return err
 	}
-	hash, err := HashPassword(password)
+	hash, err := HashPasswordContext(ctx, password)
 	if err != nil {
 		return err
 	}
@@ -533,6 +572,34 @@ func (l *limiter) allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return len(l.recent(key, time.Now())) < l.max
+}
+
+// reserve counts an attempt right away if the key is below the limit. It
+// reports false, without counting, when the limit is reached.
+func (l *limiter) reserve(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	ts := l.recent(key, now)
+	if len(ts) >= l.max {
+		return false
+	}
+	if len(l.fails) > 100000 {
+		clear(l.fails) // bound memory under a flood of distinct keys
+	}
+	l.fails[key] = append(ts, now)
+	return true
+}
+
+// release takes back the most recent count of the key.
+func (l *limiter) release(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if ts := l.fails[key]; len(ts) > 1 {
+		l.fails[key] = ts[:len(ts)-1]
+	} else {
+		delete(l.fails, key)
+	}
 }
 
 func (l *limiter) fail(key string) {

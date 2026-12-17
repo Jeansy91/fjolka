@@ -137,7 +137,7 @@ func (s *Service) make(src, out string, px int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, s.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", //nolint:gosec // fixed binary, no shell
-		"-i", src, "-map", "0:v:0", "-frames:v", "1", "-vf", filter,
+		"-protocol_whitelist", "file,pipe", "-i", src, "-map", "0:v:0", "-frames:v", "1", "-vf", filter,
 		"-c:v", "libwebp", "-quality", "82", "-f", "webp", tmp)
 	if b, err := cmd.CombinedOutput(); err != nil {
 		_ = os.Remove(tmp)

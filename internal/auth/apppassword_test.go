@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -166,11 +168,12 @@ func TestAppPasswordRateLimit(t *testing.T) {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
 	}
-	// Locked, even with the right secret, from that address and for that user.
+	// Locked, even with the right secret, from that address for that user.
 	if _, err := f.apps.Authenticate(ctx, auth.Credentials{Username: "anna", Password: secret}, "3.3.3.3"); !errors.Is(err, auth.ErrTooManyAttempts) {
 		t.Errorf("same address: %v", err)
 	}
-	if _, err := f.apps.Authenticate(ctx, auth.Credentials{Username: "anna", Password: secret}, "4.4.4.4"); !errors.Is(err, auth.ErrTooManyAttempts) {
+	// Another address can't be locked out by it.
+	if _, err := f.apps.Authenticate(ctx, auth.Credentials{Username: "anna", Password: secret}, "4.4.4.4"); err != nil {
 		t.Errorf("same user, other address: %v", err)
 	}
 	// Others are not affected, and wrong API keys count per address.
@@ -351,5 +354,88 @@ func TestSealOpen(t *testing.T) {
 		if _, err := auth.ParseSecretKey(bad); err == nil {
 			t.Errorf("ParseSecretKey(%q) accepted", bad)
 		}
+	}
+}
+
+func TestLoginRateLimitPerAddressAndUser(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	login := func(ip, pw string) error {
+		_, _, err := f.svc.Login(ctx, "anna", pw, ip, "test")
+		return err
+	}
+	for i := 0; i < 10; i++ {
+		if err := login("7.7.7.7", "wrong"); !errors.Is(err, auth.ErrInvalidCredentials) {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+	}
+	// The limit triggers for this address and user, even for the right password.
+	if err := login("7.7.7.7", "anna-password"); !errors.Is(err, auth.ErrTooManyAttempts) {
+		t.Errorf("same address and user: %v", err)
+	}
+	// Somebody else, from another address, can still log in as anna.
+	if err := login("8.8.8.8", "anna-password"); err != nil {
+		t.Errorf("other address: %v", err)
+	}
+	// And the flooding address can still try other accounts.
+	if _, _, err := f.svc.Login(ctx, "ben", "wrong", "7.7.7.7", "test"); !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Errorf("other user from the same address: %v", err)
+	}
+}
+
+func TestLoginRateLimitPerAddress(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	// Guessing across many usernames is limited per address (30).
+	var last error
+	for i := 0; i < 31; i++ {
+		_, _, last = f.svc.Login(ctx, "user"+strconv.Itoa(i), "wrong", "9.9.9.9", "test")
+	}
+	if !errors.Is(last, auth.ErrTooManyAttempts) {
+		t.Errorf("address flood: %v", last)
+	}
+}
+
+func TestLoginReservesBeforeHashing(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	// 40 parallel wrong guesses: no more than 10 may get as far as the check.
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	invalid, limited := 0, 0
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, err := f.svc.Login(ctx, "anna", "wrong", "10.1.1.1", "test")
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case errors.Is(err, auth.ErrInvalidCredentials):
+				invalid++
+			case errors.Is(err, auth.ErrTooManyAttempts):
+				limited++
+			}
+		}()
+	}
+	wg.Wait()
+	if invalid != 10 || limited != 30 {
+		t.Errorf("invalid = %d, limited = %d", invalid, limited)
+	}
+}
+
+func TestChangePasswordRateLimit(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	for i := 0; i < 10; i++ {
+		if err := f.svc.ChangePassword(ctx, f.anna.ID, "wrong", "new-password-1", "", "11.1.1.1"); !errors.Is(err, auth.ErrInvalidCredentials) {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+	}
+	if err := f.svc.ChangePassword(ctx, f.anna.ID, "anna-password", "new-password-1", "", "11.1.1.1"); !errors.Is(err, auth.ErrTooManyAttempts) {
+		t.Errorf("after limit: %v", err)
+	}
+	if err := f.svc.ChangePassword(ctx, f.anna.ID, "anna-password", "new-password-1", "", "12.1.1.1"); err != nil {
+		t.Errorf("other address: %v", err)
 	}
 }

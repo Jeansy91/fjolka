@@ -50,3 +50,20 @@ func TestMetadataSettings(t *testing.T) {
 		t.Error("negative rate accepted")
 	}
 }
+
+func TestProxyAndCookieSettings(t *testing.T) {
+	t.Setenv("FJOLKA_TRUSTED_PROXIES", " 10.0.0.0/8,none ")
+	t.Setenv("FJOLKA_SECURE_COOKIES", "true")
+	c, err := Load()
+	if err != nil || c.TrustedProxies != "10.0.0.0/8,none" || !c.SecureCookies {
+		t.Fatalf("%+v %v", c, err)
+	}
+	t.Setenv("FJOLKA_SECURE_COOKIES", "auto")
+	if c, err = Load(); err != nil || c.SecureCookies {
+		t.Fatalf("auto: %+v %v", c, err)
+	}
+	t.Setenv("FJOLKA_SECURE_COOKIES", "maybe")
+	if _, err = Load(); err == nil {
+		t.Fatal("expected an error")
+	}
+}

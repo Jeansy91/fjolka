@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -60,31 +61,87 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 }
 
 // isHTTPS reports whether the client connected over TLS, directly or via a
-// reverse proxy on the local network.
-func isHTTPS(r *http.Request) bool {
+// trusted reverse proxy that says so.
+func (s *Server) isHTTPS(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
 	}
-	return fromLocalProxy(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	return s.trustedProxy(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
-func fromLocalProxy(r *http.Request) bool {
+// ProxyTrust says which peers may set X-Forwarded-For and X-Forwarded-Proto.
+// The zero value trusts loopback and private addresses.
+type ProxyTrust struct {
+	// None trusts nobody; Nets is then ignored.
+	None bool
+	// Nets are the trusted addresses; empty means loopback and private ranges.
+	Nets []netip.Prefix
+}
+
+// ParseProxyTrust reads FJOLKA_TRUSTED_PROXIES: a comma-separated list of IPs
+// and CIDRs, "none", or empty for the default.
+func ParseProxyTrust(v string) (ProxyTrust, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ProxyTrust{}, nil
+	}
+	if strings.EqualFold(v, "none") {
+		return ProxyTrust{None: true}, nil
+	}
+	var t ProxyTrust
+	for _, part := range strings.Split(v, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(part); err == nil {
+			t.Nets = append(t.Nets, p.Masked())
+			continue
+		}
+		ip, err := netip.ParseAddr(part)
+		if err != nil {
+			return ProxyTrust{}, fmt.Errorf("%q is not an IP address or CIDR", part)
+		}
+		ip = ip.Unmap()
+		t.Nets = append(t.Nets, netip.PrefixFrom(ip, ip.BitLen()))
+	}
+	return t, nil
+}
+
+func (t ProxyTrust) trusts(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	switch {
+	case t.None:
+		return false
+	case len(t.Nets) == 0:
+		return ip.IsLoopback() || ip.IsPrivate()
+	}
+	for _, p := range t.Nets {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// trustedProxy reports whether the request comes from a trusted proxy.
+func (s *Server) trustedProxy(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return false
 	}
 	ip, err := netip.ParseAddr(host)
-	return err == nil && (ip.IsLoopback() || ip.IsPrivate())
+	return err == nil && s.proxies.trusts(ip)
 }
 
 // clientIP is used to rate-limit logins. X-Forwarded-For is only trusted
-// when the request comes from a proxy on the local network.
-func clientIP(r *http.Request) string {
+// when the request comes from a trusted proxy.
+func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	if fromLocalProxy(r) {
+	if s.trustedProxy(r) {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 			parts := strings.Split(xff, ",")
 			if ip, err := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1])); err == nil {
@@ -95,26 +152,30 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-// Secure is set whenever the client uses HTTPS. Plain HTTP must keep working,
-// because many self-hosted setups (a Pi on the home network) don't use TLS.
+// secure decides the Secure flag of the session cookie: set whenever the
+// client uses HTTPS (or always, with FJOLKA_SECURE_COOKIES=true). Plain HTTP
+// must keep working by default, because many self-hosted setups (a Pi on the
+// home network) don't use TLS.
+func (s *Server) secure(r *http.Request) bool {
+	return s.secureCookies || s.isHTTPS(r)
+}
+
 func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure depends on the connection, see above
-
 		Name:     sessionCookie,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   int(auth.SessionTTL.Seconds()),
 		HttpOnly: true,
-		Secure:   isHTTPS(r),
+		Secure:   s.secure(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 }
 
 func (s *Server) clearCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure depends on the connection, see setCookie
-
 		Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: isHTTPS(r), SameSite: http.SameSiteLaxMode,
+		HttpOnly: true, Secure: s.secure(r), SameSite: http.SameSiteLaxMode,
 	})
 }
 
@@ -195,10 +256,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !ok && !readJSON(w, r, &c) {
 		return
 	}
-	token, u, err := s.auth.Login(r.Context(), c.Username, c.Password, clientIP(r), r.UserAgent())
+	token, u, err := s.auth.Login(r.Context(), c.Username, c.Password, s.clientIP(r), r.UserAgent())
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalidCredentials) || errors.Is(err, auth.ErrTooManyAttempts) {
-			s.log.Warn("failed login", "username", c.Username, "ip", clientIP(r))
+			s.log.Warn("failed login", "username", c.Username, "ip", s.clientIP(r))
 		}
 		s.authError(w, r, err)
 		return
@@ -253,7 +314,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	if c != nil {
 		token = c.Value
 	}
-	if err := s.auth.ChangePassword(r.Context(), currentUser(r).ID, body.Current, body.New, token); err != nil {
+	if err := s.auth.ChangePassword(r.Context(), currentUser(r).ID, body.Current, body.New, token, s.clientIP(r)); err != nil {
 		if errors.Is(err, auth.ErrInvalidCredentials) {
 			// Wrong current password: 403, so the app doesn't treat it as a lost session.
 			writeError(w, http.StatusForbidden, err.Error())

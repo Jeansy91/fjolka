@@ -28,7 +28,7 @@ var (
 
 // secretAlphabet has 32 characters (no 0, o, 1 or l), so a random byte maps
 // to one without bias and the secret is easy to read and type.
-const secretAlphabet = "abcdefghijkmnpqrstuvwxyz23456789"
+const secretAlphabet = "abcdefghijkmnpqrstuvwxyz23456789" // gitleaks:allow (character set, not a secret)
 
 // secretLength characters of 5 bits each are 100 bits of randomness.
 const secretLength = 20
@@ -252,7 +252,7 @@ type Credentials struct {
 }
 
 // Authenticate checks Subsonic credentials and returns the person. Failures
-// are counted per client address and per username; too many make later
+// are counted per client address and username (and per address overall); too many make later
 // attempts fail with ErrTooManyAttempts until the window passes.
 func (a *AppPasswords) Authenticate(ctx context.Context, c Credentials, clientIP string) (User, error) {
 	userKey := strings.ToLower(strings.TrimSpace(c.Username))
@@ -273,26 +273,23 @@ func (a *AppPasswords) Authenticate(ctx context.Context, c Credentials, clientIP
 		return hit.user, nil
 	}
 
-	failKey := "sub:" + userKey
+	// The attempt is counted before the lookup, so parallel guesses can't
+	// overshoot the limit. API keys have no username: only the address counts.
+	pairKey := "sub:" + clientIP + "\x00" + userKey
 	if c.APIKey != "" {
-		failKey = "" // there is no username to count against
+		pairKey = "subkey:" + clientIP
 	}
-	if !a.svc.limiter.allow(clientIP) || (failKey != "" && !a.svc.limiter.allow(failKey)) {
+	done, allowed := a.svc.reserve(pairKey, clientIP)
+	if !allowed {
 		return User{}, ErrTooManyAttempts
 	}
 	u, appID, err := a.lookup(ctx, c, userKey)
 	if err != nil {
-		if errors.Is(err, ErrInvalidCredentials) || errors.Is(err, ErrInvalidAPIKey) {
-			a.svc.limiter.fail(clientIP)
-			if failKey != "" {
-				a.svc.limiter.fail(failKey)
-			}
-		}
+		// Only wrong credentials keep their count (not, say, database errors).
+		done(!errors.Is(err, ErrInvalidCredentials) && !errors.Is(err, ErrInvalidAPIKey))
 		return User{}, err
 	}
-	if failKey != "" {
-		a.svc.limiter.reset(failKey)
-	}
+	done(true)
 	a.mu.Lock()
 	if len(a.cache) > 10000 {
 		clear(a.cache)

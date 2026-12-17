@@ -176,7 +176,8 @@ func (s *Service) run(ctx context.Context, w http.ResponseWriter, q Request, cac
 	if q.Start > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(q.Start, 'f', 3, 64))
 	}
-	args = append(args, "-i", q.Source, "-map", "0:a:0", "-vn", "-map_metadata", "-1", "-ac", "2", "-b:a", strconv.Itoa(q.Bitrate)+"k")
+	// Only local files and pipes: no network protocols, whatever a file says.
+	args = append(args, "-protocol_whitelist", "file,pipe", "-i", q.Source, "-map", "0:a:0", "-vn", "-map_metadata", "-1", "-ac", "2", "-b:a", strconv.Itoa(q.Bitrate)+"k")
 	args = append(args, q.Format.args...)
 	args = append(args, "pipe:1")
 

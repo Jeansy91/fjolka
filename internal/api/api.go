@@ -58,6 +58,10 @@ type Server struct {
 	log      *slog.Logger
 	// baseCtx outlives single requests; scans started over HTTP use it.
 	baseCtx context.Context
+	// proxies says which peers may set X-Forwarded-* headers; secureCookies
+	// forces the Secure flag on the session cookie.
+	proxies       ProxyTrust
+	secureCookies bool
 }
 
 // Deps are the services the HTTP layer needs.
@@ -93,6 +97,11 @@ type Deps struct {
 	Pool         *pgxpool.Pool
 	// Version is the server version Subsonic clients see.
 	Version string
+	// TrustedProxies limits who may set X-Forwarded-For and X-Forwarded-Proto;
+	// the zero value trusts loopback and private addresses.
+	TrustedProxies ProxyTrust
+	// SecureCookies always sets the Secure flag on the session cookie.
+	SecureCookies bool
 }
 
 func New(ctx context.Context, d Deps) *Server {
@@ -103,11 +112,12 @@ func New(ctx context.Context, d Deps) *Server {
 	srv := &Server{
 		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords,
+		proxies: d.TrustedProxies, secureCookies: d.SecureCookies,
 	}
 	if d.Pool != nil && d.AppPasswords != nil {
 		deps := subsonic.Deps{
 			Pool: d.Pool, Library: d.Library, Auth: d.AppPasswords, Transcoder: d.Transcoder, Lyrics: d.Lyrics,
-			Media: subsonicMedia{srv}, Version: d.Version, ClientIP: clientIP, Log: d.Log,
+			Media: subsonicMedia{srv}, Version: d.Version, ClientIP: srv.clientIP, Log: d.Log,
 		}
 		if d.Discovery != nil { // a nil engine in the interface would not be nil
 			deps.Mixer = d.Discovery
@@ -222,7 +232,27 @@ func (s *Server) Handler() http.Handler {
 	// its own credentials, and web clients on other origins use it.
 	csrf := http.NewCrossOriginProtection()
 	csrf.AddInsecureBypassPattern("/rest/")
-	return s.timing(csrf.Handler(root))
+	return securityHeaders(s.timing(csrf.Handler(root)))
+}
+
+// contentSecurityPolicy fits the built web app: everything comes from the
+// same origin. Svelte sets inline style attributes, hence 'unsafe-inline'
+// for styles (but not for scripts).
+const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; " +
+	"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
+// securityHeaders adds browser hardening headers to every response. Handlers
+// further down may still override them.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		next.ServeHTTP(w, r)
+	})
 }
 
 type ctxKey struct{}
@@ -727,9 +757,9 @@ func (s *Server) serveImageSized(w http.ResponseWriter, r *http.Request, path st
 		}
 	}
 	if immutable {
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 	} else {
-		w.Header().Set("Cache-Control", "public, max-age=86400")
+		w.Header().Set("Cache-Control", "private, max-age=86400")
 	}
 	etag := strconv.FormatInt(fi.ModTime().UnixMicro(), 36) + "-" + strconv.FormatInt(fi.Size(), 36)
 	if scaled != "" {
@@ -766,8 +796,23 @@ func (s *Server) serveImageSized(w http.ResponseWriter, r *http.Request, path st
 		writeError(w, http.StatusNotFound, "cover missing")
 		return
 	}
-	w.Header().Set("Content-Type", http.DetectContentType(img))
+	// Only real images are sent; embedded pictures are untrusted data.
+	ct := http.DetectContentType(img)
+	if !safeImageType(ct) {
+		writeError(w, http.StatusNotFound, "cover missing")
+		return
+	}
+	w.Header().Set("Content-Type", ct)
 	_, _ = w.Write(img)
+}
+
+// safeImageType is true for the image types browsers and apps get to see.
+func safeImageType(ct string) bool {
+	switch ct {
+	case "image/jpeg", "image/png", "image/webp", "image/gif":
+		return true
+	}
+	return false
 }
 
 // static serves the built web app. Unknown paths get index.html so the

@@ -1,6 +1,10 @@
 package auth
 
-import "testing"
+import (
+	"context"
+	"testing"
+	"time"
+)
 
 func TestPassword(t *testing.T) {
 	h, err := HashPassword("correct horse")
@@ -38,5 +42,38 @@ func TestLimiter(t *testing.T) {
 	l.reset("a")
 	if !l.allow("a") {
 		t.Fatal("reset should unlock")
+	}
+}
+
+func TestLimiterReserveRelease(t *testing.T) {
+	l := newLimiter(2, 60e9)
+	if !l.reserve("a") || !l.reserve("a") {
+		t.Fatal("two reservations fit")
+	}
+	if l.reserve("a") {
+		t.Fatal("third must be refused")
+	}
+	l.release("a")
+	if !l.reserve("a") {
+		t.Fatal("release frees a slot")
+	}
+}
+
+func TestArgonSlotsRespectContext(t *testing.T) {
+	var releases []func()
+	for range cap(argonSlots) {
+		r, err := acquireArgon(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		releases = append(releases, r)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := CheckPasswordContext(ctx, dummyHash, "x"); err == nil {
+		t.Fatal("expected the wait to end with the context")
+	}
+	for _, r := range releases {
+		r()
 	}
 }
