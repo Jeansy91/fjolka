@@ -1,0 +1,344 @@
+// Package musicbrainz is a small client for the MusicBrainz web service (WS/2).
+//
+// It only offers what Fjolka needs: release and artist search, and a release
+// lookup with its tracks. Requests are paced to the configured rate (one per
+// second on the public server) and retried with a back-off when the server
+// answers 503 or 429. A local mirror can be used by changing the base URL
+// and disabling the rate limit.
+package musicbrainz
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// DefaultURL is the public MusicBrainz server.
+const DefaultURL = "https://musicbrainz.org"
+
+var (
+	// ErrNotFound means MusicBrainz doesn't know the ID.
+	ErrNotFound = errors.New("musicbrainz: not found")
+	// ErrUnavailable means the server stayed busy or failed after all retries.
+	ErrUnavailable = errors.New("musicbrainz: server unavailable")
+)
+
+// Options configure a Client.
+type Options struct {
+	// BaseURL of the server; empty means the public one.
+	BaseURL string
+	// Interval is the minimum time between two requests. Zero disables
+	// the limit (for a local mirror). The public server allows one per second.
+	Interval time.Duration
+	// Version is shown in the User-Agent.
+	Version string
+	// Timeout for a single request; default 30 seconds.
+	Timeout time.Duration
+	// Retries is how often a 503/429 answer is retried; default 4.
+	Retries int
+	// Backoff is the wait before the first retry when the server sends no
+	// Retry-After; it doubles each time. Default 2 seconds.
+	Backoff time.Duration
+}
+
+// Client talks to one MusicBrainz server. It is safe for concurrent use;
+// all callers share the rate limit.
+type Client struct {
+	base    string
+	ua      string
+	http    *http.Client
+	retries int
+	backoff time.Duration
+
+	interval time.Duration
+	mu       sync.Mutex
+	next     time.Time
+}
+
+// maxRetryWait caps a Retry-After header so a bad value can't stall a job.
+const maxRetryWait = 2 * time.Minute
+
+func New(o Options) *Client {
+	if o.BaseURL == "" {
+		o.BaseURL = DefaultURL
+	}
+	if o.Version == "" {
+		o.Version = "dev"
+	}
+	if o.Timeout <= 0 {
+		o.Timeout = 30 * time.Second
+	}
+	if o.Retries <= 0 {
+		o.Retries = 4
+	}
+	if o.Backoff <= 0 {
+		o.Backoff = 2 * time.Second
+	}
+	return &Client{
+		base:     strings.TrimRight(o.BaseURL, "/"),
+		ua:       "Fjolka/" + o.Version + " ( https://github.com/Jeansy91/fjolka )",
+		http:     &http.Client{Timeout: o.Timeout},
+		retries:  o.Retries,
+		backoff:  o.Backoff,
+		interval: o.Interval,
+	}
+}
+
+// UserAgent is the identification sent with every request.
+func (c *Client) UserAgent() string { return c.ua }
+
+// Credit is one name of an artist credit.
+type Credit struct {
+	Name       string `json:"name"`
+	JoinPhrase string `json:"joinphrase"`
+	Artist     Artist `json:"artist"`
+}
+
+type Artist struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	SortName       string `json:"sort-name"`
+	Disambiguation string `json:"disambiguation"`
+	Type           string `json:"type"`
+	// Score is the search ranking, 0 to 100. Only set in search results.
+	Score int `json:"score"`
+	// Aliases come with search results.
+	Aliases []Alias `json:"aliases"`
+}
+
+type Alias struct {
+	Name     string `json:"name"`
+	SortName string `json:"sort-name"`
+}
+
+type ReleaseGroup struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	PrimaryType string `json:"primary-type"`
+}
+
+type Recording struct {
+	ID           string   `json:"id"`
+	Title        string   `json:"title"`
+	Length       int      `json:"length"` // milliseconds, 0 if unknown
+	ArtistCredit []Credit `json:"artist-credit"`
+}
+
+// Track is a track on a medium of a release. Its ID is the "release track" ID.
+type Track struct {
+	ID           string    `json:"id"`
+	Position     int       `json:"position"`
+	Number       string    `json:"number"`
+	Title        string    `json:"title"`
+	Length       int       `json:"length"`
+	ArtistCredit []Credit  `json:"artist-credit"`
+	Recording    Recording `json:"recording"`
+}
+
+type Medium struct {
+	Position   int     `json:"position"`
+	Format     string  `json:"format"`
+	TrackCount int     `json:"track-count"`
+	Tracks     []Track `json:"tracks"`
+}
+
+type Release struct {
+	ID           string       `json:"id"`
+	Title        string       `json:"title"`
+	Status       string       `json:"status"`
+	Date         string       `json:"date"`
+	Country      string       `json:"country"`
+	Score        int          `json:"score"` // search results only
+	TrackCount   int          `json:"track-count"`
+	ArtistCredit []Credit     `json:"artist-credit"`
+	ReleaseGroup ReleaseGroup `json:"release-group"`
+	Media        []Medium     `json:"media"`
+}
+
+// Year returns the release year, or 0 if the date is missing.
+func (r Release) Year() int {
+	if len(r.Date) < 4 {
+		return 0
+	}
+	y, err := strconv.Atoi(r.Date[:4])
+	if err != nil {
+		return 0
+	}
+	return y
+}
+
+// Tracks returns the total number of tracks over all media.
+func (r Release) Tracks() int {
+	if r.TrackCount > 0 {
+		return r.TrackCount
+	}
+	n := 0
+	for _, m := range r.Media {
+		n += m.TrackCount
+	}
+	return n
+}
+
+// CreditName joins the names of an artist credit as MusicBrainz shows them,
+// for example "Daft Punk" or "Jay-Z & Kanye West".
+func CreditName(cs []Credit) string {
+	var b strings.Builder
+	for _, c := range cs {
+		name := c.Name
+		if name == "" {
+			name = c.Artist.Name
+		}
+		b.WriteString(name)
+		b.WriteString(c.JoinPhrase)
+	}
+	return b.String()
+}
+
+// SearchReleases runs a Lucene query against the release index, for example
+// `release:"OK Computer" AND artist:"Radiohead"`.
+func (c *Client) SearchReleases(ctx context.Context, query string, limit int) ([]Release, error) {
+	var out struct {
+		Releases []Release `json:"releases"`
+	}
+	if err := c.get(ctx, "/ws/2/release", search(query, limit), &out); err != nil {
+		return nil, err
+	}
+	return out.Releases, nil
+}
+
+// SearchArtists runs a Lucene query against the artist index.
+func (c *Client) SearchArtists(ctx context.Context, query string, limit int) ([]Artist, error) {
+	var out struct {
+		Artists []Artist `json:"artists"`
+	}
+	if err := c.get(ctx, "/ws/2/artist", search(query, limit), &out); err != nil {
+		return nil, err
+	}
+	return out.Artists, nil
+}
+
+// Release looks up a release with its media, tracks, recordings, artist
+// credits and release group. It returns ErrNotFound for unknown IDs.
+func (c *Client) Release(ctx context.Context, mbid string) (*Release, error) {
+	q := url.Values{"inc": {"recordings+artist-credits+release-groups"}}
+	var r Release
+	if err := c.get(ctx, "/ws/2/release/"+url.PathEscape(mbid), q, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func search(query string, limit int) url.Values {
+	return url.Values{"query": {query}, "limit": {strconv.Itoa(limit)}}
+}
+
+// Quote makes s safe to use inside a quoted Lucene phrase.
+func Quote(s string) string {
+	s = strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s)
+	return `"` + strings.ToValidUTF8(s, "") + `"`
+}
+
+func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
+	q.Set("fmt", "json")
+	// "inc" uses + as a separator; Encode would turn it into %2B.
+	raw := strings.ReplaceAll(q.Encode(), "%2B", "+")
+	u := c.base + path + "?" + raw
+
+	wait := c.backoff
+	for attempt := 0; ; attempt++ {
+		if err := c.pace(ctx); err != nil {
+			return err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("User-Agent", c.ua)
+		req.Header.Set("Accept", "application/json")
+		res, err := c.http.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("musicbrainz: %w", err)
+		}
+		status := res.StatusCode
+		retry := status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests
+		after := retryAfter(res.Header.Get("Retry-After"))
+		switch status {
+		case http.StatusOK:
+			err = json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(out)
+			res.Body.Close()
+			if err != nil {
+				return fmt.Errorf("musicbrainz: decode answer: %w", err)
+			}
+			return nil
+		case http.StatusNotFound:
+			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
+			res.Body.Close()
+			return ErrNotFound
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
+		res.Body.Close()
+		if !retry {
+			return fmt.Errorf("musicbrainz: %s", res.Status)
+		}
+		if attempt >= c.retries {
+			return fmt.Errorf("%w: %s", ErrUnavailable, res.Status)
+		}
+		d := wait
+		if after > 0 {
+			d = min(after, maxRetryWait)
+		}
+		wait *= 2
+		select {
+		case <-time.After(d):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// retryAfter reads a Retry-After header in seconds or as an HTTP date.
+func retryAfter(v string) time.Duration {
+	if v == "" {
+		return 0
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 {
+		return time.Duration(n) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return max(time.Until(t), 0)
+	}
+	return 0
+}
+
+// pace blocks until the next request may be sent.
+func (c *Client) pace(ctx context.Context) error {
+	if c.interval <= 0 {
+		return ctx.Err()
+	}
+	c.mu.Lock()
+	at := c.next
+	if now := time.Now(); at.Before(now) {
+		at = now
+	}
+	c.next = at.Add(c.interval)
+	c.mu.Unlock()
+	if d := time.Until(at); d > 0 {
+		select {
+		case <-time.After(d):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return ctx.Err()
+}
