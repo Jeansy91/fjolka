@@ -1,7 +1,7 @@
 package downloadclient
 
 import (
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // BitTorrent v1 info hash is defined as SHA-1, not used for security
 	"encoding/base32"
 	"encoding/hex"
 	"errors"
@@ -30,7 +30,7 @@ func TorrentHash(data []byte) (string, error) {
 			return "", err
 		}
 		if key == "info" {
-			sum := sha1.Sum(data[kEnd:vEnd])
+			sum := sha1.Sum(data[kEnd:vEnd]) //nolint:gosec // BitTorrent v1 info hash is defined as SHA-1, not used for security
 			return hex.EncodeToString(sum[:]), nil
 		}
 		i = vEnd

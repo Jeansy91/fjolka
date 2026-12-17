@@ -335,7 +335,7 @@ func TestImportSavesLyrics(t *testing.T) {
 func TestImportLyricsAreOptional(t *testing.T) {
 	ctx := context.Background()
 	// LRCLIB is down: the import still succeeds, the summary counts them as missing.
-	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "down", http.StatusBadGateway) }))
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "down", http.StatusBadGateway) }))
 	defer down.Close()
 	e := newImportEnv(t)
 	e.svc.lyr = lyrics.New(e.pool, true, down.URL)

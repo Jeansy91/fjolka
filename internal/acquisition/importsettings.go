@@ -153,8 +153,8 @@ func (s *Service) ImportInfo(ctx context.Context) (ImportInfo, error) {
 // LibraryStatus checks the library folder.
 func (s *Service) LibraryStatus() Library {
 	l := Library{Path: s.libraryDir, Status: "ok"}
-	switch {
-	case s.libraryDir == "":
+	switch s.libraryDir {
+	case "":
 		l.Status = "not_set"
 	default:
 		switch err := importer.CheckWritable(s.libraryDir); {

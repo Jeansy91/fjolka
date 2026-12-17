@@ -3,6 +3,7 @@ package acquisition
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -380,7 +381,7 @@ func TestImportBlocksIncompleteAndReviews(t *testing.T) {
 	if st, _ := e.status(t, id); st != "import_blocked" {
 		t.Errorf("status after another round: %s", st)
 	}
-	if e.svc.Retry(ctx, okcMBID, false) != ErrActiveDownload {
+	if !errors.Is(e.svc.Retry(ctx, okcMBID, false), ErrActiveDownload) {
 		t.Error("album is searched again while its import waits")
 	}
 
@@ -401,10 +402,10 @@ func TestImportBlocksIncompleteAndReviews(t *testing.T) {
 	if got := listing(filepath.Join(e.lib, "Radiohead")); len(got) != 2 {
 		t.Errorf("imported: %v", got)
 	}
-	if err := e.svc.ImportWith(ctx, id, r.Report.Candidates[0].MBID); err != ErrNotBlocked {
+	if err := e.svc.ImportWith(ctx, id, r.Report.Candidates[0].MBID); !errors.Is(err, ErrNotBlocked) {
 		t.Errorf("decision on a finished import: %v", err)
 	}
-	if err := e.svc.RecheckImport(ctx, 9999); err != ErrNotFound {
+	if err := e.svc.RecheckImport(ctx, 9999); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown: %v", err)
 	}
 }
@@ -430,7 +431,7 @@ func TestImportDiscardSearchesAgain(t *testing.T) {
 	if got := strings.Join(e.qb.deleted, ","); got != "abc123:true" {
 		t.Errorf("client: %q", got)
 	}
-	if err := e.svc.DiscardImport(ctx, id); err != ErrNotBlocked {
+	if err := e.svc.DiscardImport(ctx, id); !errors.Is(err, ErrNotBlocked) {
 		t.Errorf("twice: %v", err)
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,7 +26,6 @@ const (
 // dlStubs are a Prowlarr and a qBittorrent that answer just enough.
 type dlStubs struct {
 	prowlarr, qbit *httptest.Server
-	mu             sync.Mutex
 	torrents       map[string]bool
 }
 
@@ -96,7 +94,7 @@ func setupDownloads(t *testing.T) (*httptest.Server, *pgxpool.Pool, *http.Client
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, pool := setupWith(t, func(d *Deps, pool *pgxpool.Pool, log *slog.Logger) {
+	srv, pool := setupWith(t, func(d *Deps, pool *pgxpool.Pool, _ *slog.Logger) {
 		d.Acquisition = acquisition.New(acquisition.Options{
 			Pool: pool, Settings: settings.New(pool), MB: musicbrainz.New(musicbrainz.Options{BaseURL: mb.URL, Retries: 1}),
 			Online: true, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Keys: keys, SearchInterval: -1, MusicDir: t.TempDir(),

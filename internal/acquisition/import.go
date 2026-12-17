@@ -533,13 +533,6 @@ func scrubLibrary(msg, lib string) string {
 
 func blocked(rs ...Reason) importOutcome { return importOutcome{blocked: &ImportReport{Reasons: rs}} }
 
-func yearOf(rel *musicbrainz.Release) int {
-	if y := rel.Year(); y > 0 {
-		return y
-	}
-	return rel.ReleaseGroup.Year()
-}
-
 // commonDir is the folder all paths are in.
 func commonDir(paths []string) string {
 	if len(paths) == 0 {

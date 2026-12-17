@@ -375,7 +375,7 @@ func TestSecretsAreEncryptedAndHidden(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
-	var noKey *Service = New(Options{Pool: d.pool, Settings: d.svc.settings})
+	noKey := New(Options{Pool: d.pool, Settings: d.svc.settings})
 	if _, err := noKey.CreateDownloadClient(ctx, ClientInput{Kind: ptr("sabnzbd"), Name: ptr("y"), URL: &d.sab.URL, Secret: ptr("k")}); !errors.Is(err, ErrNoKey) {
 		t.Errorf("without a secret key: %v", err)
 	}

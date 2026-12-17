@@ -280,7 +280,7 @@ func (s *Service) Sidecar(ctx context.Context, t Track) (string, error) {
 	}
 	dst := strings.TrimSuffix(t.Path, extOf(t.Path)) + ".lrc"
 	tmp := filepath.Join(filepath.Dir(dst), ".fjolka-"+filepath.Base(dst))
-	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
+	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil { //nolint:gosec // library files must stay readable by players, Samba and the scanner
 		_ = os.Remove(tmp)
 		return SidecarNone, err
 	}

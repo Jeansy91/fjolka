@@ -89,7 +89,7 @@ func Scan(root string) (Source, error) {
 	var src Source
 	fi, err := os.Stat(root)
 	if err != nil {
-		return src, fmt.Errorf("%w: %v", ErrNotFound, errors.Unwrap(err))
+		return src, fmt.Errorf("%w: %w", ErrNotFound, errors.Unwrap(err))
 	}
 	base := root
 	var paths []string
@@ -130,7 +130,7 @@ func Scan(root string) (Source, error) {
 			return nil
 		})
 		if err != nil {
-			return src, fmt.Errorf("%w: %v", ErrNotFound, err)
+			return src, fmt.Errorf("%w: %w", ErrNotFound, err)
 		}
 		src.Cover = pickCover(root, covers)
 		src.Ignored += len(covers)

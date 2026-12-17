@@ -289,8 +289,8 @@ var reservedNames = map[string]bool{
 // SanitizeName makes s a safe single file or folder name: characters that
 // Windows or Linux forbid become "_" (a colon becomes " -"), control
 // characters go, trailing dots and spaces go, reserved Windows names get a
-// prefix, and the name is cut to max bytes (on a character boundary).
-func SanitizeName(s string, max int) string {
+// prefix, and the name is cut to limit bytes (on a character boundary).
+func SanitizeName(s string, limit int) string {
 	s = norm.NFC.String(s)
 	var b strings.Builder
 	for _, r := range s {
@@ -309,7 +309,7 @@ func SanitizeName(s string, max int) string {
 		s = strings.ReplaceAll(s, "  ", " ")
 	}
 	s = strings.TrimLeft(strings.TrimSpace(s), " ")
-	s = truncateBytes(s, max)
+	s = truncateBytes(s, limit)
 	s = strings.TrimRight(s, " .")
 	// A name made of dots only, or starting with one, would be hidden or special.
 	s = strings.TrimLeft(s, ".")

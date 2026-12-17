@@ -78,11 +78,11 @@ func searchQuery(text string, fields ...string) string {
 	var parts []string
 	for _, w := range strings.Fields(strings.ToValidUTF8(text, "")) {
 		w = luceneSpecial.Replace(w)
-		var any []string
+		var alts []string
 		for _, f := range fields {
-			any = append(any, f+":"+w)
+			alts = append(alts, f+":"+w)
 		}
-		parts = append(parts, "("+strings.Join(any, " OR ")+")")
+		parts = append(parts, "("+strings.Join(alts, " OR ")+")")
 	}
 	return strings.Join(parts, " AND ")
 }

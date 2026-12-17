@@ -217,7 +217,7 @@ func mp4Atoms(f *os.File, l *layout) error {
 				if _, err := f.ReadAt(h[8:16], off+8); err != nil {
 					return err
 				}
-				n, hdr = int64(binary.BigEndian.Uint64(h[8:16])), 16
+				n, hdr = int64(binary.BigEndian.Uint64(h[8:16])), 16 //nolint:gosec // a size above MaxInt64 fails the bounds check below as negative
 			case 0:
 				n = end - off
 			}
@@ -374,14 +374,14 @@ func rewriteWithout(path string, l layout, keep int) error {
 	}
 	defer in.Close()
 	tmp := filepath.Join(filepath.Dir(path), ".fjolka-strip-"+filepath.Base(path))
-	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644) //nolint:gosec // library files must stay readable by players, Samba and the scanner
 	if err != nil {
 		return err
 	}
 	ok := false
 	defer func() {
 		if !ok {
-			out.Close()
+			_ = out.Close() // safety net for early returns; the happy path checks Close below
 			_ = os.Remove(tmp)
 		}
 	}()

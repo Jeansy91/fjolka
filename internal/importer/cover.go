@@ -213,7 +213,7 @@ func embeddable(ctx context.Context, img []byte, enc Encoder) ([]byte, error) {
 
 func writeFileAtomic(path string, data []byte, id int64) error {
 	tmp := filepath.Join(filepath.Dir(path), fmt.Sprintf(".fjolka-%d-%s", id, filepath.Base(path)))
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, 0o644); err != nil { //nolint:gosec // library files must stay readable by players, Samba and the scanner
 		_ = os.Remove(tmp)
 		return err
 	}

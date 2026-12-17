@@ -14,7 +14,6 @@ package acquisition
 import (
 	"context"
 	"errors"
-	"github.com/jeansy91/fjolka/internal/importer"
 	"log/slog"
 	"path/filepath"
 	"regexp"
@@ -26,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/importer"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/prowlarr"
 	"github.com/jeansy91/fjolka/internal/settings"
@@ -318,7 +318,7 @@ func resolve(def Settings, o Override, admin bool) Rules {
 	if admin {
 		return Rules{Approval: ApprovalNever}
 	}
-	r := Rules{Approval: def.Approval, WeeklyQuota: def.WeeklyQuota}
+	r := Rules(def)
 	if o.Approval != nil {
 		r.Approval = *o.Approval
 	}

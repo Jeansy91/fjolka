@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -340,7 +342,7 @@ func (s *Service) mergeClient(in ClientInput, c clientRow) (clientRow, error) {
 		return c, ErrBadConfig("enter both paths of the path mapping, or none")
 	case len(c.RemotePath) > 300 || len(c.LocalPath) > 300:
 		return c, ErrBadConfig("a value is too long")
-	case c.LocalPath != "" && !strings.HasPrefix(c.LocalPath, "/"):
+	case c.LocalPath != "" && !filepath.IsAbs(c.LocalPath):
 		return c, ErrBadConfig("the path in Fjolka must start with /")
 	}
 	if c.URL, err = checkURL(c.URL); err != nil {
@@ -443,9 +445,12 @@ func mappedPathNotes(local string) []string {
 	if local == "" {
 		return nil
 	}
+	if !filepath.IsAbs(local) {
+		return []string{NoteLocalPathMissing}
+	}
+	local = filepath.Clean(local)
 	fi, err := os.Stat(local)
-	switch {
-	case err != nil || !fi.IsDir():
+	if err != nil || !fi.IsDir() {
 		return []string{NoteLocalPathMissing}
 	}
 	if _, err := os.ReadDir(local); err != nil {
@@ -507,7 +512,7 @@ func (s *Service) TestDownloadClient(ctx context.Context, id int64, in ClientInp
 	if err != nil {
 		return failed(err), nil
 	}
-	notes := append(info.Notes, mappedPathNotes(c.LocalPath)...)
+	notes := append(slices.Clone(info.Notes), mappedPathNotes(c.LocalPath)...)
 	return TestResult{OK: true, Version: info.Version, Notes: notes}, nil
 }
 

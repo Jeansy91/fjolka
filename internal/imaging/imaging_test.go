@@ -3,6 +3,7 @@ package imaging
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
@@ -102,7 +103,7 @@ func TestJPEG(t *testing.T) {
 	if _, err := s.JPEG(context.Background(), []byte("not an image"), 1000); err == nil {
 		t.Error("garbage accepted")
 	}
-	if _, err := (*Service)(nil).JPEG(context.Background(), png, 0); err != ErrUnavailable {
+	if _, err := (*Service)(nil).JPEG(context.Background(), png, 0); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("nil service: %v", err)
 	}
 }
