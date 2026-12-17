@@ -3,6 +3,7 @@ package acquisition
 import (
 	"context"
 	"errors"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -461,15 +462,25 @@ func (s *Service) mappedPathNotes(local string) []string {
 	if !filepath.IsAbs(local) {
 		return []string{NoteLocalPathMissing}
 	}
-	local, err := within(s.downloadsDirs, local)
+	root, rel, err := withinRoot(s.downloadsDirs, local)
 	if err != nil {
 		return []string{NoteOutsideDownloads}
 	}
-	fi, err := os.Stat(local)
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return []string{NoteLocalPathMissing}
+	}
+	defer r.Close()
+	fi, err := r.Stat(rel)
 	if err != nil || !fi.IsDir() {
 		return []string{NoteLocalPathMissing}
 	}
-	if _, err := os.ReadDir(local); err != nil {
+	d, err := r.Open(rel)
+	if err != nil {
+		return []string{NoteLocalPathUnreadable}
+	}
+	defer d.Close()
+	if _, err := d.ReadDir(1); err != nil && !errors.Is(err, io.EOF) {
 		return []string{NoteLocalPathUnreadable}
 	}
 	return nil

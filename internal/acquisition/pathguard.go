@@ -50,28 +50,36 @@ func resolvePath(p string) (string, error) {
 
 // within returns p cleaned, absolute and with symbolic links resolved, when it
 // is one of the roots or below one. Anything else, like "..", a link that
-// leads out, or a sibling such as /downloads2, is refused. Only the returned
-// path may be used for file access.
+// leads out, or a sibling such as /downloads2, is refused.
 func within(roots []string, p string) (string, error) {
-	if len(roots) == 0 {
-		return "", ErrNoDownloadsDir
-	}
-	clean, err := resolvePath(p)
+	root, rel, err := withinRoot(roots, p)
 	if err != nil {
 		return "", err
 	}
-	for _, root := range roots {
-		base, err := resolvePath(root)
+	return filepath.Join(root, rel), nil
+}
+
+// withinRoot is like within, but returns the resolved root that contains p and
+// the path of p relative to it ("." for the root itself). Use it with os.OpenRoot
+// to access files without handing a user-derived absolute path to the os package.
+func withinRoot(roots []string, p string) (root, rel string, err error) {
+	if len(roots) == 0 {
+		return "", "", ErrNoDownloadsDir
+	}
+	clean, err := resolvePath(p)
+	if err != nil {
+		return "", "", err
+	}
+	for _, r := range roots {
+		base, err := resolvePath(r)
 		if err != nil {
 			continue
 		}
-		prefix := base
-		if !strings.HasSuffix(prefix, string(filepath.Separator)) {
-			prefix += string(filepath.Separator)
+		rel, err := filepath.Rel(base, clean)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
 		}
-		if clean == base || strings.HasPrefix(clean, prefix) {
-			return clean, nil
-		}
+		return base, rel, nil
 	}
-	return "", ErrOutsideDownloads{Dirs: roots}
+	return "", "", ErrOutsideDownloads{Dirs: roots}
 }
