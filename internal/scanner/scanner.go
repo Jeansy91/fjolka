@@ -89,6 +89,17 @@ func (s *Scanner) Start(ctx context.Context, full bool) error {
 	return nil
 }
 
+// Hold keeps scans from starting until the returned function is called, so
+// files can be moved without a scan mistaking them for deleted ones. It returns
+// ErrRunning if a scan is active; scans that are asked for meanwhile get
+// ErrRunning too.
+func (s *Scanner) Hold() (release func(), err error) {
+	if !s.running.CompareAndSwap(false, true) {
+		return nil, ErrRunning
+	}
+	return func() { s.running.Store(false) }, nil
+}
+
 // Run scans synchronously. It returns ErrRunning if a scan is active.
 func (s *Scanner) Run(ctx context.Context, full bool) error {
 	if !s.running.CompareAndSwap(false, true) {

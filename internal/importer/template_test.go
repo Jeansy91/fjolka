@@ -15,18 +15,25 @@ func TestDefaultTemplate(t *testing.T) {
 		d    Data
 		want string
 	}{
-		{"single disc", Data{AlbumArtist: "Radiohead", Album: "OK Computer", Year: 1997, Title: "Airbag", Track: 1, Disc: 1, Discs: 1, Ext: "flac"},
-			"Radiohead/OK Computer (1997)/01 - Airbag.flac"},
-		{"two discs", Data{AlbumArtist: "Radiohead", Album: "OK Computer OKNOTOK", Year: 2017, Title: "The Tourist", Track: 3, Disc: 2, Discs: 2, Ext: "mp3"},
-			"Radiohead/OK Computer OKNOTOK (2017)/2-03 - The Tourist.mp3"},
-		{"no year leaves no brackets", Data{AlbumArtist: "Radiohead", Album: "Mystery Tape", Title: "Intro", Track: 1, Disc: 1, Discs: 1, Ext: "flac"},
-			"Radiohead/Mystery Tape/01 - Intro.flac"},
-		{"forbidden characters", Data{AlbumArtist: "AC/DC", Album: `Who Made Who: "Best" <of>?`, Year: 1986, Title: "For Those About to Rock | Salute*", Track: 12, Disc: 1, Discs: 1, Ext: "flac"},
-			"AC_DC/Who Made Who - _Best_ _of__ (1986)/12 - For Those About to Rock _ Salute_.flac"},
+		// The examples of the owner's Picard script "Komplette Alben".
+		{"single disc", Data{AlbumArtist: "Radiohead", Album: "OK Computer", Year: 1997, Title: "Titel", Track: 3, Disc: 1, Discs: 1, Ext: "flac"},
+			"Radiohead/OK Computer (1997)/03 Titel.flac"},
+		{"two discs", Data{AlbumArtist: "Radiohead", Album: "OK Computer OKNOTOK", Year: 2017, Title: "Titel", Track: 3, Disc: 2, Discs: 2, Ext: "mp3"},
+			"Radiohead/OK Computer OKNOTOK (2017)/2-03 Titel.mp3"},
+		{"more than nine discs", Data{AlbumArtist: "Various", Album: "Box", Year: 2017, Title: "Titel", Track: 3, Disc: 2, Discs: 12, Ext: "mp3"},
+			"Various/Box (2017)/02-03 Titel.mp3"},
+		{"nine discs stay one digit", Data{AlbumArtist: "Various", Album: "Box", Title: "Titel", Track: 3, Disc: 9, Discs: 9, Ext: "mp3"},
+			"Various/Box/9-03 Titel.mp3"},
+		{"no track number", Data{AlbumArtist: "Radiohead", Album: "Mystery Tape", Title: "Intro", Disc: 1, Discs: 1, Ext: "flac"},
+			"Radiohead/Mystery Tape/Intro.flac"},
+		{"title characters as Picard", Data{AlbumArtist: "AC/DC", Album: "Who Made Who", Year: 1986, Title: `a\b ∕ c/d "e" f*g: h<i>j?k|l`, Track: 12, Disc: 1, Discs: 1, Ext: "flac"},
+			"AC∕DC/Who Made Who (1986)/12 a⧵b ∕ c∕d ″e″ f＊g꞉ h＜i＞j？kǀl.flac"},
+		{"existing U+2215 gets spaces", Data{AlbumArtist: "X", Album: "Y", Title: "a∕b", Track: 1, Disc: 1, Discs: 1, Ext: "flac"},
+			"X/Y/01 a ∕ b.flac"},
 		{"trailing dots and spaces", Data{AlbumArtist: "Dots...", Album: "Space ", Year: 2000, Title: "End.", Track: 1, Disc: 1, Discs: 1, Ext: "flac"},
-			"Dots/Space (2000)/01 - End.flac"},
+			"Dots/Space (2000)/01 End.flac"},
 		{"reserved windows name", Data{AlbumArtist: "CON", Album: "NUL", Year: 2000, Title: "x", Track: 1, Disc: 1, Discs: 1, Ext: "flac"},
-			"_CON/NUL (2000)/01 - x.flac"},
+			"_CON/NUL (2000)/01 x.flac"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -35,6 +42,70 @@ func TestDefaultTemplate(t *testing.T) {
 				t.Errorf("got %q, %v\nwant %q", got, err, c.want)
 			}
 		})
+	}
+}
+
+func TestReplacementTable(t *testing.T) {
+	d := Data{AlbumArtist: "AC/DC", Album: `Who: "Made" Who?`, Title: `a\b|c`, Track: 1, Disc: 1, Discs: 1, Ext: "flac"}
+	tpl, _ := ParseTemplate("{albumartist}/{album}/{track:02} {title}.{ext}")
+	// Windows compatibility off: only "/" is replaced.
+	got, err := tpl.With(Replacements{Windows: false, Table: DefaultReplacements().Table}).Render(d)
+	if err != nil || got != `AC∕DC/Who: "Made" Who?/01 a\b|c.flac` {
+		t.Errorf("windows off: %q %v", got, err)
+	}
+	// A table of your own.
+	own := Replacements{Windows: true, Table: []Replacement{{"/", "-"}, {":", " -"}, {"?", ""}, {"|", "_"}}}
+	if err := own.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = tpl.With(own).Render(d)
+	if got != `AC-DC/Who -"Made"_ Who/01 a_b_c.flac` && got != `AC-DC/Who - _Made_ Who/01 a_b_c.flac` {
+		t.Errorf("own table: %q", got)
+	}
+	// Without a row for "/" it is still replaced.
+	got, _ = tpl.With(Replacements{Windows: true}).Render(d)
+	if strings.Contains(got, "AC/DC") || !strings.HasPrefix(got, "AC∕DC/") {
+		t.Errorf("no slash row: %q", got)
+	}
+}
+
+func TestValidateReplacements(t *testing.T) {
+	if err := DefaultReplacements().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	bad := []Replacement{{"", "x"}, {"ab", "x"}, {"*", "a/b"}, {"*", "a\\b"}, {"*", "a\nb"}, {"*", "x\x00"}, {"*", "123456789"}, {"\n", "x"}}
+	for _, r := range bad {
+		if (Replacements{Table: []Replacement{r}}).Validate() == nil {
+			t.Errorf("%q accepted", r)
+		}
+	}
+	if (Replacements{Table: []Replacement{{"*", "a"}, {"*", "b"}}}).Validate() == nil {
+		t.Error("a character replaced twice accepted")
+	}
+	if (Replacements{Table: []Replacement{{"*", ""}, {" ", "\u00a0"}}}).Validate() != nil {
+		t.Error("an empty replacement or a non-breaking space refused")
+	}
+}
+
+// A renamed artist keeps one folder; the tags keep the credited name.
+func TestCurrentArtistFolder(t *testing.T) {
+	tpl, _ := ParseTemplate(DefaultTemplate)
+	old := Data{AlbumArtist: "Eskimo Callboy", AlbumArtistCurrent: "Electric Callboy", Album: "Crystals", Year: 2015, Title: "A", Track: 1, Disc: 1, Discs: 1, Ext: "flac"}
+	newer := Data{AlbumArtist: "Electric Callboy", AlbumArtistCurrent: "Electric Callboy", Album: "Tekkno", Year: 2022, Title: "B", Track: 1, Disc: 1, Discs: 1, Ext: "flac"}
+	a, _ := tpl.Render(old)
+	b, _ := tpl.Render(newer)
+	if a != "Electric Callboy/Crystals (2015)/01 A.flac" || b != "Electric Callboy/Tekkno (2022)/01 B.flac" {
+		t.Errorf("%q %q", a, b)
+	}
+	// Without a current name the credited one is used; {albumartist} stays the credit.
+	old.AlbumArtistCurrent = ""
+	if got, _ := tpl.Render(old); !strings.HasPrefix(got, "Eskimo Callboy/") {
+		t.Errorf("fallback: %q", got)
+	}
+	credited, _ := ParseTemplate("{albumartist}/{album}/{track:02} {title}")
+	old.AlbumArtistCurrent = "Electric Callboy"
+	if got, _ := credited.Render(old); !strings.HasPrefix(got, "Eskimo Callboy/") {
+		t.Errorf("credited token: %q", got)
 	}
 }
 
@@ -64,6 +135,7 @@ func TestParseTemplate(t *testing.T) {
 		DefaultTemplate,
 		"{artist}/{artist} - {title}",
 		"{albumartist}/{album}/{track:02}. {title}.{ext}",
+		"{albumartist_current}/{album}/{disc-}{track:02} {title}",
 		"{albumartist}/{year} - {album}/CD{disc}/{track:003} {title}",
 	}
 	for _, s := range good {

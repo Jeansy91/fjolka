@@ -21,11 +21,13 @@ import (
 	"github.com/jeansy91/fjolka/internal/artistinfo"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/cleanup"
 	"github.com/jeansy91/fjolka/internal/config"
 	"github.com/jeansy91/fjolka/internal/covercheck"
 	"github.com/jeansy91/fjolka/internal/db"
 	"github.com/jeansy91/fjolka/internal/discovery"
 	"github.com/jeansy91/fjolka/internal/imaging"
+	"github.com/jeansy91/fjolka/internal/importer"
 	"github.com/jeansy91/fjolka/internal/lastfm"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/listenbrainz"
@@ -168,6 +170,32 @@ func run(log *slog.Logger) error {
 	// Watches monitored artists for new releases, and builds the release radar and weekly discovery lists.
 	go acq.RunReleases(ctx)
 	go acq.RunRadar(ctx)
+	cleaning, err := cleanup.New(ctx, cleanup.Options{
+		Pool: pool, LibraryDir: cfg.MusicDir, Log: log, Images: images,
+		Config: func(ctx context.Context) (cleanup.Config, error) {
+			c, err := acq.ImportSettings(ctx)
+			if err != nil {
+				return cleanup.Config{}, err
+			}
+			tpl, err := importer.ParseTemplate(c.Template)
+			if err != nil {
+				return cleanup.Config{}, err
+			}
+			return cleanup.Config{Template: tpl.With(c.Replacements), Policy: c.TagPolicy(), Cover: c.Cover}, nil
+		},
+		ArtistName: acq.ArtistName,
+		Hold:       sc.Hold,
+		Scan: func(ctx context.Context, dir string, reread bool) error {
+			scan := sc.RunPath
+			if reread {
+				scan = sc.RescanPath
+			}
+			return scan(ctx, dir)
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("library cleanup: %w", err)
+	}
 	disc := discovery.New(pool, library.New(pool))
 	go mixLoop(ctx, disc, log)
 	var rc *retouch.Client
@@ -205,7 +233,7 @@ func run(log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
+			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
 			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies, SetupToken: setupToken,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyricsSvc,

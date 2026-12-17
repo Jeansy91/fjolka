@@ -23,7 +23,8 @@
 | `internal/prowlarr` | Prowlarr client: search, indexer list, release fetch (rate limit) |
 | `internal/downloadclient` | qBittorrent WebUI v2 and SABnzbd clients behind one interface |
 | `internal/release` | Release title parsing, quality profiles, scoring and rejection reasons |
-| `internal/importer` | Import of finished downloads: reading the files, matching them to a MusicBrainz release, tags and tag policy, one tag block per file, file name template, cover files, copy, move or hard link, path mapping (files only, no database) |
+| `internal/importer` | Import of finished downloads: reading the files, matching them to a MusicBrainz release, tags and tag policy, one tag block per file, file name template, cover files, copy, move or hard link, path mapping, replacement table, lyrics files (files only, no database) |
+| `internal/cleanup` | Library cleanup: background scan into a plan table, preview, apply with undo log, trash, see [library-cleanup.md](library-cleanup.md) |
 | `internal/settings` | Server-wide settings stored in the database |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
@@ -114,7 +115,7 @@ emptying the library.
 
 Albums are grouped by MusicBrainz album ID when the tags have one, otherwise by album artist
 and album title. Covers come from `cover.*`, `folder.*`, `front.*` images next to the files,
-or from embedded art.
+or from embedded art. The cleanup apply holds the scanner (`Scanner.Hold`) so a scan never sees half-moved files.
 
 ## API
 

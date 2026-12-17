@@ -382,7 +382,7 @@ func TestImportAPI(t *testing.T) {
 
 	status, cfg := call(t, admin, "GET", srv.URL+"/api/settings/import", nil)
 	lib, _ := cfg["library"].(map[string]any)
-	if status != 200 || cfg["modeTorrent"] != "copy" || cfg["modeUsenet"] != "move" || cfg["removeFromClient"] != false || cfg["cover"] != "folder" ||
+	if status != 200 || cfg["modeTorrent"] != "copy" || cfg["modeUsenet"] != "move" || cfg["removeFromClient"] != false || cfg["cover"] != "embedded" ||
 		cfg["template"] != cfg["defaultTemplate"] || lib["status"] != "ok" || lib["path"] == "" {
 		t.Fatalf("defaults: %d %v", status, cfg)
 	}

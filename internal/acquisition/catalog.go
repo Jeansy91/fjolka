@@ -636,3 +636,37 @@ func (s *Service) Missing(ctx context.Context, libraryArtistID int64) (Discograp
 	}
 	return s.Discography(ctx, *mbid, DiscographyOptions{MissingOnly: true})
 }
+
+// artistNameTTL is how long a cached artist name is trusted before MusicBrainz
+// is asked again (artists are renamed rarely).
+const artistNameTTL = 30 * 24 * time.Hour
+
+// ArtistName returns the present name of an artist at MusicBrainz, from the
+// catalog cache or, when it is missing or old and lookups are on, from
+// MusicBrainz (which is cached). ok is false when the name is unknown, for
+// example offline; a stale cached name is still returned then.
+//
+// With cachedOnly nothing is asked from MusicBrainz.
+func (s *Service) ArtistName(ctx context.Context, mbid string, cachedOnly bool) (name string, ok bool) {
+	mbid, err := NormalizeID(mbid)
+	if err != nil {
+		return "", false
+	}
+	var fetched time.Time
+	err = s.pool.QueryRow(ctx, `SELECT name, fetched_at FROM catalog_artists WHERE mbid = $1`, mbid).Scan(&name, &fetched)
+	have := err == nil && name != ""
+	if have && (cachedOnly || !s.online || s.mb == nil || s.now().Sub(fetched) < artistNameTTL) {
+		return name, true
+	}
+	if cachedOnly || !s.online || s.mb == nil {
+		return "", false
+	}
+	a, lookupErr := s.mb.ArtistByID(ctx, mbid)
+	if lookupErr != nil || a.Name == "" {
+		return name, have
+	}
+	if err := s.cacheArtists(ctx, []musicbrainz.Artist{*a}); err != nil {
+		s.log.Warn("could not cache an artist name", "err", err)
+	}
+	return a.Name, true
+}

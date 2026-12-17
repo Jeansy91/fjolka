@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/jeansy91/fjolka/internal/acquisition"
+	"github.com/jeansy91/fjolka/internal/importer"
 	"github.com/jeansy91/fjolka/internal/release"
 )
 
@@ -376,16 +377,17 @@ func (s *Server) setImportSettings(w http.ResponseWriter, r *http.Request) {
 
 // previewImportTemplate shows what a template makes of two example albums. It answers 200 with "ok": false for a bad template.
 //
-//	POST /api/settings/import/preview {"template"}
+//	POST /api/settings/import/preview {"template", "replacements"?}
 func (s *Server) previewImportTemplate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Template string `json:"template"`
+		Template     string                 `json:"template"`
+		Replacements *importer.Replacements `json:"replacements"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, r, acquisition.PreviewTemplate(in.Template))
+	writeJSON(w, r, acquisition.PreviewTemplate(in.Template, in.Replacements))
 }
 
 // importReview lists downloads whose import waits for a decision, with what was compared (admin).

@@ -1,0 +1,130 @@
+package api
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jeansy91/fjolka/internal/cleanup"
+	"github.com/jeansy91/fjolka/internal/importer"
+)
+
+func TestCleanupEndpoints(t *testing.T) {
+	var svc *cleanup.Service
+	srv, _ := setupWith(t, func(d *Deps, pool *pgxpool.Pool, log *slog.Logger) {
+		tpl, _ := importer.ParseTemplate(importer.DefaultTemplate)
+		var err error
+		svc, err = cleanup.New(context.Background(), cleanup.Options{
+			Pool: pool, LibraryDir: d.MusicDir, Log: log, Pause: -1,
+			Config: func(context.Context) (cleanup.Config, error) {
+				return cleanup.Config{Template: tpl, Policy: importer.DefaultTagPolicy(), Cover: importer.CoverEmbedded}, nil
+			},
+			Hold: d.Scanner.Hold,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Cleanup = svc
+		// An orphaned lyrics file.
+		if err := os.WriteFile(filepath.Join(d.MusicDir, "Artist 1", "Album", "99 Gone.lrc"), []byte("[00:01.00]x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	loginAdmin(t, srv)
+	wait := func() {
+		for range 200 {
+			if svc.Running() == "" {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatal("job still running")
+	}
+	var st struct {
+		Library string
+		Running string
+		Scan    *struct{ Status string }
+		Counts  map[string]struct{ Pending, Applied int }
+	}
+	getJSON(t, srv.URL+"/api/cleanup", &st)
+	if st.Library != "ok" || st.Scan != nil || st.Running != "" {
+		t.Fatalf("status: %+v", st)
+	}
+	// Applying before a scan has nothing to apply.
+	if res := send(t, client, "POST", srv.URL+"/api/cleanup/apply", map[string]any{"category": "orphans"}); res.StatusCode != http.StatusConflict {
+		t.Errorf("apply without a plan: %d", res.StatusCode)
+	}
+	if res := send(t, client, "POST", srv.URL+"/api/cleanup/scan", map[string]any{"checkCover": false}); res.StatusCode != http.StatusAccepted {
+		t.Fatalf("scan: %d", res.StatusCode)
+	}
+	wait()
+	getJSON(t, srv.URL+"/api/cleanup", &st)
+	if st.Scan == nil || st.Scan.Status != "ready" || st.Counts["orphans"].Pending != 1 {
+		t.Fatalf("after the scan: %+v", st)
+	}
+	var list struct {
+		Items []struct {
+			ID   int64
+			Path string
+		}
+		Total int
+	}
+	getJSON(t, srv.URL+"/api/cleanup/items?category=orphans", &list)
+	if list.Total != 1 || list.Items[0].Path != "Artist 1/Album/99 Gone.lrc" {
+		t.Fatalf("items: %+v", list)
+	}
+	if res := get(t, srv.URL+"/api/cleanup/items?category=nope", nil); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("bad category: %d", res.StatusCode)
+	}
+	if res := send(t, client, "POST", srv.URL+"/api/cleanup/apply", map[string]any{"category": "orphans"}); res.StatusCode != http.StatusAccepted {
+		t.Fatalf("apply: %d", res.StatusCode)
+	}
+	wait()
+	getJSON(t, srv.URL+"/api/cleanup", &st)
+	if st.Counts["orphans"].Applied != 1 || st.Counts["orphans"].Pending != 0 {
+		t.Errorf("after apply: %+v", st.Counts["orphans"])
+	}
+	if res := send(t, client, "POST", srv.URL+"/api/cleanup/undo", nil); res.StatusCode != http.StatusAccepted {
+		t.Fatalf("undo: %d", res.StatusCode)
+	}
+	wait()
+	if res := send(t, client, "POST", srv.URL+"/api/cleanup/trash/empty", nil); res.StatusCode != http.StatusNoContent {
+		t.Errorf("empty trash: %d", res.StatusCode)
+	}
+
+	// Only admins.
+	if res := send(t, client, "POST", srv.URL+"/api/users", map[string]string{"username": "anna", "password": "anna-password", "displayName": "Anna", "role": "user"}); res.StatusCode >= 300 {
+		t.Fatalf("create user: %d", res.StatusCode)
+	}
+	anna := newClient(t)
+	if res := send(t, anna, "POST", srv.URL+"/api/auth/login", map[string]string{"username": "anna", "password": "anna-password"}); res.StatusCode != 200 {
+		t.Fatalf("login: %d", res.StatusCode)
+	}
+	anon := newClient(t)
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/api/cleanup"}, {"POST", "/api/cleanup/scan"}, {"POST", "/api/cleanup/scan/pause"}, {"POST", "/api/cleanup/scan/resume"},
+		{"GET", "/api/cleanup/items?category=rename"}, {"POST", "/api/cleanup/ignore"}, {"POST", "/api/cleanup/apply"}, {"POST", "/api/cleanup/undo"},
+		{"POST", "/api/cleanup/trash/empty"},
+	} {
+		if res := send(t, anna, c.method, srv.URL+c.path, map[string]any{}); res.StatusCode != http.StatusForbidden {
+			t.Errorf("%s %s as user: %d", c.method, c.path, res.StatusCode)
+		}
+		if res := send(t, anon, c.method, srv.URL+c.path, map[string]any{}); res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s %s anonymous: %d", c.method, c.path, res.StatusCode)
+		}
+	}
+}
+
+func TestCleanupOff(t *testing.T) {
+	srv, _ := setup(t)
+	loginAdmin(t, srv)
+	if res := send(t, client, "GET", srv.URL+"/api/cleanup", nil); res.StatusCode != http.StatusNotFound {
+		t.Errorf("without a service: %d", res.StatusCode)
+	}
+}

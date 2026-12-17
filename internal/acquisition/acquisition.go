@@ -120,7 +120,7 @@ type Service struct {
 	images         importer.Encoder
 	lyr            LyricsFetcher
 	lyrInterval    time.Duration
-	tagPolicy      importer.TagPolicy
+	tagPolicy      *importer.TagPolicy
 	searchInterval time.Duration
 	clientTimeout  time.Duration
 	wake           chan struct{}
@@ -176,8 +176,8 @@ type Options struct {
 	// LyricsInterval is the pause between two lyrics lookups (default 1
 	// second; negative disables it, for tests).
 	LyricsInterval time.Duration
-	// TagPolicy says which tags imported files keep besides MusicBrainz's
-	// own; zero means importer.DefaultTagPolicy.
+	// TagPolicy fixes which tags imported files keep besides MusicBrainz's
+	// own (for tests); nil means the admin's settings (Import settings).
 	TagPolicy *importer.TagPolicy
 	// SearchInterval is the minimum time between two Prowlarr searches
 	// (default 1 second; negative disables the limit, for tests).
@@ -200,7 +200,7 @@ func New(o Options) *Service {
 	return &Service{
 		pool: o.Pool, settings: o.Settings, mb: o.MB, online: o.Online, log: o.Log, now: o.Now,
 		covers: newCoverFetcher(o.CoverArtURL, o.Version),
-		keys:   o.Keys, version: o.Version, libraryDir: cleanDir(o.MusicDir), downloadsDirs: cleanDirs(o.DownloadsDirs), scan: o.Scan, coverPick: o.Covers, images: o.Images, lyr: o.Lyrics, lyrInterval: lyricsInterval(o.LyricsInterval), tagPolicy: tagPolicy(o.TagPolicy), searchInterval: o.SearchInterval, clientTimeout: o.ClientTimeout,
+		keys:   o.Keys, version: o.Version, libraryDir: cleanDir(o.MusicDir), downloadsDirs: cleanDirs(o.DownloadsDirs), scan: o.Scan, coverPick: o.Covers, images: o.Images, lyr: o.Lyrics, lyrInterval: lyricsInterval(o.LyricsInterval), tagPolicy: o.TagPolicy, searchInterval: o.SearchInterval, clientTimeout: o.ClientTimeout,
 		wake: make(chan struct{}, 1), releaseWake: make(chan struct{}, 1), radarWake: make(chan struct{}, 1), releasePause: releasePauseFor(o.ReleasePause),
 	}
 }
@@ -225,11 +225,13 @@ func lyricsInterval(d time.Duration) time.Duration {
 	return d
 }
 
-func tagPolicy(p *importer.TagPolicy) importer.TagPolicy {
-	if p == nil {
-		return importer.DefaultTagPolicy()
+// policyFor is the tag policy of imports: the one fixed in the options, else
+// the admin's settings.
+func (s *Service) policyFor(cfg ImportSettings) importer.TagPolicy {
+	if s.tagPolicy != nil {
+		return *s.tagPolicy
 	}
-	return *p
+	return cfg.TagPolicy()
 }
 
 func cleanDirs(ps []string) []string {

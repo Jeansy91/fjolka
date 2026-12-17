@@ -1,7 +1,8 @@
 <script lang="ts">
   // Settings → Downloads → Import (admin): how finished downloads go into the library.
   import { m } from "../lib/paraglide/messages.js";
-  import { api, ApiError, type ImportCover, type ImportInfo, type ImportMode, type TemplatePreview } from "../lib/api";
+  import { api, ApiError, type ImportCover, type ImportInfo, type ImportMode, type Replacements, type TemplatePreview } from "../lib/api";
+  import Icon from "./Icon.svelte";
   import { toast } from "../lib/toast.svelte";
 
   let info = $state<ImportInfo | null>(null);
@@ -10,6 +11,10 @@
   let template = $state("");
   let removeFromClient = $state(false);
   let cover = $state<ImportCover>("folder");
+  let tagRemove = $state<string[]>([]);
+  let tagUnknown = $state(true);
+  let repl = $state<Replacements>({ windows: true, table: [] });
+  let newTag = $state("");
   let preview = $state<TemplatePreview | null>(null);
   let busy = $state(false);
   let msg = $state("");
@@ -21,23 +26,35 @@
     template = i.template;
     removeFromClient = i.removeFromClient;
     cover = i.cover;
+    tagRemove = [...i.tagRemove];
+    tagUnknown = i.tagRemoveUnknown;
+    repl = { windows: i.replacements.windows, table: i.replacements.table.map((r) => ({ ...r })) };
   }
   const dirty = $derived(
-    !!info && (modeTorrent !== info.modeTorrent || modeUsenet !== info.modeUsenet || template.trim() !== info.template || removeFromClient !== info.removeFromClient || cover !== info.cover),
+    !!info &&
+      (modeTorrent !== info.modeTorrent ||
+        modeUsenet !== info.modeUsenet ||
+        template.trim() !== info.template ||
+        removeFromClient !== info.removeFromClient ||
+        cover !== info.cover ||
+        tagUnknown !== info.tagRemoveUnknown ||
+        JSON.stringify(tagRemove) !== JSON.stringify(info.tagRemove) ||
+        JSON.stringify(repl) !== JSON.stringify(info.replacements)),
   );
 
   $effect(() => {
     api.importSettings().then(apply).catch(() => (msg = m.error_generic()));
   });
 
-  // The preview follows the template while typing.
+  // The preview follows the template and the replacement table while typing.
   $effect(() => {
     const text = template;
+    const table = $state.snapshot(repl);
     if (!info) return;
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
       api
-        .previewImportTemplate(text, ctrl.signal)
+        .previewImportTemplate(text, table, ctrl.signal)
         .then((p) => (preview = p))
         .catch(() => {});
     }, 200);
@@ -52,7 +69,7 @@
     busy = true;
     msg = "";
     try {
-      apply(await api.setImportSettings({ modeTorrent, modeUsenet, template: template.trim(), removeFromClient, cover }));
+      apply(await api.setImportSettings({ modeTorrent, modeUsenet, template: template.trim(), removeFromClient, cover, tagRemove, tagRemoveUnknown: tagUnknown, replacements: $state.snapshot(repl) }));
       toast.show(m.saved());
     } catch (err) {
       msg = err instanceof ApiError && err.status === 400 ? m.dl_err_invalid({ message: err.message }) : m.error_generic();
@@ -79,7 +96,31 @@
     const parts = template.match(/^([\s\S]*?)(\.\{ext\})?$/);
     template = (parts?.[1] ?? template) + token + (parts?.[2] ?? "");
   }
-  const tokenOf = (p: string) => (p === "disc" ? "{disc:?}" : p === "track" ? "{track:02}" : `{${p}}`);
+  const tokenOf = (p: string) => (p === "track" ? "{track:02}" : `{${p}}`);
+
+  // The removal list.
+  function addTags() {
+    const known = new Set(tagRemove.map((t) => t.toUpperCase()));
+    const fresh: string[] = [];
+    for (const raw of newTag.split(/[\n,]/)) {
+      const t = raw.trim();
+      if (t && !known.has(t.toUpperCase())) {
+        known.add(t.toUpperCase());
+        fresh.push(t);
+      }
+    }
+    tagRemove = [...fresh, ...tagRemove];
+    newTag = "";
+  }
+  const codepoints = (t: string) =>
+    [...t].map((c) => "U+" + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")).join(" ");
+  const dropTag = (t: string) => (tagRemove = tagRemove.filter((x) => x !== t));
+  const resetTags = () => info && ((tagRemove = [...info.defaultTagRemove]), (tagUnknown = true));
+  function addRepl() {
+    repl.table = [...repl.table, { from: "", to: "" }];
+  }
+  const dropRepl = (i: number) => (repl.table = repl.table.filter((_, j) => j !== i));
+  const resetRepl = () => info && (repl = { windows: info.defaultReplacements.windows, table: info.defaultReplacements.table.map((r) => ({ ...r })) });
 </script>
 
 <section class="card">
@@ -153,12 +194,43 @@
             <dd class="mono">{preview.single}</dd>
             <dt>{m.imp_preview_multi()}</dt>
             <dd class="mono">{preview.multi}</dd>
+            <dt>{m.imp_preview_many()}</dt>
+            <dd class="mono">{preview.many}</dd>
+            <dt>{m.imp_preview_special()}</dt>
+            <dd class="mono">{preview.special}</dd>
           </dl>
         {:else}
           <span>{m.imp_template_invalid({ message: preview.error ?? "" })}</span>
         {/if}
       </div>
     {/if}
+
+    <fieldset class="repl">
+      <legend>{m.imp_repl_title()}</legend>
+      <p class="muted small">{m.imp_repl_hint()}</p>
+      <label class="check">
+        <input type="checkbox" bind:checked={repl.windows} />
+        <span>
+          {m.imp_repl_windows()}
+          <small class="muted">{m.imp_repl_windows_hint()}</small>
+        </span>
+      </label>
+      <div class="rows" class:off={!repl.windows}>
+        <div class="rowhead" aria-hidden="true"><span>{m.imp_repl_from()}</span><span>{m.imp_repl_to()}</span><span></span><span></span></div>
+        {#each repl.table as row, i (i)}
+          <div class="rrow">
+            <input class="mono ch" bind:value={row.from} maxlength="2" aria-label={m.imp_repl_from()} autocomplete="off" spellcheck="false" />
+            <input class="mono ch" bind:value={row.to} maxlength="8" aria-label={m.imp_repl_to()} autocomplete="off" spellcheck="false" />
+            <button type="button" class="icon-btn" aria-label={m.imp_repl_remove({ char: row.from || "?" })} onclick={() => dropRepl(i)}><Icon name="close" /></button>
+            <span class="muted small mono cp">{codepoints(row.from)}{row.to ? " → " + codepoints(row.to) : ""}</span>
+          </div>
+        {/each}
+      </div>
+      <div class="row">
+        <button type="button" class="btn btn-quiet" onclick={addRepl}>{m.imp_repl_add()}</button>
+        <button type="button" class="btn btn-quiet" onclick={resetRepl}>{m.imp_repl_reset()}</button>
+      </div>
+    </fieldset>
 
     <fieldset>
       <legend>{m.imp_cover()}</legend>
@@ -169,6 +241,49 @@
       </div>
     </fieldset>
     <p class="muted small">{m.imp_cover_hint()}</p>
+
+    <fieldset class="tags">
+      <legend>{m.imp_tags_title()}</legend>
+      <p class="muted small">{m.imp_tags_hint()}</p>
+      <div class="addrow">
+        <input
+          class="mono"
+          bind:value={newTag}
+          placeholder={m.imp_tags_add()}
+          aria-label={m.imp_tags_add()}
+          maxlength="64"
+          autocomplete="off"
+          spellcheck="false"
+          onkeydown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              addTags();
+            }
+          }}
+        />
+        <button type="button" class="btn btn-secondary" disabled={!newTag.trim()} onclick={addTags}>{m.imp_tags_add_btn()}</button>
+      </div>
+      <ul class="chips" aria-label={m.imp_tags_title()}>
+        {#each tagRemove as t (t)}
+          <li class="chip mono">
+            <span>{t}</span>
+            <button type="button" aria-label={m.imp_tags_remove({ tag: t })} onclick={() => dropTag(t)}><Icon name="close" /></button>
+          </li>
+        {/each}
+      </ul>
+      <div class="row">
+        <span class="muted small num">{m.imp_tags_count({ n: tagRemove.length })}</span>
+        <button type="button" class="btn btn-quiet" disabled={!info || (JSON.stringify(tagRemove) === JSON.stringify(info.defaultTagRemove) && tagUnknown)} onclick={resetTags}>{m.imp_tags_reset()}</button>
+      </div>
+      <label class="check">
+        <input type="checkbox" bind:checked={tagUnknown} />
+        <span>
+          {m.imp_tags_unknown()}
+          <small class="muted">{m.imp_tags_unknown_hint()}</small>
+        </span>
+      </label>
+      {#if info}<p class="muted small protected">{m.imp_tags_protected({ tags: info.protectedTags.join(", ") })}</p>{/if}
+    </fieldset>
 
     <div class="notes">
       <span class="label">{m.imp_notes_title()}</span>
@@ -384,7 +499,124 @@
   .btn-quiet:hover:not(:disabled) {
     background: var(--fj-bg);
   }
+  fieldset.repl,
+  fieldset.tags {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  fieldset.repl legend,
+  fieldset.tags legend {
+    margin-bottom: 0;
+  }
+  .rrow input,
+  .addrow input {
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: 12px;
+    border: 0;
+    background: var(--fj-bg);
+    box-shadow: inset 0 0 0 1px var(--fj-line);
+    color: var(--fj-text);
+    min-width: 0;
+  }
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .rows.off {
+    opacity: 0.45;
+  }
+  .rowhead,
+  .rrow {
+    display: grid;
+    grid-template-columns: 90px minmax(0, 160px) 44px minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+  }
+  .rowhead {
+    font-size: 13px;
+    color: var(--fj-muted);
+  }
+  .ch {
+    text-align: center;
+    font-size: 17px;
+  }
+  .icon-btn {
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 22px;
+    background: transparent;
+    color: var(--fj-muted);
+    display: inline-grid;
+    place-items: center;
+  }
+  .icon-btn:hover {
+    background: var(--fj-bg);
+    color: var(--fj-text);
+  }
+  .addrow {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .addrow input {
+    flex: 1;
+  }
+  .chips {
+    list-style: none;
+    margin: 0;
+    padding: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 220px;
+    overflow-y: auto;
+    border-radius: 14px;
+    background: var(--fj-bg);
+    box-shadow: inset 0 0 0 1px var(--fj-line);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: var(--fj-tint);
+    border-radius: 16px;
+    padding: 0 4px 0 12px;
+    min-height: 32px;
+    font-size: 13px;
+  }
+  .chip button {
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 14px;
+    background: transparent;
+    color: var(--fj-muted);
+    display: inline-grid;
+    place-items: center;
+  }
+  .chip button:hover {
+    background: var(--fj-bg);
+    color: var(--fj-text);
+  }
+  .chip :global(svg) {
+    width: 14px;
+    height: 14px;
+  }
+  .protected {
+    overflow-wrap: anywhere;
+  }
   @media (max-width: 720px) {
+    .rowhead,
+    .rrow {
+      grid-template-columns: 72px minmax(0, 1fr) 44px;
+    }
+    .cp {
+      display: none;
+    }
     section {
       padding: 22px 18px;
     }

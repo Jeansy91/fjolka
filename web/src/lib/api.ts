@@ -715,6 +715,17 @@ export interface ImportSettings {
   template: string;
   removeFromClient: boolean;
   cover: ImportCover;
+  /** Tags removed from imported files (and by the library cleanup); a trailing * matches a start. */
+  tagRemove: string[];
+  /** Also remove every tag that isn't known to be wanted. */
+  tagRemoveUnknown: boolean;
+  replacements: Replacements;
+}
+
+export interface Replacements {
+  /** Off: only "/" is replaced (Linux requires it). */
+  windows: boolean;
+  table: { from: string; to: string }[];
 }
 
 /** `ok`, `not_found`, `not_writable` or `not_set`. */
@@ -723,6 +734,68 @@ export interface ImportInfo extends ImportSettings {
   downloads: { paths: string[]; status: "ok" | "not_found" | "not_set" };
   placeholders: string[];
   defaultTemplate: string;
+  defaultTagRemove: string[];
+  defaultReplacements: Replacements;
+  protectedTags: string[];
+}
+
+export type CleanupCategory = "rename" | "tags" | "containers" | "lyrics" | "cover" | "orphans" | "folders";
+export const cleanupCategories: CleanupCategory[] = ["rename", "tags", "containers", "lyrics", "cover", "orphans", "folders"];
+
+export interface CleanupCounts {
+  pending: number;
+  applied: number;
+  ignored: number;
+  failed: number;
+  skipped: number;
+}
+
+export interface CleanupScan {
+  id: number;
+  status: "scanning" | "paused" | "ready" | "failed";
+  phase: "names" | "tracks" | "folders" | "done";
+  checkCover: boolean;
+  total: number;
+  done: number;
+  skipped: number;
+  foldersSeen: number;
+  error?: string;
+  startedAt: string;
+  finishedAt?: string;
+}
+
+export interface CleanupRun {
+  id: number;
+  kind: "apply" | "undo";
+  category: string;
+  status: "running" | "done" | "undone" | "failed";
+  total: number;
+  done: number;
+  failed: number;
+  summary: { applied?: number; skipped?: number; failed?: number; movedFiles?: number; undo?: { restored: number; failed: number } };
+  startedAt: string;
+  finishedAt?: string;
+  undoable: boolean;
+}
+
+export interface CleanupStatus {
+  library: "ok" | "not_set" | "not_found" | "not_writable";
+  path: string;
+  running: "" | "scan" | "apply" | "undo" | "trash";
+  scan?: CleanupScan;
+  counts: Record<CleanupCategory, CleanupCounts>;
+  run?: CleanupRun;
+  trash: { files: number; bytes: number };
+}
+
+export interface CleanupItem {
+  id: number;
+  category: CleanupCategory;
+  path: string;
+  /** Depends on the category: rename {from, to, conflict}, tags {removed: [{key, value, count}]}, containers {problems}, ... */
+  detail: Record<string, any>;
+  status: "pending" | "applied" | "ignored" | "failed" | "skipped";
+  error?: string;
 }
 
 export interface TemplatePreview {
@@ -730,6 +803,8 @@ export interface TemplatePreview {
   error?: string;
   single?: string;
   multi?: string;
+  many?: string;
+  special?: string;
 }
 
 export interface ImportReason {
@@ -1063,7 +1138,18 @@ export const api = {
   removeWanted: (mbid: string) => request<void>("DELETE", `/api/wanted/${mbid}`),
   importSettings: () => get<ImportInfo>("/api/settings/import"),
   setImportSettings: (s: Partial<ImportSettings>) => request<ImportInfo>("PUT", "/api/settings/import", s),
-  previewImportTemplate: (template: string, signal?: AbortSignal) => request<TemplatePreview>("POST", "/api/settings/import/preview", { template }, signal),
+  previewImportTemplate: (template: string, replacements?: Replacements, signal?: AbortSignal) =>
+    request<TemplatePreview>("POST", "/api/settings/import/preview", { template, replacements }, signal),
+  cleanupStatus: (signal?: AbortSignal) => get<CleanupStatus>("/api/cleanup", signal),
+  cleanupScan: (checkCover: boolean) => request<void>("POST", "/api/cleanup/scan", { checkCover }),
+  cleanupPause: () => request<void>("POST", "/api/cleanup/scan/pause"),
+  cleanupResume: () => request<void>("POST", "/api/cleanup/scan/resume"),
+  cleanupItems: (category: CleanupCategory, status: string, offset: number, limit: number, signal?: AbortSignal) =>
+    get<{ items: CleanupItem[]; total: number }>(`/api/cleanup/items${qs({ category, status: status || undefined, offset, limit })}`, signal),
+  cleanupIgnore: (ids: number[], ignore: boolean) => request<void>("POST", "/api/cleanup/ignore", { ids, ignore }),
+  cleanupApply: (category: CleanupCategory, ids: number[]) => request<void>("POST", "/api/cleanup/apply", { category, ids }),
+  cleanupUndo: () => request<void>("POST", "/api/cleanup/undo"),
+  cleanupEmptyTrash: () => request<void>("POST", "/api/cleanup/trash/empty"),
   imports: () => get<{ items: ImportItem[] }>("/api/imports").then((r) => r.items),
   importWith: (id: number, releaseMbid: string) => request<void>("POST", `/api/downloads/${id}/import`, { releaseMbid }),
   recheckImport: (id: number) => request<void>("POST", `/api/downloads/${id}/recheck`),

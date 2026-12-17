@@ -499,7 +499,7 @@ func TestImportUpgradeReplacesFilesAndKeepsWhatPeopleDid(t *testing.T) {
 		t.Fatalf("download: %s %q %+v", st, code, d)
 	}
 	names := listing(album)
-	if got := strings.Join(names, ","); got != "01 - Airbag.flac,02 - Paranoid Android.flac,03 - Karma Police.flac,cover.jpg" && !strings.HasPrefix(got, "01 - Airbag.flac") {
+	if got := strings.Join(names, ","); got != "01 Airbag.flac,02 Paranoid Android.flac,03 Karma Police.flac,cover.jpg" && !strings.HasPrefix(got, "01 Airbag.flac") {
 		t.Errorf("album folder: %s", got)
 	}
 	for _, f := range listing(album) {
@@ -523,11 +523,11 @@ func TestImportUpgradeReplacesFilesAndKeepsWhatPeopleDid(t *testing.T) {
 		t.Errorf("mp3 tracks left: %d %v", n, err)
 	}
 	var likedPath string
-	if err := e.pool.QueryRow(ctx, `SELECT t.path FROM likes l JOIN tracks t ON t.id = l.track_id WHERE l.user_id = $1`, e.anna.ID).Scan(&likedPath); err != nil || !strings.HasSuffix(likedPath, "03 - Karma Police.flac") {
+	if err := e.pool.QueryRow(ctx, `SELECT t.path FROM likes l JOIN tracks t ON t.id = l.track_id WHERE l.user_id = $1`, e.anna.ID).Scan(&likedPath); err != nil || !strings.HasSuffix(likedPath, "03 Karma Police.flac") {
 		t.Errorf("like moved to %q %v", likedPath, err)
 	}
 	var playPath string
-	if err := e.pool.QueryRow(ctx, `SELECT t.path FROM plays p JOIN tracks t ON t.id = p.track_id`).Scan(&playPath); err != nil || !strings.HasSuffix(playPath, "03 - Karma Police.flac") {
+	if err := e.pool.QueryRow(ctx, `SELECT t.path FROM plays p JOIN tracks t ON t.id = p.track_id`).Scan(&playPath); err != nil || !strings.HasSuffix(playPath, "03 Karma Police.flac") {
 		t.Errorf("play moved to %q %v", playPath, err)
 	}
 	_ = liked
@@ -548,7 +548,7 @@ func TestImportUpgradeFailureKeepsTheOldFiles(t *testing.T) {
 	album, _ := e.oldMP3Library(t)
 	e.exec(t, `UPDATE wanted_albums SET upgrade = true`)
 	// A file in the way of the temporary name makes writing the second file fail, after the first was copied.
-	block := filepath.Join(album, ".fjolka-"+itoa(id)+"-02 - Paranoid Android.flac")
+	block := filepath.Join(album, ".fjolka-"+itoa(id)+"-02 Paranoid Android.flac")
 	if err := os.MkdirAll(block, 0o755); err != nil {
 		t.Fatal(err)
 	}

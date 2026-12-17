@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"go.senan.xyz/taglib"
@@ -286,7 +285,7 @@ func TestJunkTagsRemoved(t *testing.T) {
 		dst := filepath.Join(dir, "out", "a."+ext)
 		writeRelease(t, src, dst)
 		got := tagsOf(t, dst)
-		for _, k := range []string{"COMMENT", "ENCODED_BY", "ENCODEDBY", "WWW", "DESCRIPTION", "PODCASTDESC", "URL", "ORGANIZATION", "ITUNNORM", "ENCODER", "GROUPING"} {
+		for _, k := range []string{"COMMENT", "ENCODED_BY", "ENCODEDBY", "WWW", "DESCRIPTION", "PODCASTDESC", "URL", "ITUNNORM", "ENCODER", "GROUPING"} {
 			if v, ok := got[k]; ok {
 				t.Errorf("%s: %s = %v was kept", ext, k, v)
 			}
@@ -299,8 +298,14 @@ func TestJunkTagsRemoved(t *testing.T) {
 				t.Errorf("%s: replay gain = %v", ext, got["REPLAYGAIN_TRACK_GAIN"])
 			}
 		}
-		if ext != "mp3" && !strings.Contains(strings.Join(got["LYRICS"], ""), "la la") {
-			t.Errorf("%s: lyrics = %v", ext, got["LYRICS"])
+		if v, ok := got["LYRICS"]; ok {
+			t.Errorf("%s: lyrics %v kept in the tags", ext, v)
+		}
+		// Label data stays.
+		if ext == "flac" || ext == "ogg" {
+			if !slices.Equal(got["ORGANIZATION"], []string{"grp"}) && !slices.Equal(got["LABEL"], []string{"grp"}) {
+				t.Errorf("%s: label = %v %v", ext, got["ORGANIZATION"], got["LABEL"])
+			}
 		}
 	}
 }

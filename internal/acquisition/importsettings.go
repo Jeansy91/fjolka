@@ -2,8 +2,11 @@ package acquisition
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"strings"
 
 	"github.com/jeansy91/fjolka/internal/importer"
 )
@@ -15,6 +18,9 @@ const (
 	SettingImportTemplate         = "import.template"
 	SettingImportRemoveFromClient = "import.remove_from_client"
 	SettingImportCover            = "import.cover"
+	SettingImportTagRemove        = "import.tag_remove"         // JSON array of tag names
+	SettingImportTagRemoveUnknown = "import.tag_remove_unknown" // "1" or "0"
+	SettingImportReplacements     = "import.replacements"       // JSON, see importer.Replacements
 )
 
 // ImportSettings say how finished downloads go into the library.
@@ -31,6 +37,18 @@ type ImportSettings struct {
 	// Cover is where the cover goes: folder (cover.jpg), embedded (in every
 	// file) or both.
 	Cover string `json:"cover"`
+	// TagRemove lists the tags that are removed from imported files (and by
+	// the library cleanup), case-insensitive, "*" at the end matches a start.
+	TagRemove []string `json:"tagRemove"`
+	// TagRemoveUnknown also removes every tag that isn't known to be wanted.
+	TagRemoveUnknown bool `json:"tagRemoveUnknown"`
+	// Replacements are the characters replaced in file names.
+	Replacements importer.Replacements `json:"replacements"`
+}
+
+// TagPolicy is the tag policy these settings make.
+func (c ImportSettings) TagPolicy() importer.TagPolicy {
+	return importer.TagPolicy{Remove: c.TagRemove, Keep: importer.DefaultKeep(), RemoveUnknown: c.TagRemoveUnknown}
 }
 
 // Library says whether the importer can write to the library folder.
@@ -54,6 +72,11 @@ type ImportInfo struct {
 	Downloads       Downloads `json:"downloads"`
 	Placeholders    []string  `json:"placeholders"`
 	DefaultTemplate string    `json:"defaultTemplate"`
+	// Defaults of the lists, for "reset to defaults".
+	DefaultTagRemove    []string              `json:"defaultTagRemove"`
+	DefaultReplacements importer.Replacements `json:"defaultReplacements"`
+	// ProtectedTags are never removed.
+	ProtectedTags []string `json:"protectedTags"`
 }
 
 // ErrBadImportSettings means a setting has an invalid value.
@@ -79,11 +102,14 @@ func (s *Service) ImportSettings(ctx context.Context) (ImportSettings, error) {
 		return out, err
 	}
 	out.RemoveFromClient = rm == "1"
-	if out.Cover, err = s.settings.Get(ctx, SettingImportCover, importer.CoverFolder); err != nil {
+	if out.Cover, err = s.settings.Get(ctx, SettingImportCover, importer.CoverEmbedded); err != nil {
 		return out, err
 	}
 	if !importer.ValidCoverMode(out.Cover) {
-		out.Cover = importer.CoverFolder
+		out.Cover = importer.CoverEmbedded
+	}
+	if err := s.readLists(ctx, &out); err != nil {
+		return out, err
 	}
 	if !importer.ValidMode(out.ModeTorrent) {
 		out.ModeTorrent = importer.ModeCopy
@@ -97,13 +123,78 @@ func (s *Service) ImportSettings(ctx context.Context) (ImportSettings, error) {
 	return out, nil
 }
 
+// readLists loads the removal list and the replacement table; a stored value
+// that no longer validates is replaced by the default.
+func (s *Service) readLists(ctx context.Context, out *ImportSettings) error {
+	out.TagRemove = importer.DefaultRemove()
+	raw, err := s.settings.Get(ctx, SettingImportTagRemove, "")
+	if err != nil {
+		return err
+	}
+	var list []string
+	if raw != "" && json.Unmarshal([]byte(raw), &list) == nil && checkRemoveList(list) == nil {
+		out.TagRemove = list
+	}
+	unk, err := s.settings.Get(ctx, SettingImportTagRemoveUnknown, "1")
+	if err != nil {
+		return err
+	}
+	out.TagRemoveUnknown = unk != "0"
+	out.Replacements = importer.DefaultReplacements()
+	raw, err = s.settings.Get(ctx, SettingImportReplacements, "")
+	if err != nil {
+		return err
+	}
+	var r importer.Replacements
+	if raw != "" && json.Unmarshal([]byte(raw), &r) == nil && r.Validate() == nil {
+		if r.Table == nil {
+			r.Table = []importer.Replacement{}
+		}
+		out.Replacements = r
+	}
+	return nil
+}
+
+// maxRemoveEntries bounds the removal list.
+const maxRemoveEntries = 500
+
+func checkRemoveList(list []string) error {
+	if len(list) > maxRemoveEntries {
+		return ErrBadImportSettings("the tag list is too long")
+	}
+	for _, e := range list {
+		if why := importer.ValidRemoveEntry(e); why != "" {
+			return ErrBadImportSettings(fmt.Sprintf("tag %q: %s", e, why))
+		}
+	}
+	return nil
+}
+
+// cleanRemoveList trims entries, drops empty lines and repeats (ignoring case).
+func cleanRemoveList(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := map[string]bool{}
+	for _, e := range in {
+		e = strings.TrimSpace(e)
+		if e == "" || seen[strings.ToUpper(e)] {
+			continue
+		}
+		seen[strings.ToUpper(e)] = true
+		out = append(out, e)
+	}
+	return out
+}
+
 // ImportInput changes the importer settings; nil fields stay as they are.
 type ImportInput struct {
-	ModeTorrent      *string `json:"modeTorrent"`
-	ModeUsenet       *string `json:"modeUsenet"`
-	Template         *string `json:"template"`
-	RemoveFromClient *bool   `json:"removeFromClient"`
-	Cover            *string `json:"cover"`
+	ModeTorrent      *string                `json:"modeTorrent"`
+	ModeUsenet       *string                `json:"modeUsenet"`
+	Template         *string                `json:"template"`
+	RemoveFromClient *bool                  `json:"removeFromClient"`
+	Cover            *string                `json:"cover"`
+	TagRemove        *[]string              `json:"tagRemove"`
+	TagRemoveUnknown *bool                  `json:"tagRemoveUnknown"`
+	Replacements     *importer.Replacements `json:"replacements"`
 }
 
 // SetImportSettings validates and stores the importer settings.
@@ -121,8 +212,35 @@ func (s *Service) SetImportSettings(ctx context.Context, in ImportInput) (Import
 			return ImportInfo{}, ErrBadImportSettings(err.Error())
 		}
 	}
+	if in.TagRemove != nil {
+		clean := cleanRemoveList(*in.TagRemove)
+		if err := checkRemoveList(clean); err != nil {
+			return ImportInfo{}, err
+		}
+		in.TagRemove = &clean
+	}
+	if in.Replacements != nil {
+		if err := in.Replacements.Validate(); err != nil {
+			return ImportInfo{}, ErrBadImportSettings(err.Error())
+		}
+	}
 	store := func(key, value string) error { return s.settings.Set(ctx, key, value) }
 	var err error
+	if in.TagRemove != nil {
+		b, _ := json.Marshal(*in.TagRemove)
+		err = errors.Join(err, store(SettingImportTagRemove, string(b)))
+	}
+	if in.TagRemoveUnknown != nil {
+		v := "0"
+		if *in.TagRemoveUnknown {
+			v = "1"
+		}
+		err = errors.Join(err, store(SettingImportTagRemoveUnknown, v))
+	}
+	if in.Replacements != nil {
+		b, _ := json.Marshal(*in.Replacements)
+		err = errors.Join(err, store(SettingImportReplacements, string(b)))
+	}
 	if in.ModeTorrent != nil {
 		err = errors.Join(err, store(SettingImportModeTorrent, *in.ModeTorrent))
 	}
@@ -156,7 +274,8 @@ func (s *Service) ImportInfo(ctx context.Context) (ImportInfo, error) {
 	if err != nil {
 		return ImportInfo{}, err
 	}
-	return ImportInfo{ImportSettings: cfg, Library: s.LibraryStatus(), Downloads: s.DownloadsStatus(), Placeholders: importer.Placeholders, DefaultTemplate: importer.DefaultTemplate}, nil
+	return ImportInfo{ImportSettings: cfg, Library: s.LibraryStatus(), Downloads: s.DownloadsStatus(), Placeholders: importer.Placeholders, DefaultTemplate: importer.DefaultTemplate,
+		DefaultTagRemove: importer.DefaultRemove(), DefaultReplacements: importer.DefaultReplacements(), ProtectedTags: importer.Protected}, nil
 }
 
 // LibraryStatus checks the library folder.
@@ -191,23 +310,33 @@ func (s *Service) DownloadsStatus() Downloads {
 	return d
 }
 
-// Preview is a template applied to two example albums.
+// Preview is a template applied to example albums.
 type Preview struct {
 	OK bool `json:"ok"`
 	// Error says what is wrong with the template.
 	Error string `json:"error,omitempty"`
-	// Single and Multi are paths for an album of one disc and one of two discs.
-	Single string `json:"single,omitempty"`
-	Multi  string `json:"multi,omitempty"`
+	// Single, Multi and Many are paths for an album of one disc, of two discs
+	// and of twelve; Special has characters that file names can't hold.
+	Single  string `json:"single,omitempty"`
+	Multi   string `json:"multi,omitempty"`
+	Many    string `json:"many,omitempty"`
+	Special string `json:"special,omitempty"`
 }
 
-// PreviewTemplate renders a template for example data. It does not store anything.
-func PreviewTemplate(tpl string) Preview {
+// PreviewTemplate renders a template for example data with the given
+// replacement table (nil: the default). It does not store anything.
+func PreviewTemplate(tpl string, repl *importer.Replacements) Preview {
 	t, err := importer.ParseTemplate(tpl)
 	if err != nil {
 		return Preview{Error: err.Error()}
 	}
-	d := importer.Data{AlbumArtist: "Radiohead", Artist: "Radiohead", Album: "OK Computer", Year: 1997, Title: "Paranoid Android", Track: 2, Disc: 1, Discs: 1, Ext: "flac"}
+	if repl != nil {
+		if err := repl.Validate(); err != nil {
+			return Preview{Error: err.Error()}
+		}
+		t = t.With(*repl)
+	}
+	d := importer.Data{AlbumArtist: "Radiohead", AlbumArtistCurrent: "Radiohead", Artist: "Radiohead", Album: "OK Computer", Year: 1997, Title: "Paranoid Android", Track: 2, Disc: 1, Discs: 1, Ext: "flac"}
 	single, err := t.Render(d)
 	if err != nil {
 		return Preview{Error: err.Error()}
@@ -217,5 +346,15 @@ func PreviewTemplate(tpl string) Preview {
 	if err != nil {
 		return Preview{Error: err.Error()}
 	}
-	return Preview{OK: true, Single: single, Multi: multi}
+	d.Album, d.Discs, d.Disc, d.Track, d.Title, d.Year = "Complete Works", 12, 2, 3, "Allegro", 2010
+	many, err := t.Render(d)
+	if err != nil {
+		return Preview{Error: err.Error()}
+	}
+	d = importer.Data{AlbumArtist: "AC/DC", AlbumArtistCurrent: "AC/DC", Artist: "AC/DC", Album: "Who Made Who", Year: 1986, Title: `Who Made Who? <live> "88" | a\b: 50*50 ∕ x`, Track: 7, Disc: 1, Discs: 1, Ext: "flac"}
+	special, err := t.Render(d)
+	if err != nil {
+		return Preview{Error: err.Error()}
+	}
+	return Preview{OK: true, Single: single, Multi: multi, Many: many, Special: special}
 }

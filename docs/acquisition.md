@@ -227,10 +227,16 @@ services:
    comparison, and nothing is written. Equal releases are told apart by: the release the files are
    tagged with, clean over unknown over explicit (as for artwork), official, CD or digital over
    vinyl, worldwide release, earliest.
-5. **Name.** The template (default `{albumartist}/{album} ({year})/{disc:?}{track:02} - {title}.{ext}`; `{disc:?}` gives `1-`
-   only for releases of several discs) is applied to the release. Characters that Windows or Linux forbid
-   become `_`, trailing dots and spaces go, reserved names such as `CON` get a prefix, names are cut on a character boundary
-   (120 bytes for folders, 150 for files, 230 for the whole path). `{year}` is the release's year, else that of the release group.
+5. **Name.** The template (default `{albumartist_current}/{album} ({year})/{disc-}{track:02} {title}.{ext}`) is applied to the release,
+   which gives Picard's file names: `01 Airbag.flac`, with several discs `2-03 The Tourist.flac` (`02-03 ...` from ten discs).
+   `{disc-}` is `1-` only for releases of several discs (`{disc:?}` is the older spelling of the same). The folder part of the template stays as set.
+   Characters a file name can't hold are swapped for look-alikes from the **replacement table** (see below), not `_`. Trailing dots and spaces go, reserved names such as `CON` get a prefix,
+   names are cut on a character boundary (120 bytes for folders, 150 for files, 230 for the whole path). `{year}` is the release's year, else that of the release group.
+
+   *Which artist name goes into the folder?* `{albumartist_current}` is the artist's **current MusicBrainz name** (`Artist.Name` of the credit), so a band that renamed itself
+   (Eskimo Callboy, now Electric Callboy, same MBID) always lands in one folder, whatever the release credited. `{albumartist}` is the name as **credited on this release** and `{artist}` the track artist.
+   The **tags always keep the credited name**; only file and folder names use the current one. When the current name is unknown `{albumartist_current}` falls back to the credited one.
+   Folders already in the library are not renamed by the import; "Bibliothek aufräumen" does that, see [library-cleanup.md](library-cleanup.md).
 6. **Check.** The album is **not imported when it is in the library already** (same release group, release, or artist and title)
    or when a target file exists: reason `already_in_library` or `target_exists`. Fjolka never overwrites a file. A better copy of an album is the one exception, see Upgrades.
 7. **Write.** Each file is written to a hidden temporary name (`.fjolka-<id>-…`, which the scanner ignores)
@@ -247,17 +253,20 @@ Written from the chosen release, the audio stays untouched: title, artist, album
 `ORIGINALDATE` (release group), media, release country and status, `MUSICBRAINZ_ALBUMID`, `_RELEASEGROUPID`, `_ARTISTID`, `_ALBUMARTISTID`,
 `_TRACKID` (recording), `_RELEASETRACKID`, and `COMPILATION` for Various Artists. The source file is never modified: tags are written to the copy.
 
-**Cleanup.** Every other tag is subject to the `TagPolicy` (`internal/importer/policy.go`, `DefaultTagPolicy`), the one place that decides what stays:
+**Cleanup.** Every other tag is subject to the `TagPolicy` (`internal/importer/policy.go`), the one place that decides what stays:
 
-- `Remove` is checked first: `COMMENT*`, `DESCRIPTION`, `ENCODER*`, `ENCODED_BY`, `SOFTWARE`, `RIPPER`, `ORGANIZATION`, `URL`, `WWW*`, `ITUN*` (iTunNORM, iTunSMPB), `PUBLISHER`, `GROUPING` and a few more.
-- `Keep` stays as it is: `GENRE`, `LYRICS` (also `UNSYNCEDLYRICS`, `USLT`), `REPLAYGAIN_*`, `R128_*`, credits (`COMPOSER`, `LYRICIST`, `CONDUCTOR`, ...), `LABEL`, `CATALOGNUMBER`, `BARCODE`, `ISRC`,
-  `ASIN`, `WORK`, `MOVEMENT*`, sort tags, other `MUSICBRAINZ_*` and `ACOUSTID_*`.
-- `RemoveUnknown` (on) drops every tag in neither list. Entries compare case-insensitively; a trailing `*` matches a prefix.
+- **Protected** tags are never removed, whatever the list says (`importer.Protected`): `MUSICBRAINZ_*`, `ACOUSTID_*`, `REPLAYGAIN_*`, `R128_*`, `ISRC`, `LABEL`, `ORGANIZATION`, `PUBLISHER`,
+  catalog number and barcode tags, `GENRE`, credits (`COMPOSER`, `LYRICIST`, `CONDUCTOR`, `PERFORMER*`, ...), sort tags, `RELEASETYPE`, `COMPILATION`/`TCMP`, totals and `METADATA_BLOCK_PICTURE` (the embedded picture).
+  `ORGANIZATION` and `PUBLISHER` used to be removed; they are protected now because they hold the label for many taggers. The settings screen lists them.
+- The **removal list** (`import.tag_remove`, Settings, Downloads, Import, "Diese Tags entfernen") is edited as chips: add, remove, reset to defaults. Entries compare case-insensitively;
+  a trailing `*` matches a prefix (`COMMENT*`). The defaults are the former built-in removals plus all tags of the owner's Picard "Delete Comments" list (`DefaultRemove`, 72 entries).
+  Entries that name a protected tag are refused on save.
+- **Remove unknown tags** (`import.tag_remove_unknown`, off by default): drops every tag that is neither protected nor otherwise known. An explicit switch because it deletes things nobody listed.
 - Identical repeated values are collapsed ("ARTIST=A" twice); different values of a multi-valued tag (several artists, genres) stay.
+- **Lyrics in tags** (`LYRICS`, `UNSYNCEDLYRICS`, `USLT`, `SYLT`) are removed from the audio file. Before that the text is written to `<name>.lrc` next to the file, unless one exists; nothing is lost.
 
-The defaults are meant to be adapted to a MusicBrainz Picard setup (tagging options): change the struct, nothing else. The rename template is likewise one setting.
 `importer.PlanTags` / `PlanCleanup` return a `TagChange` (result, removed, changed) without touching a file, and `importer.PlanRename` returns a `RenamePlan`;
-a later library cleanup can show them as a dry-run preview.
+the library cleanup shows them as a dry-run preview.
 
 **One tag container per file.** Tags stored twice confuse tools that read MusicBrainz IDs. After writing, `importer.StripExtraTags` leaves one container:
 an MP3 keeps one ID3v2.4 tag (TagLib writes v2.4; ID3v1 and APEv2 blocks at the end and extra stacked ID3v2 tags are removed), a FLAC file keeps its first Vorbis comment block
@@ -269,24 +278,36 @@ A hard link is only used when the tags already equal the planned ones and the fi
 
 ### Cover
 
-Setting **Save the cover** (`import.cover`): `folder` (default: `cover.jpg` in the album folder), `embedded` (in every file) or `both`.
+Setting **Save the cover** (`import.cover`): `folder` (`cover.jpg` in the album folder), `embedded` (in every file, the default for new installs) or `both`.
 The image is the one Fjolka's artwork system chooses for the new album (`artwork.Service.Pick`: the preference clean, fill or local, a retouched or manually chosen cover),
 and the cover of the download only when there is none (or a picture embedded in the downloaded files). A cover file that exists is never replaced.
 Embedded covers are the front cover only, a JPEG of at most 1000 pixels (ffmpeg through `imaging.Service.JPEG`; small JPEGs are kept as they are) and
 **replace** all pictures the file had. Files are written to a temporary copy and renamed, so a seeded hard link is never changed.
-`importer.PlanCover` / `ApplyCover` take any folder and files, so a later library cleanup can use them with a preview. Without ffmpeg JPEG and small PNG covers are used as they are.
+`importer.PlanCover` / `ApplyCover` take any folder and files; the library cleanup uses them with a preview. For new installs the default is `embedded`; a stored choice is never changed. Without ffmpeg JPEG and small PNG covers are used as they are.
 After a new cover file the album folder is read again (`Scanner.RescanPath`), because an unchanged audio file would not show the new folder image.
 
 ### Lyrics
 
-After the import Fjolka asks LRCLIB (`internal/lyrics`, respects `FJOLKA_LYRICS_ONLINE`) for each track without lyrics and saves the answer as `<name>.lrc` next to the audio:
-synced if available, else the plain text (the library reads both from a `.lrc`). Lyrics in the tags, a `.lrc` in the download (copied along) or an existing file are kept and not asked for.
-Lookups run one at a time with a pause of one second; a missing answer or an unreachable LRCLIB changes nothing but the count in the summary (`Lyrics: 12 of 14` in the activity list).
-Nothing else is written for songs without lyrics.
+Embedded lyrics are taken out of the audio file (see Tags) and kept as `<name>.lrc`: the importer extracts them (synced text as it is, plain text as plain `.lrc`) when no `.lrc` exists.
+After that Fjolka asks LRCLIB (`internal/lyrics`, respects `FJOLKA_LYRICS_ONLINE`) for each track still without lyrics and saves the answer as `<name>.lrc`:
+synced if available, else the plain text (the library reads both from a `.lrc`). A `.lrc` in the download (copied along) or an existing file is kept and not asked for.
+In move mode the source files are only deleted when their lyrics are safe in a file. Lookups run one at a time with a pause of one second; a missing answer or an unreachable LRCLIB changes nothing but the count in the summary (`Lyrics: 12 of 14` in the activity list).
+
+### ID3
+
+An MP3 gets exactly one ID3v2.4 tag; no ID3v1 and no APEv2 (see "One tag container per file").
+
+### File name replacements
+
+Settings, Downloads, Import, "Ersatzzeichen für Dateinamen" (`import.replacements`, JSON `{"windows": true, "table": [{"from", "to"}]}`). The defaults follow Picard:
+`\` → `⧵`, `/` → `∕` (U+2215), `"` → `″`, `*` → `＊`, `:` → `꞉`, `<` → `＜`, `>` → `＞`, `?` → `？`, `|` → `ǀ`. A `/` that is part of a **title** becomes `∕` with spaces around it
+when the title already has the look-alike (Picard's rule); in artist and album names it is `∕`. Rows can be added, removed and reset. A row is valid when "from" is one printable character, used once, and "to" has at most 8 bytes,
+contains no `/`, `\` or control character (it may be empty, then the character is dropped). The switch **Windows-kompatible Dateinamen** (`windows` in the same setting, on by default) decides whether the table applies:
+off, only `/` and NUL are replaced (what Linux needs). The live preview and the cleanup use the same table. A NUL byte never survives.
 
 ### Modes
 
-Settings, Downloads, Import (admin; stored as `import.mode_torrent`, `import.mode_usenet`, `import.template`, `import.remove_from_client`, `import.cover`):
+Settings, Downloads, Import (admin; stored as `import.mode_torrent`, `import.mode_usenet`, `import.template`, `import.remove_from_client`, `import.cover`, `import.tag_remove`, `import.tag_remove_unknown`, `import.replacements`):
 
 | Mode | What happens | Default for |
 |------|--------------|-------------|

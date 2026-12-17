@@ -72,7 +72,7 @@ func TestImportCleansTags(t *testing.T) {
 	for file, title := range okcFiles {
 		testaudio.Write(t, filepath.Join(dir, file), map[string]string{
 			"title": title, "artist": "radiohead", "comment": "ripped by somebody", "encoded_by": "group", "WWW": "http://example.org",
-			"description": "d", "organization": "group", "genre": "Alternative", "REPLAYGAIN_TRACK_GAIN": "-3.2 dB", "lyrics": "embedded words",
+			"description": "d", "genre": "Alternative", "REPLAYGAIN_TRACK_GAIN": "-3.2 dB", "lyrics": "embedded words",
 		})
 	}
 	id := e.completed(t, "torrent", dir)
@@ -82,17 +82,17 @@ func TestImportCleansTags(t *testing.T) {
 	if st, code := e.status(t, id); st != "imported" {
 		t.Fatalf("%s %s", st, code)
 	}
-	got := tags(t, filepath.Join(e.lib, "Radiohead", "OK Computer (1997)", "02 - Paranoid Android.flac"))
+	got := tags(t, filepath.Join(e.lib, "Radiohead", "OK Computer (1997)", "02 Paranoid Android.flac"))
 	for _, k := range []string{"COMMENT", "ENCODED_BY", "WWW", "DESCRIPTION", "ORGANIZATION"} {
 		if v, ok := got[k]; ok {
 			t.Errorf("%s = %v was kept", k, v)
 		}
 	}
-	if got["GENRE"][0] != "Alternative" || got["REPLAYGAIN_TRACK_GAIN"][0] != "-3.2 dB" || got["LYRICS"][0] != "embedded words" {
+	if got["GENRE"][0] != "Alternative" || got["REPLAYGAIN_TRACK_GAIN"][0] != "-3.2 dB" {
 		t.Errorf("wanted tags lost: %v", got)
 	}
 	// The download itself is untouched (copy mode).
-	if old := tags(t, filepath.Join(dir, "02 paranoid android.flac")); len(old["ORGANIZATION"]) == 0 {
+	if old := tags(t, filepath.Join(dir, "02 paranoid android.flac")); len(old["DESCRIPTION"]) == 0 {
 		t.Errorf("source changed: %v", old)
 	}
 	if d, _ := e.svc.Downloads(ctx, 0); len(d) != 1 || d[0].Summary == nil || d[0].Summary.TagsCleaned != 3 {
@@ -115,7 +115,7 @@ func TestImportDuplicateTagContainers(t *testing.T) {
 	if st, code := e.status(t, id); st != "imported" {
 		t.Fatalf("%s %s", st, code)
 	}
-	rep, err := importer.InspectTags(filepath.Join(e.lib, "Radiohead", "OK Computer (1997)", "02 - Paranoid Android.mp3"))
+	rep, err := importer.InspectTags(filepath.Join(e.lib, "Radiohead", "OK Computer (1997)", "02 Paranoid Android.mp3"))
 	if err != nil || !rep.Clean() {
 		t.Errorf("tags are stored twice: %v %v", rep, err)
 	}
@@ -180,7 +180,7 @@ func TestImportCoverSettingAndChoice(t *testing.T) {
 					t.Errorf("cover.jpg: %d px %s, want %d px jpeg", px, f, want)
 				}
 			}
-			for _, name := range []string{"01 - Airbag.flac", "02 - Paranoid Android.flac", "03 - Karma Police.flac"} {
+			for _, name := range []string{"01 Airbag.flac", "02 Paranoid Android.flac", "03 Karma Police.flac"} {
 				img, _ := taglib.ReadImage(filepath.Join(album, name))
 				if (len(img) > 0) != tc.wantEmbed {
 					t.Errorf("%s: embedded picture %v, want %v", name, len(img) > 0, tc.wantEmbed)
@@ -256,7 +256,7 @@ func TestImportCoverSettingAndChoice(t *testing.T) {
 		if img, _ := taglib.ReadImage(filepath.Join(dir, "01 airbag.flac")); len(img) != 0 {
 			t.Error("the seeded file got a picture")
 		}
-		if img, _ := taglib.ReadImage(filepath.Join(e.lib, "Radiohead", "OK Computer (1997)", "01 - Airbag.flac")); len(img) == 0 {
+		if img, _ := taglib.ReadImage(filepath.Join(e.lib, "Radiohead", "OK Computer (1997)", "01 Airbag.flac")); len(img) == 0 {
 			t.Error("the library file got no picture")
 		}
 	})
@@ -303,13 +303,13 @@ func TestImportSavesLyrics(t *testing.T) {
 		b, _ := os.ReadFile(filepath.Join(album, name))
 		return string(b)
 	}
-	if got := read("01 - Airbag.lrc"); got != "[00:01.00]in the next world war\n" {
+	if got := read("01 Airbag.lrc"); got != "[00:01.00]in the next world war\n" {
 		t.Errorf("synced lyrics: %q", got)
 	}
-	if got := read("02 - Paranoid Android.lrc"); got != "[00:02.00]from the download\n" {
+	if got := read("02 Paranoid Android.lrc"); got != "[00:02.00]from the download\n" {
 		t.Errorf("the download's lyrics: %q", got)
 	}
-	if got := read("03 - Karma Police.lrc"); got != "arrest this man\n" {
+	if got := read("03 Karma Police.lrc"); got != "arrest this man\n" {
 		t.Errorf("plain lyrics: %q", got)
 	}
 	if asked.Load() != 2 {

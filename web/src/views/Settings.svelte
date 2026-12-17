@@ -8,6 +8,7 @@
   import { toast } from "../lib/toast.svelte";
   import { qualities, streaming, type Quality } from "../lib/stream.svelte";
   import Icon, { type IconName } from "../components/Icon.svelte";
+  import CleanupSection from "../components/CleanupSection.svelte";
   import CoverCheckSection from "../components/CoverCheckSection.svelte";
   import DownloadsSettings from "../components/DownloadsSettings.svelte";
   import RetouchCard from "../components/RetouchCard.svelte";
@@ -23,6 +24,7 @@
       { id: "apps", label: m.apps_section(), icon: "phone", admin: false },
       { id: "library", label: m.library_section(), icon: "disc", admin: true },
       { id: "covers", label: m.covercheck_section(), icon: "imagecheck", admin: true },
+      { id: "cleanup", label: m.cl_section(), icon: "broom", admin: true },
       { id: "requests", label: m.requests_section(), icon: "inbox", admin: true },
       { id: "downloads", label: m.downloads_section(), icon: "download", admin: true },
       { id: "people", label: m.users_section(), icon: "people", admin: true },
@@ -721,6 +723,8 @@
         <RetouchCard />
       {:else if active === "covers"}
         <CoverCheckSection />
+      {:else if active === "cleanup"}
+        <CleanupSection />
       {:else if active === "requests"}
         <section class="card">
           <h2>{m.req_set_title()}</h2>

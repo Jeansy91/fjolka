@@ -25,6 +25,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/artistinfo"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/cleanup"
 	"github.com/jeansy91/fjolka/internal/covercheck"
 	"github.com/jeansy91/fjolka/internal/discovery"
 	"github.com/jeansy91/fjolka/internal/imaging"
@@ -50,11 +51,13 @@ type Server struct {
 	acq     *acquisition.Service
 	// covercheck is nil when there is no cover check; its endpoints answer 404.
 	covercheck *covercheck.Service
-	auth       *auth.Service
-	tc         *transcode.Service
-	img        *imaging.Service
-	lyrics     *lyrics.Service
-	apps       *auth.AppPasswords
+	// cleanup is nil when the library cleanup is off; its endpoints answer 404.
+	cleanup *cleanup.Service
+	auth    *auth.Service
+	tc      *transcode.Service
+	img     *imaging.Service
+	lyrics  *lyrics.Service
+	apps    *auth.AppPasswords
 	// subsonic serves /rest; nil when there is no database pool or app passwords.
 	subsonic http.Handler
 	// musicDir is the absolute library root; files outside it are never served.
@@ -91,6 +94,8 @@ type Deps struct {
 	Retouch *retouch.Service
 	// CoverCheck is optional; without it the cover check endpoints answer 404.
 	CoverCheck *covercheck.Service
+	// Cleanup is optional; without it the cleanup endpoints answer 404.
+	Cleanup *cleanup.Service
 	// Acquisition is optional; without it the request endpoints answer 404.
 	Acquisition *acquisition.Service
 	// Transcoder is optional; without it only original files are served.
@@ -122,7 +127,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	srv := &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, cleanup: d.Cleanup, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords,
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
@@ -264,6 +269,15 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/albums/{id}/retouch/accept", s.admin(s.retouchAction(s.retouch.Accept)))
 	api.HandleFunc("POST /api/albums/{id}/retouch/reject", s.admin(s.retouchAction(s.retouch.Reject)))
 	api.HandleFunc("POST /api/albums/{id}/retouch/restore", s.admin(s.retouchActionIf(s.retouch.Restore, func() bool { return s.retouch != nil })))
+	api.HandleFunc("GET /api/cleanup", s.admin(s.cleanupStatus))
+	api.HandleFunc("POST /api/cleanup/scan", s.admin(s.cleanupScan))
+	api.HandleFunc("POST /api/cleanup/scan/pause", s.admin(s.cleanupPause))
+	api.HandleFunc("POST /api/cleanup/scan/resume", s.admin(s.cleanupResume))
+	api.HandleFunc("GET /api/cleanup/items", s.admin(s.cleanupItems))
+	api.HandleFunc("POST /api/cleanup/ignore", s.admin(s.cleanupIgnore))
+	api.HandleFunc("POST /api/cleanup/apply", s.admin(s.cleanupApply))
+	api.HandleFunc("POST /api/cleanup/undo", s.admin(s.cleanupUndo))
+	api.HandleFunc("POST /api/cleanup/trash/empty", s.admin(s.cleanupEmptyTrash))
 	api.HandleFunc("GET /api/covercheck/status", s.admin(s.coverCheckStatus))
 	api.HandleFunc("POST /api/covercheck/run", s.admin(s.runCoverCheck))
 	api.HandleFunc("PUT /api/covercheck/settings", s.admin(s.setCoverCheckSettings))
