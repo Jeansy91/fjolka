@@ -120,106 +120,34 @@
     return out.map((g) => ({ ...g, minutes: Math.max(1, Math.round(g.minutes / 60000)) }));
   });
 
-  // Disc navigation prototypes (?disc=a accordion, ?disc=b side rail) only for
-  // big box sets: at least 3 discs and a list taller than about two screens.
-  const variant: "a" | "b" = new URLSearchParams(location.search).get("disc") === "b" ? "b" : "a";
+  // Big box sets (at least 3 discs, list taller than about two screens) get a
+  // collapsible disc accordion; otherwise plain "CD n" headings.
   const ROW_H = 56;
   let vh = $state(innerHeight);
-  let vw = $state(innerWidth);
-  const bigBox = $derived(!!album && groups.length >= 3 && album.tracks.length * ROW_H > 2 * vh);
-  const accordion = $derived(bigBox && variant === "a");
-  const sideNav = $derived(bigBox && variant === "b");
-
-  // The app header is sticky and its height differs on phones (two rows), so it is measured.
-  let hdr = $state(72);
-  $effect(() => {
-    const header = document.querySelector("header");
-    if (!header) return;
-    const measure = () => (hdr = header.offsetHeight);
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(header);
-    return () => ro.disconnect();
-  });
+  const accordion = $derived(!!album && groups.length >= 3 && album.tracks.length * ROW_H > 2 * vh);
 
   const playingHere = $derived(player.current && album && player.current.album.id === album.id ? player.current.id : null);
 
-  // Variant A: open discs. Initially the playing disc of this album, else CD 1.
+  // Open discs, reset per album: the disc with the playing track, else the first.
   let openDiscs = $state<number[]>([]);
   let openFor = -1;
   $effect(() => {
-    if (!album || !accordion || openFor === album.id) return;
+    if (!album || openFor === album.id) return;
     openFor = album.id;
     const cur = untrack(() => album!.tracks.find((t) => t.id === playingHere));
-    openDiscs = [cur ? (cur.discNo ?? 1) : groups[0].no];
+    openDiscs = [cur ? (cur.discNo ?? 1) : (groups[0]?.no ?? 1)];
   });
-  const allOpen = $derived(openDiscs.length >= groups.length);
+  const allOpen = $derived(groups.length > 0 && groups.every((g) => openDiscs.includes(g.no)));
   function toggleDisc(no: number) {
     openDiscs = openDiscs.includes(no) ? openDiscs.filter((n) => n !== no) : [...openDiscs, no];
   }
+  // Starts at the disc's first track and continues with the following discs.
   function playDisc(start: number) {
     if (album) player.playTracks(album.tracks, start, `album:${album.id}`);
   }
-
-  // Variant B: the active disc follows the scroll position.
-  let activeDisc = $state(1);
-  let listInView = $state(false);
-  let pickerOpen = $state(false);
-  let listEl = $state<HTMLElement>();
-  let pillRoot = $state<HTMLElement>();
-  $effect(() => {
-    if (!sideNav || !listEl) return;
-    activeDisc = groups[0].no;
-    const update = () => {
-      const line = hdr + 16;
-      let cur = groups[0].no;
-      for (const g of groups) {
-        const el = document.getElementById(`disc-${g.no}`);
-        if (el && el.getBoundingClientRect().top <= line) cur = g.no;
-      }
-      activeDisc = cur;
-    };
-    const heads = groups.map((g) => document.getElementById(`disc-${g.no}`)).filter((e): e is HTMLElement => !!e);
-    const io = new IntersectionObserver(update, { rootMargin: `-${hdr + 17}px 0px 0px 0px`, threshold: [0, 1] });
-    heads.forEach((h) => io.observe(h));
-    const vis = new IntersectionObserver(([e]) => (listInView = e.isIntersecting), { threshold: 0 });
-    vis.observe(listEl);
-    update();
-    return () => {
-      io.disconnect();
-      vis.disconnect();
-    };
-  });
-  function goDisc(no: number) {
-    pickerOpen = false;
-    activeDisc = no;
-    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    document.getElementById(`disc-${no}`)?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
-  }
-  $effect(() => {
-    if (!pickerOpen) return;
-    const away = (e: PointerEvent) => {
-      if (!pillRoot?.contains(e.target as Node)) pickerOpen = false;
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        pickerOpen = false;
-        pillRoot?.querySelector<HTMLElement>(".pill")?.focus();
-      }
-    };
-    addEventListener("pointerdown", away);
-    addEventListener("keydown", key);
-    return () => {
-      removeEventListener("pointerdown", away);
-      removeEventListener("keydown", key);
-    };
-  });
-  $effect(() => {
-    if (!listInView || vw >= 1100) pickerOpen = false;
-  });
 </script>
 
-<svelte:window bind:innerHeight={vh} bind:innerWidth={vw} />
+<svelte:window bind:innerHeight={vh} />
 
 {#if status === "missing"}
   <NotFound />
@@ -288,7 +216,7 @@
       </li>
     {/snippet}
 
-    <div class="tracklist" style:--hdr={`${hdr}px`}>
+    <div class="tracklist">
       {#if accordion}
         <div class="expand-all">
           <button type="button" class="linkbtn" onclick={() => (openDiscs = allOpen ? [] : groups.map((g) => g.no))}>
@@ -299,7 +227,7 @@
           {#each groups as g (g.no)}
             {@const open = openDiscs.includes(g.no)}
             <section class="dgroup">
-              <div class="dhead" id={`disc-${g.no}`}>
+              <div class="dhead">
                 <button type="button" class="dtoggle" aria-expanded={open} aria-controls={`discbody-${g.no}`} onclick={() => toggleDisc(g.no)}>
                   <span class="chev" class:open><Icon name="chevron" size={18} /></span>
                   <span class="dname">{m.disc({ number: String(g.no) })}</span>
@@ -309,7 +237,7 @@
                   <Icon name="play" size={14} />
                 </button>
               </div>
-              <div class="dbody" class:open id={`discbody-${g.no}`} role="region" aria-label={m.disc({ number: String(g.no) })}>
+              <div class="dbody" class:open id={`discbody-${g.no}`}>
                 <ol class="dinner">
                   {#each album.tracks.slice(g.start, g.start + g.count) as t, k (t.id)}
                     {@render row(t, g.start + k)}
@@ -320,45 +248,14 @@
           {/each}
         </div>
       {:else}
-        <div class="layout" class:withrail={sideNav} bind:this={listEl}>
-          <ol class="tracks card">
-            {#each album.tracks as t, i (t.id)}
-              {#if multiDisc && (i === 0 || (album.tracks[i - 1].discNo ?? 1) !== (t.discNo ?? 1))}
-                <li class="disc muted" id={`disc-${t.discNo ?? 1}`}>{m.disc({ number: String(t.discNo ?? 1) })}</li>
-              {/if}
-              {@render row(t, i)}
-            {/each}
-          </ol>
-          {#if sideNav}
-            <nav class="rail" aria-label={m.disc_nav()}>
-              {#each groups as g (g.no)}
-                <button type="button" class="ritem" class:active={activeDisc === g.no} aria-current={activeDisc === g.no ? "true" : undefined} onclick={() => goDisc(g.no)}>
-                  <span>{m.disc({ number: String(g.no) })}</span>
-                  <span class="rcount num">{g.count}</span>
-                </button>
-              {/each}
-            </nav>
-          {/if}
-        </div>
-      {/if}
-
-      {#if sideNav && listInView}
-        <div class="pillwrap" bind:this={pillRoot}>
-          {#if pickerOpen}
-            <div class="picker card" role="menu" aria-label={m.disc_nav()}>
-              {#each groups as g (g.no)}
-                <button type="button" role="menuitem" class="ritem" class:active={activeDisc === g.no} onclick={() => goDisc(g.no)}>
-                  <span>{m.disc({ number: String(g.no) })}</span>
-                  <span class="rcount num">{m.track_count({ count: String(g.count) })}</span>
-                </button>
-              {/each}
-            </div>
-          {/if}
-          <button type="button" class="pill" aria-haspopup="menu" aria-expanded={pickerOpen} onclick={() => (pickerOpen = !pickerOpen)}>
-            {m.disc({ number: String(activeDisc) })}
-            <Icon name="chevron" size={16} />
-          </button>
-        </div>
+        <ol class="tracks card">
+          {#each album.tracks as t, i (t.id)}
+            {#if multiDisc && (i === 0 || (album.tracks[i - 1].discNo ?? 1) !== (t.discNo ?? 1))}
+              <li class="disc muted">{m.disc({ number: String(t.discNo ?? 1) })}</li>
+            {/if}
+            {@render row(t, i)}
+          {/each}
+        </ol>
       {/if}
     </div>
 
@@ -522,17 +419,9 @@
     padding: 8px;
   }
   .disc {
-    scroll-margin-top: calc(var(--hdr) + 12px);
     padding: 14px 12px 6px;
     font-size: 13px;
     font-weight: 600;
-  }
-  .layout.withrail {
-    display: block;
-  }
-  .rail,
-  .pillwrap {
-    display: none;
   }
   .expand-all {
     display: flex;
@@ -563,7 +452,6 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    scroll-margin-top: calc(var(--hdr) + 12px);
   }
   .dtoggle {
     flex: 1;
@@ -638,93 +526,6 @@
   }
   .dbody.open .dinner {
     padding-bottom: 6px;
-  }
-  .ritem {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    width: 100%;
-    min-height: 38px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 12px;
-    background: transparent;
-    color: var(--fj-muted);
-    font: inherit;
-    font-size: 14px;
-    text-align: left;
-    cursor: pointer;
-  }
-  .ritem:hover {
-    color: var(--fj-text);
-    background: var(--fj-bg);
-  }
-  .ritem.active {
-    background: var(--fj-tint);
-    color: var(--fj-text);
-    font-weight: 600;
-  }
-  .rcount {
-    font-size: 13px;
-    font-weight: 400;
-    color: var(--fj-muted);
-  }
-  .pillwrap {
-    display: block;
-    position: fixed;
-    right: 16px;
-    bottom: calc(var(--fj-player-h) + 16px);
-    z-index: 15;
-  }
-  .pill {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 44px;
-    padding: 0 16px;
-    border: 0;
-    border-radius: 22px;
-    background: var(--fj-block);
-    color: var(--fj-on-block);
-    font: inherit;
-    font-size: 15px;
-    font-weight: 600;
-    box-shadow: 0 4px 16px rgb(0 0 0 / 0.3);
-    cursor: pointer;
-  }
-  .picker {
-    position: absolute;
-    right: 0;
-    bottom: 54px;
-    width: 230px;
-    max-height: min(60vh, 480px);
-    overflow-y: auto;
-    padding: 6px;
-    box-shadow: 0 16px 40px -16px rgb(0 0 0 / 0.35);
-  }
-  .picker .ritem {
-    min-height: 44px;
-  }
-  @media (min-width: 1100px) {
-    .layout.withrail {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 160px;
-      gap: 24px;
-      align-items: start;
-    }
-    .rail {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      position: sticky;
-      top: calc(var(--hdr) + 16px);
-      max-height: calc(100vh - var(--hdr) - var(--fj-player-h) - 32px);
-      overflow-y: auto;
-    }
-    .pillwrap {
-      display: none;
-    }
   }
   @media (prefers-reduced-motion: reduce) {
     .dbody,
