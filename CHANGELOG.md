@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - The discovery range slider has a smaller knob and a smaller highlighted stop.
+- The discovery range slider can be dragged with mouse or finger; it snaps to the nearest stop when released.
 
 ### Fixed
 
