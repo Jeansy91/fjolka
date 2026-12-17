@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jeansy91/fjolka/internal/safehttp"
 )
 
 const (
@@ -71,9 +73,11 @@ type Wiki struct {
 	wikipedia string
 	ua        string
 	http      *http.Client
-	delay     time.Duration
-	backoff   time.Duration
-	retries   int
+	// img fetches pictures whose URLs come from upstream data.
+	img     *http.Client
+	delay   time.Duration
+	backoff time.Duration
+	retries int
 
 	mu   sync.Mutex
 	next time.Time
@@ -102,10 +106,25 @@ func NewWiki(o WikiOptions) *Wiki {
 	if o.Timeout <= 0 {
 		o.Timeout = 30 * time.Second
 	}
-	return &Wiki{
+	w := &Wiki{
 		wikidata: strings.TrimRight(o.WikidataURL, "/"), wikipedia: strings.TrimRight(o.WikipediaURL, "/"),
 		ua: o.UserAgent, http: &http.Client{Timeout: o.Timeout}, delay: o.Delay, backoff: o.Backoff, retries: o.Retries,
 	}
+	w.img = safehttp.New(o.Timeout, w.checkImageRedirect)
+	return w
+}
+
+// checkImageRedirect re-applies the picture allowlist on every hop: Wikimedia
+// (or the configured mirror), fanart.tv, or the host the request started at.
+func (w *Wiki) checkImageRedirect(req *http.Request, via []*http.Request) error {
+	host := strings.ToLower(req.URL.Hostname())
+	switch {
+	case w.AllowedImage(req.URL.String()),
+		host == "fanart.tv", strings.HasSuffix(host, ".fanart.tv"),
+		len(via) > 0 && strings.EqualFold(via[0].URL.Host, req.URL.Host):
+		return nil
+	}
+	return fmt.Errorf("artistinfo: redirect to unexpected host %q", host)
 }
 
 // pace blocks until the next request may be sent.
@@ -133,6 +152,10 @@ func (w *Wiki) pace(ctx context.Context) error {
 // retried, waiting for Retry-After when the server sends it. A 404 is
 // ErrNotFound.
 func (w *Wiki) get(ctx context.Context, u, accept string, limit int64) ([]byte, error) {
+	return w.getWith(ctx, w.http, u, accept, limit)
+}
+
+func (w *Wiki) getWith(ctx context.Context, hc *http.Client, u, accept string, limit int64) ([]byte, error) {
 	wait := w.backoff
 	for attempt := 0; ; attempt++ {
 		if err := w.pace(ctx); err != nil {
@@ -146,7 +169,7 @@ func (w *Wiki) get(ctx context.Context, u, accept string, limit int64) ([]byte, 
 		if accept != "" {
 			req.Header.Set("Accept", accept)
 		}
-		res, err := w.http.Do(req)
+		res, err := hc.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -222,7 +245,7 @@ func (w *Wiki) getJSON(ctx context.Context, u string, out any) error {
 
 // Download returns an image file of at most limit bytes.
 func (w *Wiki) Download(ctx context.Context, u string, limit int64) ([]byte, error) {
-	return w.get(ctx, u, "image/*", limit)
+	return w.getWith(ctx, w.img, u, "image/*", limit)
 }
 
 // Entity is what Fjolka needs from a Wikidata item.

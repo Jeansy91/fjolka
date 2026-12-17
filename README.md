@@ -5,34 +5,157 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/jeansy91)
 
-Fjolka is a self-hosted, Spotify-like music app for your own music library, similar to Aurral but with much better performance.
+<p align="center">
+  <img src="docs/screenshots/discover-light.png" alt="Fjolka's Discover page: discovery range, fresh find, daily mixes and the queue" width="900">
+</p>
 
-## Vision
+Fjolka is a self-hosted music server for your own library with a focus on discovery. It
+plays your files like any music app, and it learns from what you listen to: radios for a
+song or an artist, daily mixes, a "fresh find" and a discovery range that decides how far
+from your favourites it may stray. It stays fast with large libraries, speaks English and
+German, and works with mobile apps through the Subsonic API.
 
-- **Discovery first:** finding new music is the core of the app.
-- **Automatic playlists** that adapt to your listening habits.
-- **Radios** based on a song or an artist.
-- **Integrations** with Spotify, MusicBrainz and other services for metadata and recommendations.
-- **Automatic downloads and requests** via Prowlarr.
-- **Library management** for audio media using MusicBrainz, similar to Lidarr.
-- **Fast:** smooth to use, even with large libraries.
-- **Multilingual:** English and German from day one.
+<p align="center">
+  <img src="docs/screenshots/discover-dark.png" alt="Dark theme" width="32%">
+  <img src="docs/screenshots/mix.png" alt="A daily mix" width="32%">
+  <img src="docs/screenshots/mobile-discover.png" alt="Phone layout" width="14%">
+</p>
 
-## Status
+The screenshots show a made-up demo library.
 
-Early. Library scanning, browsing, search, streaming with transcoding, accounts,
-likes, history and an editable queue work; see the
-[roadmap](docs/roadmap.md) for what comes next.
+## Features
+
+- Library scanner for large libraries, browse and search
+- Streaming with on-the-fly transcoding (Opus/AAC, up to 320 kbit/s)
+- Multi-user accounts with likes, listening history and an editable queue
+- Synced lyrics from `.lrc` files, embedded tags or LRCLIB
+- MusicBrainz matching, with a preference for clean cover art and an optional retouch
+  of the "Parental Advisory" logo
+- Artist biographies and photos from Wikipedia
+- Similarity graph from ListenBrainz, Last.fm and your own listening
+- Song and artist radio, daily mixes and a discovery mix, with a reason for every song
+- Discovery range control: from favourites to uncharted
+- Wishes and requests per profile, with optional admin approval and a quota
+- Downloads: Prowlarr search, qBittorrent and SABnzbd, quality profiles and upgrades
+- Import tagged from MusicBrainz and named like Picard, with cover and lyrics
+- New releases of monitored artists, release radar and a weekly discovery of albums
+  outside your library
+- Library cleanup (names, tags, covers, orphaned lyrics) and a cover check
+- Subsonic/OpenSubsonic API with per-app passwords
+- German and English interface, three themes in light and dark
+- Images for amd64 and arm64, including Raspberry Pi 5
+
+## Planned
+
+An audio analyzer, a Spotify taste import, smart playlists, an offline PWA and an optional
+Soulseek (slskd) source. None of this is available yet; see the [roadmap](docs/roadmap.md).
 
 ## Quick start
 
-```sh
-cp .env.example .env   # set MUSIC_DIR to your music folder
-docker compose up -d
+You need Docker with Compose. Create a folder with these two files.
+
+`compose.yaml`:
+
+```yaml
+services:
+  fjolka:
+    image: ghcr.io/jeansy91/fjolka:0.2
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      FJOLKA_DATABASE_URL: postgres://fjolka:${POSTGRES_PASSWORD}@postgres:5432/fjolka
+    ports:
+      - "8090:8090"
+    volumes:
+      - /srv/music:/music:ro   # your music folder, read-only (enough to listen)
+      # To import downloads, remove ":ro" above and mount your download client's folder:
+      # - /srv/downloads:/downloads
+      # See docs/acquisition.md.
+      - cache:/cache
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: fjolka
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: fjolka
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fjolka -d fjolka"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  postgres:
+  cache:
 ```
 
-Open http://localhost:8090 and create the admin account. The first scan starts
-automatically.
+`.env`:
+
+```sh
+POSTGRES_PASSWORD=choose-a-long-random-password
+```
+
+Then run `docker compose up -d`. The server prints a one-time setup token to its log:
+`docker compose logs fjolka` (look for "SETUP NOT FINISHED"). Open http://localhost:8090 and
+create the admin account with that token. The first scan starts automatically.
+
+Images are published at `ghcr.io/jeansy91/fjolka` with the tags `0.2.0`, `0.2` and `latest`
+(newest release); `edge` is the current development state. `0.2` follows patch releases; the
+version is below 1.0, so read the [changelog](CHANGELOG.md) before moving to a new minor version.
+
+To build from source instead, clone the repository, copy `.env.example` to `.env`, set
+`MUSIC_DIR` and run `docker compose up -d --build`. Its `compose.yaml` uses `build: .`.
+Configuration options are listed in [docs/development.md](docs/development.md#configuration).
+
+## Exposing Fjolka
+
+Fjolka has no TLS of its own. If it is reachable from the internet:
+
+- Put it behind a reverse proxy with HTTPS.
+- Finish the setup right away. Creating the first account needs a one-time setup token that
+  only the server log shows (or `FJOLKA_SETUP_TOKEN`), so a stranger who finds the page can't
+  claim it. Or set `FJOLKA_ADMIN_USER` and `FJOLKA_ADMIN_PASSWORD` to create the admin on start.
+- Use a strong `POSTGRES_PASSWORD` and do not publish the database port.
+- Keep the optional retouch service on the internal network. It has no authentication.
+
+## Mobile apps
+
+Apps such as Symfonium, DSub, Substreamer and Feishin connect through the Subsonic API at
+`/rest`. Create an app password for each app under Settings, Apps. See
+[docs/subsonic.md](docs/subsonic.md).
+
+<p align="center">
+  <img src="docs/screenshots/settings-apps.png" alt="Settings, Apps: app passwords for Subsonic clients" width="60%">
+</p>
+
+## Privacy
+
+Everything works offline with your own files and your own listening. Online features are on
+by default and each one sends only what it needs:
+
+| Service | Used for | Switch off |
+|---------|----------|------------|
+| MusicBrainz, Cover Art Archive | IDs and cover art (album titles, artist names) | `FJOLKA_METADATA_ONLINE=false` |
+| Wikidata, Wikipedia | Artist biographies and photos | `FJOLKA_METADATA_ONLINE=false` |
+| ListenBrainz | Similar artists, popular songs | `FJOLKA_METADATA_ONLINE=false` |
+| LRCLIB | Lyrics (title, artist, album, length) | `FJOLKA_LYRICS_ONLINE=false` |
+| Prowlarr, qBittorrent, SABnzbd | Searches and downloads, only the services you set up (album and artist names) | leave them unconfigured |
+| fanart.tv, Last.fm | Only with your API key | leave the key unset |
+
+The Subsonic apps and your browser talk only to your server. There is no telemetry.
+Details are in the [configuration table](docs/development.md#configuration).
+
+## More screenshots
+
+[Album](docs/screenshots/album.png) ·
+[Artist with similar artists](docs/screenshots/artist.png) ·
+[Radio](docs/screenshots/radio.png)
 
 ## Documentation
 
@@ -40,12 +163,22 @@ automatically.
 - [Design](docs/design.md)
 - [Roadmap](docs/roadmap.md)
 - [Development](docs/development.md)
+- [Subsonic API](docs/subsonic.md) (connect Symfonium, DSub and other apps)
+- [Cover retouch](docs/retouch.md)
+- [Requests, downloads and import](docs/acquisition.md)
+- [Cover check](docs/covercheck.md)
+- [Library cleanup](docs/library-cleanup.md)
+- [Changelog](CHANGELOG.md)
 
 Documentation is written in English.
 
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Please report security issues privately as described in [SECURITY.md](SECURITY.md).
+
+## Support
+
+If Fjolka is useful to you, you can support its development on [Ko-fi](https://ko-fi.com/jeansy91).
 
 ## License
 

@@ -1,0 +1,510 @@
+package covercheck
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"image/color"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.senan.xyz/taglib"
+
+	"github.com/jeansy91/fjolka/internal/retouch"
+	"github.com/jeansy91/fjolka/internal/testaudio"
+	"github.com/jeansy91/fjolka/internal/testdb"
+)
+
+type env struct {
+	pool  *pgxpool.Pool
+	svc   *Service
+	music string
+	dir   string
+	n     int
+}
+
+func newEnv(t *testing.T, rs *retouch.Service) *env {
+	t.Helper()
+	pool := testdb.New(t)
+	e := &env{pool: pool, music: t.TempDir(), dir: filepath.Join(t.TempDir(), "artwork")}
+	if err := os.MkdirAll(e.dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	e.svc = New(Options{Pool: pool, Retouch: rs, Dir: e.dir, MusicDir: e.music, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	return e
+}
+
+// album inserts an album with a cover file in the music folder (cover may be nil).
+func (e *env) album(t *testing.T, title string, cover []byte, ext string) int64 {
+	t.Helper()
+	e.n++
+	path := ""
+	if cover != nil {
+		path = filepath.Join(e.music, title+ext)
+		if err := os.WriteFile(path, cover, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e.insert(t, title, path)
+}
+
+func (e *env) insert(t *testing.T, title, coverPath string) int64 {
+	t.Helper()
+	ctx := context.Background()
+	var artist int64
+	if err := e.pool.QueryRow(ctx, `
+		INSERT INTO artists (name, name_key, sort_key, search_key) VALUES ('Artist '||$1::text, 'artist '||$1::text, $1::text, $1::text)
+		RETURNING id`, title).Scan(&artist); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	if err := e.pool.QueryRow(ctx, `
+		INSERT INTO albums (title, artist_id, album_key, sort_key, search_key, cover_path)
+		VALUES ($1, $2, $1, $1, $1, nullif($3, '')) RETURNING id`, title, artist, coverPath).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func (e *env) exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if _, err := e.pool.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *env) flag(t *testing.T, id int64) Flag {
+	t.Helper()
+	f, err := e.svc.Flag(context.Background(), id)
+	if err != nil {
+		t.Fatalf("flag of %d: %v", id, err)
+	}
+	return f
+}
+
+func hasIssue(f Flag, code string) bool {
+	for _, i := range f.Issues {
+		if i.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRunStoresResults(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	white := color.NRGBA{255, 255, 255, 255}
+	clean := e.album(t, "Clean", encodeJPEG(t, artwork(700, 700, 1), 95), ".jpg")
+	border := e.album(t, "Border", encodePNG(t, bordered(artwork(700, 700, 2), white, 40, 40, 40, 40)), ".png")
+	small := e.album(t, "Small", encodePNG(t, artwork(300, 300, 3)), ".png")
+	broken := e.album(t, "Broken", []byte("not an image"), ".jpg")
+	missing := e.album(t, "Missing", []byte("x"), ".jpg")
+	if err := os.Remove(filepath.Join(e.music, "Missing.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	none := e.album(t, "None", nil, "")
+	explicit := e.album(t, "Explicit", encodeJPEG(t, artwork(700, 700, 4), 95), ".jpg")
+	e.exec(t, `UPDATE albums SET art_clean = false WHERE id = $1`, explicit)
+
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, err := e.svc.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Running || st.Progress.Processed != 6 || st.Progress.Queued != 6 || st.Progress.Flagged != 3 || st.Progress.Failed != 2 ||
+		st.Progress.StartedAt == nil || st.Progress.FinishedAt == nil || st.Progress.Error != "" {
+		t.Errorf("progress: %+v", st.Progress)
+	}
+	if c := st.Counts; c.Flagged != 3 || c.Problems != 2 || c.Hints != 1 || c.OK != 1 || c.Failed != 2 || c.Ignored != 0 || c.Pending != 0 {
+		t.Errorf("counts: %+v", c)
+	}
+	if st.Issues[CodeBorder] != 1 || st.Issues[CodeLowResolution] != 1 || st.Issues[CodeExplicitEdition] != 1 || st.Settings.MinSize != 500 || st.PADetection {
+		t.Errorf("status: %+v", st)
+	}
+
+	f := e.flag(t, clean)
+	if f.Status != StatusOK || f.Severity != nil || len(f.Issues) != 0 || f.Width != 700 || f.Format != "jpeg" || f.Source != "local" || f.Title != "Clean" || f.Artist != "Artist Clean" {
+		t.Errorf("clean: %+v", f)
+	}
+	if b, _ := json.Marshal(f); !bytes.Contains(b, []byte(`"severity":null`)) || !bytes.Contains(b, []byte(`"issues":[]`)) {
+		t.Errorf("clean JSON: %s", b)
+	}
+	f = e.flag(t, border)
+	if f.Status != StatusFlagged || f.Severity == nil || *f.Severity != SeverityProblem || !hasIssue(f, CodeBorder) || f.Format != "png" {
+		t.Errorf("border: %+v", f)
+	}
+	f = e.flag(t, small)
+	if !hasIssue(f, CodeLowResolution) || f.Issues[0].Value != 300 {
+		t.Errorf("small: %+v", f)
+	}
+	f = e.flag(t, explicit)
+	if f.Status != StatusFlagged || *f.Severity != SeverityHint || !hasIssue(f, CodeExplicitEdition) || len(f.Issues) != 1 {
+		t.Errorf("explicit: %+v", f)
+	}
+	if f = e.flag(t, broken); f.Status != StatusFailed || f.Error == "" || f.Severity != nil {
+		t.Errorf("broken: %+v", f)
+	}
+	if f = e.flag(t, missing); f.Status != StatusFailed || f.Error != "the cover file is missing" {
+		t.Errorf("missing: %+v", f)
+	}
+	if _, err := e.svc.Flag(ctx, none); !errors.Is(err, ErrNotChecked) {
+		t.Errorf("no cover: %v", err)
+	}
+
+	// Problems first, then hints.
+	items, total, err := e.svc.List(ctx, ListFilter{})
+	if err != nil || total != 3 || len(items) != 3 || items[2].AlbumID != explicit || items[0].Artist != "Artist Border" || items[1].Artist != "Artist Small" {
+		t.Errorf("list: %v %d %+v", err, total, items)
+	}
+	if items, total, _ = e.svc.List(ctx, ListFilter{Severity: SeverityHint}); total != 1 || items[0].AlbumID != explicit {
+		t.Errorf("hints: %d %+v", total, items)
+	}
+	if items, total, _ = e.svc.List(ctx, ListFilter{Issue: CodeBorder}); total != 1 || items[0].AlbumID != border {
+		t.Errorf("by issue: %d %+v", total, items)
+	}
+	if items, total, _ = e.svc.List(ctx, ListFilter{Status: StatusFailed, Limit: 1}); total != 2 || len(items) != 1 {
+		t.Errorf("failed: %d %+v", total, items)
+	}
+
+	// Nothing changed: nothing to do, and nothing is touched.
+	before := e.flag(t, border).CheckedAt
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ = e.svc.Status(ctx); st.Progress.Queued != 0 || st.Progress.Processed != 0 {
+		t.Errorf("second run: %+v", st.Progress)
+	}
+	if !e.flag(t, border).CheckedAt.Equal(before) {
+		t.Error("an unchanged cover was checked again")
+	}
+}
+
+func TestIgnoreAndChanges(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	id := e.album(t, "Small", encodePNG(t, artwork(300, 300, 3)), ".png")
+	ok := e.album(t, "Fine", encodeJPEG(t, artwork(700, 700, 5), 95), ".jpg")
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Ignore(ctx, ok); !errors.Is(err, ErrNothingToIgnore) {
+		t.Errorf("ignore an ok album: %v", err)
+	}
+	if f, err := e.svc.Ignore(ctx, id); err != nil || f.Status != StatusIgnored || *f.Severity != SeverityProblem {
+		t.Fatalf("ignore: %+v %v", f, err)
+	}
+	if f, err := e.svc.Ignore(ctx, id); err != nil || f.Status != StatusIgnored {
+		t.Errorf("ignore twice: %+v %v", f, err)
+	}
+	st, _ := e.svc.Status(ctx)
+	if st.Counts.Ignored != 1 || st.Counts.Flagged != 0 || st.Issues[CodeLowResolution] != 0 {
+		t.Errorf("counts: %+v %+v", st.Counts, st.Issues)
+	}
+	if items, total, _ := e.svc.List(ctx, ListFilter{}); total != 0 || len(items) != 0 {
+		t.Errorf("flagged list: %+v", items)
+	}
+	if items, total, _ := e.svc.List(ctx, ListFilter{Status: StatusIgnored}); total != 1 || items[0].AlbumID != id {
+		t.Errorf("ignored list: %+v", items)
+	}
+
+	// A new checker version re-checks everything; the album stays ignored.
+	e.exec(t, `UPDATE cover_check SET version = 0`)
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ = e.svc.Status(ctx); st.Progress.Processed != 2 {
+		t.Errorf("version bump: %+v", st.Progress)
+	}
+	if f := e.flag(t, id); f.Status != StatusIgnored || !hasIssue(f, CodeLowResolution) {
+		t.Errorf("after version bump: %+v", f)
+	}
+	// So does a changed minimum size, which moves the album's issue.
+	if err := e.svc.SetMinSize(ctx, 200); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f := e.flag(t, id); f.Status != StatusOK || len(f.Issues) != 0 {
+		t.Errorf("min size 200: %+v", f)
+	}
+	if err := e.svc.SetMinSize(ctx, 199); !errors.Is(err, ErrBadMinSize) {
+		t.Errorf("bad min size: %v", err)
+	}
+	if err := e.svc.SetMinSize(ctx, 500); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f := e.flag(t, id); f.Status != StatusFlagged {
+		t.Errorf("min size 500: %+v", f)
+	}
+	if f, err := e.svc.Ignore(ctx, id); err != nil || f.Status != StatusIgnored {
+		t.Fatal(f, err)
+	}
+
+	// The file changes (new mtime and size): the cover is checked again and no
+	// longer ignored, even though it has the same problem.
+	path := filepath.Join(e.music, "Small.png")
+	if err := os.WriteFile(path, encodePNG(t, artwork(320, 320, 6)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f := e.flag(t, id); f.Status != StatusFlagged || f.Width != 320 {
+		t.Errorf("after the file changed: %+v", f)
+	}
+
+	// Unignore gives the result back.
+	if f, err := e.svc.Ignore(ctx, id); err != nil || f.Status != StatusIgnored {
+		t.Fatal(f, err)
+	}
+	if f, err := e.svc.Unignore(ctx, id); err != nil || f.Status != StatusFlagged {
+		t.Errorf("unignore: %+v %v", f, err)
+	}
+	if f, err := e.svc.Unignore(ctx, id); err != nil || f.Status != StatusFlagged {
+		t.Errorf("unignore a flagged album: %+v %v", f, err)
+	}
+
+	// A new cover revision hides the old result at once; the next run replaces it.
+	if _, err := e.svc.Ignore(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, `UPDATE albums SET art_rev = art_rev + 1 WHERE id = $1`, id)
+	if _, err := e.svc.Flag(ctx, id); !errors.Is(err, ErrNotChecked) {
+		t.Errorf("stale result: %v", err)
+	}
+	if _, err := e.svc.Unignore(ctx, id); !errors.Is(err, ErrNotChecked) {
+		t.Errorf("unignore a stale result: %v", err)
+	}
+	if st, _ = e.svc.Status(ctx); st.Counts.Pending != 1 || st.Counts.Ignored != 0 {
+		t.Errorf("counts with a stale result: %+v", st.Counts)
+	}
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f := e.flag(t, id); f.Status != StatusFlagged || f.Rev != 1 {
+		t.Errorf("after the revision changed: %+v", f)
+	}
+
+	// Check works on demand, also for a cover that was checked before.
+	if f, err := e.svc.Check(ctx, id); err != nil || f.Status != StatusFlagged {
+		t.Errorf("check: %+v %v", f, err)
+	}
+	if _, err := e.svc.Check(ctx, 99999); !errors.Is(err, ErrNoAlbum) {
+		t.Errorf("unknown album: %v", err)
+	}
+	none := e.album(t, "None", nil, "")
+	if _, err := e.svc.Check(ctx, none); !errors.Is(err, ErrNoCover) {
+		t.Errorf("album without a cover: %v", err)
+	}
+}
+
+func TestSources(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	img := encodeJPEG(t, artwork(640, 640, 7), 95)
+
+	// Embedded art: the cover path is the audio file.
+	audio := filepath.Join(e.music, "Embedded", "01.mp3")
+	testaudio.Write(t, audio, map[string]string{"title": "t", "artist": "a", "album": "Embedded"})
+	if err := taglib.WriteImage(audio, img); err != nil {
+		t.Fatal(err)
+	}
+	embedded := e.insert(t, "Embedded", audio)
+
+	// Stored covers live in the artwork cache dir; the album's art_source says what they are.
+	if err := os.WriteFile(filepath.Join(e.dir, "online.jpg"), img, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.dir, "retouch-1.jpg"), img, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	online := e.album(t, "Online", img, ".jpg")
+	e.exec(t, `UPDATE albums SET art_source = 'caa', art_path = 'online.jpg', art_clean = true, release_group_mbid = gen_random_uuid() WHERE id = $1`, online)
+	retouched := e.album(t, "Retouched", img, ".jpg")
+	e.exec(t, `UPDATE albums SET art_source = 'retouch', art_path = 'retouch-1.jpg' WHERE id = $1`, retouched)
+	// A stored cover whose file is gone falls back to the folder image.
+	fallback := e.album(t, "Fallback", img, ".jpg")
+	e.exec(t, `UPDATE albums SET art_source = 'caa', art_path = 'gone.jpg' WHERE id = $1`, fallback)
+
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int64]string{embedded: "embedded", online: "online", retouched: "retouch", fallback: "local"} {
+		if f := e.flag(t, id); f.Source != want || f.Status != StatusOK || f.Width != 640 {
+			t.Errorf("album %d: want source %s, got %+v", id, want, f)
+		}
+	}
+	if f := e.flag(t, online); !f.HasRelease || f.Retouched {
+		t.Errorf("online: %+v", f)
+	}
+	if f := e.flag(t, retouched); f.HasRelease || !f.Retouched {
+		t.Errorf("retouched: %+v", f)
+	}
+}
+
+// fakeRetouch finds a logo in every image it is asked about.
+type fakeRetouch struct {
+	srv     *httptest.Server
+	detects atomic.Int32
+	down    atomic.Bool
+}
+
+func newFakeRetouch(t *testing.T) *fakeRetouch {
+	t.Helper()
+	f := &fakeRetouch{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+		if f.down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"ready":true,"model":"fake"}`))
+	})
+	mux.HandleFunc("POST /detect", func(w http.ResponseWriter, _ *http.Request) {
+		f.detects.Add(1)
+		_, _ = w.Write([]byte(`{"width":700,"height":700,"boxes":[{"x":600,"y":640,"w":80,"h":40,"score":0.8125}]}`))
+	})
+	f.srv = httptest.NewServer(mux)
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func TestParentalAdvisory(t *testing.T) {
+	fake := newFakeRetouch(t)
+	pool := testdb.New(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	music := t.TempDir()
+	rs := retouch.New(retouch.Options{Pool: pool, Client: retouch.NewClient(fake.srv.URL, nil), Dir: t.TempDir(), MusicDir: music, Log: log})
+	e := &env{pool: pool, music: music, dir: t.TempDir()}
+	e.svc = New(Options{Pool: pool, Retouch: rs, Dir: e.dir, MusicDir: music, Log: log})
+	ctx := context.Background()
+	img := encodeJPEG(t, artwork(700, 700, 8), 95)
+
+	unknown := e.album(t, "Unknown", img, ".jpg") // detection runs
+	clean := e.album(t, "Clean", img, ".jpg")     // marked clean: no detection
+	e.exec(t, `UPDATE albums SET art_clean = true WHERE id = $1`, clean)
+	known := e.album(t, "Known", img, ".jpg") // the retouch job found a logo before
+	e.exec(t, `INSERT INTO cover_retouch (album_id, status, base_rev, score, box_x, box_y, box_w, box_h) VALUES ($1, 'found', 0, 0.9, 1, 2, 3, 4)`, known)
+	none := e.album(t, "NoLogo", img, ".jpg") // the retouch job found nothing: not asked again
+	e.exec(t, `INSERT INTO cover_retouch (album_id, status, base_rev) VALUES ($1, 'none', 0)`, none)
+
+	st, err := e.svc.Status(ctx)
+	if err != nil || !st.PADetection {
+		t.Fatalf("status: %+v %v", st, err)
+	}
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if fake.detects.Load() != 1 {
+		t.Errorf("detect calls: %d", fake.detects.Load())
+	}
+	f := e.flag(t, unknown)
+	if f.Status != StatusFlagged || len(f.Issues) != 1 || f.Issues[0].Code != CodeParentalAdvisory || f.Issues[0].Severity != SeverityProblem || f.Issues[0].Value != 0.81 {
+		t.Errorf("unknown: %+v", f)
+	}
+	if f = e.flag(t, known); !hasIssue(f, CodeParentalAdvisory) || f.Issues[0].Value != 0.9 {
+		t.Errorf("known: %+v", f)
+	}
+	for _, id := range []int64{clean, none} {
+		if f = e.flag(t, id); f.Status != StatusOK {
+			t.Errorf("album %d: %+v", id, f)
+		}
+	}
+
+	// A logo that the retouch job finds later shows up in the next run.
+	e.exec(t, `UPDATE cover_retouch SET status = 'found', score = 0.7 WHERE album_id = $1`, none)
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ = e.svc.Status(ctx); st.Progress.Processed != 1 || !hasIssue(e.flag(t, none), CodeParentalAdvisory) {
+		t.Errorf("late finding: %+v %+v", st.Progress, e.flag(t, none))
+	}
+	if st.Issues[CodeParentalAdvisory] != 3 {
+		t.Errorf("issues: %+v", st.Issues)
+	}
+
+	// An unreachable service doesn't fail the check; the cover is just not
+	// looked at for logos.
+	fake.down.Store(true)
+	rs2 := retouch.New(retouch.Options{Pool: pool, Client: retouch.NewClient(fake.srv.URL, nil), Dir: t.TempDir(), MusicDir: music, Log: log})
+	e.svc = New(Options{Pool: pool, Retouch: rs2, Dir: e.dir, MusicDir: music, Log: log})
+	fresh := e.album(t, "Fresh", img, ".jpg")
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f = e.flag(t, fresh); f.Status != StatusOK {
+		t.Errorf("service down: %+v", f)
+	}
+	if st, _ = e.svc.Status(ctx); st.PADetection {
+		t.Error("detection reported while the service is down")
+	}
+	// No retouch service at all.
+	e.svc = New(Options{Pool: pool, Dir: e.dir, MusicDir: music, Log: log})
+	if _, err := e.svc.Check(ctx, fresh); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStartAndRunning(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	e.album(t, "A", encodePNG(t, artwork(300, 300, 1)), ".png")
+	if err := e.svc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Start(ctx); !errors.Is(err, ErrRunning) && e.svc.running.Load() {
+		t.Errorf("second start: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for e.svc.running.Load() {
+		if time.Now().After(deadline) {
+			t.Fatal("run did not finish")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if st, _ := e.svc.Status(ctx); st.Counts.Flagged != 1 || st.Progress.FinishedAt == nil {
+		t.Errorf("status: %+v", st)
+	}
+	e.svc.running.Store(true)
+	if err := e.svc.Run(ctx); !errors.Is(err, ErrRunning) {
+		t.Errorf("run while running: %v", err)
+	}
+}
+
+func TestCoverIsNeverChanged(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	path := filepath.Join(e.music, "A.png")
+	data := encodePNG(t, artwork(300, 300, 1))
+	id := e.album(t, "A", data, ".png")
+	var before string
+	e.exec(t, `UPDATE albums SET art_rev = 3 WHERE id = $1`, id)
+	_ = e.pool.QueryRow(ctx, `SELECT row(al.*)::text FROM albums al WHERE id = $1`, id).Scan(&before)
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var after string
+	_ = e.pool.QueryRow(ctx, `SELECT row(al.*)::text FROM albums al WHERE id = $1`, id).Scan(&after)
+	if after != before {
+		t.Errorf("album row changed:\n%s\n%s", before, after)
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, data) {
+		t.Error("cover file changed")
+	}
+}

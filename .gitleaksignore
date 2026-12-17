@@ -1,0 +1,7 @@
+# False positive: the character set app passwords are drawn from, not a secret.
+0272181b8969ba117ca90ac93948cf739d569835:internal/auth/apppassword.go:generic-api-key:31
+internal/auth/apppassword.go:generic-api-key:31
+
+# False positives: fake credentials in download tests.
+8280dbfc5800c2553386d3e6b9b8eb604d8947ae:internal/api/downloads_test.go:generic-api-key:23
+8280dbfc5800c2553386d3e6b9b8eb604d8947ae:internal/acquisition/downloads_test.go:generic-api-key:24

@@ -10,8 +10,11 @@
   import MixView from "./views/MixView.svelte";
   import RadioView from "./views/RadioView.svelte";
   import Discover from "./views/Discover.svelte";
+  import Requests from "./views/Requests.svelte";
+  import RequestArtist from "./views/RequestArtist.svelte";
   import Library from "./views/Library.svelte";
   import AlbumView from "./views/AlbumView.svelte";
+  import ArtistAlbums from "./views/ArtistAlbums.svelte";
   import ArtistView from "./views/ArtistView.svelte";
   import SearchView from "./views/SearchView.svelte";
   import NotFound from "./views/NotFound.svelte";
@@ -51,6 +54,8 @@
       <AlbumView id={route.id} />
     {:else if route.name === "artist"}
       <ArtistView id={route.id} />
+    {:else if route.name === "artistAlbums"}
+      <ArtistAlbums id={route.id} />
     {:else if route.name === "search"}
       <SearchView q={route.q} />
     {:else if route.name === "mix"}
@@ -60,7 +65,9 @@
     {:else if route.name === "playlists"}
       <ComingSoon title={m.playlists_soon_title()} body={m.playlists_soon_body()} />
     {:else if route.name === "requests"}
-      <ComingSoon title={m.requests_soon_title()} body={m.requests_soon_body()} />
+      <Requests q={route.q} tab={route.tab} />
+    {:else if route.name === "requestArtist"}
+      <RequestArtist mbid={route.mbid} />
     {:else if route.name === "settings"}
       <Settings section={route.section} />
     {:else}

@@ -51,7 +51,7 @@ The service has no authentication and is not published to the host. Do not expos
 
 CPU only, no GPU needed (amd64 and arm64 images). Detection takes roughly 0.1-0.2 s per
 cover. Inpainting is one 512x512 LaMa pass: about 2.5 s on a 4-core x86 sandbox; expect
-a few seconds on a desktop i9 and roughly 5-10 s on a Raspberry Pi 5. Memory is around
+a few seconds on a modern desktop CPU and roughly 5-10 s on a Raspberry Pi 5. Memory is around
 1 GB while the model is loaded. Requests are serialized.
 
 ## Limitations

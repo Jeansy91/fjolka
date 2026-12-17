@@ -82,11 +82,22 @@ func (s *Scanner) Start(ctx context.Context, full bool) error {
 	}
 	go func() {
 		defer s.running.Store(false)
-		if err := s.run(ctx, full); err != nil {
+		if err := s.run(ctx, full, ""); err != nil {
 			s.log.Error("library scan failed", "err", err)
 		}
 	}()
 	return nil
+}
+
+// Hold keeps scans from starting until the returned function is called, so
+// files can be moved without a scan mistaking them for deleted ones. It returns
+// ErrRunning if a scan is active; scans that are asked for meanwhile get
+// ErrRunning too.
+func (s *Scanner) Hold() (release func(), err error) {
+	if !s.running.CompareAndSwap(false, true) {
+		return nil, ErrRunning
+	}
+	return func() { s.running.Store(false) }, nil
 }
 
 // Run scans synchronously. It returns ErrRunning if a scan is active.
@@ -95,7 +106,35 @@ func (s *Scanner) Run(ctx context.Context, full bool) error {
 		return ErrRunning
 	}
 	defer s.running.Store(false)
-	return s.run(ctx, full)
+	return s.run(ctx, full, "")
+}
+
+// RunPath scans one folder of the library synchronously, for example the
+// album folder an import just filled. Only files below dir are added, updated
+// or removed. It returns ErrRunning if a scan is active.
+func (s *Scanner) RunPath(ctx context.Context, dir string) error { return s.runPath(ctx, dir, false) }
+
+// RescanPath is RunPath, but reads every file again, also those that haven't changed:
+// the way to pick up a folder image that appeared next to them.
+func (s *Scanner) RescanPath(ctx context.Context, dir string) error { return s.runPath(ctx, dir, true) }
+
+func (s *Scanner) runPath(ctx context.Context, dir string, full bool) error {
+	root, err := filepath.Abs(s.root)
+	if err != nil {
+		return err
+	}
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	if rel, err := filepath.Rel(root, dir); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%q is outside the music folder", dir)
+	}
+	if !s.running.CompareAndSwap(false, true) {
+		return ErrRunning
+	}
+	defer s.running.Store(false)
+	return s.run(ctx, full, dir)
 }
 
 type known struct {
@@ -104,7 +143,9 @@ type known struct {
 	mtimeUS int64
 }
 
-func (s *Scanner) run(ctx context.Context, full bool) (err error) {
+// run scans the whole library, or only the folder sub (an absolute path
+// inside it) when sub is set.
+func (s *Scanner) run(ctx context.Context, full bool, sub string) (err error) {
 	start := time.Now()
 	s.seen.Store(0)
 	s.added.Store(0)
@@ -147,6 +188,19 @@ func (s *Scanner) run(ctx context.Context, full bool) (err error) {
 	existing, err := s.loadKnown(ctx)
 	if err != nil {
 		return fmt.Errorf("load known files: %w", err)
+	}
+	if sub != "" {
+		if fi, err := os.Stat(sub); err != nil || !fi.IsDir() {
+			return fmt.Errorf("folder %q is not available", sub)
+		}
+		// Only what lies below the folder is of interest; the rest stays untouched.
+		prefix := sub + string(filepath.Separator)
+		for path := range existing {
+			if !strings.HasPrefix(path, prefix) {
+				delete(existing, path)
+			}
+		}
+		root = sub
 	}
 	s.log.Info("library scan started", "root", root, "full", full, "known", len(existing))
 

@@ -230,7 +230,8 @@ func (c *Client) call(ctx context.Context, key, method string, q url.Values, out
 		res.Body.Close()
 
 		var ae apiError
-		if rerr == nil && json.Unmarshal(body, &ae) == nil && ae.Code != 0 {
+		switch {
+		case rerr == nil && json.Unmarshal(body, &ae) == nil && ae.Code != 0:
 			switch ae.Code {
 			case 6: // "Invalid parameters": not found when the key is valid, but a
 				// missing or malformed parameter gives it too. Treated as empty.
@@ -245,14 +246,14 @@ func (c *Client) call(ctx context.Context, key, method string, q url.Values, out
 			default:
 				return false, fmt.Errorf("lastfm: error %d: %s", ae.Code, ae.Message)
 			}
-		} else if rerr == nil && res.StatusCode == http.StatusOK {
+		case rerr == nil && res.StatusCode == http.StatusOK:
 			if err := json.Unmarshal(body, out); err != nil {
 				return false, fmt.Errorf("lastfm: decode answer: %w", err)
 			}
 			return true, nil
-		} else if rerr == nil && res.StatusCode != http.StatusTooManyRequests && res.StatusCode < 500 {
+		case rerr == nil && res.StatusCode != http.StatusTooManyRequests && res.StatusCode < 500:
 			return false, fmt.Errorf("lastfm: %s", res.Status)
-		} else {
+		default:
 			err = fmt.Errorf("%w: %s", ErrUnavailable, res.Status)
 		}
 		if attempt >= c.retries {

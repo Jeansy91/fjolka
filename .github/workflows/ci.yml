@@ -190,7 +190,8 @@ jobs:
         with:
           images: ghcr.io/jeansy91/fjolka
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            # latest = newest release (added for version tags by flavor latest=auto); edge = main
+            type=edge,branch=main
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,format=short
@@ -206,6 +207,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Scan image with Trivy
+        id: trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: fjolka:scan
@@ -215,6 +217,17 @@ jobs:
           ignore-unfixed: true
           limit-severities-for-sarif: true
           exit-code: "1"
+      # The SARIF file is not readable in the log, so list the findings as a table.
+      - name: Show Trivy findings
+        if: failure() && steps.trivy.outcome == 'failure'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: fjolka:scan
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          skip-setup-trivy: true
+          exit-code: "0"
       # Code scanning needs a public repository (or GitHub Advanced Security),
       # and fork pull requests get a read-only token. In those cases the result
       # stays in the log and the job status.
@@ -223,7 +236,7 @@ jobs:
           always() && !github.event.repository.private &&
           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
           hashFiles('trivy.sarif') != ''
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: trivy.sarif
           category: trivy
@@ -234,6 +247,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: VERSION=${{ steps.meta.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

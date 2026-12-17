@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/coverfile"
 	"github.com/jeansy91/fjolka/internal/testdb"
 )
 
@@ -355,8 +356,9 @@ func TestScanOnlyProposes(t *testing.T) {
 	if p, _ := e.svc.Proposal(ctx, broken); p.Status != StatusFailed || p.Error == "" {
 		t.Errorf("broken image: %+v", p)
 	}
-	if got := e.detects.Load(); got != 3 {
-		t.Errorf("detect calls %d, want 3 (two dirty, one broken)", got)
+	// The broken one is refused before it reaches the service.
+	if got := e.detects.Load(); got != 2 {
+		t.Errorf("detect calls %d, want 2 (two dirty)", got)
 	}
 	if got := e.inpaints.Load(); got != 2 {
 		t.Errorf("inpaint calls %d, want 2", got)
@@ -510,5 +512,17 @@ func TestRestoreWorksWhenRetouchIsSwitchedOff(t *testing.T) {
 	}
 	if got := e.art(t, id); !sameExceptRev(before, got) {
 		t.Errorf("restore not exact: %+v vs %+v", before, got)
+	}
+}
+
+func TestLoadCoverRejectsNonImages(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "cover.jpg")
+	if err := os.WriteFile(p, []byte("<html>not an image</html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{covers: coverfile.Locator{MusicDir: dir}}
+	if _, err := s.loadCover(albumState{local: p}); err == nil {
+		t.Fatal("non-image cover accepted")
 	}
 }

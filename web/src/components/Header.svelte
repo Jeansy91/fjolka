@@ -16,7 +16,7 @@
     },
     { href: "/radio", label: m.nav_radio(), active: router.route.name === "radio" },
     { href: "/playlists", label: m.nav_playlists(), active: router.route.name === "playlists" },
-    { href: "/requests", label: m.nav_requests(), active: router.route.name === "requests" },
+    { href: "/requests", label: m.nav_requests(), active: ["requests", "requestArtist"].includes(router.route.name) },
   ]);
 
   let searchOpen = $state(false);
@@ -151,7 +151,7 @@
       height: 48px;
     }
     nav {
-      gap: 22px;
+      gap: 16px;
       font-size: 15px;
     }
   }

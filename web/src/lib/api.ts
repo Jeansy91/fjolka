@@ -90,6 +90,28 @@ export interface Page<T> {
   next?: string;
 }
 
+/** A page of a list of the wishes page; `total` counts the whole (filtered) list. */
+export interface PagedList<T> extends Page<T> {
+  total: number;
+}
+
+/** The numbers behind the badges and tabs of the wishes page. */
+export interface AcqCounts {
+  /** Requests waiting for a decision (admins). */
+  pending: number;
+  /** Downloads whose import waits for an admin (admins). */
+  blocked: number;
+  wanted: number;
+  downloads: number;
+  /** Downloads that are still on their way. */
+  active: number;
+  monitored: number;
+  releases: number;
+  arrivals: number;
+}
+
+export type ListFilter = "" | "active" | "failed" | "done";
+
 export interface ArtistDetail extends Artist {
   /** Wikipedia summary and the articles it is from (attribution). */
   bio: Localized;
@@ -378,6 +400,71 @@ export interface RetouchStatus {
   counts: { none: number; found: number; ready: number; accepted: number; rejected: number; failed: number; pending: number };
 }
 
+export type CoverIssueCode =
+  | "low_resolution"
+  | "upscaled"
+  | "jpeg_quality"
+  | "blocky"
+  | "not_square"
+  | "border"
+  | "skewed"
+  | "uneven_edges"
+  | "parental_advisory"
+  | "explicit_edition";
+
+export interface CoverIssue {
+  code: CoverIssueCode;
+  severity: "problem" | "hint";
+  value?: number;
+  sides?: ("top" | "right" | "bottom" | "left")[];
+}
+
+export type CoverCheckState = "ok" | "flagged" | "ignored" | "failed";
+
+export interface CoverFlag {
+  albumId: number;
+  title: string;
+  artist: string;
+  artistId: number;
+  rev: number;
+  hasRelease: boolean;
+  retouched: boolean;
+  status: CoverCheckState;
+  severity: "problem" | "hint" | null;
+  width: number;
+  height: number;
+  format: "jpeg" | "png" | "webp" | "";
+  source: "local" | "embedded" | "online" | "retouch";
+  issues: CoverIssue[];
+  error?: string;
+  checkedAt: string;
+}
+
+export interface CoverCheckStatus {
+  running: boolean;
+  progress: {
+    running: boolean;
+    startedAt?: string;
+    finishedAt?: string;
+    current?: string;
+    processed: number;
+    queued: number;
+    flagged: number;
+    failed: number;
+    error?: string;
+  };
+  counts: { flagged: number; problems: number; hints: number; ignored: number; ok: number; failed: number; pending: number };
+  issues: Partial<Record<CoverIssueCode, number>>;
+  settings: { minSize: number };
+  paDetection: boolean;
+}
+
+export interface CoverCheckQuery {
+  status: "flagged" | "ignored" | "failed";
+  severity?: "problem" | "hint";
+  issue?: string;
+}
+
 export type Role = "admin" | "user";
 
 export interface User {
@@ -397,10 +484,531 @@ export interface AuthStatus {
   transcode: boolean;
 }
 
+/** An app password for the Subsonic API; the secret is only known at creation. */
+export interface AppPassword {
+  id: number;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+/** What a MusicBrainz release group means for the library. */
+export type AcqStatus = "none" | "library" | "wanted" | "requested";
+
+export interface AcqAlbum {
+  mbid: string;
+  title: string;
+  artist: string;
+  artistMbid: string | null;
+  primaryType: string;
+  secondaryTypes: string[];
+  firstReleaseDate: string;
+  year: number | null;
+  status: AcqStatus;
+  /** The library album, when `status` is `library`. */
+  library?: { id: number; hasCover: boolean; coverRev: number };
+}
+
+export interface AcqArtistHit {
+  mbid: string;
+  name: string;
+  disambiguation: string;
+  type: string;
+  /** Set when the artist has albums in the library. */
+  libraryId: number | null;
+  monitored: boolean;
+  /** A request to monitor the artist waits for approval. */
+  requested: boolean;
+}
+
+export interface AcqSearch {
+  artists: AcqArtistHit[];
+  albums: AcqAlbum[];
+}
+
+export interface AcqArtist {
+  mbid: string;
+  name: string;
+  disambiguation: string;
+  type: string;
+  libraryId: number | null;
+  monitored: boolean;
+  monitorNew: boolean;
+  requested: boolean;
+}
+
+export interface AcqGroups {
+  albums: AcqAlbum[];
+  eps: AcqAlbum[];
+  singles: AcqAlbum[];
+  others: AcqAlbum[];
+}
+
+export interface Discography {
+  artist: AcqArtist;
+  groups: AcqGroups;
+  fetchedAt: string;
+  /** The data is older than a week because MusicBrainz didn't answer. */
+  stale: boolean;
+  online: boolean;
+  /** Release groups left out because they are in the library (missing-albums view only). */
+  owned: number;
+}
+
+export type MissingAlbums = ({ available: true } & Discography) | { available: false; reason: "no_mbid" };
+
+export type RequestStatus = "pending" | "approved" | "rejected" | "cancelled";
+
+export interface Person {
+  id: number;
+  name: string;
+}
+
+export interface AcqRequest {
+  id: number;
+  kind: "album" | "artist";
+  releaseGroupMbid: string | null;
+  artistMbid: string | null;
+  title: string;
+  artist: string;
+  status: RequestStatus;
+  user: Person;
+  decidedBy: Person | null;
+  decidedAt: string | null;
+  note: string;
+  createdAt: string;
+}
+
+export interface RequestsInfo {
+  /** False when MusicBrainz lookups are switched off on the server. */
+  online: boolean;
+  approval: "always" | "never";
+  /** Requests per member and week; 0 = unlimited. */
+  weeklyQuota: number;
+  used: number;
+  /** Requests left this week; -1 = unlimited. */
+  remaining: number;
+  resetsAt: string | null;
+  /** Requests waiting for approval; only counted for admins. */
+  pending: number;
+  /** Prowlarr and a download client are set up, so wanted albums are searched and downloaded. */
+  downloadsConfigured: boolean;
+}
+
+export interface RequestSettings {
+  approval: "always" | "never";
+  weeklyQuota: number;
+}
+
+/** A person's own request rules; null = the server default applies. */
+export interface RequestOverride {
+  approval: "always" | "never" | null;
+  /** 0 = unlimited. */
+  weeklyQuota: number | null;
+}
+
+export interface MonitoredArtist {
+  mbid: string;
+  name: string;
+  monitorNew: boolean;
+  libraryId: number | null;
+  addedBy: Person | null;
+  addedAt: string;
+  lastCheckedAt: string | null;
+}
+
+export interface WantedAlbum {
+  mbid: string;
+  title: string;
+  artist: string;
+  artistMbid: string | null;
+  primaryType: string;
+  year: number | null;
+  status: "wanted" | "searching" | "downloading" | "imported" | "failed";
+  /** Why an album waits or failed; see `WantedDetail`. */
+  detail: WantedDetail;
+  /** Fruitless searches so far. */
+  attempts: number;
+  nextSearchAt: string | null;
+  /** Chosen quality profile; null = the default one. */
+  profileId: number | null;
+  requestedBy: Person | null;
+  addedAt: string;
+  /** request, new_release, upgrade or upgrade_manual. */
+  source: "request" | "new_release" | "upgrade" | "upgrade_manual";
+  /** True while a better copy of an album in the library is searched. */
+  upgrade: boolean;
+  download: WantedDownload | null;
+}
+
+export type WantedDetail =
+  | ""
+  | "no_results"
+  | "only_rejected"
+  | "search_error"
+  | "send_failed"
+  | "not_configured"
+  | "download_failed"
+  | "upgrade_none"
+  | "cancelled";
+
+export type DownloadStatus = "queued" | "downloading" | "completed" | "importing" | "import_blocked" | "failed" | "imported";
+
+/** The current download of a wanted album, as everybody sees it. */
+export interface WantedDownload {
+  id: number;
+  status: DownloadStatus;
+  /** 0 to 1 */
+  progress: number;
+  /** Bytes per second */
+  speed: number;
+  /** Seconds, -1 = unknown */
+  eta: number;
+  format: string;
+  formatLabel: string;
+}
+
+/** An entry of the download activity. Release, indexer, client and error are only sent to admins. */
+export interface Download {
+  id: number;
+  mbid: string;
+  album: string;
+  artist: string;
+  title?: string;
+  indexer?: string;
+  protocol: "torrent" | "usenet";
+  format: string;
+  formatLabel: string;
+  score?: number;
+  size: number;
+  client?: string;
+  status: DownloadStatus;
+  progress: number;
+  speed: number;
+  eta: number;
+  error?: string;
+  manual: boolean;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  path?: string;
+  /** What the import did besides placing files (admins, imported downloads). */
+  summary?: ImportSummary;
+}
+
+export interface ImportSummary {
+  /** Set when the files replaced those of an album in the library. */
+  upgrade?: { from?: string; to?: string; replaced: number };
+  files: number;
+  tagsCleaned: number;
+  cover?: ImportCover;
+  lyrics?: { written: number; have: number; missing: number; skipped?: number };
+}
+
+export type ImportCover = "folder" | "embedded" | "both";
+
+export type ImportMode = "move" | "copy" | "hardlink";
+
+export interface ImportSettings {
+  modeTorrent: ImportMode;
+  modeUsenet: ImportMode;
+  template: string;
+  removeFromClient: boolean;
+  cover: ImportCover;
+  /** Tags removed from imported files (and by the library cleanup); a trailing * matches a start. */
+  tagRemove: string[];
+  /** Also remove every tag that isn't known to be wanted. */
+  tagRemoveUnknown: boolean;
+  replacements: Replacements;
+}
+
+export interface Replacements {
+  /** Off: only "/" is replaced (Linux requires it). */
+  windows: boolean;
+  table: { from: string; to: string }[];
+}
+
+/** `ok`, `not_found`, `not_writable` or `not_set`. */
+export interface ImportInfo extends ImportSettings {
+  library: { path: string; status: "ok" | "not_found" | "not_writable" | "not_set" };
+  downloads: { paths: string[]; status: "ok" | "not_found" | "not_set" };
+  placeholders: string[];
+  defaultTemplate: string;
+  defaultTagRemove: string[];
+  defaultReplacements: Replacements;
+  protectedTags: string[];
+}
+
+export type CleanupCategory = "rename" | "tags" | "containers" | "lyrics" | "cover" | "orphans" | "folders";
+export const cleanupCategories: CleanupCategory[] = ["rename", "tags", "containers", "lyrics", "cover", "orphans", "folders"];
+
+export interface CleanupCounts {
+  pending: number;
+  applied: number;
+  ignored: number;
+  failed: number;
+  skipped: number;
+}
+
+export interface CleanupScan {
+  id: number;
+  status: "scanning" | "paused" | "ready" | "failed";
+  phase: "names" | "tracks" | "folders" | "done";
+  checkCover: boolean;
+  total: number;
+  done: number;
+  skipped: number;
+  foldersSeen: number;
+  error?: string;
+  startedAt: string;
+  finishedAt?: string;
+}
+
+export interface CleanupRun {
+  id: number;
+  kind: "apply" | "undo";
+  category: string;
+  status: "running" | "done" | "undone" | "failed";
+  total: number;
+  done: number;
+  failed: number;
+  summary: { applied?: number; skipped?: number; failed?: number; movedFiles?: number; undo?: { restored: number; failed: number } };
+  startedAt: string;
+  finishedAt?: string;
+  undoable: boolean;
+}
+
+export interface CleanupStatus {
+  library: "ok" | "not_set" | "not_found" | "not_writable";
+  path: string;
+  running: "" | "scan" | "apply" | "undo" | "trash";
+  scan?: CleanupScan;
+  counts: Record<CleanupCategory, CleanupCounts>;
+  run?: CleanupRun;
+  trash: { files: number; bytes: number };
+}
+
+export interface CleanupItem {
+  id: number;
+  category: CleanupCategory;
+  path: string;
+  /** Depends on the category: rename {from, to, conflict}, tags {removed: [{key, value, count}]}, containers {problems}, ... */
+  detail: Record<string, any>;
+  status: "pending" | "applied" | "ignored" | "failed" | "skipped";
+  error?: string;
+}
+
+export interface TemplatePreview {
+  ok: boolean;
+  error?: string;
+  single?: string;
+  multi?: string;
+  many?: string;
+  special?: string;
+}
+
+export interface ImportReason {
+  code: string;
+  detail?: string;
+  n?: number;
+}
+
+/** A track of a release next to the file matched to it; either side can be missing. */
+export interface ImportRow {
+  disc?: number;
+  track?: number;
+  title?: string;
+  lengthMs?: number;
+  file?: string;
+  fileTitle?: string;
+  fileMs?: number;
+  score?: number;
+}
+
+export interface ImportCandidate {
+  mbid: string;
+  title: string;
+  artist: string;
+  date?: string;
+  country?: string;
+  format?: string;
+  disambiguation?: string;
+  status?: string;
+  tracks: number;
+  discs: number;
+  /** 0 to 1 */
+  confidence: number;
+  missing: number;
+  extra: number;
+  best?: boolean;
+  rows: ImportRow[];
+}
+
+export interface ImportItem extends Download {
+  report: { reasons: ImportReason[]; files: number; candidates?: ImportCandidate[] };
+}
+
+export interface ProwlarrConfig {
+  url: string;
+  apiKeySet: boolean;
+  enabled: boolean;
+}
+
+export type ClientKind = "qbittorrent" | "sabnzbd";
+
+export interface DownloadClient {
+  id: number;
+  kind: ClientKind;
+  name: string;
+  url: string;
+  username: string;
+  secretSet: boolean;
+  category: string;
+  savePath: string;
+  /** The download folder as the client sees it, and as Fjolka sees it; both empty = no mapping. */
+  remotePath: string;
+  localPath: string;
+  enabled: boolean;
+  priority: number;
+  active: number;
+}
+
+/** What the form sends. A missing or empty `secret` keeps the saved one. */
+export interface ClientInput {
+  kind: ClientKind;
+  name: string;
+  url: string;
+  username: string;
+  secret: string;
+  clearSecret?: boolean;
+  category: string;
+  savePath: string;
+  remotePath: string;
+  localPath: string;
+  enabled: boolean;
+  priority: number;
+}
+
+export interface ConnectionTest {
+  ok: boolean;
+  code?: "unauthorized" | "unreachable" | "not_found" | "invalid" | "outside_downloads" | "secret_required";
+  message?: string;
+  version?: string;
+  indexers: number;
+  enabled: number;
+  notes?: string[];
+}
+
+export interface FormatInfo {
+  code: string;
+  label: string;
+  lossless: boolean;
+}
+
+export interface QualityProfile {
+  id: number;
+  name: string;
+  formats: string[];
+  cutoff: string;
+  minSeeders: number;
+  preferredWords: string[];
+  ignoredWords: string[];
+  default: boolean;
+  /** Search again for albums in the library that are below the cutoff. */
+  upgrade: boolean;
+  inUse: number;
+}
+
+export type ProfileInput = Pick<QualityProfile, "name" | "formats" | "cutoff" | "minSeeders" | "preferredWords" | "ignoredWords" | "upgrade">;
+
+/** New or upcoming release of a monitored artist. */
+export interface ReleaseEvent extends AcqAlbum {
+  detectedAt: string;
+  upcoming: boolean;
+  autoWanted: boolean;
+}
+
+export interface ReleaseList {
+  upcoming: ReleaseEvent[];
+  recent: ReleaseEvent[];
+}
+
+export interface RadarItem extends AcqAlbum {
+  reason: "listen" | "library" | "monitored";
+  upcoming: boolean;
+}
+
+export interface WeeklyItem extends AcqAlbum {
+  /** The artist of the library it is similar to. */
+  via: string;
+}
+
+export interface WeeklyList {
+  items: WeeklyItem[];
+  week: string;
+  /** This week's list is still being made. */
+  pending: boolean;
+}
+
+export interface Arrival {
+  mbid: string;
+  title: string;
+  artist: string;
+  importedAt: string;
+  primaryType: string;
+  library: { id: number; hasCover: boolean; coverRev: number };
+}
+
+export interface ReleaseSettings {
+  checkHours: number;
+  autoEps: boolean;
+  upgradeLibrary: boolean;
+}
+
+export interface UpgradeState {
+  format: string;
+  formatLabel: string;
+  cutoff: string;
+  possible: boolean;
+  searching: boolean;
+}
+
+export interface Rejection {
+  code: string;
+  detail?: string;
+}
+
+export interface ReleaseCandidate {
+  guid: string;
+  indexerId: number;
+  indexer: string;
+  title: string;
+  protocol: "torrent" | "usenet";
+  size: number;
+  seeders: number | null;
+  leechers: number | null;
+  publishedAt: string | null;
+  format: string;
+  formatLabel: string;
+  score: number;
+  accepted: boolean;
+  rejections: Rejection[];
+}
+
+export interface ReleaseSearch {
+  queries: string[];
+  profile: QualityProfile;
+  results: ReleaseCandidate[];
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** Machine-readable reason, e.g. `already_in_library`; only some endpoints send one. */
+    public code?: string,
+    /** The rest of the error body, e.g. the quota. */
+    public data?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -421,13 +1029,15 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   });
   if (!res.ok) {
     let message = `${res.status} ${path}`;
+    let data: Record<string, unknown> | undefined;
     try {
-      message = (await res.json()).error ?? message;
+      data = await res.json();
+      message = (data?.error as string | undefined) ?? message;
     } catch {
       /* not JSON */
     }
     if (res.status === 401 && !path.startsWith("/api/auth/")) onUnauthorized();
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, data?.code as string | undefined, data);
   }
   if (res.status === 204 || res.headers.get("Content-Length") === "0") return undefined as T;
   const text = await res.text();
@@ -497,7 +1107,89 @@ export const api = {
   retouchAccept: (albumId: number) => request<RetouchProposal>("POST", `/api/albums/${albumId}/retouch/accept`),
   retouchReject: (albumId: number) => request<RetouchProposal>("POST", `/api/albums/${albumId}/retouch/reject`),
   retouchRestore: (albumId: number) => request<RetouchProposal>("POST", `/api/albums/${albumId}/retouch/restore`),
+  coverCheckStatus: (signal?: AbortSignal) => get<CoverCheckStatus>("/api/covercheck/status", signal),
+  startCoverCheck: () => request<{ started: boolean }>("POST", "/api/covercheck/run"),
+  setCoverCheckMinSize: (minSize: number) => request<{ minSize: number }>("PUT", "/api/covercheck/settings", { minSize }),
+  coverCheckAlbums: (q: CoverCheckQuery, offset: number, limit = 50, signal?: AbortSignal) =>
+    get<{ items: CoverFlag[]; total: number }>(`/api/covercheck/albums${qs({ ...q, limit, offset })}`, signal),
+  albumCoverCheck: (albumId: number, signal?: AbortSignal) => get<CoverFlag>(`/api/albums/${albumId}/covercheck`, signal),
+  recheckCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck`),
+  ignoreCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck/ignore`),
+  unignoreCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck/unignore`),
   startMatching: (retryUnmatched = false) => request<void>("POST", "/api/metadata/match", { retryUnmatched }),
+
+  requestsInfo: (signal?: AbortSignal) => get<RequestsInfo>("/api/acquisition/info", signal),
+  acqSearch: (q: string, limit = 8, signal?: AbortSignal) => get<AcqSearch>(`/api/acquisition/search${qs({ q, limit })}`, signal),
+  acqArtist: (mbid: string, signal?: AbortSignal) => get<Discography>(`/api/acquisition/artists/${mbid}`, signal),
+  missingAlbums: (artistId: number, signal?: AbortSignal) => get<MissingAlbums>(`/api/artists/${artistId}/missing`, signal),
+  /** `all` lists everybody's requests (admin). */
+  requests: (o: { scope?: "all"; status?: RequestStatus; limit?: number; cursor?: string } = {}, signal?: AbortSignal) =>
+    get<PagedList<AcqRequest>>(`/api/requests${qs(o)}`, signal),
+  acqCounts: (signal?: AbortSignal) => get<AcqCounts>("/api/acquisition/counts", signal),
+  createRequest: (kind: "album" | "artist", mbid: string) => request<AcqRequest>("POST", "/api/requests", { kind, mbid }),
+  cancelRequest: (id: number) => request<void>("DELETE", `/api/requests/${id}`),
+  approveRequest: (id: number) => request<AcqRequest>("POST", `/api/requests/${id}/approve`),
+  rejectRequest: (id: number, note: string) => request<AcqRequest>("POST", `/api/requests/${id}/reject`, { note }),
+  monitored: (limit?: number, cursor?: string, signal?: AbortSignal) => get<PagedList<MonitoredArtist>>(`/api/monitored${qs({ limit, cursor })}`, signal),
+  setMonitorNew: (mbid: string, monitorNew: boolean) => request<void>("PATCH", `/api/monitored/${mbid}`, { monitorNew }),
+  removeMonitored: (mbid: string) => request<void>("DELETE", `/api/monitored/${mbid}`),
+  wanted: (o: { filter?: ListFilter; mbids?: string[]; limit?: number; cursor?: string } = {}, signal?: AbortSignal) =>
+    get<PagedList<WantedAlbum>>(`/api/wanted${qs({ filter: o.filter, mbids: o.mbids?.join(","), limit: o.limit, cursor: o.cursor })}`, signal),
+  removeWanted: (mbid: string) => request<void>("DELETE", `/api/wanted/${mbid}`),
+  importSettings: () => get<ImportInfo>("/api/settings/import"),
+  setImportSettings: (s: Partial<ImportSettings>) => request<ImportInfo>("PUT", "/api/settings/import", s),
+  previewImportTemplate: (template: string, replacements?: Replacements, signal?: AbortSignal) =>
+    request<TemplatePreview>("POST", "/api/settings/import/preview", { template, replacements }, signal),
+  cleanupStatus: (signal?: AbortSignal) => get<CleanupStatus>("/api/cleanup", signal),
+  cleanupScan: (checkCover: boolean) => request<void>("POST", "/api/cleanup/scan", { checkCover }),
+  cleanupPause: () => request<void>("POST", "/api/cleanup/scan/pause"),
+  cleanupResume: () => request<void>("POST", "/api/cleanup/scan/resume"),
+  cleanupItems: (category: CleanupCategory, status: string, offset: number, limit: number, signal?: AbortSignal) =>
+    get<{ items: CleanupItem[]; total: number }>(`/api/cleanup/items${qs({ category, status: status || undefined, offset, limit })}`, signal),
+  cleanupIgnore: (ids: number[], ignore: boolean) => request<void>("POST", "/api/cleanup/ignore", { ids, ignore }),
+  cleanupApply: (category: CleanupCategory, ids: number[]) => request<void>("POST", "/api/cleanup/apply", { category, ids }),
+  cleanupUndo: () => request<void>("POST", "/api/cleanup/undo"),
+  cleanupEmptyTrash: () => request<void>("POST", "/api/cleanup/trash/empty"),
+  imports: () => get<{ items: ImportItem[] }>("/api/imports").then((r) => r.items),
+  importWith: (id: number, releaseMbid: string) => request<void>("POST", `/api/downloads/${id}/import`, { releaseMbid }),
+  recheckImport: (id: number) => request<void>("POST", `/api/downloads/${id}/recheck`),
+  discardImport: (id: number) => request<void>("POST", `/api/downloads/${id}/discard`),
+  downloads: (o: { filter?: ListFilter; limit?: number; cursor?: string } = {}, signal?: AbortSignal) =>
+    get<PagedList<Download>>(`/api/downloads${qs(o)}`, signal),
+  cancelDownload: (id: number, deleteFiles: boolean) => request<void>("DELETE", `/api/downloads/${id}${qs({ files: deleteFiles ? 1 : undefined })}`),
+  searchReleases: (mbid: string, signal?: AbortSignal) => request<ReleaseSearch>("POST", `/api/wanted/${mbid}/search`, undefined, signal),
+  grabRelease: (mbid: string, c: Pick<ReleaseCandidate, "indexerId" | "guid">) =>
+    request<Download>("POST", `/api/wanted/${mbid}/grab`, { indexerId: c.indexerId, guid: c.guid }),
+  retryWanted: (mbid: string, clearBlocklist = false) => request<void>("POST", `/api/wanted/${mbid}/retry`, { clearBlocklist }),
+  setWantedProfile: (mbid: string, profileId: number | null) => request<void>("PUT", `/api/wanted/${mbid}/profile`, { profileId }),
+  prowlarr: () => get<ProwlarrConfig>("/api/settings/prowlarr"),
+  setProwlarr: (c: { url?: string; apiKey?: string; clearApiKey?: boolean; enabled?: boolean }) => request<ProwlarrConfig>("PUT", "/api/settings/prowlarr", c),
+  testProwlarr: (c: { url: string; apiKey: string }) => request<ConnectionTest>("POST", "/api/settings/prowlarr/test", c),
+  downloadClients: () => get<{ items: DownloadClient[] }>("/api/download-clients").then((r) => r.items),
+  createDownloadClient: (c: ClientInput) => request<DownloadClient>("POST", "/api/download-clients", c),
+  updateDownloadClient: (id: number, c: Partial<ClientInput>) => request<DownloadClient>("PATCH", `/api/download-clients/${id}`, c),
+  deleteDownloadClient: (id: number) => request<void>("DELETE", `/api/download-clients/${id}`),
+  testDownloadClient: (c: Partial<ClientInput> & { id?: number }) => request<ConnectionTest>("POST", "/api/download-clients/test", c),
+  qualityProfiles: () => get<{ items: QualityProfile[]; formats: FormatInfo[] }>("/api/quality-profiles"),
+  createQualityProfile: (p: ProfileInput) => request<QualityProfile>("POST", "/api/quality-profiles", p),
+  updateQualityProfile: (id: number, p: Partial<ProfileInput>) => request<QualityProfile>("PATCH", `/api/quality-profiles/${id}`, p),
+  deleteQualityProfile: (id: number) => request<void>("DELETE", `/api/quality-profiles/${id}`),
+  setDefaultQualityProfile: (id: number) => request<void>("POST", `/api/quality-profiles/${id}/default`),
+  releases: (kind: "upcoming" | "recent", limit?: number, cursor?: string, signal?: AbortSignal) =>
+    get<PagedList<ReleaseEvent>>(`/api/releases${qs({ kind, limit, cursor })}`, signal),
+  radar: (signal?: AbortSignal) => get<{ items: RadarItem[]; online: boolean }>("/api/discover/radar", signal),
+  weekly: (signal?: AbortSignal) => get<WeeklyList>("/api/discover/weekly", signal),
+  arrivals: (limit?: number, cursor?: string, signal?: AbortSignal) => get<PagedList<Arrival>>(`/api/arrivals${qs({ limit, cursor })}`, signal),
+  releaseSettings: () => get<ReleaseSettings>("/api/settings/releases"),
+  setReleaseSettings: (s: Partial<ReleaseSettings>) => request<ReleaseSettings>("PUT", "/api/settings/releases", s),
+  albumUpgrade: (id: number, signal?: AbortSignal) => get<UpgradeState>(`/api/albums/${id}/upgrade`, signal),
+  requestUpgrade: (id: number) => request<void>("POST", `/api/albums/${id}/upgrade`),
+  requestSettings: () => get<RequestSettings>("/api/settings/requests"),
+  setRequestSettings: (s: Partial<RequestSettings>) => request<RequestSettings>("PUT", "/api/settings/requests", s),
+  requestOverrides: () =>
+    get<{ items: (RequestOverride & { id: number })[] }>("/api/settings/requests/users").then((r) => r.items),
+  setRequestOverride: (id: number, o: RequestOverride) =>
+    request<RequestOverride>("PUT", `/api/settings/requests/users/${id}`, o),
 
   likes: (cursor?: string, limit = 100, signal?: AbortSignal) =>
     get<Page<Track>>(`/api/likes${qs({ cursor, limit })}`, signal),
@@ -510,13 +1202,16 @@ export const api = {
 
   authStatus: () => get<AuthStatus>("/api/auth/status"),
   lyrics: (trackId: number) => get<Lyrics>(`/api/tracks/${trackId}/lyrics`),
-  setup: (username: string, password: string, displayName: string) =>
-    request<User>("POST", "/api/auth/setup", { username, password, displayName }),
+  setup: (username: string, password: string, displayName: string, setupToken: string) =>
+    request<User>("POST", "/api/auth/setup", { username, password, displayName, setupToken }),
   login: (username: string, password: string) => request<User>("POST", "/api/auth/login", { username, password }),
   logout: () => request<void>("POST", "/api/auth/logout"),
   updateMe: (displayName: string) => request<User>("PATCH", "/api/me", { displayName }),
   changePassword: (current: string, next: string) =>
     request<void>("POST", "/api/me/password", { current, new: next }),
+  appPasswords: () => get<{ items: AppPassword[]; max: number }>("/api/me/app-passwords"),
+  createAppPassword: (name: string) => request<AppPassword & { secret: string }>("POST", "/api/me/app-passwords", { name }),
+  revokeAppPassword: (id: number) => request<void>("DELETE", `/api/me/app-passwords/${id}`),
   users: () => get<{ items: User[] }>("/api/users").then((r) => r.items),
   createUser: (u: { username: string; password: string; displayName: string; role: Role }) =>
     request<User>("POST", "/api/users", u),
@@ -526,10 +1221,11 @@ export const api = {
 };
 
 /** Maps an account error from the server to a translated message key. */
-export function accountError(e: unknown): "login_failed" | "login_locked" | "username_taken" | "invalid_username" | "weak_password" | "last_admin" | "error_generic" {
+export function accountError(e: unknown): "login_failed" | "login_locked" | "setup_token_invalid" | "username_taken" | "invalid_username" | "weak_password" | "last_admin" | "error_generic" {
   if (!(e instanceof ApiError)) return "error_generic";
   if (e.status === 401) return "login_failed";
   if (e.status === 429) return "login_locked";
+  if (e.status === 403 && e.message.includes("setup token")) return "setup_token_invalid";
   if (e.message.includes("taken")) return "username_taken";
   if (e.message.includes("username must")) return "invalid_username";
   if (e.message.includes("password must")) return "weak_password";
@@ -555,3 +1251,6 @@ export const artistImageUrl = (artistId: number, size?: 64 | 128 | 256 | 512, re
 
 export const artistImageSrcset = (artistId: number, rev?: number) =>
   ([64, 128, 256, 512] as const).map((px) => `${artistImageUrl(artistId, px, rev)} ${px}w`).join(", ");
+
+/** Front cover of a MusicBrainz release group, fetched by the server from the Cover Art Archive. 404 without one. */
+export const releaseCoverUrl = (mbid: string, size: 250 | 500 = 250) => `/api/acquisition/cover/${mbid}?size=${size}`;

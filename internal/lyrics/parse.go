@@ -90,3 +90,28 @@ func Plain(lines []Line) string {
 	}
 	return b.String()
 }
+
+// lyricsKeys are the tag names (and name starts) that hold song texts, synced first.
+var lyricsKeys = []string{"SYNCEDLYRICS", "SYLT", "UNSYNCEDLYRICS", "USLT", "LYRICS"}
+
+// EmbeddedLRC returns the lyrics held in tags (any case, any language
+// suffix) as the text of a .lrc file: synced lines with their timestamps, else
+// the plain text. ok is false when the tags hold no lyrics.
+func EmbeddedLRC(tags map[string][]string) (text string, ok bool) {
+	for _, want := range lyricsKeys {
+		for k, vs := range tags {
+			if !strings.HasPrefix(strings.ToUpper(k), want) {
+				continue
+			}
+			for _, v := range vs {
+				if l, found := decode("tags", v); found {
+					if l.Lines != nil {
+						return encode(l.Lines), true
+					}
+					return strings.TrimSpace(l.Text) + "\n", true
+				}
+			}
+		}
+	}
+	return "", false
+}

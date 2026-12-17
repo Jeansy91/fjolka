@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -83,16 +84,47 @@ func (s *Service) Get(ctx context.Context, t Track) (Lyrics, error) {
 	return l, s.store(ctx, t.ID, l)
 }
 
+// maxLRCBytes caps what is read of a .lrc file; real lyrics are far smaller.
+const maxLRCBytes = 1 << 20
+
 func fromFile(audio string) (Lyrics, bool) {
 	base := strings.TrimSuffix(audio, extOf(audio))
 	for _, ext := range []string{".lrc", ".LRC"} {
-		b, err := os.ReadFile(base + ext) //nolint:gosec // next to a library file
+		b, err := readLRC(base + ext)
 		if err != nil {
 			continue
 		}
 		return decode("file", string(b))
 	}
 	return Lyrics{}, false
+}
+
+// readLRC reads a lyrics file that is a regular file (no link, pipe or device)
+// and not larger than maxLRCBytes.
+func readLRC(path string) ([]byte, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > maxLRCBytes {
+		return nil, errors.New("not a lyrics file")
+	}
+	f, err := os.Open(path) //nolint:gosec // next to a library file, checked above
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !os.SameFile(fi, st) {
+		return nil, errors.New("not a lyrics file")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxLRCBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxLRCBytes {
+		return nil, errors.New("lyrics file too large")
+	}
+	return b, nil
 }
 
 func fromTags(audio string) (Lyrics, bool) {
@@ -232,4 +264,60 @@ func encode(lines []Line) string {
 		fmt.Fprintf(&b, "[%02d:%02d.%02d]%s\n", l.Start/60000, l.Start/1000%60, l.Start%1000/10, l.Text)
 	}
 	return b.String()
+}
+
+// What Sidecar did for a track.
+const (
+	// SidecarHave means the track has lyrics already (a .lrc file or tags); nothing was done.
+	SidecarHave = "have"
+	// SidecarWritten means lyrics were found and saved as a .lrc file.
+	SidecarWritten = "written"
+	// SidecarNone means LRCLIB has no lyrics, or the song is instrumental.
+	SidecarNone = "none"
+	// SidecarOffline means online lookups are switched off.
+	SidecarOffline = "offline"
+)
+
+// Sidecar saves the lyrics of a track as a .lrc file next to the audio, so
+// they live with the files: synced lyrics if LRCLIB has them, else the plain
+// text (the library reads both from a .lrc). Lyrics that are there already, as
+// a file or in the tags, are never touched. It needs neither the database nor
+// a scanned track, and doesn't touch the cache of Get. The error is only about
+// the lookup or the write; callers treat it as "no lyrics".
+func (s *Service) Sidecar(ctx context.Context, t Track) (string, error) {
+	if _, ok := fromFile(t.Path); ok {
+		return SidecarHave, nil
+	}
+	if _, ok := fromTags(t.Path); ok {
+		return SidecarHave, nil
+	}
+	if !s.online {
+		return SidecarOffline, nil
+	}
+	l, err := s.fetch(ctx, t)
+	if err != nil {
+		return SidecarNone, err
+	}
+	var text string
+	switch {
+	case l.Instrumental:
+		return SidecarNone, nil
+	case len(l.Lines) > 0:
+		text = encode(l.Lines)
+	case strings.TrimSpace(l.Text) != "":
+		text = strings.TrimSpace(l.Text) + "\n"
+	default:
+		return SidecarNone, nil
+	}
+	dst := strings.TrimSuffix(t.Path, extOf(t.Path)) + ".lrc"
+	tmp := filepath.Join(filepath.Dir(dst), ".fjolka-"+filepath.Base(dst))
+	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil { //nolint:gosec // library files must stay readable by players, Samba and the scanner
+		_ = os.Remove(tmp)
+		return SidecarNone, err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return SidecarNone, err
+	}
+	return SidecarWritten, nil
 }

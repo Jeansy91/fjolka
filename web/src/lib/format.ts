@@ -10,3 +10,29 @@ export function duration(ms: number): string {
 export function number(n: number, locale: string): string {
   return new Intl.NumberFormat(locale).format(n);
 }
+
+/** "3 hours ago" in the UI language; dates older than a month are shown as dates. */
+export function ago(iso: string, locale: string, now = Date.now()): string {
+  const t = new Date(iso).getTime();
+  const secs = Math.round((t - now) / 1000);
+  const abs = Math.abs(secs);
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  if (abs < 60) return rtf.format(0, "second");
+  if (abs < 3600) return rtf.format(Math.round(secs / 60), "minute");
+  if (abs < 86400) return rtf.format(Math.round(secs / 3600), "hour");
+  if (abs < 86400 * 30) return rtf.format(Math.round(secs / 86400), "day");
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(t);
+}
+
+/** A file size such as "412 MB". */
+export function fileSize(bytes: number, locale: string): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = Math.max(0, bytes);
+  let i = 0;
+  while (v >= 1000 && i < units.length - 1) {
+    v /= 1000;
+    i++;
+  }
+  const digits = i === 0 || v >= 100 ? 0 : v >= 10 ? 1 : 2;
+  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(v)} ${units[i]}`;
+}

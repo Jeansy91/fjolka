@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -15,14 +16,18 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/acquisition"
 	"github.com/jeansy91/fjolka/internal/api"
 	"github.com/jeansy91/fjolka/internal/artistinfo"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/cleanup"
 	"github.com/jeansy91/fjolka/internal/config"
+	"github.com/jeansy91/fjolka/internal/covercheck"
 	"github.com/jeansy91/fjolka/internal/db"
 	"github.com/jeansy91/fjolka/internal/discovery"
 	"github.com/jeansy91/fjolka/internal/imaging"
+	"github.com/jeansy91/fjolka/internal/importer"
 	"github.com/jeansy91/fjolka/internal/lastfm"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/listenbrainz"
@@ -65,7 +70,12 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	proxies, err := api.ParseProxyTrust(cfg.TrustedProxies)
+	if err != nil {
+		return fmt.Errorf("FJOLKA_TRUSTED_PROXIES: %w", err)
+	}
 	accounts := auth.New(pool)
+	var setupToken *auth.SetupToken
 	if cfg.AdminUser != "" {
 		created, err := accounts.EnsureAdmin(ctx, cfg.AdminUser, cfg.AdminPassword)
 		if err != nil {
@@ -75,9 +85,32 @@ func run(log *slog.Logger) error {
 			log.Info("created admin account", "username", cfg.AdminUser)
 		}
 	} else if setup, err := accounts.SetupRequired(ctx); err == nil && setup {
-		log.Warn("no accounts yet: open the web app to create the admin account")
+		if cfg.SetupToken != "" {
+			setupToken, err = auth.SetupTokenFrom(cfg.SetupToken)
+			if err != nil {
+				return fmt.Errorf("FJOLKA_SETUP_TOKEN: %w", err)
+			}
+			log.Warn("SETUP NOT FINISHED: no account exists yet. Open the web app and enter the setup token from FJOLKA_SETUP_TOKEN to create the admin account")
+		} else {
+			var shown string
+			setupToken, shown, err = auth.NewSetupToken()
+			if err != nil {
+				return fmt.Errorf("generate setup token: %w", err)
+			}
+			log.Warn("SETUP NOT FINISHED: no account exists yet. Open the web app and paste this setup token to create the admin account. "+
+				"It is valid until the setup is done or the server restarts. Or set FJOLKA_ADMIN_USER and FJOLKA_ADMIN_PASSWORD",
+				"setup_token", shown)
+		}
 	}
 	go sessionCleanup(ctx, accounts, log)
+	keys, err := auth.LoadKeys(ctx, pool, cfg.SecretKey, log)
+	if err != nil {
+		return err
+	}
+	appPasswords := auth.NewAppPasswords(accounts, keys, log)
+	if err := appPasswords.Reencrypt(ctx); err != nil {
+		return fmt.Errorf("re-encrypt app passwords: %w", err)
+	}
 
 	sc := scanner.New(pool, cfg.MusicDir, cfg.ScanWorkers, log)
 	var interval time.Duration
@@ -104,43 +137,114 @@ func run(log *slog.Logger) error {
 		Lastfm: lastfm.New(lastfm.Options{BaseURL: cfg.LastfmURL, Version: version, Log: log}),
 	})
 	go similarityLoop(ctx, sim, log)
+	images := imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log)
+	lyricsSvc := lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL)
+	acq := acquisition.New(acquisition.Options{
+		Pool: pool, Settings: settings.New(pool), MB: mb, Online: cfg.MetadataOnline, CoverArtURL: cfg.CoverArtURL, Version: version, Log: log,
+		Keys: keys, MusicDir: cfg.MusicDir, DownloadsDirs: acquisition.SplitDirs(cfg.DownloadsDir), Covers: art, Images: images, Lyrics: lyricsSvc,
+		// After an import the new album folder is read, then matching and artwork follow like after any scan.
+		Scan: func(ctx context.Context, dir string, reread bool) error {
+			scan := sc.RunPath
+			if reread {
+				scan = sc.RescanPath
+			}
+			if err := scan(ctx, dir); err != nil {
+				return err
+			}
+			if err := matcher.Start(ctx, metadata.Options{}); err != nil && !errors.Is(err, metadata.ErrRunning) && !errors.Is(err, metadata.ErrOffline) {
+				log.Error("metadata matching failed to start", "err", err)
+			}
+			return nil
+		},
+	})
+	if err := acq.ReencryptSecrets(ctx); err != nil {
+		return fmt.Errorf("re-encrypt download client secrets: %w", err)
+	}
+	// Only now that app passwords and acquisition secrets are re-encrypted
+	// can the key stored in the database go.
+	if err := keys.RemoveDBKeyIfUnused(ctx, pool, log); err != nil {
+		return fmt.Errorf("remove stored secret key: %w", err)
+	}
+	// Searches wanted albums and follows downloads; Prowlarr and the clients are set up in the web app.
+	go acq.Run(ctx)
+	// Watches monitored artists for new releases, and builds the release radar and weekly discovery lists.
+	go acq.RunReleases(ctx)
+	go acq.RunRadar(ctx)
+	cleaning, err := cleanup.New(ctx, cleanup.Options{
+		Pool: pool, LibraryDir: cfg.MusicDir, Log: log, Images: images,
+		Config: func(ctx context.Context) (cleanup.Config, error) {
+			c, err := acq.ImportSettings(ctx)
+			if err != nil {
+				return cleanup.Config{}, err
+			}
+			tpl, err := importer.ParseTemplate(c.Template)
+			if err != nil {
+				return cleanup.Config{}, err
+			}
+			return cleanup.Config{Template: tpl.With(c.Replacements), Policy: c.TagPolicy(), Cover: c.Cover}, nil
+		},
+		ArtistName: acq.ArtistName,
+		Hold:       sc.Hold,
+		Scan: func(ctx context.Context, dir string, reread bool) error {
+			scan := sc.RunPath
+			if reread {
+				scan = sc.RescanPath
+			}
+			return scan(ctx, dir)
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("library cleanup: %w", err)
+	}
 	disc := discovery.New(pool, library.New(pool))
 	go mixLoop(ctx, disc, log)
 	var rc *retouch.Client
 	if cfg.RetouchURL != "" {
 		rc = retouch.NewClient(cfg.RetouchURL, nil)
-		log.Info("cover retouch enabled", "url", cfg.RetouchURL)
+		log.Info("cover retouch enabled", "url", redactURL(cfg.RetouchURL))
 	}
 	retouching := retouch.New(retouch.Options{
 		Pool: pool, Client: rc, Dir: subdir(cfg.CacheDir, "artwork"), MusicDir: cfg.MusicDir, FFmpeg: cfg.FFmpeg, Log: log,
 	})
+	covers := covercheck.New(covercheck.Options{
+		Pool: pool, Settings: settings.New(pool), Retouch: retouching, Dir: subdir(cfg.CacheDir, "artwork"), MusicDir: cfg.MusicDir, Log: log,
+	})
+	checkCovers := func(ctx context.Context) {
+		if err := covers.Start(ctx); err != nil && !errors.Is(err, covercheck.ErrRunning) {
+			log.Error("cover check failed to start", "err", err)
+		}
+	}
 	// One chain: scan, then matching, then artwork, then artist information.
+	// The cover check runs after the scan and after the artwork job, which both
+	// can change what covers look like.
 	art.OnFinish(func(ctx context.Context) {
 		if err := info.Start(ctx); err != nil && !errors.Is(err, artistinfo.ErrRunning) && !errors.Is(err, artistinfo.ErrOffline) {
 			log.Error("artist info job failed to start", "err", err)
 		}
+		checkCovers(ctx)
 	})
 	matcher.OnFinish(func(ctx context.Context) {
 		if err := art.Start(ctx); err != nil && !errors.Is(err, artwork.ErrRunning) && !errors.Is(err, artwork.ErrOffline) {
 			log.Error("artwork job failed to start", "err", err)
 		}
 	})
-	go scanLoop(ctx, sc, matcher, cfg, log)
+	go scanLoop(ctx, sc, matcher, checkCovers, cfg, log)
 
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Auth: accounts,
+			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
+			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies, SetupToken: setupToken,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
-			Lyrics: lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL),
-			Images: imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log),
+			Lyrics: lyricsSvc,
+			Images: images,
 			Transcoder: transcode.New(transcode.Options{
 				FFmpeg: cfg.FFmpeg, CacheDir: subdir(cfg.CacheDir, "transcode"),
 				CacheSize: cfg.TranscodeCacheSize, Workers: cfg.TranscodeWorkers, Log: log,
 			}),
 		}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
+		IdleTimeout:       120 * time.Second,
 	}
 	errc := make(chan error, 1)
 	go func() {
@@ -182,8 +286,9 @@ func connect(ctx context.Context, url string, log *slog.Logger) (*pgxpool.Pool, 
 }
 
 // scanLoop scans on start and periodically. After each scan the matcher looks
-// for MusicBrainz IDs in the background.
-func scanLoop(ctx context.Context, sc *scanner.Scanner, mt *metadata.Matcher, cfg config.Config, log *slog.Logger) {
+// for MusicBrainz IDs and the cover check looks at new and changed covers, both
+// in the background.
+func scanLoop(ctx context.Context, sc *scanner.Scanner, mt *metadata.Matcher, checkCovers func(context.Context), cfg config.Config, log *slog.Logger) {
 	scan := func() {
 		if err := sc.Run(ctx, false); err != nil {
 			if !errors.Is(err, scanner.ErrRunning) {
@@ -195,6 +300,7 @@ func scanLoop(ctx context.Context, sc *scanner.Scanner, mt *metadata.Matcher, cf
 			!errors.Is(err, metadata.ErrRunning) && !errors.Is(err, metadata.ErrOffline) {
 			log.Error("metadata matching failed to start", "err", err)
 		}
+		checkCovers(ctx)
 	}
 	if cfg.ScanOnStart {
 		scan()
@@ -278,4 +384,13 @@ func subdir(dir, name string) string {
 		return ""
 	}
 	return filepath.Join(dir, name)
+}
+
+// redactURL hides credentials in u before it is logged.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(invalid url)"
+	}
+	return u.Redacted()
 }

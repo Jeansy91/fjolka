@@ -18,6 +18,10 @@ type Config struct {
 	DatabaseURL string
 	// MusicDir is the root of the music library (read-only is fine).
 	MusicDir string
+	// DownloadsDir is where finished downloads are read from, as Fjolka sees
+	// them. Several folders are separated like PATH (":"). Path mappings of
+	// download clients must lie inside. Empty switches importing off.
+	DownloadsDir string
 	// WebDir holds the built frontend. Empty disables static file serving.
 	WebDir string
 	// ScanOnStart runs an incremental scan when the server starts.
@@ -30,6 +34,9 @@ type Config struct {
 	// when no account exists yet. Optional; otherwise the web app asks.
 	AdminUser     string
 	AdminPassword string
+	// SetupToken is the one-time token first-run setup in the web app
+	// requires. Optional; without it a random one is printed to the log.
+	SetupToken string
 	// FFmpeg is the ffmpeg binary used for transcoding.
 	FFmpeg string
 	// CacheDir holds transcoded files and other derived data.
@@ -68,9 +75,20 @@ type Config struct {
 	// or stored by an admin in the web app) Last.fm is not used.
 	LastfmURL string
 	LastfmKey string
+	// SecretKey is a base64 encoded 32-byte key that encrypts the secrets the
+	// server must read back (Subsonic app passwords). Empty: a key is
+	// generated and kept in the database.
+	SecretKey string
 	// RetouchURL is the optional cover retouch service (see docs/retouch.md);
 	// empty switches the feature off.
 	RetouchURL string
+	// TrustedProxies lists the peers (IPs or CIDRs, comma-separated) whose
+	// X-Forwarded-For and X-Forwarded-Proto are believed; "none" trusts nobody.
+	// Empty: loopback and private ranges.
+	TrustedProxies string
+	// SecureCookies always sets the Secure flag on the session cookie. False
+	// ("auto") sets it when the request came over HTTPS.
+	SecureCookies bool
 }
 
 func Load() (Config, error) {
@@ -78,12 +96,14 @@ func Load() (Config, error) {
 		Listen:        env("FJOLKA_LISTEN", ":8090"),
 		DatabaseURL:   env("FJOLKA_DATABASE_URL", "postgres://fjolka:fjolka@localhost:5432/fjolka"),
 		MusicDir:      env("FJOLKA_MUSIC_DIR", "/music"),
+		DownloadsDir:  env("FJOLKA_DOWNLOADS_DIR", "/downloads"),
 		WebDir:        env("FJOLKA_WEB_DIR", "web/dist"),
 		ScanOnStart:   true,
 		ScanInterval:  time.Hour,
 		ScanWorkers:   min(runtime.NumCPU(), 8),
 		AdminUser:     os.Getenv("FJOLKA_ADMIN_USER"),
 		AdminPassword: os.Getenv("FJOLKA_ADMIN_PASSWORD"),
+		SetupToken:    os.Getenv("FJOLKA_SETUP_TOKEN"),
 		FFmpeg:        env("FJOLKA_FFMPEG", "ffmpeg"),
 		CacheDir:      os.Getenv("FJOLKA_CACHE_DIR"),
 		// 2 GiB hold roughly 300 hours of Opus at 128 kbit/s.
@@ -104,6 +124,7 @@ func Load() (Config, error) {
 		ListenBrainzToken:   os.Getenv("FJOLKA_LISTENBRAINZ_TOKEN"),
 		LastfmURL:           env("FJOLKA_LASTFM_URL", "https://ws.audioscrobbler.com/2.0/"),
 		LastfmKey:           os.Getenv("FJOLKA_LASTFM_KEY"),
+		SecretKey:           strings.TrimSpace(os.Getenv("FJOLKA_SECRET_KEY")),
 		RetouchURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("FJOLKA_RETOUCH_URL")), "/"),
 	}
 	if c.CacheDir == "" {
@@ -111,7 +132,13 @@ func Load() (Config, error) {
 			c.CacheDir = filepath.Join(dir, "fjolka")
 		}
 	}
+	c.TrustedProxies = strings.TrimSpace(os.Getenv("FJOLKA_TRUSTED_PROXIES"))
 	var err error
+	if v := strings.TrimSpace(os.Getenv("FJOLKA_SECURE_COOKIES")); v != "" && !strings.EqualFold(v, "auto") {
+		if c.SecureCookies, err = strconv.ParseBool(v); err != nil {
+			return c, fmt.Errorf("FJOLKA_SECURE_COOKIES: must be auto, true or false")
+		}
+	}
 	if v := os.Getenv("FJOLKA_SCAN_ON_START"); v != "" {
 		if c.ScanOnStart, err = strconv.ParseBool(v); err != nil {
 			return c, fmt.Errorf("FJOLKA_SCAN_ON_START: %w", err)

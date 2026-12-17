@@ -217,7 +217,7 @@ func TestArtistRadioStartsWithBestKnownTrack(t *testing.T) {
 		return 2
 	})
 	// The seed artist gets up to three per window in an artist radio.
-	max := 0
+	maxC := 0
 	for i := range p {
 		c := 0
 		for j := max0(i - 7); j <= i; j++ {
@@ -225,12 +225,12 @@ func TestArtistRadioStartsWithBestKnownTrack(t *testing.T) {
 				c++
 			}
 		}
-		if c > max {
-			max = c
+		if c > maxC {
+			maxC = c
 		}
 	}
-	if max != 3 {
-		t.Errorf("seed artist reaches %d in a window, want 3", max)
+	if maxC != 3 {
+		t.Errorf("seed artist reaches %d in a window, want 3", maxC)
 	}
 	// Another jitter value picks another of the three best known tracks.
 	f.eng.SetJitter(func() float64 { return 0.99 })

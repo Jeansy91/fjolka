@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/jeansy91/fjolka/internal/artwork"
+	"github.com/jeansy91/fjolka/internal/logsafe"
 )
 
 // artFail maps errors of the artwork service to HTTP answers.
@@ -22,14 +23,14 @@ func (s *Server) artFail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, artwork.ErrRunning), errors.Is(err, artwork.ErrOffline):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, artwork.ErrNoCache), errors.Is(err, artwork.ErrNotImage):
-		s.log.Warn("artwork failed", "path", r.URL.Path, "err", err)
+		s.log.Warn("artwork failed", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
 		writeError(w, http.StatusBadGateway, "the cover could not be stored")
 	default:
 		if r.Context().Err() != nil {
 			return // client went away
 		}
 		// Network trouble with MusicBrainz, the Cover Art Archive or fanart.tv.
-		s.log.Warn("artwork lookup failed", "path", r.URL.Path, "err", err)
+		s.log.Warn("artwork lookup failed", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
 		writeError(w, http.StatusBadGateway, "online cover lookup failed")
 	}
 }

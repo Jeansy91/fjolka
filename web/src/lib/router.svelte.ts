@@ -1,21 +1,28 @@
 // A tiny History API router. Fjolka has few routes, so a dependency
 // would cost more than it saves.
 
-export type SettingsSection = "profile" | "appearance" | "playback" | "password" | "library" | "people";
-const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "password", "library", "people"];
+export type SettingsSection = "profile" | "appearance" | "playback" | "password" | "apps" | "library" | "covers" | "cleanup" | "requests" | "downloads" | "people";
+const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "password", "apps", "library", "covers", "cleanup", "requests", "downloads", "people"];
 export type LibraryTab = "albums" | "artists" | "liked" | "history";
 const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history"];
+
+/** The tabs of the wishes page: /requests, /requests/wanted, /requests/downloads, … */
+export type RequestsTab = "wishes" | "wanted" | "downloads" | "releases" | "monitored";
+export const requestsTabs: RequestsTab[] = ["wishes", "wanted", "downloads", "releases", "monitored"];
+export const requestsTabPath = (tab: RequestsTab) => (tab === "wishes" ? "/requests" : `/requests/${tab}`);
 
 export type Route =
   | { name: "discover" }
   | { name: "library"; tab: LibraryTab; sort: "title" | "recent" }
   | { name: "album"; id: number }
   | { name: "artist"; id: number }
+  | { name: "artistAlbums"; id: number }
   | { name: "search"; q: string }
   | { name: "mix"; id: number }
   | { name: "radio" }
   | { name: "playlists" }
-  | { name: "requests" }
+  | { name: "requests"; q: string; tab: RequestsTab }
+  | { name: "requestArtist"; mbid: string }
   | { name: "settings"; section: SettingsSection }
   | { name: "notfound" };
 
@@ -34,14 +41,25 @@ function parse(url: URL): Route {
     case "albums":
       return Number.isInteger(id) && id > 0 ? { name: "album", id } : { name: "notfound" };
     case "artists":
-      return Number.isInteger(id) && id > 0 ? { name: "artist", id } : { name: "notfound" };
+      if (!(Number.isInteger(id) && id > 0)) return { name: "notfound" };
+      if (parts[2] === "albums" && parts.length === 3) return { name: "artistAlbums", id };
+      return parts.length > 2 ? { name: "notfound" } : { name: "artist", id };
     case "mixes":
       return Number.isInteger(id) && id > 0 ? { name: "mix", id } : { name: "notfound" };
     case "search":
       return { name: "search", q: url.searchParams.get("q") ?? "" };
+    case "requests":
+      if (parts[1] === "artist" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parts[2] ?? "")) {
+        return { name: "requestArtist", mbid: parts[2].toLowerCase() };
+      }
+      {
+        // /requests/<tab>; ?tab=<tab> works as well, for links that are typed by hand.
+        const name = parts[1] ?? url.searchParams.get("tab") ?? "wishes";
+        if (parts.length > 2 || !requestsTabs.includes(name as RequestsTab)) return { name: "notfound" };
+        return { name: "requests", q: url.searchParams.get("q") ?? "", tab: name as RequestsTab };
+      }
     case "radio":
     case "playlists":
-    case "requests":
       return { name: parts[0] };
     case "settings":
       return {

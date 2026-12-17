@@ -97,9 +97,8 @@ func newFake(t *testing.T) *fakeService {
 	return f
 }
 
-func (f *fakeService) setReady(v bool)      { f.mu.Lock(); f.ready = v; f.mu.Unlock() }
-func (f *fakeService) setNoLogo(v bool)     { f.mu.Lock(); f.noLogo = v; f.mu.Unlock() }
-func (f *fakeService) setFailDetect(v bool) { f.mu.Lock(); f.failDetec = v; f.mu.Unlock() }
+func (f *fakeService) setReady(v bool)  { f.mu.Lock(); f.ready = v; f.mu.Unlock() }
+func (f *fakeService) setNoLogo(v bool) { f.mu.Lock(); f.noLogo = v; f.mu.Unlock() }
 
 // testImage returns a dark 100x80 image as JPEG or PNG.
 func testImage(t *testing.T, asPNG bool) []byte {

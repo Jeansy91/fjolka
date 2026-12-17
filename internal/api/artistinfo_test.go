@@ -87,10 +87,10 @@ func TestArtistInfoAndImage(t *testing.T) {
 	res := get(t, base, nil)
 	body, _ := io.ReadAll(res.Body)
 	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/png" || len(body) != len(testPNG(90)) ||
-		res.Header.Get("Cache-Control") != "public, max-age=86400" {
+		res.Header.Get("Cache-Control") != "private, max-age=86400" {
 		t.Errorf("image: %d %s %d %q", res.StatusCode, res.Header.Get("Content-Type"), len(body), res.Header.Get("Cache-Control"))
 	}
-	if res := get(t, base+"?v=3", nil); res.Header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+	if res := get(t, base+"?v=3", nil); res.Header.Get("Cache-Control") != "private, max-age=31536000, immutable" {
 		t.Errorf("revisioned image cache: %q", res.Header.Get("Cache-Control"))
 	}
 	if thumb := get(t, base+"?size=128&v=3", nil); thumb.StatusCode != 200 || thumb.Header.Get("Content-Type") != "image/webp" {

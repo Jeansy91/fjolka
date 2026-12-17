@@ -561,3 +561,46 @@ func TestSweepKeepsRetouchFiles(t *testing.T) {
 		t.Error("orphan survived the sweep")
 	}
 }
+
+func TestPickCover(t *testing.T) {
+	e := newEnv(t, "")
+	ctx := context.Background()
+
+	// A clean edition is found online and replaces the local cover.
+	local := filepath.Join(t.TempDir(), "cover.jpg")
+	if err := os.WriteFile(local, pngBytes(9), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withLocal := e.album(t, "With Local", rgDamn, relExplicit, local)
+	got, err := e.svc.Pick(ctx, withLocal)
+	if err != nil || got == "" || got == local || filepath.Dir(got) != e.dir {
+		t.Fatalf("online pick: %q %v", got, err)
+	}
+	// Asking again changes nothing and makes no request.
+	n := e.count("/")
+	if again, err := e.svc.Pick(ctx, withLocal); err != nil || again != got || e.count("/") != n {
+		t.Errorf("second pick: %q %v", again, err)
+	}
+
+	// Nothing online: the local cover stays.
+	onlyLocal := e.album(t, "Only Local", rgNothing, "", local)
+	if got, err := e.svc.Pick(ctx, onlyLocal); err != nil || got != local {
+		t.Errorf("local pick: %q %v", got, err)
+	}
+	// Nothing anywhere.
+	none := e.album(t, "None", rgNothing, "", "")
+	if got, err := e.svc.Pick(ctx, none); err != nil || got != "" {
+		t.Errorf("no cover: %q %v", got, err)
+	}
+	// A manual pick of the local cover is respected.
+	manual := e.album(t, "Manual", rgDamn, relExplicit, local)
+	if err := e.svc.ChooseLocal(ctx, manual); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.svc.Pick(ctx, manual); err != nil || got != local {
+		t.Errorf("manual local: %q %v", got, err)
+	}
+	if _, err := e.svc.Pick(ctx, 999999); !errors.Is(err, ErrNoAlbum) {
+		t.Errorf("unknown album: %v", err)
+	}
+}
