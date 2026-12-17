@@ -257,6 +257,31 @@ export interface RadioStations {
   fresh: RadioStation[];
 }
 
+export interface Mix {
+  id: number;
+  kind: "daily" | "discovery";
+  position: number;
+  artists: { id: number; name: string }[];
+  genre: string | null;
+  /** Up to four albums for the 2x2 cover collage. */
+  albums: { id: number; hasCover: boolean; coverRev: number }[];
+  trackCount: number;
+  durationMs: number;
+  /** Accent colour of the card, 0..5 for daily mixes, 6 for the discovery mix. */
+  palette: number;
+  rangeUsed: number;
+}
+
+export interface MixDetail extends Mix {
+  tracks: { track: Track; reason: RadioReason }[];
+}
+
+export interface FreshAlbum {
+  album: Album;
+  /** Why it fits; null for random albums. */
+  reason: RadioReason | null;
+}
+
 export type CoverPreference = "local" | "fill" | "clean";
 
 export interface ArtworkStatus {
@@ -316,6 +341,8 @@ export interface User {
   role: Role;
   createdAt: string;
   lastLoginAt: string | null;
+  /** How far radios and mixes go from your taste, 0 (favourites) to 4 (uncharted). */
+  discoveryRange: number;
 }
 
 export interface AuthStatus {
@@ -403,6 +430,11 @@ export const api = {
       signal,
     ),
   radioStations: (signal?: AbortSignal) => get<RadioStations>("/api/radio/stations", signal),
+  mixes: (signal?: AbortSignal) => get<{ items: Mix[] }>("/api/mixes", signal).then((r) => r.items),
+  mix: (id: number, signal?: AbortSignal) => get<MixDetail>(`/api/mixes/${id}`, signal),
+  freshAlbums: (limit: number, signal?: AbortSignal) =>
+    get<{ items: FreshAlbum[] }>(`/api/discover/fresh${qs({ limit })}`, signal).then((r) => r.items),
+  setDiscoveryRange: (discoveryRange: number) => request<User>("PATCH", "/api/me", { discoveryRange }),
   coverCandidates: (albumId: number, signal?: AbortSignal) =>
     get<CoverCandidates>(`/api/albums/${albumId}/cover/candidates`, signal),
   setCover: (albumId: number, pick: { candidate: string } | { source: "local" | "auto" }) =>

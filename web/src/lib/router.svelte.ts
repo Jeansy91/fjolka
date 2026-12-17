@@ -12,6 +12,7 @@ export type Route =
   | { name: "album"; id: number }
   | { name: "artist"; id: number }
   | { name: "search"; q: string }
+  | { name: "mix"; id: number }
   | { name: "radio" }
   | { name: "playlists" }
   | { name: "requests" }
@@ -34,6 +35,8 @@ function parse(url: URL): Route {
       return Number.isInteger(id) && id > 0 ? { name: "album", id } : { name: "notfound" };
     case "artists":
       return Number.isInteger(id) && id > 0 ? { name: "artist", id } : { name: "notfound" };
+    case "mixes":
+      return Number.isInteger(id) && id > 0 ? { name: "mix", id } : { name: "notfound" };
     case "search":
       return { name: "search", q: url.searchParams.get("q") ?? "" };
     case "radio":

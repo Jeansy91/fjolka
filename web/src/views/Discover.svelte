@@ -1,12 +1,13 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, type Album } from "../lib/api";
+  import { api, type Album, type FreshAlbum, type Mix } from "../lib/api";
   import { player } from "../lib/player.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
   import Cover from "../components/Cover.svelte";
   import DiscoveryRange from "../components/DiscoveryRange.svelte";
   import EmptyLibrary from "../components/EmptyLibrary.svelte";
   import Icon from "../components/Icon.svelte";
+  import MixCard from "../components/MixCard.svelte";
   import UpNext from "../components/UpNext.svelte";
   import { session } from "../lib/session.svelte";
 
@@ -14,6 +15,11 @@
   import { toast } from "../lib/toast.svelte";
 
   let picks = $state<Album[]>([]);
+  let finds = $state<FreshAlbum[]>([]);
+  let mixes = $state<Mix[] | null>(null);
+  let mixesLoading = $state(false);
+  let mixesFailed = $state(false);
+  let playingMix = $state<number | null>(null);
   let recent = $state<Album[]>([]);
   let played = $state<Album[]>([]);
   let findIndex = $state(0);
@@ -25,12 +31,14 @@
     reload;
     const ctrl = new AbortController();
     Promise.all([
-      api.randomAlbums(13, ctrl.signal),
+      api.randomAlbums(6, ctrl.signal),
+      api.freshAlbums(7, ctrl.signal),
       api.albums("recent", undefined, 6, ctrl.signal),
       api.recentlyPlayedAlbums(6, ctrl.signal),
     ])
-      .then(([r, n, p]) => {
+      .then(([r, f, n, p]) => {
         picks = r;
+        finds = f;
         recent = n.items;
         played = p;
         findIndex = 0;
@@ -43,10 +51,51 @@
     return () => ctrl.abort();
   });
 
-  // The first seven random albums take turns as "fresh find"; the rest fill the crate.
-  const finds = $derived(picks.slice(0, Math.min(7, Math.max(1, picks.length - 6))));
+  // Albums by artists you never played that fit your taste take turns as
+  // "fresh find"; without history they are random albums.
   const find = $derived(finds[findIndex]);
-  const crate = $derived(picks.slice(finds.length, finds.length + 6));
+  const crate = $derived(picks.slice(0, 6));
+
+  // The mixes. They are made for the stored range, so a change of the range
+  // (once it has reached the server) loads them again.
+  $effect(() => {
+    reload;
+    discoveryRange.saved;
+    const ctrl = new AbortController();
+    mixesLoading = true;
+    api
+      .mixes(ctrl.signal)
+      .then((r) => {
+        mixes = r;
+        mixesFailed = false;
+        mixesLoading = false;
+      })
+      .catch((e) => {
+        if (e.name === "AbortError") return;
+        mixesFailed = true;
+        mixesLoading = false;
+      });
+    return () => ctrl.abort();
+  });
+  const dailyCount = $derived(mixes?.filter((x) => x.kind === "daily").length ?? 0);
+  const mixesBusy = $derived(mixesLoading || discoveryRange.pending);
+
+  async function playMix(mix: Mix) {
+    if (playingMix !== null) return;
+    playingMix = mix.id;
+    try {
+      const d = await api.mix(mix.id);
+      player.playTracks(
+        d.tracks.map((t) => t.track),
+        0,
+        `mix:${mix.id}`,
+      );
+    } catch {
+      toast.show(m.mix_play_failed());
+    } finally {
+      playingMix = null;
+    }
+  }
 
   const hour = new Date().getHours();
   const greetingWord = hour < 11 ? m.greeting_morning() : hour < 18 ? m.greeting_afternoon() : m.greeting_evening();
@@ -95,18 +144,21 @@
           </div>
           {#if find}
             <div class="fresh-album">
-              <Cover albumId={find.id} hasCover={find.hasCover} rev={find.coverRev} size="112px" />
+              <Cover albumId={find.album.id} hasCover={find.album.hasCover} rev={find.album.coverRev} size="112px" />
               <div class="fresh-meta">
-                <h2 id="fresh-title"><a href={`/albums/${find.id}`}>{find.title}</a></h2>
+                <h2 id="fresh-title"><a href={`/albums/${find.album.id}`}>{find.album.title}</a></h2>
                 <div>
-                  <a href={`/artists/${find.artist.id}`}>{find.artist.name}</a>{find.year ? ` · ${find.year}` : ""}
+                  <a href={`/artists/${find.album.artist.id}`}>{find.album.artist.name}</a>{find.album.year ? ` · ${find.album.year}` : ""}
                 </div>
               </div>
             </div>
-            <p class="why"><b>{m.fresh_why()}</b> {m.fresh_reason()}</p>
+            <p class="why">
+              <b>{m.fresh_why()}</b>
+              {find.reason ? m.fresh_reason_similar({ artist: find.reason.artistName ?? "" }) : m.fresh_reason()}
+            </p>
             <div class="fresh-actions">
-              <button type="button" class="btn on-block" onclick={() => playAlbum(find.id)}>{m.play()}</button>
-              <button type="button" class="btn on-block-outline" onclick={() => artistRadio(find.artist.id)}>{m.artist_radio()}</button>
+              <button type="button" class="btn on-block" onclick={() => playAlbum(find.album.id)}>{m.play()}</button>
+              <button type="button" class="btn on-block-outline" onclick={() => artistRadio(find.album.artist.id)}>{m.artist_radio()}</button>
               {#if finds.length > 1}
                 <button
                   type="button"
@@ -123,6 +175,32 @@
           {/if}
         </section>
       </div>
+
+      <section class="row mixes" aria-labelledby="mixes-title" aria-busy={mixesBusy}>
+        <div class="row-head">
+          <h2 class="section-title" id="mixes-title">{m.mixes_title()}</h2>
+          <span class="muted updating" class:on={mixesBusy && mixes !== null} role="status">{mixesBusy && mixes !== null ? m.mix_loading() : ""}</span>
+        </div>
+        {#if mixesFailed && mixes === null}
+          <p class="muted">{m.mixes_failed()}</p>
+        {:else if mixes === null}
+          <div class="mix-row" aria-hidden="true">
+            {#each Array(4) as _, i (i)}<div class="mix-skeleton"></div>{/each}
+          </div>
+        {:else if mixes.length === 0}
+          <div class="card mix-empty">
+            <h3>{m.mixes_empty_title()}</h3>
+            <p class="muted">{m.mixes_empty_body()}</p>
+          </div>
+        {:else}
+          <div class="mix-row" class:busy={mixesBusy}>
+            {#each mixes as mix (mix.id)}
+              <MixCard {mix} busy={playingMix !== null} onplay={() => playMix(mix)} />
+            {/each}
+          </div>
+          {#if dailyCount < 3}<p class="muted hint">{m.mixes_few_hint()}</p>{/if}
+        {/if}
+      </section>
 
       {#if crate.length}
         <section class="row">
@@ -295,6 +373,48 @@
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 16px;
   }
+  .mix-row {
+    display: flex;
+    gap: 16px;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    padding: 2px 2px 10px;
+    margin: -2px;
+    transition: opacity 0.2s;
+  }
+  .mix-row > :global(*) {
+    flex: 0 0 188px;
+    scroll-snap-align: start;
+  }
+  .mix-row.busy {
+    opacity: 0.55;
+  }
+  .mix-skeleton {
+    height: 296px;
+    border-radius: 26px;
+    background: var(--fj-track);
+  }
+  .mix-empty {
+    padding: 24px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .mix-empty h3 {
+    font-size: 18px;
+  }
+  .mix-empty p {
+    margin: 0;
+  }
+  .updating {
+    font-size: 13px;
+    min-height: 1.2em;
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+  .updating.on {
+    opacity: 1;
+  }
   .notice {
     padding: 28px 32px;
     display: flex;
@@ -331,6 +451,18 @@
     }
     .covers > :global(:nth-child(n + 5)) {
       display: flex;
+    }
+    .mix-row {
+      gap: 12px;
+      margin-inline: calc(-1 * var(--fj-gutter));
+      padding-inline: var(--fj-gutter);
+      scroll-padding-inline: var(--fj-gutter);
+    }
+    .mix-row > :global(*) {
+      flex-basis: 168px;
+    }
+    .mix-skeleton {
+      height: 258px;
     }
   }
 </style>
