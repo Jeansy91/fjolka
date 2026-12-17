@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,10 +60,10 @@ func (u User) IsAdmin() bool { return u.Role == RoleAdmin }
 
 type Service struct {
 	pool *pgxpool.Pool
-	// limiter counts failures per client address and username; ipLimiter is
-	// the looser limit for an address across all usernames.
-	limiter   *limiter
-	ipLimiter *limiter
+	// web limits the login form and password changes, sub the Subsonic API.
+	// Each has its own counters, so a busy Subsonic client can't lock out the
+	// web login of the same address (and the other way round).
+	web, sub limits
 
 	// Sessions are looked up on every request (streams and covers too),
 	// so recent lookups are cached for a short time.
@@ -73,6 +74,25 @@ type Service struct {
 	onChange []func()
 }
 
+// limits are the three failure limits of one entry point: per client address
+// and username (pair), per address across usernames (ip), and per username
+// across all addresses (user).
+//
+// The per-username limit does not depend on the address, so an attacker who
+// spoofs X-Forwarded-For (or comes from many addresses) can't get unlimited
+// guesses at one account. The price: somebody who keeps failing for a name
+// locks that user out of logging in for up to the window (15 minutes after the
+// last counted failure). That is deliberate and fixes itself.
+type limits struct {
+	pair, ip, user *limiter
+}
+
+const (
+	// userFailLimit is how many failed logins one username may see per window.
+	userFailLimit = 50
+	limitWindow   = 15 * time.Minute
+)
+
 type cachedSession struct {
 	user    User
 	checked time.Time
@@ -81,7 +101,12 @@ type cachedSession struct {
 const cacheTTL = time.Minute
 
 func New(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, limiter: newLimiter(10, 15*time.Minute), ipLimiter: newLimiter(30, 15*time.Minute), cache: map[[32]byte]cachedSession{}}
+	return &Service{
+		pool:  pool,
+		web:   limits{pair: newLimiter(10, limitWindow), ip: newLimiter(30, limitWindow), user: newLimiter(userFailLimit, limitWindow)},
+		sub:   limits{pair: newLimiter(10, limitWindow), ip: newLimiter(30, limitWindow), user: newLimiter(userFailLimit, limitWindow)},
+		cache: map[[32]byte]cachedSession{},
+	}
 }
 
 var usernameRe = regexp.MustCompile(`^[\p{L}\p{N}._@-]{1,64}$`)
@@ -208,29 +233,68 @@ func attemptKeys(prefix, clientIP, userKey string) (pair, ip string) {
 
 // reserve counts an attempt before the password is checked, so parallel
 // guesses can't overshoot the limit. done(true) takes the count back after a
-// success.
-func (s *Service) reserve(pairKey, ipKey string) (done func(ok bool), allowed bool) {
-	if !s.limiter.reserve(pairKey) {
+// success, so only failures use up the budget. userKey may be empty (no
+// per-username limit).
+func (l limits) reserve(pairKey, ipKey, userKey string) (done func(ok bool), allowed bool) {
+	if !l.pair.reserve(pairKey) {
 		return nil, false
 	}
-	if !s.ipLimiter.reserve(ipKey) {
-		s.limiter.release(pairKey)
+	if !l.ip.reserve(ipKey) {
+		l.pair.release(pairKey)
+		return nil, false
+	}
+	if userKey != "" && !l.user.reserve(userKey) {
+		l.pair.release(pairKey)
+		l.ip.release(ipKey)
 		return nil, false
 	}
 	return func(ok bool) {
 		if ok {
-			s.limiter.reset(pairKey)
-			s.ipLimiter.release(ipKey)
+			l.pair.reset(pairKey)
+			l.ip.release(ipKey)
+			if userKey != "" {
+				l.user.release(userKey)
+			}
 		}
 	}, true
 }
 
+// maxUsernameLen is the longest username (in characters) that is looked at.
+const maxUsernameLen = 64
+
+// loginName returns the lowercase limiter key of a username, or false when the
+// name can't be an account (too long, bad characters). Such attempts are
+// rejected before any limiter entry or password hashing.
+func loginName(username string) (string, bool) {
+	name := strings.TrimSpace(username)
+	if utf8.RuneCountInString(name) > maxUsernameLen || !usernameRe.MatchString(name) {
+		return "", false
+	}
+	return strings.ToLower(name), true
+}
+
+// truncate shortens text for log lines.
+func truncate(text string, n int) string {
+	if utf8.RuneCountInString(text) <= n {
+		return text
+	}
+	return string([]rune(text)[:n])
+}
+
+// TruncateForLog shortens a user-supplied name for log lines.
+func TruncateForLog(text string) string { return truncate(text, maxUsernameLen) }
+
 // Login checks the credentials and creates a session. The returned token
 // goes into the session cookie.
 func (s *Service) Login(ctx context.Context, username, password, clientIP, userAgent string) (string, User, error) {
-	key := strings.ToLower(strings.TrimSpace(username))
+	// Names that can't exist are rejected before the limiter and the password
+	// hash are touched, with the same answer as a wrong password.
+	key, valid := loginName(username)
+	if !valid {
+		return "", User{}, ErrInvalidCredentials
+	}
 	pairKey, ipKey := attemptKeys("u:", clientIP, key)
-	done, allowed := s.reserve(pairKey, ipKey)
+	done, allowed := s.web.reserve(pairKey, ipKey, "u:"+key)
 	if !allowed {
 		return "", User{}, ErrTooManyAttempts
 	}
@@ -395,7 +459,7 @@ type UserUpdate struct {
 }
 
 // UpdateUser applies admin changes to an account. Changing the password
-// signs the user out everywhere.
+// signs the user out everywhere and revokes all app passwords.
 func (s *Service) UpdateUser(ctx context.Context, id int64, upd UserUpdate) (User, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -420,6 +484,11 @@ func (s *Service) UpdateUser(ctx context.Context, id int64, upd UserUpdate) (Use
 			return User{}, fmt.Errorf("invalid role %q", *upd.Role)
 		}
 		if u.Role == RoleAdmin {
+			// Lock all admins (like DeleteUser) so two concurrent demotions
+			// can't remove the last two.
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE role = 'admin' FOR UPDATE`); err != nil {
+				return User{}, err
+			}
 			if err := ensureOtherAdmin(ctx, tx, u.ID); err != nil {
 				return User{}, err
 			}
@@ -442,11 +511,11 @@ func (s *Service) UpdateUser(ctx context.Context, id int64, upd UserUpdate) (Use
 }
 
 // ChangePassword lets users change their own password. Other sessions of
-// the user are signed out; keepToken stays valid. Wrong current passwords
+// the user are signed out; keepToken stays valid. All app passwords are revoked. Wrong current passwords
 // count against the same limit as logins (per client address and account).
 func (s *Service) ChangePassword(ctx context.Context, id int64, current, next, keepToken, clientIP string) error {
 	pairKey, ipKey := attemptKeys("pw:", clientIP, strconv.FormatInt(id, 10))
-	done, allowed := s.reserve(pairKey, ipKey)
+	done, allowed := s.web.reserve(pairKey, ipKey, "")
 	if !allowed {
 		return ErrTooManyAttempts
 	}
@@ -497,7 +566,12 @@ func setPassword(ctx context.Context, tx pgx.Tx, id int64, password string) erro
 	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, id, hash); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id)
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
+		return err
+	}
+	// App passwords are credentials too: a changed password (for example after
+	// a leak) must not leave them working.
+	_, err = tx.Exec(ctx, `DELETE FROM subsonic_app_passwords WHERE user_id = $1`, id)
 	return err
 }
 
@@ -541,16 +615,20 @@ func (s *Service) DeleteUser(ctx context.Context, id int64) error {
 	return nil
 }
 
+// maxLimiterKeys bounds the memory of one limiter under a flood of distinct keys.
+const maxLimiterKeys = 100000
+
 // limiter counts failed logins per key in a sliding window.
 type limiter struct {
-	mu     sync.Mutex
-	max    int
-	window time.Duration
-	fails  map[string][]time.Time
+	mu      sync.Mutex
+	max     int
+	window  time.Duration
+	maxKeys int
+	fails   map[string][]time.Time
 }
 
 func newLimiter(limit int, window time.Duration) *limiter {
-	return &limiter{max: limit, window: window, fails: map[string][]time.Time{}}
+	return &limiter{max: limit, window: window, maxKeys: maxLimiterKeys, fails: map[string][]time.Time{}}
 }
 
 func (l *limiter) recent(key string, now time.Time) []time.Time {
@@ -568,10 +646,35 @@ func (l *limiter) recent(key string, now time.Time) []time.Time {
 	return ts
 }
 
-func (l *limiter) allow(key string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.recent(key, time.Now())) < l.max
+// prune makes room when there are too many keys. Expired windows go first;
+// if that isn't enough, the keys whose latest failure is oldest are dropped
+// down to 90% of the limit. Live counters of recent failures stay, so a flood
+// of new keys can't reset them wholesale. The caller holds the lock.
+func (l *limiter) prune(now time.Time) {
+	if len(l.fails) < l.maxKeys {
+		return
+	}
+	for k, ts := range l.fails {
+		if len(ts) == 0 || now.Sub(ts[len(ts)-1]) > l.window {
+			delete(l.fails, k)
+		}
+	}
+	target := l.maxKeys - l.maxKeys/10
+	if len(l.fails) < target {
+		return
+	}
+	type entry struct {
+		key  string
+		last time.Time
+	}
+	all := make([]entry, 0, len(l.fails))
+	for k, ts := range l.fails {
+		all = append(all, entry{k, ts[len(ts)-1]})
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].last.Before(all[j].last) })
+	for _, e := range all[:len(all)-target+1] {
+		delete(l.fails, e.key)
+	}
 }
 
 // reserve counts an attempt right away if the key is below the limit. It
@@ -584,8 +687,8 @@ func (l *limiter) reserve(key string) bool {
 	if len(ts) >= l.max {
 		return false
 	}
-	if len(l.fails) > 100000 {
-		clear(l.fails) // bound memory under a flood of distinct keys
+	if len(ts) == 0 {
+		l.prune(now)
 	}
 	l.fails[key] = append(ts, now)
 	return true
@@ -602,18 +705,25 @@ func (l *limiter) release(key string) {
 	}
 }
 
-func (l *limiter) fail(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	if len(l.fails) > 100000 {
-		clear(l.fails) // bound memory under a flood of distinct keys
-	}
-	l.fails[key] = append(l.recent(key, now), now)
-}
-
 func (l *limiter) reset(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.fails, key)
+}
+
+func (l *limiter) allow(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.recent(key, time.Now())) < l.max
+}
+
+func (l *limiter) fail(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	ts := l.recent(key, now)
+	if len(ts) == 0 {
+		l.prune(now)
+	}
+	l.fails[key] = append(ts, now)
 }

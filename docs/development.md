@@ -62,7 +62,8 @@ cd web && npm install && npm run dev
 | `FJOLKA_SCAN_ON_START` | `true` | Scan when the server starts |
 | `FJOLKA_SCAN_INTERVAL` | `1h` | Periodic scan, `0` disables |
 | `FJOLKA_SCAN_WORKERS` | CPU count, max 8 | Files read in parallel |
-| `FJOLKA_ADMIN_USER`, `FJOLKA_ADMIN_PASSWORD` | unset | Create this admin on start if no account exists. Otherwise the web app asks for the first account. |
+| `FJOLKA_ADMIN_USER`, `FJOLKA_ADMIN_PASSWORD` | unset | Create this admin on start if no account exists. Otherwise the web app asks for the first account, which needs the setup token. |
+| `FJOLKA_SETUP_TOKEN` | random | One-time token for the first-run setup in the web app (at least 16 characters; dashes, spaces and case are ignored). Without it a random token is generated on each start and printed to the log (`docker compose logs fjolka`). Held in memory only, invalid after the setup, ignored when an account exists or `FJOLKA_ADMIN_USER` is set. A configured token is not printed. |
 | `FJOLKA_TRUSTED_PROXIES` | loopback and private ranges | Comma-separated IPs/CIDRs whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed (login rate limit, Secure cookie). `none` trusts nobody |
 | `FJOLKA_SECURE_COOKIES` | `auto` | `auto` sets the Secure flag on the session cookie when the request came over HTTPS (also via a trusted proxy); `true` always sets it, `false` never forces it |
 | `FJOLKA_SECRET_KEY` | generated, kept in the database | Base64 32-byte key for the Subsonic app passwords and the Prowlarr and download client secrets, see [subsonic.md](subsonic.md) |
@@ -482,7 +483,7 @@ After 10 failed logins within 15 minutes per IP or per username, logins are refu
 | Endpoint | |
 |----------|-|
 | `GET /api/auth/status` | `{setupRequired, user}` |
-| `POST /api/auth/setup` | Create the first (admin) account; only while none exists |
+| `POST /api/auth/setup` | Create the first (admin) account; only while none exists. Body `{username, password, displayName?, setupToken}`; a missing or wrong `setupToken` answers 403 `invalid setup token`, too many wrong ones 429 |
 | `POST /api/auth/login`, `POST /api/auth/logout` | |
 | `GET /api/me`, `PATCH /api/me`, `POST /api/me/password` | Own profile and password; `PATCH` takes `displayName` and `discoveryRange` (0..4, stored per profile, default 2) |
 | `GET/POST /api/users`, `PATCH/DELETE /api/users/{id}` | Admin: manage accounts |

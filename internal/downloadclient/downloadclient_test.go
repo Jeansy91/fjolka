@@ -496,3 +496,31 @@ func TestParseClock(t *testing.T) {
 		}
 	}
 }
+
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	var hits int
+	target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.Referer() != "" {
+			t.Errorf("referer leaked: %q", r.Referer())
+		}
+	}))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer srv.Close()
+	for _, cfg := range []Config{{Kind: KindSABnzbd, URL: srv.URL, Secret: "sabkey"}, {Kind: KindQBittorrent, URL: srv.URL, Username: "a", Secret: "b"}} {
+		c, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Test(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "redirects are not followed") {
+			t.Errorf("%s: want a clear redirect error, got %v", cfg.Kind, err)
+		}
+	}
+	if hits != 0 {
+		t.Errorf("redirect target was contacted %d times", hits)
+	}
+}

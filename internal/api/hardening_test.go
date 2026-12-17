@@ -116,3 +116,53 @@ func TestChangePasswordRateLimited(t *testing.T) {
 		t.Errorf("after the limit: %d", res.StatusCode)
 	}
 }
+
+func TestExtraSecurityHeaders(t *testing.T) {
+	srv, _ := setup(t)
+	loginAdmin(t, srv)
+	for _, path := range []string{"/api/health", "/rest/ping.view", "/"} {
+		h := get(t, srv.URL+path, nil).Header
+		pp := h.Get("Permissions-Policy")
+		for _, want := range []string{"camera=()", "microphone=()", "geolocation=()", "payment=()", "usb=()"} {
+			if !strings.Contains(pp, want) {
+				t.Errorf("%s: Permissions-Policy %q lacks %q", path, pp, want)
+			}
+		}
+		for _, bad := range []string{"autoplay", "fullscreen"} {
+			if strings.Contains(pp, bad) {
+				t.Errorf("%s: Permissions-Policy restricts %s", path, bad)
+			}
+		}
+		if h.Get("Cross-Origin-Opener-Policy") != "same-origin" {
+			t.Errorf("%s: COOP = %q", path, h.Get("Cross-Origin-Opener-Policy"))
+		}
+		corp := h.Get("Cross-Origin-Resource-Policy")
+		if strings.HasPrefix(path, "/rest/") != (corp == "") || (corp != "" && corp != "same-origin") {
+			t.Errorf("%s: CORP = %q", path, corp)
+		}
+		if h.Get("Strict-Transport-Security") != "" {
+			t.Errorf("%s: HSTS over plain HTTP", path)
+		}
+	}
+	// HSTS only for HTTPS requests (here: from a trusted proxy that says so).
+	res := get(t, srv.URL+"/api/health", map[string]string{"X-Forwarded-Proto": "https"})
+	if res.Header.Get("Strict-Transport-Security") != "max-age=31536000" {
+		t.Errorf("HSTS over HTTPS = %q", res.Header.Get("Strict-Transport-Security"))
+	}
+}
+
+func TestLimiterAddrGroupsIPv6(t *testing.T) {
+	s := &Server{}
+	for remote, want := range map[string]string{
+		"[2001:db8:1:2:aaaa::1]:80": "2001:db8:1:2::/64",
+		"[2001:db8:1:2:bbbb::9]:80": "2001:db8:1:2::/64",
+		"[::ffff:192.0.2.7]:80":     "192.0.2.7",
+		"192.0.2.8:80":              "192.0.2.8",
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = remote
+		if got := s.clientIP(r); got != want {
+			t.Errorf("clientIP(%s) = %s, want %s", remote, got, want)
+		}
+	}
+}

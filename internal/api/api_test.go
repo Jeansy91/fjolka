@@ -68,8 +68,13 @@ func setupWith(t *testing.T, tweak func(d *Deps, pool *pgxpool.Pool, log *slog.L
 	if err := sc.Run(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
+	setupToken, err := auth.SetupTokenFrom(testSetupToken)
+	if err != nil {
+		t.Fatal(err)
+	}
 	deps := Deps{
-		Library: library.New(pool), Discovery: discovery.New(pool, library.New(pool)), Scanner: sc, Auth: auth.New(pool),
+		SetupToken: setupToken,
+		Library:    library.New(pool), Discovery: discovery.New(pool, library.New(pool)), Scanner: sc, Auth: auth.New(pool),
 		Metadata: metadata.New(pool, musicbrainz.New(musicbrainz.Options{}), false, log),
 		MusicDir: root, WebDir: web, Log: log,
 		Images:     imaging.New("ffmpeg", t.TempDir(), 2, log),
@@ -83,6 +88,8 @@ func setupWith(t *testing.T, tweak func(d *Deps, pool *pgxpool.Pool, log *slog.L
 	t.Cleanup(srv.Close)
 	return srv, pool
 }
+
+const testSetupToken = "TEST-SETUP-TOKEN-1234"
 
 // client is shared by the helpers; its cookie jar holds the session.
 var client *http.Client
@@ -117,7 +124,7 @@ func send(t *testing.T, c *http.Client, method, url string, body any) *http.Resp
 func loginAdmin(t *testing.T, srv *httptest.Server) {
 	t.Helper()
 	client = newClient(t)
-	res := send(t, client, "POST", srv.URL+"/api/auth/setup", map[string]string{"username": "jens", "password": "correct horse"})
+	res := send(t, client, "POST", srv.URL+"/api/auth/setup", map[string]string{"username": "jens", "password": "correct horse", "setupToken": testSetupToken})
 	if res.StatusCode != 200 {
 		t.Fatalf("setup: %d", res.StatusCode)
 	}

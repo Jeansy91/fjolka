@@ -79,3 +79,37 @@ def test_inpaint_503_while_loading():
         assert st == 503
     finally:
         srv.shutdown()
+
+
+def test_rejects_oversized_and_foreign_formats(api):
+    # 9000 px wide: over the 8000 px edge limit, rejected before decoding.
+    st, body = _post(api + "/detect", _png(np.zeros((4, 9000, 3), np.uint8)))
+    assert st == 413 and "error" in json.loads(body)
+    # GIF is not on the allow list.
+    b = io.BytesIO()
+    Image.new("RGB", (10, 10)).save(b, "GIF")
+    st, _ = _post(api + "/detect", b.getvalue())
+    assert st == 422
+    # Within the edge limit but over the pixel limit.
+    st, _ = _post(api + "/detect", _png(np.zeros((7000, 7000, 3), np.uint8)))
+    assert st == 413
+
+
+def test_busy_returns_503():
+    cfg = config.Config("127.0.0.1", 0, "", "", "", 1, 0.6, max_concurrent=1)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(cfg, FakeEngine(True)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        # A client that announces a body and never sends it holds the only slot.
+        import socket
+
+        s = socket.create_connection(srv.server_address)
+        s.sendall(b"POST /detect HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n")
+        import time
+
+        time.sleep(0.3)
+        st, _ = _post(f"http://127.0.0.1:{srv.server_address[1]}/detect", b"x")
+        s.close()
+        assert st == 503
+    finally:
+        srv.shutdown()

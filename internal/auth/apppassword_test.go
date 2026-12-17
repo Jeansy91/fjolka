@@ -308,7 +308,27 @@ func TestKeys(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT key_id FROM subsonic_app_passwords`).Scan(&keyID); err != nil || keyID != envKeys.ID() {
 		t.Fatalf("key_id = %q, %v", keyID, err)
 	}
+	// Reencrypt alone keeps the db key: other consumers may still need it.
 	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM settings WHERE key = 'secret_key'`).Scan(&left); err != nil || left != 1 {
+		t.Errorf("db key removed too early: %d %v", left, err)
+	}
+	// A download client secret still sealed with the db key blocks removal.
+	if _, err := pool.Exec(ctx, `INSERT INTO download_clients (kind, name, url, secret_enc, key_id) VALUES ('sabnzbd', 'x', 'http://x', '\x00', $1)`, keys.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if err := envKeys.RemoveDBKeyIfUnused(ctx, pool, discard()); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM settings WHERE key = 'secret_key'`).Scan(&left); err != nil || left != 1 {
+		t.Errorf("db key removed while a download client uses it: %d %v", left, err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM download_clients`); err != nil {
+		t.Fatal(err)
+	}
+	if err := envKeys.RemoveDBKeyIfUnused(ctx, pool, discard()); err != nil {
+		t.Fatal(err)
+	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM settings WHERE key = 'secret_key'`).Scan(&left); err != nil || left != 0 {
 		t.Errorf("db key still stored: %d %v", left, err)
 	}

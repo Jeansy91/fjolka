@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import logging
+import threading
+import warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -16,6 +18,8 @@ from .model import Engine
 
 log = logging.getLogger("retouch.http")
 Image.MAX_IMAGE_PIXELS = config.MAX_PIXELS
+warnings.simplefilter("error", Image.DecompressionBombWarning)
+ALLOWED_FORMATS = ["JPEG", "PNG", "WEBP"]
 
 
 class HTTPError(Exception):
@@ -26,7 +30,10 @@ class HTTPError(Exception):
 
 def decode_image(data: bytes) -> np.ndarray:
     try:
-        im = Image.open(io.BytesIO(data))
+        im = Image.open(io.BytesIO(data), formats=ALLOWED_FORMATS)
+        w, h = im.size
+        if w * h > config.MAX_PIXELS or max(w, h) > config.MAX_EDGE:
+            raise HTTPError(413, f"image too large: {w}x{h}")
         im.load()
         im = ImageOps.exif_transpose(im)
         if im.mode in ("RGBA", "LA", "P"):
@@ -34,12 +41,15 @@ def decode_image(data: bytes) -> np.ndarray:
             bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
             im = Image.alpha_composite(bg, im)
         return np.asarray(im.convert("RGB"))
-    except (OSError, ValueError, Image.DecompressionBombError) as e:
+    except (OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning) as e:
         raise HTTPError(422, f"cannot decode image: {e}") from e
 
 
 def make_handler(cfg: config.Config, engine: Engine):
+    busy = threading.BoundedSemaphore(cfg.max_concurrent)
+
     class Handler(BaseHTTPRequestHandler):
+        timeout = config.REQUEST_TIMEOUT  # socket timeout against slow clients
         protocol_version = "HTTP/1.1"
         server_version = "fjolka-retouch"
 
@@ -78,6 +88,10 @@ def make_handler(cfg: config.Config, engine: Engine):
 
         def do_POST(self):  # noqa: N802
             u = urlparse(self.path)
+            if not busy.acquire(timeout=5):
+                self.close_connection = True
+                self._json(503, {"error": "busy"})
+                return
             try:
                 if u.path == "/detect":
                     self._detect()
@@ -91,6 +105,8 @@ def make_handler(cfg: config.Config, engine: Engine):
             except Exception:  # noqa: BLE001
                 log.exception("request failed")
                 self._json(500, {"error": "internal error"})
+            finally:
+                busy.release()
 
         def _detect(self):
             img = decode_image(self._body())

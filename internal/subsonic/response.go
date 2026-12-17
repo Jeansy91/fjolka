@@ -473,7 +473,7 @@ type OpenSubsonicExtension struct {
 }
 
 // callbackRe limits JSONP callbacks to a safe set of characters.
-var callbackRe = regexp.MustCompile(`^[A-Za-z0-9_.$]{1,128}$`)
+var callbackRe = regexp.MustCompile(`^[A-Za-z0-9_$]{1,128}$`)
 
 // newResponse starts an envelope for the given format.
 func newResponse(version string) *Response {

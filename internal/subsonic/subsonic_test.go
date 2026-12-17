@@ -258,3 +258,20 @@ func TestParseID(t *testing.T) {
 		t.Error("wrong prefix accepted")
 	}
 }
+
+func TestCleanClient(t *testing.T) {
+	long := strings.Repeat("ä", 100)
+	p := cleanClient(params(url.Values{"c": {"My\x00App\n" + long}}))
+	got := p.str("c")
+	if strings.ContainsAny(got, "\x00\n") || len([]rune(got)) != maxClientRunes || !strings.HasPrefix(got, "MyApp") {
+		t.Errorf("client = %q", got)
+	}
+}
+
+func TestCallbackRe(t *testing.T) {
+	for cb, want := range map[string]bool{"cb_1$": true, "a.b": false, "a(b)": false, "": false, strings.Repeat("a", 129): false} {
+		if callbackRe.MatchString(cb) != want {
+			t.Errorf("callback %q: want %v", cb, want)
+		}
+	}
+}

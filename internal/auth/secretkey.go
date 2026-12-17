@@ -118,8 +118,9 @@ func LoadKeys(ctx context.Context, pool *pgxpool.Pool, envKey string, log *slog.
 		if stored, err = readDBKey(ctx, pool); err != nil || stored == nil {
 			return nil, fmt.Errorf("store secret key: %w", err)
 		}
-		log.Warn("FJOLKA_SECRET_KEY is not set: generated an encryption key for app passwords and stored it in the database; " +
-			"setting FJOLKA_SECRET_KEY (openssl rand -base64 32) is recommended, existing app passwords are migrated automatically")
+		log.Warn("FJOLKA_SECRET_KEY is not set: generated an encryption key for app passwords, download client and Prowlarr secrets and stored it in the database; " +
+			"anyone who can read the database can decrypt app passwords and the stored download client and Prowlarr secrets; " +
+			"setting FJOLKA_SECRET_KEY (openssl rand -base64 32) is recommended, existing secrets are migrated automatically")
 	}
 	k, err := newSecretKey("db", stored)
 	if err != nil {
@@ -179,4 +180,32 @@ func (k *Keys) find(id string) (secretKey, bool) {
 		}
 	}
 	return secretKey{}, false
+}
+
+// secretTables are the tables with a key_id column next to encrypted values.
+var secretTables = []string{"subsonic_app_passwords", "prowlarr_config", "download_clients"}
+
+// RemoveDBKeyIfUnused deletes the key kept in the settings table after
+// FJOLKA_SECRET_KEY replaced it, but only when no encrypted value (app
+// passwords, download clients, Prowlarr) still names it. Call it after every
+// consumer has re-encrypted its values.
+func (k *Keys) RemoveDBKeyIfUnused(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
+	if k.dbKeyID == "" {
+		return nil
+	}
+	for _, t := range secretTables {
+		var left int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+t+` WHERE key_id = $1`, k.dbKeyID).Scan(&left); err != nil {
+			return err
+		}
+		if left > 0 {
+			log.Warn("the encryption key stored in the database is still in use and was kept", "table", t, "count", left)
+			return nil
+		}
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM settings WHERE key = $1`, dbKeySetting); err != nil {
+		return err
+	}
+	log.Info("removed the encryption key that was stored in the database; FJOLKA_SECRET_KEY is in use")
+	return nil
 }
