@@ -195,7 +195,10 @@ type fakeSAB struct {
 	queue   []map[string]string
 	history []map[string]string
 	added   []string
+	modes   []string
 }
+
+const sabNZBKey = "sab-nzb-key" // gitleaks:allow
 
 func newFakeSAB(t *testing.T) *fakeSAB {
 	f := &fakeSAB{}
@@ -207,10 +210,23 @@ func newFakeSAB(t *testing.T) *fakeSAB {
 			_, _ = w.Write([]byte(`{"version":"4.3.2"}`))
 			return
 		}
-		if q.Get("apikey") != "sab-key" {
+		if q.Get("mode") == "auth" {
+			switch q.Get("key") {
+			case "sab-key":
+				_, _ = w.Write([]byte(`{"auth":"apikey"}`))
+			case sabNZBKey:
+				_, _ = w.Write([]byte(`{"auth":"nzbkey"}`))
+			default:
+				_, _ = w.Write([]byte(`{"auth":"badkey"}`))
+			}
+			return
+		}
+		// The NZB key may only add downloads.
+		if k := q.Get("apikey"); k != "sab-key" && (k != sabNZBKey || q.Get("mode") != "addfile") {
 			_, _ = w.Write([]byte(`{"status":false,"error":"API Key Incorrect"}`))
 			return
 		}
+		f.modes = append(f.modes, q.Get("mode"))
 		switch q.Get("mode") {
 		case "get_cats":
 			_, _ = w.Write([]byte(`{"categories":["*","fjolka"]}`))

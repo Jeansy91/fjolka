@@ -329,6 +329,8 @@ type fakeSAB struct {
 	cats    []string
 }
 
+const sabNZBKey = "sabnzbkey" // gitleaks:allow
+
 func newFakeSAB(t *testing.T) *fakeSAB {
 	f := &fakeSAB{cats: []string{"*", "audio", "fjolka"}}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -348,7 +350,21 @@ func newFakeSAB(t *testing.T) *fakeSAB {
 			_, _ = w.Write([]byte(`{"version":"4.3.2"}`))
 			return
 		}
-		if q.Get("apikey") != "sabkey" {
+		if q.Get("mode") == "auth" {
+			switch q.Get("key") {
+			case "":
+				_, _ = w.Write([]byte(`{"auth":"apikey"}`)) // SABnzbd's answer when no key is asked for
+			case "sabkey":
+				_, _ = w.Write([]byte(`{"auth":"apikey"}`))
+			case sabNZBKey:
+				_, _ = w.Write([]byte(`{"auth":"nzbkey"}`))
+			default:
+				_, _ = w.Write([]byte(`{"auth":"badkey"}`))
+			}
+			return
+		}
+		nzbOnly := q.Get("apikey") == sabNZBKey && q.Get("mode") == "addfile"
+		if q.Get("apikey") != "sabkey" && !nzbOnly {
 			_, _ = w.Write([]byte(`{"status":false,"error":"API Key Incorrect"}`))
 			return
 		}
@@ -421,6 +437,47 @@ func TestSABnzbdTest(t *testing.T) {
 	c, _ = New(Config{Kind: KindSABnzbd, URL: url, Secret: "sabkey"})
 	if _, err := c.Test(ctx); err == nil || strings.Contains(err.Error(), "sabkey") {
 		t.Errorf("unreachable: %v", err)
+	}
+}
+
+func TestSABnzbdNZBKey(t *testing.T) {
+	f := newFakeSAB(t)
+	ctx := context.Background()
+	c := f.client(t, sabNZBKey, "music")
+	info, err := c.Test(ctx)
+	if err != nil || info.Version != "4.3.2" || len(info.Notes) != 1 || info.Notes[0] != NoteNZBKeyOnly {
+		t.Fatalf("nzb key test: %+v %v", info, err)
+	}
+	for _, m := range f.calls {
+		if m == "get_cats" {
+			t.Errorf("the NZB key can't read categories: %v", f.calls)
+		}
+	}
+	if _, err := c.List(ctx, Query{Category: "music"}); !errors.Is(err, ErrAddOnly) {
+		t.Errorf("list with the NZB key: %v", err)
+	}
+	if err := c.Remove(ctx, "n1", true); err != nil || len(f.deleted) != 0 {
+		t.Errorf("remove with the NZB key must do nothing: %v %v", err, f.deleted)
+	}
+	for _, m := range f.calls {
+		if m == "queue" || m == "history" {
+			t.Errorf("queue and history are refused for the NZB key: %v", f.calls)
+		}
+	}
+	id, err := c.Add(ctx, AddRequest{Title: "Radiohead-OK_Computer", File: []byte("<nzb/>"), Category: "music"})
+	if err != nil || id != "SABnzbd_nzo_abc123" {
+		t.Errorf("add with the NZB key: %q %v", id, err)
+	}
+	// A wrong key is refused, an empty one is never sent.
+	if _, err := f.client(t, "wrong", "").Test(ctx); !errors.Is(err, ErrAuth) {
+		t.Errorf("bad key: %v", err)
+	}
+	n := len(f.calls)
+	if _, err := f.client(t, "", "").Test(ctx); !errors.Is(err, ErrAuth) {
+		t.Errorf("empty key: %v", err)
+	}
+	if got := f.calls[n:]; len(got) != 1 || got[0] != "version" {
+		t.Errorf("an empty key must not be asked about: %v", got)
 	}
 }
 

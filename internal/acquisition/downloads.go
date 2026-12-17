@@ -286,20 +286,21 @@ type activeRef struct {
 	clientID  *int64
 	ref       string
 	status    string
+	title     string
 	createdAt time.Time
 }
 
 // pollDownloads asks the clients about unfinished downloads and records
 // progress, completion and failure. It returns how many are still unfinished.
 func (s *Service) pollDownloads(ctx context.Context) (int, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, release_group_mbid::text, client_id, client_ref, status, created_at FROM downloads WHERE status IN ('queued', 'downloading') ORDER BY id`)
+	rows, err := s.pool.Query(ctx, `SELECT id, release_group_mbid::text, client_id, client_ref, status, title, created_at FROM downloads WHERE status IN ('queued', 'downloading') ORDER BY id`)
 	if err != nil {
 		return 0, err
 	}
 	var list []activeRef
 	for rows.Next() {
 		var a activeRef
-		if err := rows.Scan(&a.id, &a.mbid, &a.clientID, &a.ref, &a.status, &a.createdAt); err != nil {
+		if err := rows.Scan(&a.id, &a.mbid, &a.clientID, &a.ref, &a.status, &a.title, &a.createdAt); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -355,6 +356,10 @@ func (s *Service) pollClient(ctx context.Context, clientID int64, items []active
 	pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	got, err := cl.List(pctx, downloadclient.Query{Category: row.Category, Refs: refs})
+	if errors.Is(err, downloadclient.ErrAddOnly) {
+		// An NZB key can't ask: finished downloads are found in the completed folder.
+		return s.pollFolder(ctx, row, items)
+	}
 	if err != nil {
 		return len(items), err
 	}

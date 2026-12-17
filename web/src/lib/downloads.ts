@@ -11,6 +11,12 @@ export function testMessage(t: ConnectionTest, what: "prowlarr" | "client"): str
       switch (n) {
         case "category_missing":
           return m.dl_note_category_missing();
+        case "nzb_key_only":
+          return m.dl_note_nzb_key_only();
+        case "complete_folder_missing":
+          return m.dl_note_complete_folder_missing();
+        case "complete_folder_unreadable":
+          return m.dl_note_complete_folder_unreadable();
         case "local_path_missing":
           return m.dl_note_local_path_missing();
         case "local_path_unreadable":
@@ -95,7 +101,7 @@ export function wantedChip(w: WantedAlbum, admin = false): { tone: Tone; label: 
       case "queued":
         return { tone: "wait", label: m.dl_s_queued() };
       case "downloading":
-        return { tone: "wait", label: m.dl_s_downloading({ percent: String(Math.round(d.progress * 100)) }) };
+        return { tone: "wait", label: progressKnown(d) ? m.dl_s_downloading({ percent: String(Math.round(d.progress * 100)) }) : m.dl_s_downloading_plain() };
       case "completed":
         return { tone: "ok", label: m.dl_s_completed() };
       case "importing":
@@ -141,6 +147,9 @@ export function etaText(seconds: number): string {
   if (h >= 24) return "";
   return h > 0 ? `${h} h ${String(min).padStart(2, "0")} min` : `${Math.max(1, min)} min`;
 }
+
+/** False when the client can't tell how far a download is (SABnzbd with the NZB key): the progress is then below 0. */
+export const progressKnown = (d: Pick<Download, "progress">) => d.progress >= 0;
 
 /** True for downloads that still change. */
 export const isLive = (d: Pick<Download, "status">) => d.status === "queued" || d.status === "downloading";
