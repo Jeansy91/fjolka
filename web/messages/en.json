@@ -1008,5 +1008,12 @@
   "dl_client_complete": "Completed folder",
   "dl_client_complete_hint": "Only for the NZB key: the folder where SABnzbd puts finished downloads, including the category subfolder, as Fjolka sees it. It must be inside Fjolka’s downloads folder.",
   "dl_progress_unknown": "Progress unknown",
-  "dl_reason_not_in_complete_folder": "Never showed up in the completed folder."
+  "dl_reason_not_in_complete_folder": "Never showed up in the completed folder.",
+  "reason_fetched": "Fetched for you, similar to {artist}",
+  "reason_fetched_plain": "Fetched for you",
+  "fetch_label": "Load new music for my mixes automatically",
+  "fetch_hint": "Up to 3 albums a week from your weekly picks are downloaded and mixed into your mixes and radios.",
+  "fetch_unavailable": "Only available without request limits and with downloads set up.",
+  "req_source_discovery": "For your mixes",
+  "req_arrival_auto": "loaded automatically"
 }

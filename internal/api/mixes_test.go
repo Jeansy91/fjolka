@@ -239,3 +239,28 @@ func TestFreshAlbums(t *testing.T) {
 		t.Errorf("filler has a reason: %+v", f.Items[1])
 	}
 }
+
+func TestDiscoveryFetchSwitchOfTheUser(t *testing.T) {
+	srv, _ := setup(t)
+	loginAdmin(t, srv)
+	var me struct {
+		DiscoveryFetch bool `json:"discoveryFetch"`
+	}
+	getJSON(t, srv.URL+"/api/me", &me)
+	if !me.DiscoveryFetch {
+		t.Error("the switch is on by default")
+	}
+	if res := send(t, client, "PATCH", srv.URL+"/api/me", map[string]bool{"discoveryFetch": false}); res.StatusCode != http.StatusOK {
+		t.Fatalf("patch: %d", res.StatusCode)
+	}
+	getJSON(t, srv.URL+"/api/me", &me)
+	if me.DiscoveryFetch {
+		t.Error("switch after patch")
+	}
+	// A patch without the field leaves it alone.
+	send(t, client, "PATCH", srv.URL+"/api/me", map[string]string{"displayName": "Jens"})
+	getJSON(t, srv.URL+"/api/me", &me)
+	if me.DiscoveryFetch {
+		t.Error("switch after other patch")
+	}
+}

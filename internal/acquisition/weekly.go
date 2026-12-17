@@ -358,7 +358,13 @@ func (s *Service) BuildWeekly(ctx context.Context, userID int64) error {
 		ON CONFLICT (user_id) DO UPDATE SET weekly_week = excluded.weekly_week, weekly_at = excluded.weekly_at`, userID, week, s.now()); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if err := s.autoFetch(ctx, userID, week); err != nil && ctx.Err() == nil {
+		s.log.Warn("radar: load new music", "user", userID, "err", err)
+	}
+	return nil
 }
 
 // ---- the job -----------------------------------------------------------------

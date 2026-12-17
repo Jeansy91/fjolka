@@ -1008,5 +1008,12 @@
   "dl_client_complete": "Fertig-Ordner",
   "dl_client_complete_hint": "Nur für den NZB-Schlüssel: der Ordner, in dem SABnzbd fertige Downloads ablegt, samt Kategorie-Unterordner, so wie Fjolka ihn sieht. Er muss im Download-Ordner von Fjolka liegen.",
   "dl_progress_unknown": "Fortschritt unbekannt",
-  "dl_reason_not_in_complete_folder": "Nicht im Fertig-Ordner aufgetaucht."
+  "dl_reason_not_in_complete_folder": "Nicht im Fertig-Ordner aufgetaucht.",
+  "reason_fetched": "Neu für dich geladen, ähnlich wie {artist}",
+  "reason_fetched_plain": "Neu für dich geladen",
+  "fetch_label": "Neue Musik für Mixe automatisch laden",
+  "fetch_hint": "Bis zu 3 Alben pro Woche aus deinen Wochentipps werden geladen und in deine Mixe und Radios eingebaut.",
+  "fetch_unavailable": "Nur ohne Wunsch-Limits und mit eingerichteten Downloads verfügbar.",
+  "req_source_discovery": "Für deine Mixe",
+  "req_arrival_auto": "automatisch geladen"
 }

@@ -33,6 +33,7 @@ are always approved and have no quota, whatever is stored.
 | `requests.approval` | `always` (default): requests of members wait for an admin. `never`: approved at once |
 | `requests.weekly_quota` | Requests per member in the last 7 days, `0` = unlimited. Withdrawn requests don't count, rejected ones do. Admins have no quota |
 | `users.request_approval`, `users.request_weekly_quota` | Per-person overrides, `NULL` = use the default; quota `0` = unlimited |
+| `users.discovery_fetch` | The person's switch for loading new music for their mixes (default on); only has an effect without limits, see [Loading new music for the mixes](#loading-new-music-for-the-mixes) |
 
 Refused with a code: `already_in_library`, `already_wanted`, `already_monitored`,
 `already_requested` (409), `quota_exceeded` (429, with `limit`, `used`, `resetsAt`), `offline` (503).
@@ -447,11 +448,19 @@ Every week (Monday to Sunday, server time) `RunRadar` makes, per active person, 
 3. **Album**: the artist's discography from the catalog cache (a few uncached ones are fetched from MusicBrainz per list, within its rate limit; without online lookups only cached ones are used). Among **studio albums** (primary type Album, no secondary type, dated) the one with the best **MusicBrainz rating** wins, where a rating counts as 3 votes of 3.5 stars plus the real votes (so one 5-star vote doesn't beat 30 votes of 4.4). Without ratings the **earliest** studio album introduces the artist.
 4. Albums that are in the library, wanted or requested are dropped.
 
+### Loading new music for the mixes
+
+After a list is made, people **without request limits** get up to **3 albums a week** of it downloaded automatically (`autofetch.go`), so their mixes and radios have new music. Without limits means: effective approval `never` and no weekly quota (admins always qualify, see Rules). Further conditions: `users.discovery_fetch` is on (the person's switch, default on, Settings, Playback) and downloads are set up (Prowlarr and a client). Picks are taken in list order; albums in the library or already wanted are skipped. The albums become `wanted_albums` with `source = 'discovery'` and `requested_by` the person. **No request is created**, so nothing counts against a quota and nothing needs approval. A rebuild of the list in the same week never loads more than 3 per person and week (counted by `added_at` since Monday). They are searched, downloaded and imported like any wanted album and then appear under "Neu in deiner Bibliothek" with the note "automatisch geladen".
+
+`GET /api/acquisition/info` has `autoFetch`: no limits and downloads configured, independent of the person's switch. `PATCH /api/me` takes `discoveryFetch` (bool), and `/api/me` returns it.
+
+In the discovery engine, the tracks of albums that were imported for the person in the last 30 days (sources `discovery`, `request`, `new_release`) are "fresh fetched". Unplayed ones get a score bonus (`boostFresh`, 0.35) in radios and mixes, only among candidates that are related to the seed or the mix anyway. The discovery mix additionally holds up to 8 unplayed tracks of them (at most 3 per album, spread over albums and over the mix) even when the similarity graph doesn't know them; its size stays the same. The reason is `fetched` with the artist the album was suggested for (`weekly_picks.via_name`) when known. Mixes are made once a day, so an album that arrives later joins the next generation (or the range change / refresh).
+
 Each entry has the cover, the reason, the button of the normal request flow and a link to the MusicBrainz discography page (`/requests/artist/<mbid>`). **No audio previews**: they would need another external service, and Fjolka contacts no new host for this. When this week's list isn't made yet, `GET /api/discover/weekly` answers `pending: true` (with last week's list if any) and asks the job to make it at once.
 
 ## Neu in deiner Bibliothek
 
-On the Requests page members see "Neu in deiner Bibliothek": their own wishes (and new releases that were wanted on their behalf) imported in the last 30 days that are in the library, newest first, with a link to the album. No push or email. Upgrades don't appear there.
+On the Requests page members see "Neu in deiner Bibliothek": their own wishes (and new releases that were wanted on their behalf) imported in the last 30 days that are in the library, newest first, with a link to the album. No push or email. Albums loaded automatically for the mixes (source `discovery`) appear there too, marked "automatisch geladen". Upgrades don't appear there.
 
 ## New API
 
@@ -460,7 +469,7 @@ On the Requests page members see "Neu in deiner Bibliothek": their own wishes (a
 | `GET /api/releases` | `{upcoming, recent}`: events of monitored artists with the album fields, `upcoming`, `autoWanted`, `detectedAt` |
 | `GET /api/discover/radar` | `{items: [album fields + reason, upcoming], online}` of the signed-in person |
 | `GET /api/discover/weekly` | `{items: [album fields + via], week, pending}` |
-| `GET /api/arrivals` | `{items}`: the person's wishes imported in the last 30 days |
+| `GET /api/arrivals` | `{items}`: the person's wishes imported in the last 30 days, each with `source` (`request`, `new_release` or `discovery`) |
 | `GET`/`PUT /api/settings/releases` | Admin: `{checkHours: 6..168, autoEps, upgradeLibrary}` |
 | `GET`/`POST /api/albums/{id}/upgrade` | Admin: `{format, formatLabel, cutoff, possible, searching}`; POST marks the album (409 `not_below_cutoff`, `unknown_quality`, `no_mbid`, `already_wanted`) |
 | `PATCH /api/quality-profiles/{id}` | accepts `{"upgrade": bool}` |

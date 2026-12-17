@@ -188,7 +188,7 @@
             </a>
             <div class="main">
               <a class="title" href={`/albums/${a.library.id}`}>{a.title}</a>
-              <span class="meta">{[a.artist, m.req_arrival_when({ when: ago(a.importedAt, prefs.locale) })].join(" · ")}</span>
+              <span class="meta">{[a.artist, m.req_arrival_when({ when: ago(a.importedAt, prefs.locale) }), a.source === "discovery" ? m.req_arrival_auto() : ""].filter(Boolean).join(" · ")}</span>
             </div>
             <div class="side"><StatusChip tone="ok" label={m.req_in_library()} /></div>
           </li>
