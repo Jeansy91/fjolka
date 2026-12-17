@@ -99,7 +99,7 @@ func run(log *slog.Logger) error {
 		ListenBrainz: listenbrainz.New(listenbrainz.Options{
 			BaseURL: cfg.ListenBrainzURL, LabsURL: cfg.ListenBrainzLabsURL, Token: cfg.ListenBrainzToken, Version: version,
 		}),
-		Lastfm: lastfm.New(lastfm.Options{BaseURL: cfg.LastfmURL, Version: version}),
+		Lastfm: lastfm.New(lastfm.Options{BaseURL: cfg.LastfmURL, Version: version, Log: log}),
 	})
 	go similarityLoop(ctx, sim, log)
 	// One chain: scan, then matching, then artwork, then artist information.
