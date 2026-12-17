@@ -16,10 +16,12 @@ type Arrival struct {
 	ImportedAt  time.Time     `json:"importedAt"`
 	Library     *LibraryAlbum `json:"library"`
 	PrimaryType string        `json:"primaryType"`
+	// Source is request, new_release or discovery (loaded for the person's mixes).
+	Source string `json:"source"`
 }
 
 // Arrivals lists the albums a person wished for that were imported in the
-// last 30 days and are in the library, newest first. Upgrades are no arrivals.
+// last 30 days and are in the library, newest first. Albums loaded for the person's mixes (source discovery) are arrivals, upgrades are not.
 func (s *Service) Arrivals(ctx context.Context, userID int64) ([]Arrival, error) {
 	pg, err := s.ArrivalsPage(ctx, userID, 0, "")
 	return pg.Items, err
@@ -32,12 +34,12 @@ func (s *Service) ArrivalsPage(ctx context.Context, userID int64, limit int, cur
 		return Paged[Arrival]{}, err
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT w.release_group_mbid::text, w.title, w.artist_name, w.primary_type, i.at,
+		SELECT w.release_group_mbid::text, w.title, w.artist_name, w.primary_type, i.at, w.source,
 		       al.id, (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL), al.art_rev, count(*) OVER()
 		  FROM wanted_albums w
 		  JOIN LATERAL (SELECT max(imported_at) AS at FROM downloads d WHERE d.release_group_mbid = w.release_group_mbid AND d.status = 'imported') i ON i.at IS NOT NULL
 		  JOIN LATERAL (SELECT * FROM albums a WHERE a.release_group_mbid = w.release_group_mbid ORDER BY a.id LIMIT 1) al ON true
-		 WHERE w.requested_by = $1 AND w.status = 'imported' AND w.source IN ('request', 'new_release') AND i.at > $2
+		 WHERE w.requested_by = $1 AND w.status = 'imported' AND w.source IN ('request', 'new_release', 'discovery') AND i.at > $2
 		 ORDER BY i.at DESC, w.release_group_mbid LIMIT $3 OFFSET $4`, userID, s.now().Add(-arrivalWindow), p.sqlLimit(), p.offset)
 	if err != nil {
 		return Paged[Arrival]{}, err
@@ -48,7 +50,7 @@ func (s *Service) ArrivalsPage(ctx context.Context, userID int64, limit int, cur
 	for rows.Next() {
 		var a Arrival
 		var l LibraryAlbum
-		if err := rows.Scan(&a.MBID, &a.Title, &a.Artist, &a.PrimaryType, &a.ImportedAt, &l.ID, &l.HasCover, &l.CoverRev, &total); err != nil {
+		if err := rows.Scan(&a.MBID, &a.Title, &a.Artist, &a.PrimaryType, &a.ImportedAt, &a.Source, &l.ID, &l.HasCover, &l.CoverRev, &total); err != nil {
 			return Paged[Arrival]{}, err
 		}
 		a.Library = &l

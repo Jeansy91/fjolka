@@ -587,19 +587,49 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 	if err != nil {
 		return nil, err
 	}
+	if sc.fresh, err = e.freshFetched(ctx, userID); err != nil {
+		return nil, err
+	}
+	injected := map[int64]bool{}
+	if discovery {
+		// Fresh fetched music is a candidate even where the similarity graph
+		// doesn't reach it; the unplayed part of it is guaranteed a place below.
+		for id := range sc.fresh {
+			if cands[id] == nil {
+				cands[id] = &cand{id: id}
+				injected[id] = true
+			}
+		}
+	}
 	if err := e.score(ctx, userID, sc, o, cands); err != nil {
 		return nil, err
 	}
 
 	size, share := mixSize, discoveryShare[rng]
+	var guaranteed []*cand
 	if discovery {
 		size, share = discoveryMixSize, 1
+		guaranteed = freshSample(cands)
+		size -= len(guaranteed)
+	}
+	isGuaranteed := map[int64]bool{}
+	for _, c := range guaranteed {
+		isGuaranteed[c.id] = true
+	}
+	// Injected fresh tracks beyond the guaranteed share don't compete further.
+	for id := range injected {
+		if !isGuaranteed[id] {
+			delete(cands, id)
+		}
 	}
 	var fam, disc []*cand
 	for _, c := range cands {
 		switch {
+		case isGuaranteed[c.id]:
+			continue
 		case discovery:
-			if c.plays > 0 || c.liked || c.artistPlays > 0 || c.artistLikes > 0 || c.sameArtist {
+			// Fresh fetched music counts even when the artist is known.
+			if c.plays > 0 || c.liked || c.fresh == nil && (c.artistPlays > 0 || c.artistLikes > 0 || c.sameArtist) {
 				continue
 			}
 			disc = append(disc, c)
@@ -636,7 +666,7 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 		nFam = min(len(fam), nFam+nDisc-len(disc))
 		nDisc = len(disc)
 	}
-	if nFam+nDisc < minMixTracks || discovery && nDisc < minDiscoveryMix {
+	if nFam+nDisc+len(guaranteed) < minMixTracks || discovery && nDisc+len(guaranteed) < minDiscoveryMix {
 		return nil, nil
 	}
 
@@ -668,7 +698,8 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 				sel[c.id] = c
 			}
 		}
-		return e.sequence(sc, Options{Limit: nFam + nDisc}, sel, 0)
+		order := e.sequence(sc, Options{Limit: nFam + nDisc}, sel, 0)
+		return weave(order, guaranteed)
 	}
 	order := pick(nil)
 	if sameIDs(order, prevIDs) {
@@ -762,6 +793,9 @@ func collage(picks []Pick) []int64 {
 
 // clusterReason is the reason of a track of a mix.
 func clusterReason(c *cand, sc *seedCtx, rng int, n lookups) Reason {
+	if c.fresh != nil && c.plays == 0 {
+		return Reason{Code: ReasonFetched, ArtistName: c.fresh.via}
+	}
 	lowListens := c.listens != nil && *c.listens < deepCutListens
 	if sc.discovery {
 		switch {

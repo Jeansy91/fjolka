@@ -55,6 +55,9 @@ type User struct {
 	LastLoginAt *time.Time `json:"lastLoginAt"`
 	// DiscoveryRange is the person's range for radios and mixes, 0..4.
 	DiscoveryRange int `json:"discoveryRange"`
+	// DiscoveryFetch is the person's switch for loading new music for their
+	// mixes automatically; it only takes effect without request limits.
+	DiscoveryFetch bool `json:"discoveryFetch"`
 	// PlaylistBlend is how many suggestions get mixed into playlists, 0 (off)
 	// to 3 (many).
 	PlaylistBlend int `json:"playlistBlend"`
@@ -141,11 +144,11 @@ func cleanDisplayName(display, fallback string) string {
 	return display
 }
 
-const userCols = `id, username, display_name, role, created_at, last_login_at, discovery_range, playlist_blend`
+const userCols = `id, username, display_name, role, created_at, last_login_at, discovery_range, discovery_fetch, playlist_blend`
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.PlaylistBlend)
+	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.DiscoveryFetch, &u.PlaylistBlend)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -307,7 +310,7 @@ func (s *Service) Login(ctx context.Context, username, password, clientIP, userA
 	var u User
 	var hash string
 	err := s.pool.QueryRow(ctx, `SELECT `+userCols+`, password_hash FROM users WHERE username_key = $1`, key).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.PlaylistBlend, &hash)
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.DiscoveryFetch, &u.PlaylistBlend, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Spend the same time as a real check so usernames can't be probed by timing.
 		_, _ = CheckPasswordContext(ctx, dummyHash, password)
@@ -381,10 +384,10 @@ func (s *Service) Authenticate(ctx context.Context, token string) (u User, refre
 
 	var expires time.Time
 	err = s.pool.QueryRow(ctx, `
-		SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.last_login_at, u.discovery_range, u.playlist_blend, s.expires_at
+		SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.last_login_at, u.discovery_range, u.discovery_fetch, u.playlist_blend, s.expires_at
 		  FROM sessions s JOIN users u ON u.id = s.user_id
 		 WHERE s.token_hash = $1 AND s.expires_at > now()`, th[:]).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.PlaylistBlend, &expires)
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.DiscoveryFetch, &u.PlaylistBlend, &expires)
 	if errors.Is(err, pgx.ErrNoRows) {
 		s.mu.Lock()
 		delete(s.cache, th)
@@ -460,6 +463,8 @@ type UserUpdate struct {
 	Password    *string `json:"password"`
 	// DiscoveryRange is 0..4.
 	DiscoveryRange *int `json:"discoveryRange"`
+	// DiscoveryFetch switches the automatic loading of new music for mixes.
+	DiscoveryFetch *bool `json:"discoveryFetch"`
 	// PlaylistBlend is 0..3.
 	PlaylistBlend *int `json:"playlistBlend"`
 }
@@ -485,6 +490,9 @@ func (s *Service) UpdateUser(ctx context.Context, id int64, upd UserUpdate) (Use
 		}
 		u.DiscoveryRange = *upd.DiscoveryRange
 	}
+	if upd.DiscoveryFetch != nil {
+		u.DiscoveryFetch = *upd.DiscoveryFetch
+	}
 	if upd.PlaylistBlend != nil {
 		if *upd.PlaylistBlend < 0 || *upd.PlaylistBlend > 3 {
 			return User{}, ErrInvalidBlend
@@ -507,7 +515,7 @@ func (s *Service) UpdateUser(ctx context.Context, id int64, upd UserUpdate) (Use
 		}
 		u.Role = *upd.Role
 	}
-	if _, err := tx.Exec(ctx, `UPDATE users SET display_name = $2, role = $3, discovery_range = $4, playlist_blend = $5 WHERE id = $1`, u.ID, u.DisplayName, u.Role, u.DiscoveryRange, u.PlaylistBlend); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE users SET display_name = $2, role = $3, discovery_range = $4, discovery_fetch = $5, playlist_blend = $6 WHERE id = $1`, u.ID, u.DisplayName, u.Role, u.DiscoveryRange, u.DiscoveryFetch, u.PlaylistBlend); err != nil {
 		return User{}, err
 	}
 	if upd.Password != nil {

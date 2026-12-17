@@ -253,6 +253,7 @@ export interface RadioReason {
     | "often_played"
     | "new_to_you"
     | "deep_cut"
+    | "fetched"
     | "genre"
     | "library";
   artistId?: number;
@@ -506,6 +507,8 @@ export interface User {
   discoveryRange: number;
   /** Suggestions mixed into playlists: 0 off, 1 few, 2 some, 3 many. */
   playlistBlend: number;
+  /** Load new music for the mixes automatically; only has an effect where RequestsInfo.autoFetch is true. */
+  discoveryFetch: boolean;
 }
 
 export interface AuthStatus {
@@ -623,6 +626,8 @@ export interface RequestsInfo {
   pending: number;
   /** Prowlarr and a download client are set up, so wanted albums are searched and downloaded. */
   downloadsConfigured: boolean;
+  /** No request limits and downloads set up: new music can be loaded for the mixes (see User.discoveryFetch). */
+  autoFetch: boolean;
 }
 
 export interface RequestSettings {
@@ -664,8 +669,8 @@ export interface WantedAlbum {
   profileId: number | null;
   requestedBy: Person | null;
   addedAt: string;
-  /** request, new_release, upgrade or upgrade_manual. */
-  source: "request" | "new_release" | "upgrade" | "upgrade_manual";
+  /** request, new_release, discovery (loaded for the person's mixes), upgrade or upgrade_manual. */
+  source: "request" | "new_release" | "discovery" | "upgrade" | "upgrade_manual";
   /** True while a better copy of an album in the library is searched. */
   upgrade: boolean;
   download: WantedDownload | null;
@@ -987,6 +992,8 @@ export interface Arrival {
   importedAt: string;
   primaryType: string;
   library: { id: number; hasCover: boolean; coverRev: number };
+  /** request, new_release or discovery (loaded for the person's mixes). */
+  source: "request" | "new_release" | "discovery";
 }
 
 export interface ReleaseSettings {
@@ -1138,6 +1145,7 @@ export const api = {
     get<{ items: Suggestion[] }>(`/api/playlists/${id}/suggestions${qs({ count, exclude: exclude.join(",") || undefined })}`, signal).then(
       (r) => r.items,
     ),
+  setDiscoveryFetch: (discoveryFetch: boolean) => request<User>("PATCH", "/api/me", { discoveryFetch }),
   coverCandidates: (albumId: number, signal?: AbortSignal) =>
     get<CoverCandidates>(`/api/albums/${albumId}/cover/candidates`, signal),
   setCover: (albumId: number, pick: { candidate: string } | { source: "local" | "auto" }) =>

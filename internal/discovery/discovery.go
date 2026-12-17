@@ -39,6 +39,7 @@ const (
 	ReasonNewToYou      = "new_to_you"     // never played by you
 	ReasonDeepCut       = "deep_cut"       // rarely played on ListenBrainz
 	ReasonGenre         = "genre"          // same genre
+	ReasonFetched       = "fetched"        // loaded for you lately; ArtistName is the artist it is similar to, if known
 	ReasonLibrary       = "library"        // filler: nothing more specific known
 )
 
@@ -266,6 +267,9 @@ func reasonFor(c *cand, sc *seedCtx, rng int, n lookups) Reason {
 	}
 	if c.isSeed {
 		return Reason{Code: ReasonSeed}
+	}
+	if c.fresh != nil && c.plays == 0 {
+		return Reason{Code: ReasonFetched, ArtistName: c.fresh.via}
 	}
 	if c.sameArtist {
 		return Reason{Code: ReasonSameArtist, ArtistID: sc.artistID, ArtistName: sc.artistName}

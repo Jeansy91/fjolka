@@ -1050,5 +1050,12 @@
   "blend_few": "Few",
   "blend_some": "Some",
   "blend_many": "Many",
-  "blend_saved_failed": "Couldn't save the setting."
+  "blend_saved_failed": "Couldn't save the setting.",
+  "reason_fetched": "Fetched for you, similar to {artist}",
+  "reason_fetched_plain": "Fetched for you",
+  "fetch_label": "Load new music for my mixes automatically",
+  "fetch_hint": "Up to 3 albums a week from your weekly picks are downloaded and mixed into your mixes and radios.",
+  "fetch_unavailable": "Only available without request limits and with downloads set up.",
+  "req_source_discovery": "For your mixes",
+  "req_arrival_auto": "loaded automatically"
 }

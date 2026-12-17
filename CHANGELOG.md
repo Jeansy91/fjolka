@@ -8,7 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- **Playlists in the web app, with discoveries mixed in.** The Playlists page lists your playlists, a playlist page plays, shuffles and edits one, and every song menu has "Add to playlist". With "Mix in discoveries" on, fitting songs you don't know yet appear between the songs of a playlist (like Spotify's Enhance, but a feature here): one after every 5, 3 or 2 songs, set under Settings, Playback, "Suggestions in playlists" (off, few, some, many). Each suggestion says why it fits, "+" makes it a real entry at its place and "×" drops it; Play and Shuffle include them and the queue marks them. Subsonic apps see only the songs you saved. Adds migration 0019.
+- New music for your mixes: people without request limits (admins, or members whose approval is off and whose weekly limit is unlimited) get up to 3 albums a week from their weekly picks downloaded automatically. They are mixed into the discovery mix (up to 8 songs, marked "Neu für dich geladen" / "Fetched for you"), and lifted a little in daily mixes and radios. The new switch under Settings, Playback turns it off; it is only available with downloads set up. No request is created, so nothing counts against a limit. Migration `0019` adds `users.discovery_fetch` and the wanted source `discovery`.
+- "Neu in deiner Bibliothek" lists automatically loaded albums too, marked as loaded automatically; the wanted list shows them as "Für deine Mixe".
+- **Playlists in the web app, with discoveries mixed in.** The Playlists page lists your playlists, a playlist page plays, shuffles and edits one, and every song menu has "Add to playlist". With "Mix in discoveries" on, fitting songs you don't know yet appear between the songs of a playlist (like Spotify's Enhance, but a feature here): one after every 5, 3 or 2 songs, set under Settings, Playback, "Suggestions in playlists" (off, few, some, many). Each suggestion says why it fits, "+" makes it a real entry at its place and "×" drops it; Play and Shuffle include them and the queue marks them. Subsonic apps see only the songs you saved. Adds migration 0020.
+
 ### Changed
 
 - The discovery range slider can be dragged with mouse or finger; it snaps to the nearest stop when released.

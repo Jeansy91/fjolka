@@ -1050,5 +1050,12 @@
   "blend_few": "Wenig",
   "blend_some": "Mittel",
   "blend_many": "Viel",
-  "blend_saved_failed": "Die Einstellung konnte nicht gespeichert werden."
+  "blend_saved_failed": "Die Einstellung konnte nicht gespeichert werden.",
+  "reason_fetched": "Neu für dich geladen, ähnlich wie {artist}",
+  "reason_fetched_plain": "Neu für dich geladen",
+  "fetch_label": "Neue Musik für Mixe automatisch laden",
+  "fetch_hint": "Bis zu 3 Alben pro Woche aus deinen Wochentipps werden geladen und in deine Mixe und Radios eingebaut.",
+  "fetch_unavailable": "Nur ohne Wunsch-Limits und mit eingerichteten Downloads verfügbar.",
+  "req_source_discovery": "Für deine Mixe",
+  "req_arrival_auto": "automatisch geladen"
 }
