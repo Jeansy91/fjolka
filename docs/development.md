@@ -57,6 +57,7 @@ cd web && npm install && npm run dev
 | `FJOLKA_SCAN_INTERVAL` | `1h` | Periodic scan, `0` disables |
 | `FJOLKA_SCAN_WORKERS` | CPU count, max 8 | Files read in parallel |
 | `FJOLKA_ADMIN_USER`, `FJOLKA_ADMIN_PASSWORD` | unset | Create this admin on start if no account exists. Otherwise the web app asks for the first account. |
+| `FJOLKA_SECRET_KEY` | generated, kept in the database | Base64 32-byte key for the Subsonic app passwords, see [subsonic.md](subsonic.md) |
 | `FJOLKA_FFMPEG` | `ffmpeg` | ffmpeg binary for transcoding |
 | `FJOLKA_CACHE_DIR` | user cache dir + `/fjolka` (`/cache` in Docker) | Transcodes and cover thumbnails |
 | `FJOLKA_TRANSCODE_CACHE_SIZE` | `2G` | Limit for cached transcodes (`K`, `M`, `G`, `T`) |

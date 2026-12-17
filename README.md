@@ -21,7 +21,7 @@ Fjolka is a self-hosted, Spotify-like music app for your own music library, simi
 ## Status
 
 Early. Library scanning, browsing, search, streaming with transcoding, accounts,
-likes, history and an editable queue work; see the
+likes, history, an editable queue and a Subsonic API for mobile apps work; see the
 [roadmap](docs/roadmap.md) for what comes next.
 
 ## Quick start
@@ -40,6 +40,7 @@ automatically.
 - [Design](docs/design.md)
 - [Roadmap](docs/roadmap.md)
 - [Development](docs/development.md)
+- [Subsonic API](docs/subsonic.md) (connect Symfonium, DSub and other apps)
 
 Documentation is written in English.
 

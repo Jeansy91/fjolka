@@ -64,6 +64,9 @@ type Service struct {
 	// so recent lookups are cached for a short time.
 	mu    sync.Mutex
 	cache map[[32]byte]cachedSession
+	// onChange functions run when accounts change (see invalidate); they are
+	// set up before the server starts.
+	onChange []func()
 }
 
 type cachedSession struct {
@@ -324,6 +327,9 @@ func (s *Service) invalidate() {
 	s.mu.Lock()
 	clear(s.cache)
 	s.mu.Unlock()
+	for _, f := range s.onChange {
+		f()
+	}
 }
 
 // DeleteExpiredSessions removes sessions past their expiry.

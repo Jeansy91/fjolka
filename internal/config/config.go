@@ -68,6 +68,10 @@ type Config struct {
 	// or stored by an admin in the web app) Last.fm is not used.
 	LastfmURL string
 	LastfmKey string
+	// SecretKey is a base64 encoded 32-byte key that encrypts the secrets the
+	// server must read back (Subsonic app passwords). Empty: a key is
+	// generated and kept in the database.
+	SecretKey string
 	// RetouchURL is the optional cover retouch service (see docs/retouch.md);
 	// empty switches the feature off.
 	RetouchURL string
@@ -104,6 +108,7 @@ func Load() (Config, error) {
 		ListenBrainzToken:   os.Getenv("FJOLKA_LISTENBRAINZ_TOKEN"),
 		LastfmURL:           env("FJOLKA_LASTFM_URL", "https://ws.audioscrobbler.com/2.0/"),
 		LastfmKey:           os.Getenv("FJOLKA_LASTFM_KEY"),
+		SecretKey:           strings.TrimSpace(os.Getenv("FJOLKA_SECRET_KEY")),
 		RetouchURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("FJOLKA_RETOUCH_URL")), "/"),
 	}
 	if c.CacheDir == "" {

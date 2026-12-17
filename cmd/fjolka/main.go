@@ -78,6 +78,14 @@ func run(log *slog.Logger) error {
 		log.Warn("no accounts yet: open the web app to create the admin account")
 	}
 	go sessionCleanup(ctx, accounts, log)
+	keys, err := auth.LoadKeys(ctx, pool, cfg.SecretKey, log)
+	if err != nil {
+		return err
+	}
+	appPasswords := auth.NewAppPasswords(accounts, keys, log)
+	if err := appPasswords.Reencrypt(ctx); err != nil {
+		return fmt.Errorf("re-encrypt app passwords: %w", err)
+	}
 
 	sc := scanner.New(pool, cfg.MusicDir, cfg.ScanWorkers, log)
 	var interval time.Duration
@@ -130,7 +138,7 @@ func run(log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Auth: accounts,
+			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL),
 			Images: imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log),

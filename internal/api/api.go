@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/klauspost/compress/gzhttp"
 	"go.senan.xyz/taglib"
 
@@ -31,6 +32,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/retouch"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/similarity"
+	"github.com/jeansy91/fjolka/internal/subsonic"
 	"github.com/jeansy91/fjolka/internal/transcode"
 )
 
@@ -47,6 +49,9 @@ type Server struct {
 	tc      *transcode.Service
 	img     *imaging.Service
 	lyrics  *lyrics.Service
+	apps    *auth.AppPasswords
+	// subsonic serves /rest; nil when there is no database pool or app passwords.
+	subsonic http.Handler
 	// musicDir is the absolute library root; files outside it are never served.
 	musicDir string
 	webDir   string
@@ -82,6 +87,12 @@ type Deps struct {
 	MusicDir string
 	WebDir   string
 	Log      *slog.Logger
+	// AppPasswords and Pool enable the Subsonic API (/rest) and the app
+	// password endpoints; without them both answer 404.
+	AppPasswords *auth.AppPasswords
+	Pool         *pgxpool.Pool
+	// Version is the server version Subsonic clients see.
+	Version string
 }
 
 func New(ctx context.Context, d Deps) *Server {
@@ -89,10 +100,17 @@ func New(ctx context.Context, d Deps) *Server {
 	if abs, err := filepath.Abs(musicDir); err == nil {
 		musicDir = abs
 	}
-	return &Server{
+	srv := &Server{
 		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
-		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx,
+		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords,
 	}
+	if d.Pool != nil && d.AppPasswords != nil {
+		srv.subsonic = subsonic.New(subsonic.Deps{
+			Pool: d.Pool, Library: d.Library, Auth: d.AppPasswords, Transcoder: d.Transcoder,
+			Media: subsonicMedia{srv}, Version: d.Version, ClientIP: clientIP, Log: d.Log,
+		})
+	}
+	return srv
 }
 
 // libraryPath checks that a path from the database lies inside the music
@@ -120,6 +138,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/me", s.authed(s.me))
 	api.HandleFunc("PATCH /api/me", s.authed(s.updateMe))
 	api.HandleFunc("POST /api/me/password", s.authed(s.changePassword))
+	api.HandleFunc("GET /api/me/app-passwords", s.authed(s.listAppPasswords))
+	api.HandleFunc("POST /api/me/app-passwords", s.authed(s.createAppPassword))
+	api.HandleFunc("DELETE /api/me/app-passwords/{id}", s.authed(s.deleteAppPassword))
 	api.HandleFunc("GET /api/stats", s.authed(s.stats))
 	api.HandleFunc("GET /api/artists", s.authed(s.artists))
 	api.HandleFunc("GET /api/artists/{id}", s.authed(s.artist))
@@ -183,11 +204,20 @@ func (s *Server) Handler() http.Handler {
 	root.HandleFunc("GET /api/artists/{id}/image", s.authed(s.artistImage))
 	root.HandleFunc("GET /api/albums/{id}/cover/candidates/{candidate}/preview", s.authed(s.coverPreview))
 	root.Handle("/api/", gzhttp.GzipHandler(api))
+	// The Subsonic API sends audio and covers itself and compresses its own
+	// answers, so it stays outside the gzip wrapper.
+	if s.subsonic != nil {
+		root.Handle("/rest/", s.subsonic)
+	}
 	if s.webDir != "" {
 		root.Handle("/", gzhttp.GzipHandler(s.static()))
 	}
 	// Reject cross-site form posts and fetches (CSRF) for all non-GET requests.
-	return s.timing(http.NewCrossOriginProtection().Handler(root))
+	// The Subsonic API is exempt: it takes no cookies, every request carries
+	// its own credentials, and web clients on other origins use it.
+	csrf := http.NewCrossOriginProtection()
+	csrf.AddInsecureBypassPattern("/rest/")
+	return s.timing(csrf.Handler(root))
 }
 
 type ctxKey struct{}
@@ -198,10 +228,16 @@ func (s *Server) timing(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, start)))
-		if d := time.Since(start); d > 250*time.Millisecond && !strings.HasSuffix(r.URL.Path, "/stream") {
+		if d := time.Since(start); d > 250*time.Millisecond && !longRunning(r.URL.Path) {
 			s.log.Warn("slow request", "method", r.Method, "path", r.URL.Path, "took", d.Round(time.Millisecond))
 		}
 	})
+}
+
+// longRunning is true for paths that send audio, which takes as long as the
+// song plays or the transcode runs.
+func longRunning(p string) bool {
+	return strings.HasSuffix(p, "/stream") || strings.HasPrefix(p, "/rest/stream") || strings.HasPrefix(p, "/rest/download")
 }
 
 // writeJSON sends v with a weak ETag; clients revalidate and get 304 when
@@ -567,10 +603,28 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	c, err := s.lib.AlbumCover(r.Context(), id)
+	p, fi, downloaded, err := s.albumCoverSource(r.Context(), id)
+	if errors.Is(err, errNoCover) {
+		writeError(w, http.StatusNotFound, "cover missing")
+		return
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	s.serveImage(w, r, p, fi, downloaded && r.URL.Query().Get("v") != "")
+}
+
+var errNoCover = errors.New("cover missing")
+
+// albumCoverSource finds the cover image of an album: a downloaded or
+// retouched cover if there is one, else the one in the music folder.
+// downloaded is true for the former, whose file name changes with its content.
+// errNoCover means the album has no usable cover file.
+func (s *Server) albumCoverSource(ctx context.Context, id int64) (path string, fi os.FileInfo, downloaded bool, err error) {
+	c, err := s.lib.AlbumCover(ctx, id)
+	if err != nil {
+		return "", nil, false, err
 	}
 	p := s.art.File(c.Art)
 	if p == "" {
@@ -578,11 +632,18 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 	}
 	if p != "" {
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
-			s.serveImage(w, r, p, fi, r.URL.Query().Get("v") != "")
-			return
+			return p, fi, true, nil
 		}
 	}
-	s.serveLocalCover(w, r, c.Local)
+	local, ok := s.libraryPath(c.Local)
+	if !ok || c.Local == "" {
+		return "", nil, false, errNoCover
+	}
+	fi, err = os.Stat(local) //nolint:gosec // confined to the music folder by libraryPath
+	if err != nil {
+		return "", nil, false, errNoCover
+	}
+	return local, fi, false, nil
 }
 
 // artistImage serves the artist's photo, or a thumbnail of it with ?size=. A
@@ -647,6 +708,11 @@ func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, path string,
 		writeError(w, http.StatusBadRequest, "size must be one of 64, 128, 256, 512")
 		return
 	}
+	s.serveImageSized(w, r, path, fi, immutable, px)
+}
+
+// serveImageSized is serveImage with the size (0 = original) already checked.
+func (s *Server) serveImageSized(w http.ResponseWriter, r *http.Request, path string, fi os.FileInfo, immutable bool, px int) {
 	// Thumbnails are made (or found in the cache) before the ETag check,
 	// because the ETag says which of the two variants is sent.
 	scaled := ""
