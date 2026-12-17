@@ -499,7 +499,7 @@ func TestParseClock(t *testing.T) {
 
 func TestRedirectsAreNotFollowed(t *testing.T) {
 	var hits int
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		hits++
 		if r.Referer() != "" {
 			t.Errorf("referer leaked: %q", r.Referer())

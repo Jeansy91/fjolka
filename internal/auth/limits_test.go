@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -49,7 +50,7 @@ func TestLoginRejectsBadNamesWithoutLimiterEntry(t *testing.T) {
 		strings.Repeat("a", 65), strings.Repeat("ä", 65), "", "   ", "bad name", "a/b", "x\x00y", strings.Repeat("a", 5000),
 	} {
 		_, _, err := s.Login(t.Context(), name, "whatever", "1.2.3.4", "test")
-		if err != ErrInvalidCredentials {
+		if !errors.Is(err, ErrInvalidCredentials) {
 			t.Errorf("%.20q: %v", name, err)
 		}
 	}

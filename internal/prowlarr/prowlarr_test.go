@@ -246,7 +246,7 @@ func TestFetchRedirectDoesNotLeakKey(t *testing.T) {
 
 func TestFetchRedirectToInternalBlocked(t *testing.T) {
 	var hit atomic.Bool
-	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit.Store(true) }))
+	internal := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { hit.Store(true) }))
 	defer internal.Close()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, internal.URL, http.StatusFound)
@@ -263,7 +263,7 @@ func TestFetchRedirectToInternalBlocked(t *testing.T) {
 func TestFetchMagnetRedirect(t *testing.T) {
 	good := "magnet:?xt=urn:btih:8c212779b4abde7c6bc608063a0d008b7e40ce32&dn=x"
 	loc := good
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Location", loc)
 		w.WriteHeader(http.StatusFound)
 	}))

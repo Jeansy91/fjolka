@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/jeansy91/fjolka/internal/imaging"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jeansy91/fjolka/internal/imaging"
 )
 
 // ErrNoCover means the Cover Art Archive has no front image.

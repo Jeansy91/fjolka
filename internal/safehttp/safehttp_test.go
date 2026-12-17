@@ -25,7 +25,7 @@ func TestBlockedIP(t *testing.T) {
 }
 
 func TestLoopbackBlocked(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
 	defer srv.Close()
 	_, err := New(5*time.Second, nil).Get(srv.URL)
 	if err == nil || !strings.Contains(err.Error(), "not allowed") {
@@ -43,8 +43,7 @@ func TestLoopbackBlocked(t *testing.T) {
 func TestRedirects(t *testing.T) {
 	AllowLoopback = true
 	defer func() { AllowLoopback = false }()
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/loop":
 			http.Redirect(w, r, "/loop", http.StatusFound)
@@ -75,7 +74,7 @@ func TestRedirects(t *testing.T) {
 func TestProxyAddressIsAllowed(t *testing.T) {
 	// The proxy and the target are both on loopback, which is blocked.
 	var viaProxy bool
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		viaProxy = true
 		_, _ = w.Write([]byte("proxied"))
 	}))
