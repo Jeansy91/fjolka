@@ -669,6 +669,9 @@ func TestMonitoredAndWanted(t *testing.T) {
 	}
 }
 
+// jpegHead is enough of a JPEG for content sniffing.
+const jpegHead = "\xff\xd8\xff\xe0"
+
 func TestCover(t *testing.T) {
 	var hits int
 	caa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -676,10 +679,16 @@ func TestCover(t *testing.T) {
 		switch r.URL.Path {
 		case "/release-group/" + okc + "/front-250":
 			w.Header().Set("Content-Type", "image/jpeg")
-			_, _ = w.Write([]byte("jpeg"))
+			_, _ = w.Write([]byte(jpegHead + "jpeg"))
 		case "/release-group/" + okc + "/front-500":
 			w.Header().Set("Content-Type", "image/jpeg")
-			_, _ = w.Write([]byte("bigger"))
+			_, _ = w.Write([]byte(jpegHead + "bigger"))
+		case "/release-group/" + kidA + "/front-500":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write(append([]byte(jpegHead), make([]byte, coverMaxBytes)...))
+		case "/release-group/" + amnesiac + "/front-500":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte("<html>not an image</html>"))
 		case "/release-group/" + kidA + "/front-250":
 			w.Header().Set("Content-Type", "image/svg+xml")
 			_, _ = w.Write([]byte("<svg/>"))
@@ -691,13 +700,13 @@ func TestCover(t *testing.T) {
 	ctx := context.Background()
 	s := New(Options{Online: true, CoverArtURL: caa.URL + "/", Version: "1"})
 	data, typ, err := s.Cover(ctx, strings.ToUpper(okc), 0)
-	if err != nil || string(data) != "jpeg" || typ != "image/jpeg" {
+	if err != nil || string(data) != jpegHead+"jpeg" || typ != "image/jpeg" {
 		t.Fatalf("cover: %q %q %v", data, typ, err)
 	}
 	if _, _, err := s.Cover(ctx, okc, 250); err != nil || hits != 1 {
 		t.Errorf("not cached: %d %v", hits, err)
 	}
-	if data, _, _ := s.Cover(ctx, okc, 500); string(data) != "bigger" {
+	if data, _, _ := s.Cover(ctx, okc, 500); string(data) != jpegHead+"bigger" {
 		t.Errorf("500: %q", data)
 	}
 	if _, _, err := s.Cover(ctx, amnesiac, 250); !errors.Is(err, ErrNoCover) {
@@ -708,6 +717,12 @@ func TestCover(t *testing.T) {
 	}
 	if _, _, err := s.Cover(ctx, kidA, 250); err == nil || errors.Is(err, ErrNoCover) {
 		t.Errorf("svg accepted: %v", err)
+	}
+	if _, _, err := s.Cover(ctx, kidA, 500); err == nil || errors.Is(err, ErrNoCover) {
+		t.Errorf("oversized cover accepted: %v", err)
+	}
+	if _, _, err := s.Cover(ctx, amnesiac, 500); err == nil || errors.Is(err, ErrNoCover) {
+		t.Errorf("non-image body accepted: %v", err)
 	}
 	if _, _, err := s.Cover(ctx, "x", 250); !errors.Is(err, ErrBadID) {
 		t.Errorf("bad id: %v", err)

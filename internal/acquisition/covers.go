@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jeansy91/fjolka/internal/imaging"
 )
 
 // ErrNoCover means the Cover Art Archive has no front image.
@@ -106,12 +108,20 @@ func (c *coverFetcher) get(ctx context.Context, mbid string, size int) ([]byte, 
 		return nil, "", fmt.Errorf("cover art archive: %s", res.Status)
 	}
 	typ := res.Header.Get("Content-Type")
-	if typ != "image/jpeg" && typ != "image/png" && typ != "image/webp" && typ != "image/gif" {
+	if typ != "image/jpeg" && typ != "image/png" && typ != "image/webp" {
 		return nil, "", fmt.Errorf("cover art archive: unexpected content type %q", typ)
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, coverMaxBytes))
+	data, err := io.ReadAll(io.LimitReader(res.Body, coverMaxBytes+1))
 	if err != nil {
 		return nil, "", fmt.Errorf("cover art archive: %w", err)
+	}
+	if len(data) > coverMaxBytes {
+		return nil, "", fmt.Errorf("cover art archive: image larger than %d bytes", coverMaxBytes)
+	}
+	if t, ok := imaging.SniffType(data); ok {
+		typ = t
+	} else {
+		return nil, "", errors.New("cover art archive: body is not a jpeg, png or webp image")
 	}
 	c.put(key, coverEntry{data: data, typ: typ, at: time.Now()})
 	return data, typ, nil

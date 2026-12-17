@@ -65,6 +65,7 @@ type Server struct {
 	baseCtx context.Context
 	// proxies says which peers may set X-Forwarded-* headers; secureCookies
 	// forces the Secure flag on the session cookie.
+	setupToken    *auth.SetupToken
 	proxies       ProxyTrust
 	secureCookies bool
 }
@@ -111,6 +112,8 @@ type Deps struct {
 	TrustedProxies ProxyTrust
 	// SecureCookies always sets the Secure flag on the session cookie.
 	SecureCookies bool
+	// SetupToken is required by first-run setup; nil refuses setup over HTTP.
+	SetupToken *auth.SetupToken
 }
 
 func New(ctx context.Context, d Deps) *Server {
@@ -121,7 +124,7 @@ func New(ctx context.Context, d Deps) *Server {
 	srv := &Server{
 		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords,
-		proxies: d.TrustedProxies, secureCookies: d.SecureCookies,
+		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
 	if d.Pool != nil && d.AppPasswords != nil {
 		deps := subsonic.Deps{
@@ -183,7 +186,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/mixes/refresh", s.authed(s.refreshMixes))
 	api.HandleFunc("GET /api/mixes/{id}", s.authed(s.mix))
 	api.HandleFunc("GET /api/discover/fresh", s.authed(s.freshAlbums))
-	api.HandleFunc("GET /api/albums/{id}/cover/candidates", s.authed(s.coverCandidates))
+	api.HandleFunc("GET /api/albums/{id}/cover/candidates", s.admin(s.coverCandidates))
 	api.HandleFunc("GET /api/tracks/{id}/lyrics", s.authed(s.trackLyrics))
 	api.HandleFunc("POST /api/plays", s.authed(s.recordPlay))
 	api.HandleFunc("GET /api/plays", s.authed(s.history))
@@ -285,10 +288,10 @@ func (s *Server) Handler() http.Handler {
 	// so they bypass the gzip wrapper.
 	root.HandleFunc("GET /api/tracks/{id}/stream", s.authed(s.stream))
 	root.HandleFunc("GET /api/albums/{id}/cover", s.authed(s.cover))
-	root.HandleFunc("GET /api/albums/{id}/retouch/image", s.authed(s.retouchImage))
+	root.HandleFunc("GET /api/albums/{id}/retouch/image", s.admin(s.retouchImage))
 	root.HandleFunc("GET /api/artists/{id}/image", s.authed(s.artistImage))
 	root.HandleFunc("GET /api/acquisition/cover/{mbid}", s.authed(s.acquisitionCover))
-	root.HandleFunc("GET /api/albums/{id}/cover/candidates/{candidate}/preview", s.authed(s.coverPreview))
+	root.HandleFunc("GET /api/albums/{id}/cover/candidates/{candidate}/preview", s.admin(s.coverPreview))
 	root.Handle("/api/", gzhttp.GzipHandler(api))
 	// The Subsonic API sends audio and covers itself and compresses its own
 	// answers, so it stays outside the gzip wrapper.
@@ -303,7 +306,7 @@ func (s *Server) Handler() http.Handler {
 	// its own credentials, and web clients on other origins use it.
 	csrf := http.NewCrossOriginProtection()
 	csrf.AddInsecureBypassPattern("/rest/")
-	return securityHeaders(s.timing(csrf.Handler(root)))
+	return s.securityHeaders(s.timing(csrf.Handler(root)))
 }
 
 // contentSecurityPolicy fits the built web app: everything comes from the
@@ -313,15 +316,28 @@ const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 
 	"img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; " +
 	"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
+// permissionsPolicy switches off browser features the app never uses.
+// Autoplay, fullscreen and media stay allowed.
+const permissionsPolicy = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+
 // securityHeaders adds browser hardening headers to every response. Handlers
 // further down may still override them.
-func securityHeaders(next http.Handler) http.Handler {
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		h.Set("Permissions-Policy", permissionsPolicy)
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		// Subsonic web clients on other origins load covers and streams.
+		if !strings.HasPrefix(r.URL.Path, "/rest/") {
+			h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		}
+		if s.isHTTPS(r) {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -745,11 +761,40 @@ func (s *Server) albumCoverSource(ctx context.Context, id int64) (path string, f
 	if !ok || c.Local == "" {
 		return "", nil, false, errNoCover
 	}
-	fi, err = os.Stat(local) //nolint:gosec // confined to the music folder by libraryPath
-	if err != nil {
+	fi, ok = s.localFile(local)
+	if !ok {
 		return "", nil, false, errNoCover
 	}
 	return local, fi, false, nil
+}
+
+// localFile stats a file inside the music folder (already confined by
+// libraryPath). Only regular files qualify. A symlink is followed only if its
+// final target is still inside the music folder, so a planted
+// "cover.jpg -> /etc/passwd" is never served.
+func (s *Server) localFile(p string) (os.FileInfo, bool) {
+	li, err := os.Lstat(p) //nolint:gosec // confined to the music folder by libraryPath
+	if err != nil {
+		return nil, false
+	}
+	if li.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			return nil, false
+		}
+		base, err := filepath.EvalSymlinks(s.musicDir)
+		if err != nil {
+			return nil, false
+		}
+		if rel, err := filepath.Rel(base, target); err != nil || !filepath.IsLocal(rel) {
+			return nil, false
+		}
+	}
+	fi, err := os.Stat(p) //nolint:gosec // see above
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, false
+	}
+	return fi, true
 }
 
 // artistImage serves the artist's photo, or a thumbnail of it with ?size=. A
@@ -797,8 +842,8 @@ func (s *Server) serveLocalCover(w http.ResponseWriter, r *http.Request, local s
 		writeError(w, http.StatusNotFound, "cover missing")
 		return
 	}
-	fi, err := os.Stat(path) //nolint:gosec // confined to the music folder by libraryPath
-	if err != nil {
+	fi, ok := s.localFile(path)
+	if !ok {
 		writeError(w, http.StatusNotFound, "cover missing")
 		return
 	}
@@ -851,13 +896,26 @@ func (s *Server) serveImageSized(w http.ResponseWriter, r *http.Request, path st
 		}
 	}
 	ext := strings.ToLower(filepath.Ext(path))
-	if ct, ok := imageTypes[ext]; ok {
+	if _, ok := imageTypes[ext]; ok {
 		f, err := os.Open(path) //nolint:gosec // library path or the artwork cache
 		if err != nil {
 			writeError(w, http.StatusNotFound, "cover missing")
 			return
 		}
 		defer f.Close()
+		// The extension is only a hint: sniff the content and send what it
+		// really is, and only if it is a jpeg, png or webp.
+		head := make([]byte, 512)
+		n, _ := io.ReadFull(f, head)
+		ct, ok := imaging.SniffType(head[:n])
+		if !ok {
+			writeError(w, http.StatusNotFound, "cover missing")
+			return
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			writeError(w, http.StatusNotFound, "cover missing")
+			return
+		}
 		w.Header().Set("Content-Type", ct)
 		http.ServeContent(w, r, "", fi.ModTime(), f)
 		return

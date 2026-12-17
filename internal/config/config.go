@@ -34,6 +34,9 @@ type Config struct {
 	// when no account exists yet. Optional; otherwise the web app asks.
 	AdminUser     string
 	AdminPassword string
+	// SetupToken is the one-time token first-run setup in the web app
+	// requires. Optional; without it a random one is printed to the log.
+	SetupToken string
 	// FFmpeg is the ffmpeg binary used for transcoding.
 	FFmpeg string
 	// CacheDir holds transcoded files and other derived data.
@@ -100,6 +103,7 @@ func Load() (Config, error) {
 		ScanWorkers:   min(runtime.NumCPU(), 8),
 		AdminUser:     os.Getenv("FJOLKA_ADMIN_USER"),
 		AdminPassword: os.Getenv("FJOLKA_ADMIN_PASSWORD"),
+		SetupToken:    os.Getenv("FJOLKA_SETUP_TOKEN"),
 		FFmpeg:        env("FJOLKA_FFMPEG", "ffmpeg"),
 		CacheDir:      os.Getenv("FJOLKA_CACHE_DIR"),
 		// 2 GiB hold roughly 300 hours of Opus at 128 kbit/s.

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/safehttp"
 	"github.com/jeansy91/fjolka/internal/settings"
 )
 
@@ -97,7 +98,8 @@ type cached struct {
 func New(o Options) *Service {
 	hc := o.HTTP
 	if hc == nil {
-		hc = newHTTP(30 * time.Second)
+		// Image URLs come from upstream data: never connect to internal hosts.
+		hc = safehttp.New(30*time.Second, nil)
 	}
 	if o.Dir != "" {
 		if err := os.MkdirAll(o.Dir, 0o750); err != nil {

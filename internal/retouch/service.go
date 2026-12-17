@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/coverfile"
+	"github.com/jeansy91/fjolka/internal/imaging"
 )
 
 var (
@@ -198,7 +199,14 @@ func (s *Service) state(ctx context.Context, id int64) (albumState, error) {
 // loadCover reads the image the cover endpoint serves for the album: the
 // stored cover if there is one, else the folder image or embedded art.
 func (s *Service) loadCover(a albumState) ([]byte, error) {
-	return s.covers.Load(a.path, a.local)
+	b, err := s.covers.Load(a.path, a.local)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := imaging.SniffType(b); !ok {
+		return nil, errors.New("retouch: cover is not a jpeg, png or webp image")
+	}
+	return b, nil
 }
 
 // Proposal is the retouch state of one album.

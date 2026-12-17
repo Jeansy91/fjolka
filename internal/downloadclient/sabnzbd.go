@@ -20,7 +20,7 @@ type SABnzbd struct {
 }
 
 func newSABnzbd(c Config) *SABnzbd {
-	return &SABnzbd{cfg: c, http: &http.Client{Timeout: c.Timeout}}
+	return &SABnzbd{cfg: c, http: &http.Client{Timeout: c.Timeout, CheckRedirect: noRedirect}}
 }
 
 // call runs one API call and decodes the JSON answer. SABnzbd reports errors

@@ -1021,8 +1021,8 @@ export const api = {
 
   authStatus: () => get<AuthStatus>("/api/auth/status"),
   lyrics: (trackId: number) => get<Lyrics>(`/api/tracks/${trackId}/lyrics`),
-  setup: (username: string, password: string, displayName: string) =>
-    request<User>("POST", "/api/auth/setup", { username, password, displayName }),
+  setup: (username: string, password: string, displayName: string, setupToken: string) =>
+    request<User>("POST", "/api/auth/setup", { username, password, displayName, setupToken }),
   login: (username: string, password: string) => request<User>("POST", "/api/auth/login", { username, password }),
   logout: () => request<void>("POST", "/api/auth/logout"),
   updateMe: (displayName: string) => request<User>("PATCH", "/api/me", { displayName }),
@@ -1040,10 +1040,11 @@ export const api = {
 };
 
 /** Maps an account error from the server to a translated message key. */
-export function accountError(e: unknown): "login_failed" | "login_locked" | "username_taken" | "invalid_username" | "weak_password" | "last_admin" | "error_generic" {
+export function accountError(e: unknown): "login_failed" | "login_locked" | "setup_token_invalid" | "username_taken" | "invalid_username" | "weak_password" | "last_admin" | "error_generic" {
   if (!(e instanceof ApiError)) return "error_generic";
   if (e.status === 401) return "login_failed";
   if (e.status === 429) return "login_locked";
+  if (e.status === 403 && e.message.includes("setup token")) return "setup_token_invalid";
   if (e.message.includes("taken")) return "username_taken";
   if (e.message.includes("username must")) return "invalid_username";
   if (e.message.includes("password must")) return "weak_password";

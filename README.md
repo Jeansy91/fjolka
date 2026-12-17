@@ -93,8 +93,9 @@ volumes:
 POSTGRES_PASSWORD=choose-a-long-random-password
 ```
 
-Then run `docker compose up -d`, open http://localhost:8090 and create the admin account.
-The first scan starts automatically.
+Then run `docker compose up -d`, read the one-time setup token from the log
+(`docker compose logs fjolka`, look for "SETUP NOT FINISHED"), open http://localhost:8090 and
+create the admin account with that token. The first scan starts automatically.
 
 Images are published at `ghcr.io/jeansy91/fjolka` with the tags `0.1.0`, `0.1` and `latest`
 (newest release); `edge` is the current development state. `0.1` follows patch releases; the version is below 1.0, so read the
@@ -109,8 +110,9 @@ Configuration options are listed in [docs/development.md](docs/development.md#co
 Fjolka has no TLS of its own. If it is reachable from the internet:
 
 - Put it behind a reverse proxy with HTTPS.
-- Finish the setup right away: until the first account exists, the first visitor can create
-  the admin. Or set `FJOLKA_ADMIN_USER` and `FJOLKA_ADMIN_PASSWORD` to create it on start.
+- Finish the setup right away. Creating the first account needs a one-time setup token that
+  only the server log shows (or `FJOLKA_SETUP_TOKEN`), so a stranger who finds the page can't
+  claim it. Or set `FJOLKA_ADMIN_USER` and `FJOLKA_ADMIN_PASSWORD` to create the admin on start.
 - Use a strong `POSTGRES_PASSWORD` and do not publish the database port.
 - Keep the optional retouch service on the internal network. It has no authentication.
 

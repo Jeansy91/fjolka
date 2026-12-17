@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -72,6 +73,7 @@ func run(log *slog.Logger) error {
 		return fmt.Errorf("FJOLKA_TRUSTED_PROXIES: %w", err)
 	}
 	accounts := auth.New(pool)
+	var setupToken *auth.SetupToken
 	if cfg.AdminUser != "" {
 		created, err := accounts.EnsureAdmin(ctx, cfg.AdminUser, cfg.AdminPassword)
 		if err != nil {
@@ -81,8 +83,22 @@ func run(log *slog.Logger) error {
 			log.Info("created admin account", "username", cfg.AdminUser)
 		}
 	} else if setup, err := accounts.SetupRequired(ctx); err == nil && setup {
-		log.Warn("SETUP NOT FINISHED: no account exists yet, so the first visitor to the web app can create the admin account. " +
-			"Open the web app and finish the setup now, or set FJOLKA_ADMIN_USER and FJOLKA_ADMIN_PASSWORD")
+		if cfg.SetupToken != "" {
+			setupToken, err = auth.SetupTokenFrom(cfg.SetupToken)
+			if err != nil {
+				return fmt.Errorf("FJOLKA_SETUP_TOKEN: %w", err)
+			}
+			log.Warn("SETUP NOT FINISHED: no account exists yet. Open the web app and enter the setup token from FJOLKA_SETUP_TOKEN to create the admin account")
+		} else {
+			var shown string
+			setupToken, shown, err = auth.NewSetupToken()
+			if err != nil {
+				return fmt.Errorf("generate setup token: %w", err)
+			}
+			log.Warn("SETUP NOT FINISHED: no account exists yet. Open the web app and paste this setup token to create the admin account. "+
+				"It is valid until the setup is done or the server restarts. Or set FJOLKA_ADMIN_USER and FJOLKA_ADMIN_PASSWORD",
+				"setup_token", shown)
+		}
 	}
 	go sessionCleanup(ctx, accounts, log)
 	keys, err := auth.LoadKeys(ctx, pool, cfg.SecretKey, log)
@@ -142,6 +158,11 @@ func run(log *slog.Logger) error {
 	if err := acq.ReencryptSecrets(ctx); err != nil {
 		return fmt.Errorf("re-encrypt download client secrets: %w", err)
 	}
+	// Only now that app passwords and acquisition secrets are re-encrypted
+	// can the key stored in the database go.
+	if err := keys.RemoveDBKeyIfUnused(ctx, pool, log); err != nil {
+		return fmt.Errorf("remove stored secret key: %w", err)
+	}
 	// Searches wanted albums and follows downloads; Prowlarr and the clients are set up in the web app.
 	go acq.Run(ctx)
 	disc := discovery.New(pool, library.New(pool))
@@ -149,7 +170,7 @@ func run(log *slog.Logger) error {
 	var rc *retouch.Client
 	if cfg.RetouchURL != "" {
 		rc = retouch.NewClient(cfg.RetouchURL, nil)
-		log.Info("cover retouch enabled", "url", cfg.RetouchURL)
+		log.Info("cover retouch enabled", "url", redactURL(cfg.RetouchURL))
 	}
 	retouching := retouch.New(retouch.Options{
 		Pool: pool, Client: rc, Dir: subdir(cfg.CacheDir, "artwork"), MusicDir: cfg.MusicDir, FFmpeg: cfg.FFmpeg, Log: log,
@@ -182,7 +203,7 @@ func run(log *slog.Logger) error {
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
 			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
-			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies,
+			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies, SetupToken: setupToken,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyricsSvc,
 			Images: images,
@@ -332,4 +353,13 @@ func subdir(dir, name string) string {
 		return ""
 	}
 	return filepath.Join(dir, name)
+}
+
+// redactURL hides credentials in u before it is logged.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(invalid url)"
+	}
+	return u.Redacted()
 }
