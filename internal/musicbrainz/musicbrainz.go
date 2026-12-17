@@ -142,6 +142,14 @@ type ReleaseGroup struct {
 	ArtistCredit     []Credit `json:"artist-credit"`
 	// Score is the search ranking, 0 to 100. Only set in search results.
 	Score int `json:"score"`
+	// Rating is the average vote, only set when asked for (browse by artist).
+	Rating *Rating `json:"rating"`
+}
+
+// Rating is the vote of the MusicBrainz community, Value from 0 to 5.
+type Rating struct {
+	Value *float64 `json:"value"`
+	Votes int      `json:"votes-count"`
 }
 
 // Year returns the year of the first release, or 0 if it is unknown.
@@ -293,7 +301,7 @@ func (c *Client) ReleaseGroupsOfArtist(ctx context.Context, artistMBID string) (
 	var all []ReleaseGroup
 	for page := 0; page < maxBrowsePages; page++ {
 		q := url.Values{
-			"artist": {artistMBID}, "inc": {"artist-credits"},
+			"artist": {artistMBID}, "inc": {"artist-credits ratings"},
 			"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(page * limit)},
 		}
 		var out struct {

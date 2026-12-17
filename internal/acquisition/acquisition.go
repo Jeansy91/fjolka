@@ -122,14 +122,20 @@ type Service struct {
 	searchInterval time.Duration
 	clientTimeout  time.Duration
 	wake           chan struct{}
+	releaseWake    chan struct{}
+	radarWake      chan struct{}
+	releasePause   time.Duration
 
 	// mu guards the fields below.
-	mu          sync.Mutex
-	prowlarr    *prowlarr.Client
-	prowlarrURL string
-	prowlarrKey string
-	searches    map[string]cachedSearch
-	clientDown  map[int64]bool
+	mu              sync.Mutex
+	prowlarr        *prowlarr.Client
+	prowlarrURL     string
+	prowlarrKey     string
+	searches        map[string]cachedSearch
+	clientDown      map[int64]bool
+	releaseFail     map[string]time.Time
+	lastUpgradeScan time.Time
+	radarQueue      map[int64]bool
 }
 
 // Options configure a Service.
@@ -176,6 +182,8 @@ type Options struct {
 	SearchInterval time.Duration
 	// ClientTimeout is the timeout of requests to download clients (default 30 seconds).
 	ClientTimeout time.Duration
+	// ReleasePause is the pause between two artists of the release check (default 10 seconds; negative disables it, for tests).
+	ReleasePause time.Duration
 	// Now is for tests.
 	Now func() time.Time
 }
@@ -191,8 +199,18 @@ func New(o Options) *Service {
 		pool: o.Pool, settings: o.Settings, mb: o.MB, online: o.Online, log: o.Log, now: o.Now,
 		covers: newCoverFetcher(o.CoverArtURL, o.Version),
 		keys:   o.Keys, version: o.Version, libraryDir: cleanDir(o.MusicDir), downloadsDirs: cleanDirs(o.DownloadsDirs), scan: o.Scan, coverPick: o.Covers, images: o.Images, lyr: o.Lyrics, lyrInterval: lyricsInterval(o.LyricsInterval), tagPolicy: tagPolicy(o.TagPolicy), searchInterval: o.SearchInterval, clientTimeout: o.ClientTimeout,
-		wake: make(chan struct{}, 1),
+		wake: make(chan struct{}, 1), releaseWake: make(chan struct{}, 1), radarWake: make(chan struct{}, 1), releasePause: releasePauseFor(o.ReleasePause),
 	}
+}
+
+func releasePauseFor(d time.Duration) time.Duration {
+	switch {
+	case d == 0:
+		return releasePause
+	case d < 0:
+		return 0
+	}
+	return d
 }
 
 func lyricsInterval(d time.Duration) time.Duration {

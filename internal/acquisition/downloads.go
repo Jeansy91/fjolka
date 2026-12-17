@@ -389,7 +389,19 @@ func (s *Service) downloadFailed(ctx context.Context, a activeRef, reason string
 	if failures >= maxFailures {
 		status = "failed"
 	}
-	if _, err := tx.Exec(ctx, `
+	var upgrade bool
+	if err := tx.QueryRow(ctx, `SELECT upgrade FROM wanted_albums WHERE release_group_mbid = $1`, a.mbid).Scan(&upgrade); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return
+	}
+	if upgrade && status == "failed" {
+		// The album is in the library; a failed upgrade is no reason to show it as failed.
+		if _, err := tx.Exec(ctx, `
+			UPDATE wanted_albums SET status = 'imported', upgrade = false, status_detail = 'upgrade_none', search_attempts = 0, next_search_at = NULL,
+			       upgrade_retry_at = $2, status_changed_at = $3
+			 WHERE release_group_mbid = $1 AND status IN ('downloading', 'wanted', 'searching')`, a.mbid, now.Add(upgradeRest), now); err != nil {
+			return
+		}
+	} else if _, err := tx.Exec(ctx, `
 		UPDATE wanted_albums SET status = $2, status_detail = $3, next_search_at = $4, status_changed_at = $4
 		 WHERE release_group_mbid = $1 AND status IN ('downloading', 'wanted', 'searching')`, a.mbid, status, detail, now); err != nil {
 		return

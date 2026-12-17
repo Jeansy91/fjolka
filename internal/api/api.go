@@ -199,6 +199,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/monitored", s.authed(s.acqRoute(s.monitoredArtists)))
 	api.HandleFunc("GET /api/wanted", s.authed(s.acqRoute(s.wantedAlbums)))
 	api.HandleFunc("GET /api/downloads", s.authed(s.acqRoute(s.downloads)))
+	api.HandleFunc("GET /api/releases", s.authed(s.acqRoute(s.releaseList)))
+	api.HandleFunc("GET /api/discover/radar", s.authed(s.acqRoute(s.radar)))
+	api.HandleFunc("GET /api/discover/weekly", s.authed(s.acqRoute(s.weekly)))
+	api.HandleFunc("GET /api/arrivals", s.authed(s.acqRoute(s.arrivals)))
 
 	// Admin only.
 	api.HandleFunc("POST /api/requests/{id}/approve", s.admin(s.acqRoute(s.decideRequest(true))))
@@ -224,6 +228,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /api/quality-profiles/{id}", s.admin(s.acqRoute(s.deleteQualityProfile)))
 	api.HandleFunc("POST /api/quality-profiles/{id}/default", s.admin(s.acqRoute(s.defaultQualityProfile)))
 	api.HandleFunc("DELETE /api/downloads/{id}", s.admin(s.acqRoute(s.cancelDownload)))
+	api.HandleFunc("GET /api/settings/releases", s.admin(s.acqRoute(s.releaseSettings)))
+	api.HandleFunc("PUT /api/settings/releases", s.admin(s.acqRoute(s.setReleaseSettings)))
+	api.HandleFunc("GET /api/albums/{id}/upgrade", s.admin(s.acqRoute(s.albumUpgrade)))
+	api.HandleFunc("POST /api/albums/{id}/upgrade", s.admin(s.acqRoute(s.requestUpgrade)))
 	api.HandleFunc("GET /api/settings/import", s.admin(s.acqRoute(s.importSettings)))
 	api.HandleFunc("PUT /api/settings/import", s.admin(s.acqRoute(s.setImportSettings)))
 	api.HandleFunc("POST /api/settings/import/preview", s.admin(s.acqRoute(s.previewImportTemplate)))

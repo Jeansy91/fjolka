@@ -7,6 +7,8 @@
   import DiscoveryRange from "../components/DiscoveryRange.svelte";
   import EmptyLibrary from "../components/EmptyLibrary.svelte";
   import Icon from "../components/Icon.svelte";
+  import ReleaseRadar from "../components/ReleaseRadar.svelte";
+  import WeeklyDiscovery from "../components/WeeklyDiscovery.svelte";
   import MixCard from "../components/MixCard.svelte";
   import UpNext from "../components/UpNext.svelte";
   import { session } from "../lib/session.svelte";
@@ -201,6 +203,10 @@
           {#if dailyCount < 3}<p class="muted hint">{m.mixes_few_hint()}</p>{/if}
         {/if}
       </section>
+
+      <ReleaseRadar />
+
+      <WeeklyDiscovery />
 
       {#if crate.length}
         <section class="row">

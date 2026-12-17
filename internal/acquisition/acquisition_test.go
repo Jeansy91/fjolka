@@ -38,12 +38,21 @@ type fakeMB struct {
 	calls   map[string]int
 	queries []string
 	down    bool
+	// extra are release groups the browse of Radiohead lists besides the seven.
+	extra []string
 }
 
 func (f *fakeMB) count(key string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.calls[key]
+}
+
+// addGroup makes MusicBrainz list one more release group of Radiohead.
+func (f *fakeMB) addGroup(id, title, primary, secondary, date string) {
+	f.mu.Lock()
+	f.extra = append(f.extra, group(id, title, primary, secondary, date))
+	f.mu.Unlock()
 }
 
 func (f *fakeMB) setDown(v bool) {
@@ -94,7 +103,8 @@ func newFakeMB(t *testing.T) *fakeMB {
 			_, _ = fmt.Fprintf(w, `{"count":2,"release-groups":[%s,%s]}`, groups[0], groups[1])
 		case r.URL.Path == "/ws/2/release-group" && q.Get("artist") == radiohead:
 			f.calls["browse"]++
-			_, _ = fmt.Fprintf(w, `{"release-group-count":%d,"release-groups":[%s]}`, len(groups), strings.Join(groups, ","))
+			all := append(append([]string{}, groups...), f.extra...)
+			_, _ = fmt.Fprintf(w, `{"release-group-count":%d,"release-groups":[%s]}`, len(all), strings.Join(all, ","))
 		case r.URL.Path == "/ws/2/artist/"+radiohead:
 			f.calls["artist"]++
 			_, _ = fmt.Fprintf(w, `{"id":%q,"name":"Radiohead","sort-name":"Radiohead","type":"Group","disambiguation":"UK rock band"}`, radiohead)

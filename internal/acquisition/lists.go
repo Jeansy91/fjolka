@@ -94,6 +94,10 @@ type Wanted struct {
 	// Attempts is the number of fruitless searches; NextSearchAt when the next is due.
 	Attempts     int        `json:"attempts"`
 	NextSearchAt *time.Time `json:"nextSearchAt"`
+	// Source is request, new_release, upgrade or upgrade_manual; Upgrade is true
+	// while a better copy of an album in the library is searched.
+	Source  string `json:"source"`
+	Upgrade bool   `json:"upgrade"`
 	// ProfileID is the quality profile chosen for the album, null for the default.
 	ProfileID   *int64    `json:"profileId"`
 	RequestedBy *Person   `json:"requestedBy"`
@@ -118,7 +122,7 @@ func (s *Service) WantedAlbums(ctx context.Context) ([]Wanted, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT w.release_group_mbid::text, w.title, w.artist_name, w.artist_mbid::text, w.primary_type,
 		       nullif(left(w.first_release_date, 4), ''), w.status, w.status_detail, w.search_attempts, w.next_search_at,
-		       w.quality_profile_id, u.id, u.display_name, w.added_at,
+		       w.quality_profile_id, u.id, u.display_name, w.added_at, w.source, w.upgrade,
 		       d.id, d.status, d.progress, d.speed, d.eta, d.format
 		  FROM wanted_albums w LEFT JOIN users u ON u.id = w.requested_by
 		  LEFT JOIN LATERAL (SELECT * FROM downloads x WHERE x.release_group_mbid = w.release_group_mbid
@@ -140,7 +144,7 @@ func (s *Service) WantedAlbums(ctx context.Context) ([]Wanted, error) {
 		var dspeed *int64
 		var deta *int
 		if err := rows.Scan(&w.MBID, &w.Title, &w.Artist, &w.ArtistMBID, &w.PrimaryType, &year, &w.Status, &w.Detail, &w.Attempts, &w.NextSearchAt,
-			&w.ProfileID, &uid, &uname, &w.AddedAt, &did, &dstatus, &dprogress, &dspeed, &deta, &dformat); err != nil {
+			&w.ProfileID, &uid, &uname, &w.AddedAt, &w.Source, &w.Upgrade, &did, &dstatus, &dprogress, &dspeed, &deta, &dformat); err != nil {
 			return nil, err
 		}
 		if did != nil {

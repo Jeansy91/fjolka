@@ -1,6 +1,6 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, type AlbumDetail } from "../lib/api";
+  import { api, ApiError, type AlbumDetail, type UpgradeState } from "../lib/api";
   import { covers } from "../lib/covers.svelte";
   import { retouch } from "../lib/retouch.svelte";
   import { toast } from "../lib/toast.svelte";
@@ -28,6 +28,32 @@
   $effect(() => {
     if (session.isAdmin) retouch.load();
   });
+
+  // Admins can ask for a better copy of albums that were imported or scanned in a lower quality.
+  let upgrade = $state<UpgradeState | null>(null);
+  $effect(() => {
+    upgrade = null;
+    if (!session.isAdmin || !album?.releaseGroupMbid) return;
+    const ctrl = new AbortController();
+    api
+      .albumUpgrade(album.id, ctrl.signal)
+      .then((u) => (upgrade = u))
+      .catch(() => {});
+    return () => ctrl.abort();
+  });
+  async function askUpgrade() {
+    if (!album) return;
+    try {
+      await api.requestUpgrade(album.id);
+      toast.show(m.album_upgrade_started());
+      upgrade = await api.albumUpgrade(album.id);
+    } catch (e) {
+      const code = e instanceof ApiError ? e.code : "";
+      toast.show(
+        code === "not_below_cutoff" ? m.album_upgrade_not_below() : code === "unknown_quality" ? m.album_upgrade_unknown() : code === "no_mbid" ? m.album_upgrade_no_mbid() : m.error_generic(),
+      );
+    }
+  }
 
   async function restoreOriginal() {
     if (!album) return;
@@ -84,6 +110,11 @@
             <Icon name="play" size={16} />
             {m.play_all()}
           </button>
+          {#if upgrade?.possible}
+            <button type="button" class="btn btn-secondary" title={m.album_upgrade_state({ format: upgrade.formatLabel, cutoff: upgrade.cutoff })} onclick={askUpgrade}>{m.album_upgrade_button()}</button>
+          {:else if upgrade?.searching}
+            <span class="muted small" role="status">{m.album_upgrade_searching()}</span>
+          {/if}
           <TrackMenu
             tracks={album.tracks}
             label={album.title}

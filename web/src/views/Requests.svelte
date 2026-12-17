@@ -6,9 +6,12 @@
     releaseCoverUrl,
     type AcqRequest,
     type AcqSearch,
+    type Arrival,
     type Download,
     type ImportItem,
     type MonitoredArtist,
+    type ReleaseEvent,
+    type ReleaseList,
     type RequestStatus,
     type WantedAlbum,
   } from "../lib/api";
@@ -75,17 +78,21 @@
   let wanted = $state<WantedAlbum[] | null>(null);
   let downloads = $state<Download[]>([]);
   let imports = $state<ImportItem[]>([]);
+  let arrivals = $state<Arrival[]>([]);
+  let releases = $state<ReleaseList>({ upcoming: [], recent: [] });
   let failed = $state(false);
 
   async function reload() {
     try {
-      const [a, mo, w, p, d, im] = await Promise.all([
+      const [a, mo, w, p, d, im, ar, rl] = await Promise.all([
         api.requests(),
         api.monitored(),
         api.wanted(),
         admin ? api.requests({ scope: "all", status: "pending" }) : Promise.resolve([] as AcqRequest[]),
         api.downloads().catch(() => [] as Download[]),
         admin ? api.imports().catch(() => [] as ImportItem[]) : Promise.resolve([] as ImportItem[]),
+        api.arrivals().catch(() => [] as Arrival[]),
+        api.releases().catch(() => ({ upcoming: [], recent: [] }) as ReleaseList),
       ]);
       mine = a;
       monitored = mo;
@@ -93,6 +100,8 @@
       pending = p;
       downloads = d;
       imports = im;
+      arrivals = ar;
+      releases = rl;
       failed = false;
     } catch {
       failed = true;
@@ -147,6 +156,13 @@
   };
 
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium" }));
+  // A release date may be partial ("2027" or "2027-03"): show what MusicBrainz knows.
+  function releaseDate(d: string): string {
+    const parts = d.split("-").map(Number);
+    if (parts.length >= 3) return dateFmt.format(new Date(parts[0], parts[1] - 1, parts[2]));
+    if (parts.length === 2) return new Intl.DateTimeFormat(prefs.locale, { month: "long", year: "numeric" }).format(new Date(parts[0], parts[1] - 1, 1));
+    return d;
+  }
 
   const statusText: Record<RequestStatus, () => string> = {
     pending: () => m.req_s_pending(),
@@ -284,6 +300,27 @@
     </p>
   {/if}
 
+  {#if arrivals.length}
+    <section aria-labelledby="req-arrivals">
+      <h2 class="section-title" id="req-arrivals">{m.req_arrivals_title()}</h2>
+      <ul class="card rows">
+        {#each arrivals as a (a.mbid)}
+          <li class="row">
+            <a class="cover-link" href={`/albums/${a.library.id}`} tabindex="-1" aria-hidden="true">
+              <Cover albumId={a.library.id} hasCover={a.library.hasCover} rev={a.library.coverRev} size="48px" radius="12px" />
+            </a>
+            <div class="main">
+              <a class="title" href={`/albums/${a.library.id}`}>{a.title}</a>
+              <span class="meta">{[a.artist, m.req_arrival_when({ when: ago(a.importedAt, prefs.locale) })].join(" · ")}</span>
+            </div>
+            <div class="side"><StatusChip tone="ok" label={m.req_in_library()} /></div>
+          </li>
+        {/each}
+      </ul>
+      <p class="muted hint">{m.req_arrivals_hint()}</p>
+    </section>
+  {/if}
+
   {#if admin}
     <section aria-labelledby="req-approvals">
       <h2 class="section-title" id="req-approvals">
@@ -373,7 +410,7 @@
             <Cover albumId={w.mbid.charCodeAt(0) + w.mbid.charCodeAt(1)} hasCover={online} src={releaseCoverUrl(w.mbid)} size="48px" radius="12px" />
             <div class="main">
               <span class="title">{w.title}</span>
-              <span class="meta">{[w.artist, w.year, w.requestedBy ? m.req_by({ name: w.requestedBy.name }) : ""].filter(Boolean).join(" · ")}</span>
+              <span class="meta">{[w.artist, w.year, w.upgrade ? m.req_upgrade_tag() : "", w.requestedBy ? m.req_by({ name: w.requestedBy.name }) : ""].filter(Boolean).join(" · ")}</span>
               {#if d && (d.status === "downloading" || d.status === "queued")}
                 <div class="bar" role="progressbar" aria-label={m.dl_progress_aria({ title: w.title })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent(d.progress)}>
                   <span style:width="{percent(d.progress)}%"></span>
@@ -458,6 +495,30 @@
     </section>
   {/if}
 
+  {#if releases.upcoming.length}
+    <section aria-labelledby="req-upcoming">
+      <h2 class="section-title" id="req-upcoming">{m.req_upcoming_title()}</h2>
+      <ul class="card rows">
+        {#each releases.upcoming as r (r.mbid)}
+          {@render release(r)}
+        {/each}
+      </ul>
+      <p class="muted hint">{m.req_upcoming_hint()}</p>
+    </section>
+  {/if}
+
+  {#if releases.recent.length}
+    <section aria-labelledby="req-new">
+      <h2 class="section-title" id="req-new">{m.req_new_title()}</h2>
+      <ul class="card rows">
+        {#each releases.recent as r (r.mbid)}
+          {@render release(r)}
+        {/each}
+      </ul>
+      <p class="muted hint">{m.req_new_hint()}</p>
+    </section>
+  {/if}
+
   <section aria-labelledby="req-monitored">
     <h2 class="section-title" id="req-monitored">{m.req_monitored()}</h2>
     {#if monitored?.length}
@@ -503,6 +564,38 @@
     ongrabbed={grabbed}
   />
 {/if}
+
+{#snippet release(r: ReleaseEvent)}
+  <li class="row">
+    {#if r.library}
+      <a class="cover-link" href={`/albums/${r.library.id}`} tabindex="-1" aria-hidden="true">
+        <Cover albumId={r.library.id} hasCover={r.library.hasCover} rev={r.library.coverRev} size="48px" radius="12px" />
+      </a>
+    {:else}
+      <Cover albumId={r.mbid.charCodeAt(0) + r.mbid.charCodeAt(1)} hasCover={online} src={releaseCoverUrl(r.mbid)} size="48px" radius="12px" />
+    {/if}
+    <div class="main">
+      {#if r.library}
+        <a class="title" href={`/albums/${r.library.id}`}>{r.title}</a>
+      {:else}
+        <span class="title">{r.title}</span>
+      {/if}
+      <span class="meta">{[r.artist, r.primaryType, releaseDate(r.firstReleaseDate)].filter(Boolean).join(" · ")}</span>
+      {#if !r.upcoming}<span class="meta small">{m.req_new_found({ when: ago(r.detectedAt, prefs.locale) })}</span>{/if}
+    </div>
+    <div class="side">
+      {#if r.status === "library"}
+        <StatusChip tone="ok" label={m.req_in_library()} />
+      {:else if r.status === "wanted"}
+        <StatusChip tone="info" label={r.autoWanted ? m.req_new_auto() : m.req_status_wanted()} />
+      {:else if r.status === "requested"}
+        <StatusChip tone="wait" label={m.req_status_requested()} />
+      {:else if r.upcoming}
+        <StatusChip tone="muted" label={m.req_upcoming_chip({ date: releaseDate(r.firstReleaseDate) })} />
+      {/if}
+    </div>
+  </li>
+{/snippet}
 
 {#snippet thumb(r: AcqRequest)}
   {#if r.kind === "album" && r.releaseGroupMbid}
@@ -626,6 +719,11 @@
   a.title:hover {
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+  .cover-link {
+    display: block;
+    line-height: 0;
+    flex-shrink: 0;
   }
   .meta {
     color: var(--fj-muted);

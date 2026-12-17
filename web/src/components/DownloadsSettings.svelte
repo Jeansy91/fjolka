@@ -6,6 +6,7 @@
   import { toast } from "../lib/toast.svelte";
   import ClientDialog from "./ClientDialog.svelte";
   import ImportSettings from "./ImportSettings.svelte";
+  import ReleaseSettings from "./ReleaseSettings.svelte";
   import ProfileDialog from "./ProfileDialog.svelte";
   import StatusChip from "./StatusChip.svelte";
 
@@ -225,6 +226,7 @@
             <div class="title">
               <strong>{p.name}</strong>
               {#if p.default}<StatusChip tone="ok" label={m.dl_profile_default()} />{/if}
+              {#if p.upgrade}<StatusChip tone="info" label={m.dl_profile_upgrade_line()} />{/if}
             </div>
             <ol class="order" aria-label={m.dl_profile_formats()}>
               {#each p.formats as code, i (code)}
@@ -252,6 +254,8 @@
 </section>
 
 <ImportSettings />
+
+<ReleaseSettings />
 
 {#if editing}
   <ClientDialog client={editing === "new" ? null : editing} onclose={() => (editing = null)} onsaved={savedClient} />

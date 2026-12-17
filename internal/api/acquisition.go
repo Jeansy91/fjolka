@@ -57,6 +57,12 @@ func (s *Server) acqFail(w http.ResponseWriter, r *http.Request, err error) {
 		writeCode(w, http.StatusConflict, "download_active", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrNotBlocked):
 		writeCode(w, http.StatusConflict, "not_blocked", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrNotBelowCutoff):
+		writeCode(w, http.StatusConflict, "not_below_cutoff", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrUnknownQuality):
+		writeCode(w, http.StatusConflict, "unknown_quality", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrNoMBID):
+		writeCode(w, http.StatusConflict, "no_mbid", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrNotCancellable):
 		writeCode(w, http.StatusConflict, "not_cancellable", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrDuplicateName):

@@ -547,6 +547,10 @@ export interface WantedAlbum {
   profileId: number | null;
   requestedBy: Person | null;
   addedAt: string;
+  /** request, new_release, upgrade or upgrade_manual. */
+  source: "request" | "new_release" | "upgrade" | "upgrade_manual";
+  /** True while a better copy of an album in the library is searched. */
+  upgrade: boolean;
   download: WantedDownload | null;
 }
 
@@ -558,6 +562,7 @@ export type WantedDetail =
   | "send_failed"
   | "not_configured"
   | "download_failed"
+  | "upgrade_none"
   | "cancelled";
 
 export type DownloadStatus = "queued" | "downloading" | "completed" | "importing" | "import_blocked" | "failed" | "imported";
@@ -605,6 +610,8 @@ export interface Download {
 }
 
 export interface ImportSummary {
+  /** Set when the files replaced those of an album in the library. */
+  upgrade?: { from?: string; to?: string; replaced: number };
   files: number;
   tagsCleaned: number;
   cover?: ImportCover;
@@ -745,10 +752,64 @@ export interface QualityProfile {
   preferredWords: string[];
   ignoredWords: string[];
   default: boolean;
+  /** Search again for albums in the library that are below the cutoff. */
+  upgrade: boolean;
   inUse: number;
 }
 
-export type ProfileInput = Pick<QualityProfile, "name" | "formats" | "cutoff" | "minSeeders" | "preferredWords" | "ignoredWords">;
+export type ProfileInput = Pick<QualityProfile, "name" | "formats" | "cutoff" | "minSeeders" | "preferredWords" | "ignoredWords" | "upgrade">;
+
+/** New or upcoming release of a monitored artist. */
+export interface ReleaseEvent extends AcqAlbum {
+  detectedAt: string;
+  upcoming: boolean;
+  autoWanted: boolean;
+}
+
+export interface ReleaseList {
+  upcoming: ReleaseEvent[];
+  recent: ReleaseEvent[];
+}
+
+export interface RadarItem extends AcqAlbum {
+  reason: "listen" | "library" | "monitored";
+  upcoming: boolean;
+}
+
+export interface WeeklyItem extends AcqAlbum {
+  /** The artist of the library it is similar to. */
+  via: string;
+}
+
+export interface WeeklyList {
+  items: WeeklyItem[];
+  week: string;
+  /** This week's list is still being made. */
+  pending: boolean;
+}
+
+export interface Arrival {
+  mbid: string;
+  title: string;
+  artist: string;
+  importedAt: string;
+  primaryType: string;
+  library: { id: number; hasCover: boolean; coverRev: number };
+}
+
+export interface ReleaseSettings {
+  checkHours: number;
+  autoEps: boolean;
+  upgradeLibrary: boolean;
+}
+
+export interface UpgradeState {
+  format: string;
+  formatLabel: string;
+  cutoff: string;
+  possible: boolean;
+  searching: boolean;
+}
 
 export interface Rejection {
   code: string;
@@ -929,6 +990,14 @@ export const api = {
   updateQualityProfile: (id: number, p: Partial<ProfileInput>) => request<QualityProfile>("PATCH", `/api/quality-profiles/${id}`, p),
   deleteQualityProfile: (id: number) => request<void>("DELETE", `/api/quality-profiles/${id}`),
   setDefaultQualityProfile: (id: number) => request<void>("POST", `/api/quality-profiles/${id}/default`),
+  releases: (signal?: AbortSignal) => get<ReleaseList>("/api/releases", signal),
+  radar: (signal?: AbortSignal) => get<{ items: RadarItem[]; online: boolean }>("/api/discover/radar", signal),
+  weekly: (signal?: AbortSignal) => get<WeeklyList>("/api/discover/weekly", signal),
+  arrivals: (signal?: AbortSignal) => get<{ items: Arrival[] }>("/api/arrivals", signal).then((r) => r.items),
+  releaseSettings: () => get<ReleaseSettings>("/api/settings/releases"),
+  setReleaseSettings: (s: Partial<ReleaseSettings>) => request<ReleaseSettings>("PUT", "/api/settings/releases", s),
+  albumUpgrade: (id: number, signal?: AbortSignal) => get<UpgradeState>(`/api/albums/${id}/upgrade`, signal),
+  requestUpgrade: (id: number) => request<void>("POST", `/api/albums/${id}/upgrade`),
   requestSettings: () => get<RequestSettings>("/api/settings/requests"),
   setRequestSettings: (s: Partial<RequestSettings>) => request<RequestSettings>("PUT", "/api/settings/requests", s),
   requestOverrides: () =>

@@ -164,6 +164,9 @@ func run(log *slog.Logger) error {
 	}
 	// Searches wanted albums and follows downloads; Prowlarr and the clients are set up in the web app.
 	go acq.Run(ctx)
+	// Watches monitored artists for new releases, and builds the release radar and weekly discovery lists.
+	go acq.RunReleases(ctx)
+	go acq.RunRadar(ctx)
 	disc := discovery.New(pool, library.New(pool))
 	go mixLoop(ctx, disc, log)
 	var rc *retouch.Client

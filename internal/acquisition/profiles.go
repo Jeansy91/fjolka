@@ -35,6 +35,9 @@ type Profile struct {
 	PreferredWords []string `json:"preferredWords"`
 	IgnoredWords   []string `json:"ignoredWords"`
 	Default        bool     `json:"default"`
+	// Upgrade lets albums of the library that are below the cutoff be searched
+	// again, to replace them with a better copy.
+	Upgrade bool `json:"upgrade"`
 	// InUse is the number of wanted albums that use the profile explicitly.
 	InUse     int       `json:"inUse"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -45,12 +48,12 @@ func (p Profile) release() release.Profile {
 	return release.Profile{Formats: p.Formats, Cutoff: p.Cutoff, MinSeeders: p.MinSeeders, Preferred: p.PreferredWords, Ignored: p.IgnoredWords}
 }
 
-const profileCols = `p.id, p.name, p.formats, p.cutoff, p.min_seeders, p.preferred_words, p.ignored_words, p.is_default, p.created_at,
+const profileCols = `p.id, p.name, p.formats, p.cutoff, p.min_seeders, p.preferred_words, p.ignored_words, p.is_default, p.created_at, p.upgrade,
 	(SELECT count(*) FROM wanted_albums w WHERE w.quality_profile_id = p.id)`
 
 func scanProfile(row pgx.Row) (Profile, error) {
 	var p Profile
-	err := row.Scan(&p.ID, &p.Name, &p.Formats, &p.Cutoff, &p.MinSeeders, &p.PreferredWords, &p.IgnoredWords, &p.Default, &p.CreatedAt, &p.InUse)
+	err := row.Scan(&p.ID, &p.Name, &p.Formats, &p.Cutoff, &p.MinSeeders, &p.PreferredWords, &p.IgnoredWords, &p.Default, &p.CreatedAt, &p.Upgrade, &p.InUse)
 	return p, err
 }
 
@@ -95,6 +98,7 @@ type ProfileInput struct {
 	MinSeeders     *int      `json:"minSeeders"`
 	PreferredWords *[]string `json:"preferredWords"`
 	IgnoredWords   *[]string `json:"ignoredWords"`
+	Upgrade        *bool     `json:"upgrade"`
 }
 
 // cleanWords trims, lower-cases and de-duplicates a word list.
@@ -131,6 +135,9 @@ func (in ProfileInput) merge(p Profile) (Profile, error) {
 	}
 	if in.MinSeeders != nil {
 		p.MinSeeders = *in.MinSeeders
+	}
+	if in.Upgrade != nil {
+		p.Upgrade = *in.Upgrade
 	}
 	var err error
 	if in.PreferredWords != nil {
@@ -180,9 +187,9 @@ func (s *Service) CreateProfile(ctx context.Context, in ProfileInput) (Profile, 
 	}
 	var id int64
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO quality_profiles (name, formats, cutoff, min_seeders, preferred_words, ignored_words, is_default)
-		VALUES ($1, $2, $3, $4, $5, $6, NOT EXISTS (SELECT 1 FROM quality_profiles)) RETURNING id`,
-		p.Name, p.Formats, p.Cutoff, p.MinSeeders, p.PreferredWords, p.IgnoredWords).Scan(&id)
+		INSERT INTO quality_profiles (name, formats, cutoff, min_seeders, preferred_words, ignored_words, upgrade, is_default)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NOT EXISTS (SELECT 1 FROM quality_profiles)) RETURNING id`,
+		p.Name, p.Formats, p.Cutoff, p.MinSeeders, p.PreferredWords, p.IgnoredWords, p.Upgrade).Scan(&id)
 	if isUnique(err) {
 		return p, ErrDuplicateName
 	}
@@ -203,8 +210,8 @@ func (s *Service) UpdateProfile(ctx context.Context, id int64, in ProfileInput) 
 		return p, err
 	}
 	_, err = s.pool.Exec(ctx, `
-		UPDATE quality_profiles SET name = $2, formats = $3, cutoff = $4, min_seeders = $5, preferred_words = $6, ignored_words = $7
-		 WHERE id = $1`, id, p.Name, p.Formats, p.Cutoff, p.MinSeeders, p.PreferredWords, p.IgnoredWords)
+		UPDATE quality_profiles SET name = $2, formats = $3, cutoff = $4, min_seeders = $5, preferred_words = $6, ignored_words = $7, upgrade = $8
+		 WHERE id = $1`, id, p.Name, p.Formats, p.Cutoff, p.MinSeeders, p.PreferredWords, p.IgnoredWords, p.Upgrade)
 	if isUnique(err) {
 		return p, ErrDuplicateName
 	}

@@ -339,14 +339,22 @@ func (s *Service) cacheGroups(ctx context.Context, groups []musicbrainz.ReleaseG
 	}
 	b := &pgx.Batch{}
 	for _, g := range groups {
+		// Only a browse by artist carries ratings; a search must not erase them.
+		var rating *float64
+		votes := 0
+		if g.Rating != nil && g.Rating.Value != nil {
+			rating, votes = g.Rating.Value, g.Rating.Votes
+		}
 		b.Queue(`
-			INSERT INTO catalog_release_groups (mbid, title, artist_mbids, artist_name, primary_type, secondary_types, first_release_date, fetched_at)
-			VALUES ($1::uuid, $2, $3::uuid[], $4, $5, $6, $7, $8)
+			INSERT INTO catalog_release_groups (mbid, title, artist_mbids, artist_name, primary_type, secondary_types, first_release_date, fetched_at, rating, rating_votes)
+			VALUES ($1::uuid, $2, $3::uuid[], $4, $5, $6, $7, $8, $9, $10)
 			ON CONFLICT (mbid) DO UPDATE SET title = excluded.title, artist_mbids = excluded.artist_mbids,
 			       artist_name = excluded.artist_name, primary_type = excluded.primary_type,
-			       secondary_types = excluded.secondary_types, first_release_date = excluded.first_release_date, fetched_at = excluded.fetched_at`,
+			       secondary_types = excluded.secondary_types, first_release_date = excluded.first_release_date, fetched_at = excluded.fetched_at,
+			       rating = coalesce(excluded.rating, catalog_release_groups.rating),
+			       rating_votes = CASE WHEN excluded.rating IS NULL THEN catalog_release_groups.rating_votes ELSE excluded.rating_votes END`,
 			strings.ToLower(g.ID), g.Title, creditIDs(g.ArtistCredit), musicbrainz.CreditName(g.ArtistCredit),
-			g.PrimaryType, nonNil(g.SecondaryTypes), g.FirstReleaseDate, at)
+			g.PrimaryType, nonNil(g.SecondaryTypes), g.FirstReleaseDate, at, rating, votes)
 	}
 	return s.pool.SendBatch(ctx, b).Close()
 }

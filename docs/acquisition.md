@@ -1,9 +1,10 @@
 # Acquisition: wishes
 
-Milestone 6 replaces Lidarr. It ships in steps. This page describes the first three:
+Milestone 6 replaces Lidarr. It ships in steps. This page describes the first four:
 **wishes** (people ask for music that isn't in the library, admins approve),
 **downloads** (approved albums are searched through Prowlarr and sent to qBittorrent or
-SABnzbd) and the **import** (finished downloads are matched, tagged and filed into the library).
+SABnzbd), the **import** (finished downloads are matched, tagged and filed into the library) and
+**new releases, upgrades and discovery** (the release job, quality upgrades, the release radar and the weekly list).
 
 ## The flow
 
@@ -47,7 +48,7 @@ Migration `0013_acquisition.sql`:
 - `requests`: kind `album` or `artist`, status `pending`, `approved`, `rejected`, `cancelled`.
   One open request per album or artist.
 - `wanted_albums`: status `wanted`, `searching`, `downloading`, `imported`, `failed`. Since 0014 also `quality_profile_id`, `status_detail`, `search_attempts`, `last_searched_at`, `next_search_at`.
-- `monitored_artists`: `monitor_new` and `last_checked_at` are for the release radar.
+- `monitored_artists`: `monitor_new`, `last_checked_at` and (0016) `known_groups` drive the release job, see New releases.
 
 Migration `0014_downloads.sql` adds the download tables and `0015_import.sql` the import state, see below.
 
@@ -145,7 +146,7 @@ Errors from Prowlarr or a client answer 502 `upstream` (URLs and keys removed); 
 
 ### Limits
 
-- The cutoff only caps scoring; there are no upgrades of existing downloads.
+- The cutoff caps scoring; upgrades of albums in the library are a separate step, see Upgrades.
 - Leftover title words only cost points, so "Kid A Mnesia" can still match "Kid A".
 - The catalog has no track length; size bounds use the kind of release.
 
@@ -231,7 +232,7 @@ services:
    become `_`, trailing dots and spaces go, reserved names such as `CON` get a prefix, names are cut on a character boundary
    (120 bytes for folders, 150 for files, 230 for the whole path). `{year}` is the release's year, else that of the release group.
 6. **Check.** The album is **not imported when it is in the library already** (same release group, release, or artist and title)
-   or when a target file exists: reason `already_in_library` or `target_exists`. Fjolka never overwrites a file. Upgrades come later.
+   or when a target file exists: reason `already_in_library` or `target_exists`. Fjolka never overwrites a file. A better copy of an album is the one exception, see Upgrades.
 7. **Write.** Each file is written to a hidden temporary name (`.fjolka-<id>-…`, which the scanner ignores)
    next to its destination, tagged, and only when all files are complete renamed to the final names.
    A `.lrc` file next to a downloaded file is copied along.
@@ -323,7 +324,93 @@ Members see "Wird importiert" and then "In der Bibliothek" on their wishes, noth
 | `POST /api/downloads/{id}/import` | `{releaseMbid}`: import with this release |
 | `POST /api/downloads/{id}/recheck`, `.../discard` | See above; 409 `not_blocked` when no decision is pending |
 
+## New releases of monitored artists
+
+Migration `0016_radar.sql`. The job `Service.RunReleases` (started from `cmd/fjolka`) checks the monitored artists
+one at a time. An artist is due when `last_checked_at` is empty (a new artist, right away) or older than the interval
+(Settings, Downloads, "New releases and upgrades": 6, 12, 24 (default), 72 or 168 hours). Between two artists it
+pauses 10 seconds on top of the MusicBrainz rate limit of 1 request per second, so a long list is spread out. A failed
+check (MusicBrainz down) leaves the artist alone for an hour. With lookups off (`FJOLKA_METADATA_ONLINE=false`) nothing is checked.
+
+A check refreshes the artist's discography in the catalog cache (a browse of release groups, 2 or 3 requests) and compares it with
+`monitored_artists.known_groups`, the dated release groups seen at the last check (`detectReleases`, pure and tested):
+
+- The **first check** of an artist records the catalogue and reports only releases that are still to come, so adding an artist doesn't flood anything.
+- Later, a group that is **not known**, is an **album or EP without a secondary type** (live albums, compilations, remixes and singles are ignored) and is dated **no earlier than the day the artist was added** is a new release. A late addition of an old record is no news.
+- Groups **without a date** stay unknown until MusicBrainz dates them. Partial dates count generously: `2026-03` and `2026` are as new as the end of their period, and "released" from the first day of it. Wanting an album a little early costs nothing, because the search backs off while nothing is found.
+
+New releases are stored in `release_events`. On the day of release (checked on every round of the job and after every check) an event is
+**handled**: with `monitor_new` on, an album becomes wanted (`wanted_albums.source = new_release`, `requested_by` the person who added the artist,
+so it is approved the way monitoring is: by an admin, without a request and without using anybody's quota), an EP when "Search new EPs automatically too" is on
+(`releases.auto_eps`, off by default); albums in the library or already wanted are skipped. Releases dated in the future are listed as "Demnächst" (upcoming) until their day.
+With `monitor_new` off the events are only recorded for the radar. The Requests page lists "Demnächst" and "Neu erschienen" (the last 8 weeks) for everybody; admins turn auto-want per artist on and off as before.
+
+Besides the monitored artists the job keeps the discography of **artists people listen to** (played, not skipped, in the last year, or liked) up to date, one per round,
+once a week each, because the release radar reads them. Artists that are only in the library, without plays, show up on the radar when their discography is cached for other reasons (an artist page, the "Missing" section).
+
+## Upgrades
+
+A profile with **"Look for upgrades"** (`quality_profiles.upgrade`, off by default) makes albums of the library below its cutoff (or, with no cutoff, below its best format) eligible for a new search.
+The quality of an album is that of its **worst files**: `release.FormatOf` maps extension, codec, bit rate and bit depth to a format code (`flac24`, `flac`, `alac`, `mp3_320` from 310 kbit/s, `mp3_v0` from 245, `mp3_v2` from 200, `aac_256` ...);
+WAV and other formats outside the profiles are never upgraded. Formats compare by the global order of `release.Formats`.
+
+Who is looked at, once an hour (`queueUpgrades`, at most 3 started per round and 5 under way):
+
+1. Albums **Fjolka imported** (`wanted_albums.status = imported`) whose profile (the album's own or the default) has upgrades on.
+2. Albums an admin marked: the **"Look for upgrade"** button on the album page (admins, `POST /api/albums/{id}/upgrade`). It works whatever the profile flag says, as long as the album is below the cutoff and has a MusicBrainz release group.
+3. With the setting **"Upgrades for the whole library"** (`upgrades.library`, off by default) albums that were in the library before Fjolka, judged by the default profile (which needs the flag too). Without the setting pre-existing albums are never touched unless an admin marks them.
+
+An upgrade is a wanted album with `upgrade = true`. The search works as for any wish, but only releases **better than what the library has** are taken. Fruitless searches back off for 1, 3 and then 7 days; after 4 of them (or after repeated failed
+downloads) the album goes back to `imported`, rests 30 days (`upgrade_retry_at`) and may be tried again.
+
+**Import of an upgrade** (the importer's "already in library" check is skipped for these downloads only):
+
+1. The download must be better than the library copy (`not_better` blocks it for review), unless an admin picked the release by hand ("Trotzdem laden"). The old files must all be below the library folder (`upgrade_unsafe`).
+2. New names come from the same template. A target that exists and isn't one of the old files still blocks (`target_exists`). Old files that sit exactly where a new file goes are **moved to a hidden backup folder** `.fjolka-backup-<id>` in the library (the same file system, so a rename), then the new files are written and renamed into place as for any import.
+3. When writing fails, files this run created are removed and **everything is moved back**; the download is blocked with `write_failed`. Nothing is deleted on failure.
+4. After a successful write the scanner reads the new album, then **plays, likes, ratings, bookmarks, playlist entries and album ratings move** from the old tracks to the new ones (same disc and track number, else same title), the remaining old files are moved to the backup, the folders are scanned again so the old tracks leave the database, empty folders go, then cover and lyrics as usual, and only then the **backup folder is deleted**. If moving the old files fails, the backup stays.
+5. The activity list shows "Upgrade: MP3 320 → FLAC".
+
+Limits: a crash between moving the old files and finishing leaves them in `.fjolka-backup-<id>` (hidden, ignored by the scanner); the repeated import then completes, but an import that is discarded afterwards leaves the backup in place for you to move back by hand. `.lrc` files of the old files are left alone (a new file with the same name stem uses it).
+Tracks matched by title or number can be wrong for editions with different track orders; plays and likes then follow the position.
+
+## Release radar
+
+On the Discover page, "Release-Radar" shows, per profile, albums and EPs from the last 8 weeks (and up to 4 months ahead, marked "Erscheint ...") of artists the person **listens to** (played, not skipped, in the last year, or liked), artists **in the library** and **monitored** artists, in that order of precedence.
+Each entry has the cover (the library's, else the Cover Art Archive through `/api/acquisition/cover/{mbid}`), the date, why it is there, whether it is in the library, wanted or requested, and a "Wünschen"/"Anfragen" button through the normal request flow (approval, quota).
+Only dates with at least month precision count: a bare year says too little and would fill the radar in the last months of a year.
+
+It is built from the cached discographies only, with a few queries and no MusicBrainz request: `RunRadar` rebuilds the lists of everybody who was active in the last 60 days every hour when older than 6 hours, and `GET /api/discover/radar` rebuilds a stale one on the spot. The result is cached in `radar_items` (`radar_state.radar_at`); status marks are worked out when it is read. The page loads the radar after the rest, so a slow answer never delays the Discover page.
+
+## Weekly discovery outside the library ("Neu für dich")
+
+Every week (Monday to Sunday, server time) `RunRadar` makes, per active person, a list of up to 10 albums by artists **not in the library** (`weekly_picks`):
+
+1. **Seeds**: the 12 library artists the person plays most (plays of the last year plus 3 per like), weighted by rank.
+2. **Candidates**: rows of the similarity graph (`artist_similarity`: ListenBrainz, Last.fm, local co-listening) with a MusicBrainz ID and no library match, summed by seed weight, source (1.0, 0.9, 0.7) and score. The **discovery range** (0 favourites to 4 uncharted) sets the lowest score: 0.6, 0.45, 0.3, 0.15, 0. The reason is the seed with the largest share ("Weil du X hörst").
+   Artists suggested in the last 4 weeks, monitored artists and Various Artists are left out.
+3. **Album**: the artist's discography from the catalog cache (a few uncached ones are fetched from MusicBrainz per list, within its rate limit; without online lookups only cached ones are used). Among **studio albums** (primary type Album, no secondary type, dated) the one with the best **MusicBrainz rating** wins, where a rating counts as 3 votes of 3.5 stars plus the real votes (so one 5-star vote doesn't beat 30 votes of 4.4). Without ratings the **earliest** studio album introduces the artist.
+4. Albums that are in the library, wanted or requested are dropped.
+
+Each entry has the cover, the reason, the button of the normal request flow and a link to the MusicBrainz discography page (`/requests/artist/<mbid>`). **No audio previews**: they would need another external service, and Fjolka contacts no new host for this. When this week's list isn't made yet, `GET /api/discover/weekly` answers `pending: true` (with last week's list if any) and asks the job to make it at once.
+
+## Neu in deiner Bibliothek
+
+On the Requests page members see "Neu in deiner Bibliothek": their own wishes (and new releases that were wanted on their behalf) imported in the last 30 days that are in the library, newest first, with a link to the album. No push or email. Upgrades don't appear there.
+
+## New API
+
+| Endpoint | |
+|----------|-|
+| `GET /api/releases` | `{upcoming, recent}`: events of monitored artists with the album fields, `upcoming`, `autoWanted`, `detectedAt` |
+| `GET /api/discover/radar` | `{items: [album fields + reason, upcoming], online}` of the signed-in person |
+| `GET /api/discover/weekly` | `{items: [album fields + via], week, pending}` |
+| `GET /api/arrivals` | `{items}`: the person's wishes imported in the last 30 days |
+| `GET`/`PUT /api/settings/releases` | Admin: `{checkHours: 6..168, autoEps, upgradeLibrary}` |
+| `GET`/`POST /api/albums/{id}/upgrade` | Admin: `{format, formatLabel, cutoff, possible, searching}`; POST marks the album (409 `not_below_cutoff`, `unknown_quality`, `no_mbid`, `already_wanted`) |
+| `PATCH /api/quality-profiles/{id}` | accepts `{"upgrade": bool}` |
+
 ## What comes next
 
-- **Upgrades:** better quality for albums in the library.
-- **Release radar:** checks monitored artists for new releases and wants them automatically.
+- **Library cleanup:** fix names, tags (the Picard options of `TagPolicy`), covers and orphaned lyrics of albums that are in the library already, with a preview (`importer.PlanTags`, `PlanRename`, `PlanCover` are made for it).
+- Optional: slskd (Soulseek) as a second source.
