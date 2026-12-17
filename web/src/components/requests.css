@@ -230,3 +230,9 @@
     grid-column: 1;
   }
 }
+.req .bulk {
+  margin-top: 8px;
+}
+.req .panel > section > .confirm {
+  margin-top: 12px;
+}

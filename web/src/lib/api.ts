@@ -1127,7 +1127,10 @@ export const api = {
     get<PagedList<AcqRequest>>(`/api/requests${qs(o)}`, signal),
   acqCounts: (signal?: AbortSignal) => get<AcqCounts>("/api/acquisition/counts", signal),
   createRequest: (kind: "album" | "artist", mbid: string) => request<AcqRequest>("POST", "/api/requests", { kind, mbid }),
-  cancelRequest: (id: number) => request<void>("DELETE", `/api/requests/${id}`),
+  /** Withdraws a pending wish or removes a decided one (members: their own; admins: anybody's). */
+  removeRequest: (id: number) => request<void>("DELETE", `/api/requests/${id}`),
+  /** Removes all finished wishes of the signed-in person. */
+  removeDoneRequests: () => request<{ removed: number }>("DELETE", "/api/requests?done=1"),
   approveRequest: (id: number) => request<AcqRequest>("POST", `/api/requests/${id}/approve`),
   rejectRequest: (id: number, note: string) => request<AcqRequest>("POST", `/api/requests/${id}/reject`, { note }),
   monitored: (limit?: number, cursor?: string, signal?: AbortSignal) => get<PagedList<MonitoredArtist>>(`/api/monitored${qs({ limit, cursor })}`, signal),

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Wishes can be removed again: every wish in "My wishes" has a "Remove" button, whatever its status, and "Remove finished" clears rejected, withdrawn and finished wishes at once. Removing an approved album wish also takes the album off the wanted list while it is still waiting to be found (a running download and imported albums stay; monitored artists stay too). Admins can remove anybody's wish through the API (`DELETE /api/requests/{id}`). Removed wishes keep counting towards the weekly quota for the rest of the 7 days. Migration 0019 adds `requests.removed_at`.
+
 ## [0.2.0] - 2026-12-17
 
 This release is about getting music into the library and keeping it in good shape. It completes milestone 6 of the [roadmap](docs/roadmap.md): wishes and requests, downloads through Prowlarr, qBittorrent and SABnzbd, a tagging importer, new releases and quality upgrades, discovery outside the library, library cleanup and a cover check. It also closes several security gaps, one of them with a breaking change for automated setups.

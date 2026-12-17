@@ -31,12 +31,22 @@ are always approved and have no quota, whatever is stored.
 | Setting | Values |
 |---------|--------|
 | `requests.approval` | `always` (default): requests of members wait for an admin. `never`: approved at once |
-| `requests.weekly_quota` | Requests per member in the last 7 days, `0` = unlimited. Withdrawn requests don't count, rejected ones do. Admins have no quota |
+| `requests.weekly_quota` | Requests per member in the last 7 days, `0` = unlimited. Withdrawn pending requests don't count; approved and rejected ones do, also after they were removed from the list (see Removing wishes). Admins have no quota |
 | `users.request_approval`, `users.request_weekly_quota` | Per-person overrides, `NULL` = use the default; quota `0` = unlimited |
 
 Refused with a code: `already_in_library`, `already_wanted`, `already_monitored`,
 `already_requested` (409), `quota_exceeded` (429, with `limit`, `used`, `resetsAt`), `offline` (503).
 Title and artist of a request always come from MusicBrainz (via the catalog), never from the client.
+
+### Removing wishes
+
+Every wish in "Meine Wünsche" has a "Entfernen" button; "Erledigte entfernen" removes all finished ones at once. Admins can remove anybody's wish through the API.
+
+- Pending: withdrawn, the row is deleted and the quota is free again (as cancelling was before).
+- Rejected and cancelled: leave the list.
+- Approved album: leaves the list, and the album is dropped from the wanted list too when it is still `wanted`, `searching` or `failed`, was added for that wish (`source = 'request'`, `requested_by` is the person, not an upgrade) and no other approved wish for the same album is left. A running download is not cancelled (admins do that under Downloads), an imported album stays in the library, albums found by artist monitoring or the upgrade search are not touched.
+- Approved artist: leaves the list; the artist stays monitored (admins manage that under "Beobachtet").
+- Quota: approved and rejected wishes are not deleted but hidden (`requests.removed_at`, migration 0019) and still count for the 7 days of the quota window, so removing them does not let anybody ask for more than the quota allows. Hidden rows older than the window are deleted for good the next time somebody removes a wish.
 
 ## Data
 
@@ -45,7 +55,7 @@ Migration `0013_acquisition.sql`:
 - `catalog_artists`, `catalog_release_groups`: cache of MusicBrainz data, keyed by MBID. A
   discography is refreshed when older than 7 days; when MusicBrainz is down the old data is served
   (`stale: true`).
-- `requests`: kind `album` or `artist`, status `pending`, `approved`, `rejected`, `cancelled`.
+- `requests`: kind `album` or `artist`, status `pending`, `approved`, `rejected`, `cancelled` (old rows from before wishes could be removed; withdrawing now deletes). `removed_at` hides a removed approved or rejected wish.
   One open request per album or artist.
 - `wanted_albums`: status `wanted`, `searching`, `downloading`, `imported`, `failed`. Since 0014 also `quality_profile_id`, `status_detail`, `search_attempts`, `last_searched_at`, `next_search_at`.
 - `monitored_artists`: `monitor_new`, `last_checked_at` and (0016) `known_groups` drive the release job, see New releases.
@@ -68,7 +78,8 @@ Covers of albums outside the library come from the Cover Art Archive through
 | `GET /api/acquisition/cover/{mbid}?size=250\|500` | Front cover of a release group |
 | `GET /api/requests?scope=all&status=` | Own requests; admins can list all |
 | `POST /api/requests` | `{"kind": "album"\|"artist", "mbid": ...}` |
-| `DELETE /api/requests/{id}` | Withdraw your own pending request |
+| `DELETE /api/requests/{id}` | Remove a wish, whatever its status: a pending one is withdrawn (deleted, quota given back), a decided one is hidden. Members: their own (else 404); admins: anybody's. See Removing wishes |
+| `DELETE /api/requests?done=1` | Remove all of your finished wishes (rejected, cancelled, approved artists, approved albums that are imported or no longer wanted); answers `{removed: n}` |
 | `POST /api/requests/{id}/approve`, `.../reject` | Admin; reject takes `{"note"}` |
 | `GET /api/monitored`, `PATCH`/`DELETE /api/monitored/{mbid}` | List; admin: `{"monitorNew"}`, remove |
 | `GET /api/wanted`, `DELETE /api/wanted/{mbid}` | List; admin: remove |

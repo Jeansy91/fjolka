@@ -310,9 +310,6 @@ func TestRequestsEndToEnd(t *testing.T) {
 	if code, res := call(t, admin, "POST", url+"/reject", nil); code != 409 || res["code"] != "not_pending" {
 		t.Errorf("reject decided: %d %v", code, res)
 	}
-	if code, res := call(t, anna, "DELETE", url, nil); code != 409 || res["code"] != "not_pending" {
-		t.Errorf("cancel decided: %d %v", code, res)
-	}
 	if code, res := post(admin, "album", acqAmn); code != 409 || res["code"] != "already_wanted" {
 		t.Errorf("wanted: %d %v", code, res)
 	}
@@ -329,17 +326,41 @@ func TestRequestsEndToEnd(t *testing.T) {
 		t.Errorf("remove wanted twice: %d", code)
 	}
 
-	// Cancel your own; reject somebody else's.
-	_, r2 := post(anna, "album", acqKidA)
-	if code, _ := call(t, admin, "DELETE", fmt.Sprintf("%s/api/requests/%d", srv.URL, int64(r2["id"].(float64))), nil); code != 404 {
-		t.Errorf("cancel foreign: %d", code)
+	// Removing a decided wish works too, once; it leaves the list.
+	if code, _ := call(t, anna, "DELETE", url, nil); code != 204 {
+		t.Errorf("remove approved: %d", code)
 	}
+	if code, _ := call(t, anna, "DELETE", url, nil); code != 404 {
+		t.Errorf("remove twice: %d", code)
+	}
+	if _, l := call(t, anna, "GET", srv.URL+"/api/requests", nil); len(items(l)) != 0 {
+		t.Errorf("removed wish listed: %v", l)
+	}
+	// Admins can remove other people's wishes.
+	_, r4 := post(anna, "album", acqKidA)
+	if code, _ := call(t, admin, "DELETE", fmt.Sprintf("%s/api/requests/%d", srv.URL, int64(r4["id"].(float64))), nil); code != 204 {
+		t.Errorf("admin removes foreign: %d", code)
+	}
+
+	// Withdraw your own; reject somebody else's.
+	_, r2 := post(anna, "album", acqKidA)
 	if code, _ := call(t, anna, "DELETE", fmt.Sprintf("%s/api/requests/%d", srv.URL, int64(r2["id"].(float64))), nil); code != 204 {
-		t.Errorf("cancel: %d", code)
+		t.Errorf("withdraw: %d", code)
 	}
 	_, r3 := post(anna, "album", acqKidA)
 	if code, rej := call(t, admin, "POST", fmt.Sprintf("%s/api/requests/%d/reject", srv.URL, int64(r3["id"].(float64))), map[string]string{"note": "no"}); code != 200 || rej["status"] != "rejected" {
 		t.Errorf("reject: %d %v", code, rej)
+	}
+
+	// "Remove finished": rejected wishes go, nothing else is asked for.
+	if code, res := call(t, anna, "DELETE", srv.URL+"/api/requests", nil); code != 400 {
+		t.Errorf("done without flag: %d %v", code, res)
+	}
+	if code, res := call(t, anna, "DELETE", srv.URL+"/api/requests?done=1", nil); code != 200 || res["removed"] != float64(1) {
+		t.Errorf("remove finished: %d %v", code, res)
+	}
+	if _, l := call(t, anna, "GET", srv.URL+"/api/requests", nil); len(items(l)) != 0 {
+		t.Errorf("after remove finished: %v", l)
 	}
 
 	// Artists: an admin's request is approved and monitors the artist.

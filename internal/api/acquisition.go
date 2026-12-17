@@ -296,20 +296,38 @@ func (s *Server) createRequest(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(req)
 }
 
-// cancelRequest withdraws the person's own pending request.
+// removeRequest takes a wish off the list: pending ones are withdrawn, decided
+// ones are removed (see acquisition.Service.Remove). Members can remove their
+// own wishes, admins anybody's.
 //
 //	DELETE /api/requests/{id}
-func (s *Server) cancelRequest(w http.ResponseWriter, r *http.Request) {
+func (s *Server) removeRequest(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	if err := s.acq.Cancel(r.Context(), currentUser(r).ID, id); err != nil {
+	if err := s.acq.Remove(r.Context(), actor(r), id); err != nil {
 		s.acqFail(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// removeDoneRequests removes the person's finished wishes.
+//
+//	DELETE /api/requests?done=1  ->  {"removed": n}
+func (s *Server) removeDoneRequests(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("done") != "1" {
+		writeError(w, http.StatusBadRequest, "done=1 is required")
+		return
+	}
+	n, err := s.acq.RemoveDone(r.Context(), currentUser(r).ID)
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	writeJSON(w, r, map[string]int{"removed": n})
 }
 
 // decideRequest approves or rejects a pending request (admin).
