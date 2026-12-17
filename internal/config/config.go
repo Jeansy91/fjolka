@@ -43,6 +43,14 @@ type Config struct {
 	LyricsOnline bool
 	// LRCLIBURL is the LRCLIB instance (self-hostable).
 	LRCLIBURL string
+	// MetadataOnline lets the matcher look up MusicBrainz IDs online. This
+	// sends album titles and artist names to the MusicBrainz server.
+	MetadataOnline bool
+	// MusicBrainzURL is the MusicBrainz server (a local mirror works too).
+	MusicBrainzURL string
+	// MusicBrainzRate is the maximum number of requests per second; 0 means
+	// unlimited, for a mirror. The public server allows one per second.
+	MusicBrainzRate float64
 }
 
 func Load() (Config, error) {
@@ -63,6 +71,9 @@ func Load() (Config, error) {
 		TranscodeWorkers:   max(runtime.NumCPU()/2, 1),
 		LyricsOnline:       true,
 		LRCLIBURL:          env("FJOLKA_LRCLIB_URL", "https://lrclib.net"),
+		MetadataOnline:     true,
+		MusicBrainzURL:     env("FJOLKA_MUSICBRAINZ_URL", "https://musicbrainz.org"),
+		MusicBrainzRate:    1,
 	}
 	if c.CacheDir == "" {
 		if dir, err := os.UserCacheDir(); err == nil {
@@ -88,6 +99,16 @@ func Load() (Config, error) {
 	if v := os.Getenv("FJOLKA_LYRICS_ONLINE"); v != "" {
 		if c.LyricsOnline, err = strconv.ParseBool(v); err != nil {
 			return c, fmt.Errorf("FJOLKA_LYRICS_ONLINE: %w", err)
+		}
+	}
+	if v := os.Getenv("FJOLKA_METADATA_ONLINE"); v != "" {
+		if c.MetadataOnline, err = strconv.ParseBool(v); err != nil {
+			return c, fmt.Errorf("FJOLKA_METADATA_ONLINE: %w", err)
+		}
+	}
+	if v := os.Getenv("FJOLKA_MUSICBRAINZ_RATE"); v != "" {
+		if c.MusicBrainzRate, err = strconv.ParseFloat(v, 64); err != nil || c.MusicBrainzRate < 0 {
+			return c, fmt.Errorf("FJOLKA_MUSICBRAINZ_RATE: must be a number of requests per second, 0 or more")
 		}
 	}
 	if v := os.Getenv("FJOLKA_TRANSCODE_CACHE_SIZE"); v != "" {

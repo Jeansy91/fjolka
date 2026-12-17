@@ -45,6 +45,8 @@ type Artist struct {
 	AlbumCount int    `json:"albumCount"`
 	// CoverAlbumID is an album whose cover can stand in for the artist.
 	CoverAlbumID *int64 `json:"coverAlbumId"`
+	// MBID is the MusicBrainz artist ID, from the tags or matched online.
+	MBID *string `json:"mbid"`
 }
 
 type ArtistDetail struct {
@@ -73,6 +75,10 @@ type Album struct {
 	TrackCount int     `json:"trackCount"`
 	DurationMS int64   `json:"durationMs"`
 	HasCover   bool    `json:"hasCover"`
+	// MBID is the MusicBrainz release ID, ReleaseGroupMBID the release
+	// group's; from the tags or matched online.
+	MBID             *string `json:"mbid"`
+	ReleaseGroupMBID *string `json:"releaseGroupMbid"`
 }
 
 type AlbumDetail struct {
@@ -150,20 +156,22 @@ func clampLimit(n int) int {
 	return min(n, MaxLimit)
 }
 
-const albumCols = `al.id, al.title, ar.id, ar.name, al.year, al.genre, al.track_count, al.duration_ms, al.cover_path IS NOT NULL`
+const albumCols = `al.id, al.title, ar.id, ar.name, al.year, al.genre, al.track_count, al.duration_ms, al.cover_path IS NOT NULL,
+	al.mbid::text, al.release_group_mbid::text`
 
 func scanAlbum(row pgx.Row, a *Album, extra ...any) error {
 	return row.Scan(append([]any{&a.ID, &a.Title, &a.Artist.ID, &a.Artist.Name, &a.Year, &a.Genre,
-		&a.TrackCount, &a.DurationMS, &a.HasCover}, extra...)...)
+		&a.TrackCount, &a.DurationMS, &a.HasCover, &a.MBID, &a.ReleaseGroupMBID}, extra...)...)
 }
 
 const artistCols = `ar.id, ar.name,
 	(SELECT count(*) FROM albums al WHERE al.artist_id = ar.id),
 	(SELECT al.id FROM albums al WHERE al.artist_id = ar.id AND al.cover_path IS NOT NULL
-	  ORDER BY al.year DESC NULLS LAST, al.id LIMIT 1)`
+	  ORDER BY al.year DESC NULLS LAST, al.id LIMIT 1),
+	ar.mbid::text`
 
 func scanArtist(row pgx.Row, a *Artist, extra ...any) error {
-	return row.Scan(append([]any{&a.ID, &a.Name, &a.AlbumCount, &a.CoverAlbumID}, extra...)...)
+	return row.Scan(append([]any{&a.ID, &a.Name, &a.AlbumCount, &a.CoverAlbumID, &a.MBID}, extra...)...)
 }
 
 // trackCols selects a Track; userParam is the query placeholder holding the

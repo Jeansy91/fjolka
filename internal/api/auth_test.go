@@ -63,7 +63,7 @@ func TestAuth(t *testing.T) {
 	if res := send(t, anna, "GET", srv.URL+"/api/albums", nil); res.StatusCode != 200 {
 		t.Errorf("albums as user: %d", res.StatusCode)
 	}
-	for _, c := range []struct{ method, path string }{{"POST", "/api/scan"}, {"GET", "/api/users"}, {"POST", "/api/users"}} {
+	for _, c := range []struct{ method, path string }{{"POST", "/api/scan"}, {"POST", "/api/metadata/match"}, {"GET", "/api/users"}, {"POST", "/api/users"}} {
 		if res := send(t, anna, c.method, srv.URL+c.path, map[string]string{}); res.StatusCode != http.StatusForbidden {
 			t.Errorf("%s %s as user: %d", c.method, c.path, res.StatusCode)
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hash/fnv"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/lyrics"
+	"github.com/jeansy91/fjolka/internal/metadata"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/transcode"
 )
@@ -30,6 +32,7 @@ import (
 type Server struct {
 	lib     *library.Library
 	scanner *scanner.Scanner
+	meta    *metadata.Matcher
 	auth    *auth.Service
 	tc      *transcode.Service
 	img     *imaging.Service
@@ -46,7 +49,9 @@ type Server struct {
 type Deps struct {
 	Library *library.Library
 	Scanner *scanner.Scanner
-	Auth    *auth.Service
+	// Metadata is optional; without it the metadata endpoints answer 404.
+	Metadata *metadata.Matcher
+	Auth     *auth.Service
 	// Transcoder is optional; without it only original files are served.
 	Transcoder *transcode.Service
 	// Images is optional; without it covers are served at full size.
@@ -63,7 +68,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	return &Server{
-		lib: d.Library, scanner: d.Scanner, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx,
 	}
 }
@@ -102,6 +107,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/albums/{id}", s.authed(s.album))
 	api.HandleFunc("GET /api/search", s.authed(s.search))
 	api.HandleFunc("GET /api/scan", s.authed(s.scanStatus))
+	api.HandleFunc("GET /api/metadata/status", s.authed(s.metadataStatus))
 	api.HandleFunc("GET /api/tracks/{id}/lyrics", s.authed(s.trackLyrics))
 	api.HandleFunc("POST /api/plays", s.authed(s.recordPlay))
 	api.HandleFunc("GET /api/plays", s.authed(s.history))
@@ -112,6 +118,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Admin only.
 	api.HandleFunc("POST /api/scan", s.admin(s.startScan))
+	api.HandleFunc("POST /api/metadata/match", s.admin(s.startMatching))
 	api.HandleFunc("GET /api/users", s.admin(s.listUsers))
 	api.HandleFunc("POST /api/users", s.admin(s.createUser))
 	api.HandleFunc("PATCH /api/users/{id}", s.admin(s.updateUser))
@@ -305,6 +312,47 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) metadataStatus(w http.ResponseWriter, r *http.Request) {
+	if s.meta == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	st, err := s.meta.Status(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, r, st)
+}
+
+// startMatching starts a MusicBrainz matching run. The optional JSON body
+// {"retryUnmatched": true} also retries albums and artists that were
+// recently marked unmatched.
+func (s *Server) startMatching(w http.ResponseWriter, r *http.Request) {
+	if s.meta == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	var body struct {
+		RetryUnmatched bool `json:"retryUnmatched"`
+	}
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+	}
+	err := s.meta.Start(s.baseCtx, metadata.Options{RetryUnmatched: body.RetryUnmatched})
+	switch {
+	case errors.Is(err, metadata.ErrRunning), errors.Is(err, metadata.ErrOffline):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		s.fail(w, r, err)
+	default:
+		w.WriteHeader(http.StatusAccepted)
+	}
 }
 
 var audioTypes = map[string]string{
