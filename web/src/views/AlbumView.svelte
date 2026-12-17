@@ -42,6 +42,52 @@
     }
   }
 
+  // Cover actions (admins): one action is a direct button, several open a menu.
+  const coverActions = $derived.by(() => {
+    if (!album || !session.isAdmin) return [];
+    const list: { icon: "image" | "wand" | "restore"; label: string; run: () => void }[] = [
+      { icon: "image", label: m.cover_change(), run: () => (picking = true) },
+    ];
+    if (retouch.ready && album.hasCover && !album.coverRetouched) list.push({ icon: "wand", label: m.retouch_remove_logo(), run: () => (retouching = true) });
+    if (album.coverRetouched) list.push({ icon: "restore", label: m.retouch_restore(), run: restoreOriginal });
+    return list;
+  });
+  let menuOpen = $state(false);
+  let coverRoot = $state<HTMLElement>();
+  let coverBtn = $state<HTMLButtonElement>();
+
+  function coverClick() {
+    if (coverActions.length === 1) {
+      coverActions[0].run();
+      return;
+    }
+    menuOpen = !menuOpen;
+    if (menuOpen) queueMicrotask(() => coverRoot?.querySelector<HTMLElement>('[role="menuitem"]')?.focus());
+  }
+  function runCoverAction(run: () => void) {
+    menuOpen = false;
+    run();
+  }
+  function coverKey(e: KeyboardEvent) {
+    if (e.key === "Escape" && menuOpen) {
+      e.stopPropagation();
+      menuOpen = false;
+      coverBtn?.focus();
+    }
+  }
+  function coverFocusOut(e: FocusEvent) {
+    if (e.relatedTarget && !coverRoot?.contains(e.relatedTarget as Node)) menuOpen = false;
+  }
+  // A click or tap elsewhere closes the menu.
+  $effect(() => {
+    if (!menuOpen) return;
+    const away = (e: PointerEvent) => {
+      if (!coverRoot?.contains(e.target as Node)) menuOpen = false;
+    };
+    addEventListener("pointerdown", away);
+    return () => removeEventListener("pointerdown", away);
+  });
+
   $effect(() => {
     const ctrl = new AbortController();
     status = "loading";
@@ -117,7 +163,31 @@
 {:else if album}
   <div class="page">
     <header class="album-head">
-      <Cover albumId={album.id} hasCover={album.hasCover} rev={album.coverRev} size="clamp(160px, 22vw, 260px)" sizes="260px" radius="24px" alt={album.title} />
+      <!-- svelte-ignore a11y_no_static_element_interactions (focus tracking and Escape only) -->
+      <div class="cover-wrap" class:open={menuOpen} bind:this={coverRoot} onfocusout={coverFocusOut} onkeydown={coverKey}>
+        <Cover albumId={album.id} hasCover={album.hasCover} rev={album.coverRev} size="100%" sizes="260px" radius="24px" alt={album.title} />
+        {#if coverActions.length}
+          <button
+            type="button"
+            class="cover-btn"
+            bind:this={coverBtn}
+            title={coverActions.length === 1 ? coverActions[0].label : m.more_actions({ name: album.title })}
+            aria-label={coverActions.length === 1 ? coverActions[0].label : m.more_actions({ name: album.title })}
+            aria-haspopup={coverActions.length > 1 ? "menu" : undefined}
+            aria-expanded={coverActions.length > 1 ? menuOpen : undefined}
+            onclick={coverClick}
+          >
+            <Icon name={coverActions.length === 1 ? "pencil" : "dots"} size={20} />
+          </button>
+          {#if menuOpen && coverActions.length > 1}
+            <div class="cover-menu card" role="menu">
+              {#each coverActions as a (a.icon)}
+                <button role="menuitem" type="button" onclick={() => runCoverAction(a.run)}><Icon name={a.icon} />{a.label}</button>
+              {/each}
+            </div>
+          {/if}
+        {/if}
+      </div>
       <div class="info">
         <h1 class="page-title">{album.title}</h1>
         <p class="byline">
@@ -132,13 +202,7 @@
             <Icon name="play" size={16} />
             {m.play_all()}
           </button>
-          <TrackMenu
-            tracks={album.tracks}
-            label={album.title}
-            onchangecover={session.isAdmin ? () => (picking = true) : undefined}
-            onremovelogo={session.isAdmin && retouch.ready && album.hasCover && !album.coverRetouched ? () => (retouching = true) : undefined}
-            onrestorecover={session.isAdmin && album.coverRetouched ? restoreOriginal : undefined}
-          />
+          <TrackMenu tracks={album.tracks} label={album.title} />
         </div>
       </div>
     </header>
@@ -222,6 +286,74 @@
     gap: 32px;
     align-items: flex-end;
     margin-bottom: 32px;
+  }
+  .cover-wrap {
+    position: relative;
+    flex-shrink: 0;
+    width: clamp(160px, 22vw, 260px);
+  }
+  .cover-btn {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--fj-surface);
+    color: var(--fj-text);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.3);
+    transition:
+      opacity 0.15s,
+      transform 0.15s;
+  }
+  .cover-btn:hover {
+    transform: scale(1.06);
+  }
+  .cover-btn:focus-visible {
+    outline: 3px solid var(--fj-text);
+    outline-offset: 2px;
+  }
+  @media (hover: hover) {
+    .cover-btn {
+      opacity: 0;
+    }
+    .cover-wrap:hover .cover-btn,
+    .cover-wrap:focus-within .cover-btn,
+    .cover-wrap.open .cover-btn {
+      opacity: 1;
+    }
+  }
+  .cover-menu {
+    position: absolute;
+    right: 10px;
+    bottom: 62px;
+    min-width: 250px;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    z-index: 20;
+    box-shadow: 0 16px 40px -16px rgb(0 0 0 / 0.35);
+  }
+  .cover-menu button {
+    height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    text-align: left;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    white-space: nowrap;
+  }
+  .cover-menu button:hover,
+  .cover-menu button:focus-visible {
+    background: var(--fj-tint);
   }
   .info {
     display: flex;
@@ -355,6 +487,10 @@
     text-align: right;
   }
   @media (max-width: 720px) {
+    .cover-menu {
+      right: auto;
+      left: 10px;
+    }
     .album-head {
       flex-direction: column;
       align-items: flex-start;
