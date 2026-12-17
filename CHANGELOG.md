@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Wishes: search MusicBrainz for artists and albums outside the library and request them per profile, with admin approval (optional) and a weekly quota, both as server defaults that admins can override per person; monitored artists, wanted albums and a "missing from your library" section on artist pages. Downloading follows in a later release.
+- Wishes: search MusicBrainz for artists and albums outside the library and request them per profile, with admin approval (optional) and a weekly quota, both as server defaults that admins can override per person; monitored artists, wanted albums and a "missing from your library" section on artist pages.
+- Downloads: approved albums are searched through Prowlarr and sent to qBittorrent or SABnzbd, with quality profiles, release scoring, retries with backoff, a blocklist, manual search, live status for members and an activity list. Settings, Downloads is admin only; importing into the library follows.
 
 ## [0.1.0] - 2026-12-17
 

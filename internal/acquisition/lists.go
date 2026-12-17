@@ -3,6 +3,8 @@ package acquisition
 import (
 	"context"
 	"time"
+
+	"github.com/jeansy91/fjolka/internal/release"
 )
 
 // Monitored is an artist whose new releases are watched.
@@ -85,17 +87,42 @@ type Wanted struct {
 	PrimaryType string  `json:"primaryType"`
 	Year        *int    `json:"year"`
 	// Status is wanted, searching, downloading, imported or failed.
-	Status      string    `json:"status"`
+	Status string `json:"status"`
+	// Detail says why an album waits or failed: no_results, only_rejected,
+	// search_error, send_failed, not_configured, download_failed, cancelled.
+	Detail string `json:"detail"`
+	// Attempts is the number of fruitless searches; NextSearchAt when the next is due.
+	Attempts     int        `json:"attempts"`
+	NextSearchAt *time.Time `json:"nextSearchAt"`
+	// ProfileID is the quality profile chosen for the album, null for the default.
+	ProfileID   *int64    `json:"profileId"`
 	RequestedBy *Person   `json:"requestedBy"`
 	AddedAt     time.Time `json:"addedAt"`
+	// Download is the current download, if any.
+	Download *WantedDownload `json:"download"`
+}
+
+// WantedDownload is the download of a wanted album as everybody sees it.
+type WantedDownload struct {
+	ID          int64   `json:"id"`
+	Status      string  `json:"status"`
+	Progress    float64 `json:"progress"`
+	Speed       int64   `json:"speed"`
+	ETA         int     `json:"eta"`
+	Format      string  `json:"format"`
+	FormatLabel string  `json:"formatLabel"`
 }
 
 // WantedAlbums lists the wanted albums, newest first.
 func (s *Service) WantedAlbums(ctx context.Context) ([]Wanted, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT w.release_group_mbid::text, w.title, w.artist_name, w.artist_mbid::text, w.primary_type,
-		       nullif(left(w.first_release_date, 4), ''), w.status, u.id, u.display_name, w.added_at
+		       nullif(left(w.first_release_date, 4), ''), w.status, w.status_detail, w.search_attempts, w.next_search_at,
+		       w.quality_profile_id, u.id, u.display_name, w.added_at,
+		       d.id, d.status, d.progress, d.speed, d.eta, d.format
 		  FROM wanted_albums w LEFT JOIN users u ON u.id = w.requested_by
+		  LEFT JOIN LATERAL (SELECT * FROM downloads x WHERE x.release_group_mbid = w.release_group_mbid
+		                        AND x.status IN ('queued', 'downloading', 'completed', 'imported') ORDER BY x.id DESC LIMIT 1) d ON true
 		 ORDER BY w.added_at DESC, w.release_group_mbid`)
 	if err != nil {
 		return nil, err
@@ -107,8 +134,20 @@ func (s *Service) WantedAlbums(ctx context.Context) ([]Wanted, error) {
 		var year *string
 		var uid *int64
 		var uname *string
-		if err := rows.Scan(&w.MBID, &w.Title, &w.Artist, &w.ArtistMBID, &w.PrimaryType, &year, &w.Status, &uid, &uname, &w.AddedAt); err != nil {
+		var did *int64
+		var dstatus, dformat *string
+		var dprogress *float32
+		var dspeed *int64
+		var deta *int
+		if err := rows.Scan(&w.MBID, &w.Title, &w.Artist, &w.ArtistMBID, &w.PrimaryType, &year, &w.Status, &w.Detail, &w.Attempts, &w.NextSearchAt,
+			&w.ProfileID, &uid, &uname, &w.AddedAt, &did, &dstatus, &dprogress, &dspeed, &deta, &dformat); err != nil {
 			return nil, err
+		}
+		if did != nil {
+			w.Download = &WantedDownload{ID: *did, Status: *dstatus, Progress: float64(*dprogress), Speed: *dspeed, ETA: *deta, Format: *dformat}
+			if *dformat != "" {
+				w.Download.FormatLabel = release.Label(*dformat)
+			}
 		}
 		if year != nil {
 			if y, ok := atoi(*year); ok {
@@ -129,6 +168,7 @@ func (s *Service) RemoveWanted(ctx context.Context, mbid string) error {
 	if err != nil {
 		return err
 	}
+	s.removeActiveAtClients(ctx, mbid)
 	tag, err := s.pool.Exec(ctx, `DELETE FROM wanted_albums WHERE release_group_mbid = $1`, mbid)
 	if err != nil {
 		return err

@@ -6,11 +6,13 @@
     releaseCoverUrl,
     type AcqRequest,
     type AcqSearch,
+    type Download,
     type MonitoredArtist,
     type RequestStatus,
     type WantedAlbum,
   } from "../lib/api";
-  import { ago } from "../lib/format";
+  import { downloadStatusText, etaText, isLive, wantedChip } from "../lib/downloads";
+  import { ago, fileSize } from "../lib/format";
   import { prefs } from "../lib/prefs.svelte";
   import { requests } from "../lib/requests.svelte";
   import { router } from "../lib/router.svelte";
@@ -20,6 +22,7 @@
   import Icon from "../components/Icon.svelte";
   import NameTile from "../components/NameTile.svelte";
   import ReleaseCard from "../components/ReleaseCard.svelte";
+  import ReleaseSearchDialog from "../components/ReleaseSearchDialog.svelte";
   import StatusChip from "../components/StatusChip.svelte";
 
   let { q }: { q: string } = $props();
@@ -68,20 +71,23 @@
   let pending = $state<AcqRequest[]>([]);
   let monitored = $state<MonitoredArtist[] | null>(null);
   let wanted = $state<WantedAlbum[] | null>(null);
+  let downloads = $state<Download[]>([]);
   let failed = $state(false);
 
   async function reload() {
     try {
-      const [a, mo, w, p] = await Promise.all([
+      const [a, mo, w, p, d] = await Promise.all([
         api.requests(),
         api.monitored(),
         api.wanted(),
         admin ? api.requests({ scope: "all", status: "pending" }) : Promise.resolve([] as AcqRequest[]),
+        api.downloads().catch(() => [] as Download[]),
       ]);
       mine = a;
       monitored = mo;
       wanted = w;
       pending = p;
+      downloads = d;
       failed = false;
     } catch {
       failed = true;
@@ -91,6 +97,35 @@
   $effect(() => {
     reload();
   });
+
+  // While something is being searched or downloaded, look again every few seconds.
+  const busy = $derived(!!wanted?.some((w) => w.status === "searching" || (w.download && isLive(w.download))));
+  $effect(() => {
+    if (!busy) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) reload();
+    }, 4000);
+    return () => clearInterval(timer);
+  });
+
+  const wantedByMbid = $derived(new Map((wanted ?? []).map((w) => [w.mbid, w])));
+  const configured = $derived(requests.info?.downloadsConfigured ?? true);
+
+  // Manual search and cancelling (admin)
+  let searchFor = $state<WantedAlbum | null>(null);
+  let confirmCancel = $state<string | null>(null);
+  const cancelDownload = (id: number) =>
+    guarded(async () => {
+      await api.cancelDownload(id, true);
+      confirmCancel = null;
+    });
+  const retry = (w: WantedAlbum) => guarded(() => api.retryWanted(w.mbid, true));
+  const grabbed = () => {
+    searchFor = null;
+    reload();
+  };
+  const percent = (f: number) => Math.round(f * 100);
+  const speedText = (bytes: number) => (bytes > 0 ? `${fileSize(bytes, prefs.locale)}/s` : "");
 
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium" }));
 
@@ -287,7 +322,12 @@
               {#if r.note}<span class="meta quote">{m.req_note({ note: r.note })}</span>{/if}
             </div>
             <div class="side">
-              <StatusChip tone={statusTone[r.status]} label={statusText[r.status]()} />
+              {#if r.status === "approved" && r.kind === "album" && r.releaseGroupMbid && wantedByMbid.get(r.releaseGroupMbid)}
+                {@const chip = wantedChip(wantedByMbid.get(r.releaseGroupMbid)!)}
+                <StatusChip tone={chip.tone} label={chip.label} />
+              {:else}
+                <StatusChip tone={statusTone[r.status]} label={statusText[r.status]()} />
+              {/if}
               {#if r.status === "pending"}
                 <button type="button" class="btn btn-quiet" onclick={() => cancel(r)}>{m.req_cancel()}</button>
               {/if}
@@ -300,68 +340,138 @@
     {/if}
   </section>
 
-  <div class="two">
-    <section aria-labelledby="req-monitored">
-      <h2 class="section-title" id="req-monitored">{m.req_monitored()}</h2>
-      {#if monitored?.length}
-        <ul class="card rows">
-          {#each monitored as a (a.mbid)}
-            <li class="row">
-              <NameTile name={a.name} size="48px" />
-              <div class="main">
-                <a class="title" href={a.libraryId !== null ? `/artists/${a.libraryId}` : `/requests/artist/${a.mbid}`}>{a.name}</a>
-                {#if a.addedBy}<span class="meta">{m.req_by({ name: a.addedBy.name })}</span>{/if}
-              </div>
-              <div class="side">
-                {#if admin}
-                  <button
-                    type="button"
-                    class="btn btn-toggle"
-                    aria-pressed={a.monitorNew}
-                    aria-label={m.req_monitored_new_aria({ name: a.name })}
-                    onclick={() => toggleNew(a)}>{m.req_monitored_new()}</button
-                  >
-                  <button type="button" class="btn btn-quiet" aria-label={m.req_remove_aria({ name: a.name })} onclick={() => removeMonitored(a)}>{m.req_remove()}</button>
-                {:else if a.monitorNew}
-                  <StatusChip tone="info" label={m.req_monitored_new()} />
+  <section aria-labelledby="req-wanted">
+    <h2 class="section-title" id="req-wanted">{m.req_wanted()}</h2>
+    {#if admin && !configured && wanted?.length}
+      <p class="note">{m.dl_setup_hint()} <a class="link" href="/settings/downloads">{m.dl_setup_link()}</a></p>
+    {/if}
+    {#if wanted?.length}
+      <ul class="card rows">
+        {#each wanted as w (w.mbid)}
+          {@const chip = wantedChip(w)}
+          {@const d = w.download}
+          <li class="row wrow">
+            <Cover albumId={w.mbid.charCodeAt(0) + w.mbid.charCodeAt(1)} hasCover={online} src={releaseCoverUrl(w.mbid)} size="48px" radius="12px" />
+            <div class="main">
+              <span class="title">{w.title}</span>
+              <span class="meta">{[w.artist, w.year, w.requestedBy ? m.req_by({ name: w.requestedBy.name }) : ""].filter(Boolean).join(" · ")}</span>
+              {#if d && (d.status === "downloading" || d.status === "queued")}
+                <div class="bar" role="progressbar" aria-label={m.dl_progress_aria({ title: w.title })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent(d.progress)}>
+                  <span style:width="{percent(d.progress)}%"></span>
+                </div>
+                <span class="meta small">{[d.formatLabel, speedText(d.speed), d.eta > 0 ? m.dl_eta({ time: etaText(d.eta) }) : ""].filter(Boolean).join(" · ")}</span>
+              {:else if d && d.status === "completed"}
+                <span class="meta small">{[d.formatLabel, m.dl_waiting_import()].filter(Boolean).join(" · ")}</span>
+              {:else if w.status === "wanted" && w.nextSearchAt && w.attempts > 0}
+                <span class="meta small">{m.dl_next_search({ when: ago(w.nextSearchAt, prefs.locale) })}</span>
+              {:else if w.status === "failed"}
+                <span class="meta small">{w.detail === "cancelled" ? m.dl_reason_cancelled() : m.dl_reason_failed()}</span>
+              {/if}
+              {#if confirmCancel === w.mbid && d}
+                <div class="confirm">
+                  <span>{m.dl_cancel_confirm()}</span>
+                  <button type="button" class="btn btn-secondary" onclick={() => cancelDownload(d.id)}>{m.dl_cancel_confirm_yes()}</button>
+                  <button type="button" class="btn btn-quiet" onclick={() => (confirmCancel = null)}>{m.cancel()}</button>
+                </div>
+              {/if}
+            </div>
+            <div class="side">
+              <StatusChip tone={chip.tone} label={chip.label} />
+              {#if admin}
+                {#if d && (d.status === "downloading" || d.status === "queued")}
+                  <button type="button" class="btn btn-quiet" aria-label={m.dl_cancel_aria({ title: w.title })} onclick={() => (confirmCancel = w.mbid)}>{m.dl_cancel()}</button>
+                {:else if w.status === "failed"}
+                  <button type="button" class="btn btn-secondary" aria-label={m.dl_retry_aria({ title: w.title })} onclick={() => retry(w)}>{m.dl_retry()}</button>
                 {/if}
-              </div>
-            </li>
-          {/each}
-        </ul>
-        <p class="muted hint">{m.req_monitored_hint()}</p>
-      {:else if monitored}
-        <p class="muted">{m.req_monitored_empty()}</p>
-      {/if}
-    </section>
+                {#if !d || d.status === "failed"}
+                  <button type="button" class="btn btn-secondary" aria-label={m.dl_manual_search_aria({ title: w.title })} onclick={() => (searchFor = w)}>{m.dl_manual_search()}</button>
+                {/if}
+                <button type="button" class="btn btn-quiet" aria-label={m.req_remove_aria({ name: w.title })} onclick={() => removeWanted(w)}>{m.req_remove()}</button>
+              {/if}
+            </div>
+          </li>
+        {/each}
+      </ul>
+    {:else if wanted}
+      <p class="muted">{m.req_wanted_empty()}</p>
+    {/if}
+  </section>
 
-    <section aria-labelledby="req-wanted">
-      <h2 class="section-title" id="req-wanted">{m.req_wanted()}</h2>
-      {#if wanted?.length}
-        <ul class="card rows">
-          {#each wanted as w (w.mbid)}
-            <li class="row">
-              <Cover albumId={w.mbid.charCodeAt(0) + w.mbid.charCodeAt(1)} hasCover={online} src={releaseCoverUrl(w.mbid)} size="48px" radius="12px" />
-              <div class="main">
-                <span class="title">{w.title}</span>
-                <span class="meta">{[w.artist, w.year, w.requestedBy ? m.req_by({ name: w.requestedBy.name }) : ""].filter(Boolean).join(" · ")}</span>
-              </div>
-              <div class="side">
-                <StatusChip tone="info" label={m.req_status_wanted()} />
-                {#if admin}
-                  <button type="button" class="btn btn-quiet" aria-label={m.req_remove_aria({ name: w.title })} onclick={() => removeWanted(w)}>{m.req_remove()}</button>
-                {/if}
-              </div>
-            </li>
-          {/each}
-        </ul>
-        <p class="muted hint">{m.req_wanted_hint()}</p>
-      {:else if wanted}
-        <p class="muted">{m.req_wanted_empty()}</p>
-      {/if}
+  {#if downloads.length}
+    <section aria-labelledby="req-activity">
+      <h2 class="section-title" id="req-activity">{m.dl_activity()}</h2>
+      <ul class="card rows">
+        {#each downloads as d (d.id)}
+          <li class="row act">
+            <div class="main">
+              <span class="title">{d.album}</span>
+              <span class="meta">{[d.artist, d.formatLabel, d.size > 0 ? fileSize(d.size, prefs.locale) : "", admin && d.client ? m.dl_via({ client: d.client }) : ""].filter(Boolean).join(" · ")}</span>
+              {#if admin && d.title}<span class="meta rel">{d.title}{d.indexer ? ` · ${d.indexer}` : ""}</span>{/if}
+              {#if isLive(d)}
+                <div class="bar" role="progressbar" aria-label={m.dl_progress_aria({ title: d.album })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent(d.progress)}>
+                  <span style:width="{percent(d.progress)}%"></span>
+                </div>
+                <span class="meta small">{[`${percent(d.progress)} %`, speedText(d.speed), d.eta > 0 ? m.dl_eta({ time: etaText(d.eta) }) : ""].filter(Boolean).join(" · ")}</span>
+              {:else if d.status === "failed" && admin && d.error}
+                <span class="meta small err">{d.error === "cancelled" ? m.dl_reason_cancelled() : d.error}</span>
+              {:else}
+                <span class="meta small">{d.completedAt ? ago(d.completedAt, prefs.locale) : ago(d.updatedAt, prefs.locale)}</span>
+              {/if}
+            </div>
+            <div class="side">
+              <StatusChip tone={d.status === "failed" ? "muted" : d.status === "completed" || d.status === "imported" ? "ok" : "wait"} label={d.status === "downloading" ? m.dl_s_downloading({ percent: String(percent(d.progress)) }) : downloadStatusText[d.status]()} />
+            </div>
+          </li>
+        {/each}
+      </ul>
     </section>
-  </div>
+  {/if}
+
+  <section aria-labelledby="req-monitored">
+    <h2 class="section-title" id="req-monitored">{m.req_monitored()}</h2>
+    {#if monitored?.length}
+      <ul class="card rows">
+        {#each monitored as a (a.mbid)}
+          <li class="row">
+            <NameTile name={a.name} size="48px" />
+            <div class="main">
+              <a class="title" href={a.libraryId !== null ? `/artists/${a.libraryId}` : `/requests/artist/${a.mbid}`}>{a.name}</a>
+              {#if a.addedBy}<span class="meta">{m.req_by({ name: a.addedBy.name })}</span>{/if}
+            </div>
+            <div class="side">
+              {#if admin}
+                <button
+                  type="button"
+                  class="btn btn-toggle"
+                  aria-pressed={a.monitorNew}
+                  aria-label={m.req_monitored_new_aria({ name: a.name })}
+                  onclick={() => toggleNew(a)}>{m.req_monitored_new()}</button
+                >
+                <button type="button" class="btn btn-quiet" aria-label={m.req_remove_aria({ name: a.name })} onclick={() => removeMonitored(a)}>{m.req_remove()}</button>
+              {:else if a.monitorNew}
+                <StatusChip tone="info" label={m.req_monitored_new()} />
+              {/if}
+            </div>
+          </li>
+        {/each}
+      </ul>
+      <p class="muted hint">{m.req_monitored_hint()}</p>
+    {:else if monitored}
+      <p class="muted">{m.req_monitored_empty()}</p>
+    {/if}
+  </section>
 </div>
+
+{#if searchFor}
+  <ReleaseSearchDialog
+    mbid={searchFor.mbid}
+    title={searchFor.title}
+    artist={searchFor.artist}
+    profileId={searchFor.profileId}
+    onclose={() => (searchFor = null)}
+    ongrabbed={grabbed}
+  />
+{/if}
 
 {#snippet thumb(r: AcqRequest)}
   {#if r.kind === "album" && r.releaseGroupMbid}
@@ -453,12 +563,6 @@
     align-items: center;
     justify-content: center;
   }
-  .two {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0 32px;
-    align-items: start;
-  }
   .rows {
     list-style: none;
     margin: 0;
@@ -538,6 +642,48 @@
   .hint {
     font-size: 13px;
   }
+  .meta.small {
+    font-size: 13px;
+  }
+  .meta.rel {
+    font-size: 13px;
+  }
+  .meta.err {
+    color: var(--fj-text);
+    font-weight: 600;
+  }
+  .link {
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .bar {
+    height: 8px;
+    border-radius: 4px;
+    background: var(--fj-track);
+    overflow: hidden;
+    margin: 6px 0 2px;
+    max-width: 420px;
+  }
+  .bar span {
+    display: block;
+    height: 100%;
+    border-radius: 4px;
+    background: var(--fj-block);
+    transition: width 0.6s ease;
+  }
+  .confirm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    margin-top: 8px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .row.act {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
   .reason {
     display: flex;
     flex-wrap: wrap;
@@ -571,11 +717,6 @@
     width: 50%;
   }
 
-  @media (max-width: 1000px) {
-    .two {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
   @media (max-width: 720px) {
     .search .btn {
       padding: 0 20px;
@@ -586,6 +727,12 @@
     .side {
       grid-column: 2;
       justify-content: flex-start;
+    }
+    .row.act {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .row.act .side {
+      grid-column: 1;
     }
   }
 </style>

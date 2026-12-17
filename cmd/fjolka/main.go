@@ -120,7 +120,13 @@ func run(log *slog.Logger) error {
 	go similarityLoop(ctx, sim, log)
 	acq := acquisition.New(acquisition.Options{
 		Pool: pool, Settings: settings.New(pool), MB: mb, Online: cfg.MetadataOnline, CoverArtURL: cfg.CoverArtURL, Version: version, Log: log,
+		Keys: keys,
 	})
+	if err := acq.ReencryptSecrets(ctx); err != nil {
+		return fmt.Errorf("re-encrypt download client secrets: %w", err)
+	}
+	// Searches wanted albums and follows downloads; Prowlarr and the clients are set up in the web app.
+	go acq.Run(ctx)
 	disc := discovery.New(pool, library.New(pool))
 	go mixLoop(ctx, disc, log)
 	var rc *retouch.Client

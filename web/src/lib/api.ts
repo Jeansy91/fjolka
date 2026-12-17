@@ -504,6 +504,8 @@ export interface RequestsInfo {
   resetsAt: string | null;
   /** Requests waiting for approval; only counted for admins. */
   pending: number;
+  /** Prowlarr and a download client are set up, so wanted albums are searched and downloaded. */
+  downloadsConfigured: boolean;
 }
 
 export interface RequestSettings {
@@ -536,8 +538,162 @@ export interface WantedAlbum {
   primaryType: string;
   year: number | null;
   status: "wanted" | "searching" | "downloading" | "imported" | "failed";
+  /** Why an album waits or failed; see `WantedDetail`. */
+  detail: WantedDetail;
+  /** Fruitless searches so far. */
+  attempts: number;
+  nextSearchAt: string | null;
+  /** Chosen quality profile; null = the default one. */
+  profileId: number | null;
   requestedBy: Person | null;
   addedAt: string;
+  download: WantedDownload | null;
+}
+
+export type WantedDetail =
+  | ""
+  | "no_results"
+  | "only_rejected"
+  | "search_error"
+  | "send_failed"
+  | "not_configured"
+  | "download_failed"
+  | "cancelled";
+
+export type DownloadStatus = "queued" | "downloading" | "completed" | "failed" | "imported";
+
+/** The current download of a wanted album, as everybody sees it. */
+export interface WantedDownload {
+  id: number;
+  status: DownloadStatus;
+  /** 0 to 1 */
+  progress: number;
+  /** Bytes per second */
+  speed: number;
+  /** Seconds, -1 = unknown */
+  eta: number;
+  format: string;
+  formatLabel: string;
+}
+
+/** An entry of the download activity. Release, indexer, client and error are only sent to admins. */
+export interface Download {
+  id: number;
+  mbid: string;
+  album: string;
+  artist: string;
+  title?: string;
+  indexer?: string;
+  protocol: "torrent" | "usenet";
+  format: string;
+  formatLabel: string;
+  score?: number;
+  size: number;
+  client?: string;
+  status: DownloadStatus;
+  progress: number;
+  speed: number;
+  eta: number;
+  error?: string;
+  manual: boolean;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  path?: string;
+}
+
+export interface ProwlarrConfig {
+  url: string;
+  apiKeySet: boolean;
+  enabled: boolean;
+}
+
+export type ClientKind = "qbittorrent" | "sabnzbd";
+
+export interface DownloadClient {
+  id: number;
+  kind: ClientKind;
+  name: string;
+  url: string;
+  username: string;
+  secretSet: boolean;
+  category: string;
+  savePath: string;
+  enabled: boolean;
+  priority: number;
+  active: number;
+}
+
+/** What the form sends. A missing or empty `secret` keeps the saved one. */
+export interface ClientInput {
+  kind: ClientKind;
+  name: string;
+  url: string;
+  username: string;
+  secret: string;
+  clearSecret?: boolean;
+  category: string;
+  savePath: string;
+  enabled: boolean;
+  priority: number;
+}
+
+export interface ConnectionTest {
+  ok: boolean;
+  code?: "unauthorized" | "unreachable" | "not_found" | "invalid";
+  message?: string;
+  version?: string;
+  indexers: number;
+  enabled: number;
+  notes?: string[];
+}
+
+export interface FormatInfo {
+  code: string;
+  label: string;
+  lossless: boolean;
+}
+
+export interface QualityProfile {
+  id: number;
+  name: string;
+  formats: string[];
+  cutoff: string;
+  minSeeders: number;
+  preferredWords: string[];
+  ignoredWords: string[];
+  default: boolean;
+  inUse: number;
+}
+
+export type ProfileInput = Pick<QualityProfile, "name" | "formats" | "cutoff" | "minSeeders" | "preferredWords" | "ignoredWords">;
+
+export interface Rejection {
+  code: string;
+  detail?: string;
+}
+
+export interface ReleaseCandidate {
+  guid: string;
+  indexerId: number;
+  indexer: string;
+  title: string;
+  protocol: "torrent" | "usenet";
+  size: number;
+  seeders: number | null;
+  leechers: number | null;
+  publishedAt: string | null;
+  format: string;
+  formatLabel: string;
+  score: number;
+  accepted: boolean;
+  rejections: Rejection[];
+}
+
+export interface ReleaseSearch {
+  queries: string[];
+  profile: QualityProfile;
+  results: ReleaseCandidate[];
 }
 
 export class ApiError extends Error {
@@ -664,6 +820,26 @@ export const api = {
   removeMonitored: (mbid: string) => request<void>("DELETE", `/api/monitored/${mbid}`),
   wanted: (signal?: AbortSignal) => get<{ items: WantedAlbum[] }>("/api/wanted", signal).then((r) => r.items),
   removeWanted: (mbid: string) => request<void>("DELETE", `/api/wanted/${mbid}`),
+  downloads: (signal?: AbortSignal) => get<{ items: Download[] }>("/api/downloads", signal).then((r) => r.items),
+  cancelDownload: (id: number, deleteFiles: boolean) => request<void>("DELETE", `/api/downloads/${id}${qs({ files: deleteFiles ? 1 : undefined })}`),
+  searchReleases: (mbid: string, signal?: AbortSignal) => request<ReleaseSearch>("POST", `/api/wanted/${mbid}/search`, undefined, signal),
+  grabRelease: (mbid: string, c: Pick<ReleaseCandidate, "indexerId" | "guid">) =>
+    request<Download>("POST", `/api/wanted/${mbid}/grab`, { indexerId: c.indexerId, guid: c.guid }),
+  retryWanted: (mbid: string, clearBlocklist = false) => request<void>("POST", `/api/wanted/${mbid}/retry`, { clearBlocklist }),
+  setWantedProfile: (mbid: string, profileId: number | null) => request<void>("PUT", `/api/wanted/${mbid}/profile`, { profileId }),
+  prowlarr: () => get<ProwlarrConfig>("/api/settings/prowlarr"),
+  setProwlarr: (c: { url?: string; apiKey?: string; clearApiKey?: boolean; enabled?: boolean }) => request<ProwlarrConfig>("PUT", "/api/settings/prowlarr", c),
+  testProwlarr: (c: { url: string; apiKey: string }) => request<ConnectionTest>("POST", "/api/settings/prowlarr/test", c),
+  downloadClients: () => get<{ items: DownloadClient[] }>("/api/download-clients").then((r) => r.items),
+  createDownloadClient: (c: ClientInput) => request<DownloadClient>("POST", "/api/download-clients", c),
+  updateDownloadClient: (id: number, c: Partial<ClientInput>) => request<DownloadClient>("PATCH", `/api/download-clients/${id}`, c),
+  deleteDownloadClient: (id: number) => request<void>("DELETE", `/api/download-clients/${id}`),
+  testDownloadClient: (c: Partial<ClientInput> & { id?: number }) => request<ConnectionTest>("POST", "/api/download-clients/test", c),
+  qualityProfiles: () => get<{ items: QualityProfile[]; formats: FormatInfo[] }>("/api/quality-profiles"),
+  createQualityProfile: (p: ProfileInput) => request<QualityProfile>("POST", "/api/quality-profiles", p),
+  updateQualityProfile: (id: number, p: Partial<ProfileInput>) => request<QualityProfile>("PATCH", `/api/quality-profiles/${id}`, p),
+  deleteQualityProfile: (id: number) => request<void>("DELETE", `/api/quality-profiles/${id}`),
+  setDefaultQualityProfile: (id: number) => request<void>("POST", `/api/quality-profiles/${id}/default`),
   requestSettings: () => get<RequestSettings>("/api/settings/requests"),
   setRequestSettings: (s: Partial<RequestSettings>) => request<RequestSettings>("PUT", "/api/settings/requests", s),
   requestOverrides: () =>

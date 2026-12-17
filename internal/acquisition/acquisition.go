@@ -6,8 +6,9 @@
 // may not be in the library (search results, artist discographies) is cached
 // in the catalog tables so page views don't cost MusicBrainz requests.
 //
-// Nothing is searched or downloaded here yet; wanted albums wait for the
-// search and download pipeline that builds on this package.
+// Wanted albums are searched through Prowlarr, the best release goes to a
+// download client (qBittorrent or SABnzbd) and a background job follows the
+// download (see Run). Matching and scoring of releases is in package release.
 package acquisition
 
 import (
@@ -24,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
+	"github.com/jeansy91/fjolka/internal/prowlarr"
 	"github.com/jeansy91/fjolka/internal/settings"
 )
 
@@ -104,6 +106,20 @@ type Service struct {
 	// refresh serializes discography refreshes: MusicBrainz is rate limited
 	// anyway, and a second visitor then finds the cache filled.
 	refresh sync.Mutex
+
+	keys           Sealer
+	version        string
+	searchInterval time.Duration
+	clientTimeout  time.Duration
+	wake           chan struct{}
+
+	// mu guards the fields below.
+	mu          sync.Mutex
+	prowlarr    *prowlarr.Client
+	prowlarrURL string
+	prowlarrKey string
+	searches    map[string]cachedSearch
+	clientDown  map[int64]bool
 }
 
 // Options configure a Service.
@@ -119,6 +135,14 @@ type Options struct {
 	CoverArtURL string
 	Version     string
 	Log         *slog.Logger
+	// Keys encrypt the secrets of download clients and Prowlarr. Without
+	// them secrets can't be stored.
+	Keys Sealer
+	// SearchInterval is the minimum time between two Prowlarr searches
+	// (default 1 second; negative disables the limit, for tests).
+	SearchInterval time.Duration
+	// ClientTimeout is the timeout of requests to download clients (default 30 seconds).
+	ClientTimeout time.Duration
 	// Now is for tests.
 	Now func() time.Time
 }
@@ -133,6 +157,8 @@ func New(o Options) *Service {
 	return &Service{
 		pool: o.Pool, settings: o.Settings, mb: o.MB, online: o.Online, log: o.Log, now: o.Now,
 		covers: newCoverFetcher(o.CoverArtURL, o.Version),
+		keys:   o.Keys, version: o.Version, searchInterval: o.SearchInterval, clientTimeout: o.ClientTimeout,
+		wake: make(chan struct{}, 1),
 	}
 }
 
@@ -330,6 +356,9 @@ type Info struct {
 	ResetsAt  *time.Time `json:"resetsAt"`
 	// Pending is the number of requests waiting for approval; admins only.
 	Pending int `json:"pending"`
+	// DownloadsConfigured is true when Prowlarr and a download client are
+	// set up, so wanted albums are searched and downloaded.
+	DownloadsConfigured bool `json:"downloadsConfigured"`
 }
 
 // Info returns the person's effective rules and how much of the quota they
@@ -355,6 +384,9 @@ func (s *Service) Info(ctx context.Context, who Actor) (Info, error) {
 		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM requests WHERE status = 'pending'`).Scan(&in.Pending); err != nil {
 			return Info{}, err
 		}
+	}
+	if in.DownloadsConfigured, err = s.Configured(ctx); err != nil {
+		return Info{}, err
 	}
 	return in, nil
 }

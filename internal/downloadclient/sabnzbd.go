@@ -1,0 +1,256 @@
+package downloadclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// SABnzbd uses the HTTP API at /api with mode=..., apikey=... and output=json.
+type SABnzbd struct {
+	cfg  Config
+	http *http.Client
+}
+
+func newSABnzbd(c Config) *SABnzbd {
+	return &SABnzbd{cfg: c, http: &http.Client{Timeout: c.Timeout}}
+}
+
+// call runs one API call and decodes the JSON answer. SABnzbd reports errors
+// as {"status": false, "error": "..."}, mostly with status 200.
+func (s *SABnzbd) call(ctx context.Context, params url.Values, file []byte, out any) error {
+	params.Set("output", "json")
+	params.Set("apikey", s.cfg.Secret)
+	var body io.Reader
+	method := http.MethodGet
+	contentType := ""
+	if file != nil {
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		fw, err := w.CreateFormFile("name", params.Get("nzbname")+".nzb")
+		if err != nil {
+			return err
+		}
+		_, _ = fw.Write(file)
+		_ = w.Close()
+		body, method, contentType = &buf, http.MethodPost, w.FormDataContentType()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, s.cfg.URL+"/api?"+params.Encode(), body)
+	if err != nil {
+		return err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	res, err := s.http.Do(req)
+	if err != nil {
+		return cleanError(err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		return ErrAuth
+	}
+	if res.StatusCode != http.StatusOK {
+		return httpError(res)
+	}
+	var probe struct {
+		Status any    `json:"status"`
+		Error  string `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return ErrNotClient
+	}
+	if probe.Error != "" {
+		if strings.Contains(strings.ToLower(probe.Error), "api key") {
+			return ErrAuth
+		}
+		return errors.New(probe.Error)
+	}
+	if out == nil {
+		return nil
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return ErrNotClient
+	}
+	return nil
+}
+
+func (s *SABnzbd) Test(ctx context.Context) (Info, error) {
+	// version needs no API key, so the key is checked with a call that does.
+	var v struct {
+		Version string `json:"version"`
+	}
+	if err := s.call(ctx, url.Values{"mode": {"version"}}, nil, &v); err != nil {
+		return Info{}, err
+	}
+	if v.Version == "" {
+		return Info{}, ErrNotClient
+	}
+	var c struct {
+		Categories []string `json:"categories"`
+	}
+	if err := s.call(ctx, url.Values{"mode": {"get_cats"}}, nil, &c); err != nil {
+		return Info{}, err
+	}
+	info := Info{Version: v.Version}
+	if s.cfg.Category != "" {
+		found := false
+		for _, name := range c.Categories {
+			found = found || strings.EqualFold(name, s.cfg.Category)
+		}
+		if !found {
+			info.Notes = append(info.Notes, NoteCategoryMissing)
+		}
+	}
+	return info, nil
+}
+
+func (s *SABnzbd) Add(ctx context.Context, r AddRequest) (string, error) {
+	p := url.Values{"nzbname": {r.Title}}
+	if r.Category != "" {
+		p.Set("cat", r.Category)
+	}
+	if len(r.File) == 0 {
+		return "", errors.New("nothing to add")
+	}
+	p.Set("mode", "addfile")
+	var out struct {
+		Status bool     `json:"status"`
+		IDs    []string `json:"nzo_ids"`
+	}
+	if err := s.call(ctx, p, r.File, &out); err != nil {
+		return "", err
+	}
+	if !out.Status || len(out.IDs) == 0 {
+		return "", ErrRefused
+	}
+	return out.IDs[0], nil
+}
+
+type sabSlot struct {
+	ID         string `json:"nzo_id"`
+	Filename   string `json:"filename"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Percentage string `json:"percentage"`
+	MB         string `json:"mb"`
+	MBLeft     string `json:"mbleft"`
+	TimeLeft   string `json:"timeleft"`
+	Storage    string `json:"storage"`
+	FailMsg    string `json:"fail_message"`
+	Bytes      int64  `json:"bytes"`
+}
+
+func (s *SABnzbd) List(ctx context.Context, f Query) ([]Item, error) {
+	p := url.Values{"mode": {"queue"}}
+	if len(f.Refs) > 0 {
+		p.Set("nzo_ids", strings.Join(f.Refs, ","))
+	}
+	var q struct {
+		Queue struct {
+			Slots    []sabSlot `json:"slots"`
+			KBPerSec string    `json:"kbpersec"`
+		} `json:"queue"`
+	}
+	if err := s.call(ctx, p, nil, &q); err != nil {
+		return nil, err
+	}
+	var items []Item
+	speed := int64(atof(q.Queue.KBPerSec) * 1024)
+	for _, sl := range q.Queue.Slots {
+		it := Item{Ref: sl.ID, Name: sl.Filename, ETA: parseClock(sl.TimeLeft)}
+		it.Progress = clamp01(atof(sl.Percentage) / 100)
+		it.Size = int64(atof(sl.MB) * 1024 * 1024)
+		switch strings.ToLower(sl.Status) {
+		case "queued", "paused", "propagating", "grabbing":
+			it.State = Queued
+		default:
+			it.State = Downloading
+			if strings.EqualFold(sl.Status, "downloading") {
+				it.Speed, speed = speed, 0
+			}
+		}
+		items = append(items, it)
+	}
+
+	h := url.Values{"mode": {"history"}, "limit": {"100"}}
+	if len(f.Refs) > 0 {
+		h.Set("nzo_ids", strings.Join(f.Refs, ","))
+	} else if f.Category != "" {
+		h.Set("cat", f.Category)
+	}
+	var hist struct {
+		History struct {
+			Slots []sabSlot `json:"slots"`
+		} `json:"history"`
+	}
+	if err := s.call(ctx, h, nil, &hist); err != nil {
+		return nil, err
+	}
+	for _, sl := range hist.History.Slots {
+		it := Item{Ref: sl.ID, Name: sl.Name, Size: sl.Bytes, ETA: -1, Speed: 0}
+		switch strings.ToLower(sl.Status) {
+		case "completed":
+			it.State, it.Progress, it.Path, it.ETA = Completed, 1, sl.Storage, 0
+		case "failed":
+			it.State, it.Error = Failed, sl.FailMsg
+			if it.Error == "" {
+				it.Error = "failed"
+			}
+		default: // queued for post-processing, verifying, repairing, extracting, moving ...
+			it.State, it.Progress = Downloading, 0.99
+		}
+		items = append(items, it)
+	}
+	return items, nil
+}
+
+func (s *SABnzbd) Remove(ctx context.Context, ref string, deleteFiles bool) error {
+	del := "0"
+	if deleteFiles {
+		del = "1"
+	}
+	var firstErr error
+	for _, mode := range []string{"queue", "history"} {
+		err := s.call(ctx, url.Values{"mode": {mode}, "name": {"delete"}, "value": {ref}, "del_files": {del}}, nil, nil)
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func atof(s string) float64 {
+	f, _ := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	return f
+}
+
+func clamp01(f float64) float64 {
+	return min(1, max(0, f))
+}
+
+// parseClock reads "H:MM:SS", "MM:SS" or "D:HH:MM:SS" into seconds, -1 when unreadable.
+func parseClock(s string) int64 {
+	parts := strings.Split(strings.TrimSpace(s), ":")
+	if len(parts) < 2 || len(parts) > 4 {
+		return -1
+	}
+	mult := []int64{1, 60, 3600, 86400}
+	var n int64
+	for i, p := range parts {
+		v, err := strconv.ParseInt(p, 10, 64)
+		if err != nil || v < 0 {
+			return -1
+		}
+		n += v * mult[len(parts)-1-i]
+	}
+	return n
+}

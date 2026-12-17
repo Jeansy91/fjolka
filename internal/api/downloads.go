@@ -1,0 +1,342 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"github.com/jeansy91/fjolka/internal/acquisition"
+	"github.com/jeansy91/fjolka/internal/release"
+)
+
+// decode reads a small JSON body.
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return false
+	}
+	return true
+}
+
+// prowlarrConfig is how Prowlarr is set up (admin). The key is never returned.
+//
+//	GET /api/settings/prowlarr → {"url", "apiKeySet", "enabled"}
+func (s *Server) prowlarrConfig(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.acq.ProwlarrConfig(r.Context())
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, cfg)
+}
+
+// setProwlarrConfig changes it; fields that are missing stay as they are.
+//
+//	PUT /api/settings/prowlarr {"url", "apiKey", "clearApiKey", "enabled"}
+func (s *Server) setProwlarrConfig(w http.ResponseWriter, r *http.Request) {
+	var in acquisition.ProwlarrInput
+	if !decode(w, r, &in) {
+		return
+	}
+	cfg, err := s.acq.SetProwlarrConfig(r.Context(), in)
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	writeJSON(w, r, cfg)
+}
+
+// testProwlarr checks a connection. It always answers 200: "ok": false says what is wrong.
+//
+//	POST /api/settings/prowlarr/test {"url", "apiKey"}  (empty = the saved ones)
+func (s *Server) testProwlarr(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		URL    string `json:"url"`
+		APIKey string `json:"apiKey"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	res, err := s.acq.TestProwlarr(r.Context(), in.URL, in.APIKey)
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, res)
+}
+
+// downloadClients lists the download clients (admin). Secrets are never returned.
+//
+//	GET /api/download-clients
+func (s *Server) downloadClients(w http.ResponseWriter, r *http.Request) {
+	items, err := s.acq.DownloadClients(r.Context())
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
+
+// createDownloadClient adds one.
+//
+//	POST /api/download-clients {"kind": "qbittorrent"|"sabnzbd", "name", "url", "username", "secret", "category", "savePath", "enabled", "priority"}
+func (s *Server) createDownloadClient(w http.ResponseWriter, r *http.Request) {
+	var in acquisition.ClientInput
+	if !decode(w, r, &in) {
+		return
+	}
+	c, err := s.acq.CreateDownloadClient(r.Context(), in)
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(c)
+}
+
+// updateDownloadClient changes one; missing fields stay, an empty secret stays.
+//
+//	PATCH /api/download-clients/{id}
+func (s *Server) updateDownloadClient(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var in acquisition.ClientInput
+	if !decode(w, r, &in) {
+		return
+	}
+	c, err := s.acq.UpdateDownloadClient(r.Context(), id, in)
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	writeJSON(w, r, c)
+}
+
+// deleteDownloadClient removes one.
+//
+//	DELETE /api/download-clients/{id}
+func (s *Server) deleteDownloadClient(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	if err := s.acq.DeleteDownloadClient(r.Context(), id); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// testDownloadClient checks a connection with the values from the form; with
+// an "id", fields that are empty come from the saved client. Answers 200 with "ok".
+//
+//	POST /api/download-clients/test {"id", "kind", "url", "username", "secret", "category"}
+func (s *Server) testDownloadClient(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID int64 `json:"id"`
+		acquisition.ClientInput
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	res, err := s.acq.TestDownloadClient(r.Context(), in.ID, in.ClientInput)
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, res)
+}
+
+// qualityProfiles lists the profiles and the formats they can allow (admin).
+//
+//	GET /api/quality-profiles → {"items": [...], "formats": [{"code", "label", "lossless"}]}
+func (s *Server) qualityProfiles(w http.ResponseWriter, r *http.Request) {
+	items, err := s.acq.Profiles(r.Context())
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items, "formats": release.Formats})
+}
+
+// POST /api/quality-profiles {"name", "formats", "cutoff", "minSeeders", "preferredWords", "ignoredWords"}
+func (s *Server) createQualityProfile(w http.ResponseWriter, r *http.Request) {
+	var in acquisition.ProfileInput
+	if !decode(w, r, &in) {
+		return
+	}
+	p, err := s.acq.CreateProfile(r.Context(), in)
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(p)
+}
+
+// PATCH /api/quality-profiles/{id}
+func (s *Server) updateQualityProfile(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var in acquisition.ProfileInput
+	if !decode(w, r, &in) {
+		return
+	}
+	p, err := s.acq.UpdateProfile(r.Context(), id, in)
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	writeJSON(w, r, p)
+}
+
+// DELETE /api/quality-profiles/{id}
+func (s *Server) deleteQualityProfile(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	if err := s.acq.DeleteProfile(r.Context(), id); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// POST /api/quality-profiles/{id}/default
+func (s *Server) defaultQualityProfile(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	if err := s.acq.SetDefaultProfile(r.Context(), id); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// downloads lists active and recent downloads: all of them for admins, those of
+// their own wishes for members (without release, indexer, client and error details).
+//
+//	GET /api/downloads
+func (s *Server) downloads(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r)
+	var who int64
+	if !u.IsAdmin() {
+		who = u.ID
+	}
+	items, err := s.acq.Downloads(r.Context(), who)
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	if !u.IsAdmin() {
+		for i := range items {
+			items[i] = items[i].Redact()
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
+
+// cancelDownload stops a download, removes it from the client and blocklists the release (admin).
+//
+//	DELETE /api/downloads/{id}?files=1
+func (s *Server) cancelDownload(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	if err := s.acq.CancelDownload(r.Context(), id, r.URL.Query().Get("files") == "1"); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// searchWanted searches for releases of a wanted album and returns all of them
+// with score and rejection reasons (admin). It can take a while.
+//
+//	POST /api/wanted/{mbid}/search
+func (s *Server) searchWanted(w http.ResponseWriter, r *http.Request) {
+	res, err := s.acq.SearchAlbum(r.Context(), r.PathValue("mbid"))
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, res)
+}
+
+// grabWanted sends a result of the last search to a download client (admin).
+//
+//	POST /api/wanted/{mbid}/grab {"indexerId": 3, "guid": "..."}
+func (s *Server) grabWanted(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IndexerID int    `json:"indexerId"`
+		GUID      string `json:"guid"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	d, err := s.acq.Grab(r.Context(), r.PathValue("mbid"), in.IndexerID, in.GUID)
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(d)
+}
+
+// retryWanted searches an album again now (admin); "clearBlocklist" allows
+// releases that failed before.
+//
+//	POST /api/wanted/{mbid}/retry {"clearBlocklist": false}
+func (s *Server) retryWanted(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ClearBlocklist bool `json:"clearBlocklist"`
+	}
+	if r.ContentLength != 0 && !decode(w, r, &in) {
+		return
+	}
+	if err := s.acq.Retry(r.Context(), r.PathValue("mbid"), in.ClearBlocklist); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// setWantedProfile picks the quality profile of an album; null means the default (admin).
+//
+//	PUT /api/wanted/{mbid}/profile {"profileId": 2}
+func (s *Server) setWantedProfile(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ProfileID *int64 `json:"profileId"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if err := s.acq.SetWantedProfile(r.Context(), r.PathValue("mbid"), in.ProfileID); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

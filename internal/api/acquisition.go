@@ -47,7 +47,39 @@ func (s *Server) acqFail(w http.ResponseWriter, r *http.Request, err error) {
 		writeCode(w, http.StatusConflict, "already_monitored", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrNotPending):
 		writeCode(w, http.StatusConflict, "not_pending", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrNotConfigured):
+		writeCode(w, http.StatusConflict, "not_configured", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrNoClient):
+		writeCode(w, http.StatusConflict, "no_client", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrExpired):
+		writeCode(w, http.StatusConflict, "expired", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrActiveDownload):
+		writeCode(w, http.StatusConflict, "download_active", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrNotCancellable):
+		writeCode(w, http.StatusConflict, "not_cancellable", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrDuplicateName):
+		writeCode(w, http.StatusConflict, "name_taken", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrDefaultProfile):
+		writeCode(w, http.StatusConflict, "default_profile", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrNoKey):
+		writeCode(w, http.StatusServiceUnavailable, "no_secret_key", err.Error(), nil)
 	default:
+		var bp acquisition.ErrBadProfile
+		var bc acquisition.ErrBadConfig
+		var up *acquisition.UpstreamError
+		switch {
+		case errors.As(err, &bp):
+			writeCode(w, http.StatusBadRequest, "bad_request", bp.Error(), nil)
+			return
+		case errors.As(err, &bc):
+			writeCode(w, http.StatusBadRequest, "bad_request", bc.Error(), nil)
+			return
+		case errors.As(err, &up):
+			// The message comes from the clients, which keep URLs and keys out of it.
+			s.log.Warn("indexer or download client failed", "err", err)
+			writeCode(w, http.StatusBadGateway, "upstream", up.Error(), nil)
+			return
+		}
 		s.fail(w, r, err)
 	}
 }
