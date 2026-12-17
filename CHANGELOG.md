@@ -12,6 +12,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Downloads: approved albums are searched through Prowlarr and sent to qBittorrent or SABnzbd, with quality profiles, release scoring, retries with backoff, a blocklist, manual search, live status for members and an activity list. Settings, Downloads is admin only.
 - Import: finished downloads are matched against the MusicBrainz releases of the wished album, tagged from the best one (junk tags and duplicate tag blocks removed), renamed with a template and filed into the library (copy, move or hard link, per-client path mapping for containers), with the cover as `cover.jpg` and/or embedded and lyrics fetched from LRCLIB as `.lrc` files. Doubtful matches wait in "Import prüfen" for an admin; the album then appears in the library and leaves "Missing from your library".
 
+### Changed
+
+- Artist pages show albums and "Appears on" as one scrollable row with a "Show all" link to a new discography page (newest or oldest first), so similar artists and missing albums stay close to the top. "Appears on" now lists up to 60 albums.
+- The MusicBrainz discography of an artist on the wishes side uses tabs (Albums, EPs, Singles, Live/compilations and more) with counts instead of long stacked sections.
+- Release cards show availability on the cover: a check and a play button for albums in the library, a status badge for wanted or requested ones, and a "+" button to wish the rest. Albums not in the library are slightly dimmed.
+- Admins change the cover, remove a logo or restore the original from a button on the album cover instead of the album menu.
+- Box sets with three or more discs and a long track list show each disc as a collapsible row with track count, length and a play button.
+
 ### Security
 
 - Import: only regular files are taken over (no links, pipes or devices), `.lrc` files are limited to 1 MiB of UTF-8 text and cover images to 20 MiB; lyrics files next to library tracks are read with the same limits.

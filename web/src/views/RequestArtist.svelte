@@ -1,6 +1,7 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type AcqAlbum, type Discography } from "../lib/api";
+  import { number } from "../lib/format";
   import { prefs } from "../lib/prefs.svelte";
   import { requests } from "../lib/requests.svelte";
   import { session } from "../lib/session.svelte";
@@ -36,8 +37,8 @@
     return () => ctrl.abort();
   });
 
-  // Albums and EPs are open; singles and the rest are many and rarely wanted.
-  let open = $state({ albums: true, eps: true, singles: false, others: false });
+  type TabKey = "albums" | "eps" | "singles" | "others";
+  // Only non-empty groups get a tab.
   const sections = $derived(
     data
       ? ([
@@ -45,9 +46,28 @@
           { key: "eps", title: m.req_disc_eps(), items: data.groups.eps },
           { key: "singles", title: m.req_disc_singles(), items: data.groups.singles },
           { key: "others", title: m.req_disc_others(), items: data.groups.others },
-        ] as const).filter((s) => s.items.length)
+        ] as { key: TabKey; title: string; items: AcqAlbum[] }[]).filter((s) => s.items.length)
       : [],
   );
+  let picked = $state<TabKey | null>(null);
+  $effect(() => {
+    mbid;
+    picked = null;
+  });
+  const current = $derived(sections.find((s) => s.key === picked) ?? sections[0]);
+
+  function onTabKey(e: KeyboardEvent) {
+    const i = sections.findIndex((s) => s.key === current?.key);
+    let n = i;
+    if (e.key === "ArrowRight") n = (i + 1) % sections.length;
+    else if (e.key === "ArrowLeft") n = (i - 1 + sections.length) % sections.length;
+    else if (e.key === "Home") n = 0;
+    else if (e.key === "End") n = sections.length - 1;
+    else return;
+    e.preventDefault();
+    picked = sections[n].key;
+    document.getElementById(`disc-tab-${picked}`)?.focus();
+  }
   const total = $derived(sections.reduce((n, s) => n + s.items.length, 0));
 
   function mark(a: AcqAlbum, s: "wanted" | "requested") {
@@ -137,25 +157,30 @@
         <p class="note">{m.req_disc_stale({ date: dateFmt.format(new Date(data.fetchedAt)) })}</p>
       {/if}
 
-      {#each sections as s (s.key)}
-        <section>
-          <div class="section-head">
-            <h2 class="section-title">{s.title} <span class="muted num count">{s.items.length}</span></h2>
-            {#if !open[s.key]}
-              <button type="button" class="btn btn-secondary" onclick={() => (open[s.key] = true)}>{m.req_disc_show({ count: String(s.items.length) })}</button>
-            {:else if s.key === "singles" || s.key === "others"}
-              <button type="button" class="btn btn-quiet" onclick={() => (open[s.key] = false)}>{m.req_disc_hide()}</button>
-            {/if}
+      {#if current}
+        <div class="tabs" role="tablist" aria-label={m.req_disc_tabs()}>
+          {#each sections as s (s.key)}
+            <button
+              type="button"
+              role="tab"
+              id={`disc-tab-${s.key}`}
+              aria-selected={current.key === s.key}
+              aria-controls="disc-panel"
+              tabindex={current.key === s.key ? 0 : -1}
+              class:active={current.key === s.key}
+              onclick={() => (picked = s.key)}
+              onkeydown={onTabKey}>{s.title} <span class="muted num count">{number(s.items.length, prefs.locale)}</span></button
+            >
+          {/each}
+        </div>
+        <div id="disc-panel" role="tabpanel" aria-labelledby={`disc-tab-${current.key}`}>
+          <div class="album-grid">
+            {#each current.items as album (album.mbid)}
+              <ReleaseCard {album} online={data.online} onchange={(st) => mark(album, st)} />
+            {/each}
           </div>
-          {#if open[s.key]}
-            <div class="album-grid">
-              {#each s.items as album (album.mbid)}
-                <ReleaseCard {album} online={data.online} onchange={(st) => mark(album, st)} />
-              {/each}
-            </div>
-          {/if}
-        </section>
-      {/each}
+        </div>
+      {/if}
       {#if !total}
         <p class="muted">{m.req_disc_empty()}</p>
       {/if}
@@ -221,24 +246,41 @@
     max-width: 720px;
     margin: 0 0 24px;
   }
-  section {
-    margin-bottom: 40px;
+  .tabs {
+    display: flex;
+    gap: 28px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-bottom: 1px solid var(--fj-line);
+    margin-bottom: 24px;
   }
-  .section-head {
+  .tabs button {
+    height: 48px;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 16px;
+    gap: 6px;
+    padding: 0;
+    background: none;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    margin-bottom: -1px;
+    font: inherit;
+    font-size: 16px;
+    white-space: nowrap;
+    color: var(--fj-muted);
+    cursor: pointer;
+  }
+  .tabs button.active {
+    color: var(--fj-text);
+    font-weight: 600;
+    border-bottom-color: var(--fj-text);
   }
   .count {
-    font-size: 16px;
+    font-size: 14px;
     font-weight: 500;
-    margin-left: 6px;
   }
-  .btn-quiet {
-    background: transparent;
-    color: var(--fj-text);
+  #disc-panel {
+    margin-bottom: 40px;
   }
   .skeleton {
     pointer-events: none;
@@ -280,6 +322,9 @@
       flex-direction: column;
       align-items: flex-start;
       gap: 18px;
+    }
+    .tabs {
+      gap: 20px;
     }
   }
 </style>

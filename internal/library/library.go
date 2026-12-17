@@ -331,7 +331,7 @@ func (l *Library) Artist(ctx context.Context, id, userID int64) (ArtistDetail, e
 		  FROM albums al JOIN artists ar ON ar.id = al.artist_id
 		 WHERE al.artist_id <> $1 AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.artist_id = $1)
 		 ORDER BY al.year DESC NULLS LAST, al.sort_key, al.id
-		 LIMIT 12`, id)
+		 LIMIT 60`, id)
 	if err != nil {
 		return d, err
 	}
