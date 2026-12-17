@@ -296,3 +296,41 @@ func TestValidMagnet(t *testing.T) {
 		}
 	}
 }
+
+func TestBadBaseURLRefusesRequests(t *testing.T) {
+	var hit atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hit.Store(true)
+		_, _ = w.Write([]byte(torrentBytes))
+	}))
+	defer srv.Close()
+	for _, base := range []string{"", "ftp://host", "file:///etc/passwd", "http://", "//host", "http://user:pw@" + strings.TrimPrefix(srv.URL, "http://"), "host:9696"} {
+		c := New(Options{BaseURL: base, APIKey: "k", Interval: -1})
+		if _, err := c.Indexers(context.Background()); err == nil {
+			t.Errorf("base %q: Indexers should fail", base)
+		}
+		if _, err := c.Fetch(context.Background(), Release{Protocol: "torrent", DownloadURL: srv.URL + "/x"}); err == nil {
+			t.Errorf("base %q: Fetch should fail", base)
+		}
+	}
+	if hit.Load() {
+		t.Error("a client without a valid address must not send requests")
+	}
+}
+
+func TestFetchStaysOnConfiguredHost(t *testing.T) {
+	var other atomic.Bool
+	o := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { other.Store(true) }))
+	defer o.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(torrentBytes)) }))
+	defer srv.Close()
+	c := New(Options{BaseURL: srv.URL, APIKey: "k", Interval: -1})
+	for _, link := range []string{o.URL + "/dl", "http://evil:x@" + strings.TrimPrefix(o.URL, "http://") + "/dl", "https://169.254.169.254/latest"} {
+		if _, err := c.Fetch(context.Background(), Release{Protocol: "torrent", DownloadURL: link}); err != nil {
+			t.Errorf("%s: %v", link, err)
+		}
+	}
+	if other.Load() {
+		t.Error("a link naming another host must be sent to the configured one")
+	}
+}
