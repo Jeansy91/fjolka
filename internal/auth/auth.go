@@ -40,6 +40,7 @@ var (
 	ErrLastAdmin          = errors.New("cannot remove the last admin")
 	ErrNotFound           = errors.New("user not found")
 	ErrNoSession          = errors.New("not logged in")
+	ErrInvalidRange       = errors.New("discovery range must be 0 to 4")
 )
 
 type User struct {
@@ -49,6 +50,8 @@ type User struct {
 	Role        Role       `json:"role"`
 	CreatedAt   time.Time  `json:"createdAt"`
 	LastLoginAt *time.Time `json:"lastLoginAt"`
+	// DiscoveryRange is the person's range for radios and mixes, 0..4.
+	DiscoveryRange int `json:"discoveryRange"`
 }
 
 func (u User) IsAdmin() bool { return u.Role == RoleAdmin }
@@ -102,11 +105,11 @@ func cleanDisplayName(display, fallback string) string {
 	return display
 }
 
-const userCols = `id, username, display_name, role, created_at, last_login_at`
+const userCols = `id, username, display_name, role, created_at, last_login_at, discovery_range`
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt)
+	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -199,7 +202,7 @@ func (s *Service) Login(ctx context.Context, username, password, clientIP, userA
 	var u User
 	var hash string
 	err := s.pool.QueryRow(ctx, `SELECT `+userCols+`, password_hash FROM users WHERE username_key = $1`, key).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &hash)
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Spend the same time as a real check so usernames can't be probed by timing.
 		_, _ = CheckPassword(dummyHash, password)
@@ -277,10 +280,10 @@ func (s *Service) Authenticate(ctx context.Context, token string) (u User, refre
 
 	var expires time.Time
 	err = s.pool.QueryRow(ctx, `
-		SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.last_login_at, s.expires_at
+		SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.last_login_at, u.discovery_range, s.expires_at
 		  FROM sessions s JOIN users u ON u.id = s.user_id
 		 WHERE s.token_hash = $1 AND s.expires_at > now()`, th[:]).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &expires)
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &expires)
 	if errors.Is(err, pgx.ErrNoRows) {
 		s.mu.Lock()
 		delete(s.cache, th)
@@ -351,6 +354,8 @@ type UserUpdate struct {
 	DisplayName *string `json:"displayName"`
 	Role        *Role   `json:"role"`
 	Password    *string `json:"password"`
+	// DiscoveryRange is 0..4.
+	DiscoveryRange *int `json:"discoveryRange"`
 }
 
 // UpdateUser applies admin changes to an account. Changing the password
@@ -368,6 +373,12 @@ func (s *Service) UpdateUser(ctx context.Context, id int64, upd UserUpdate) (Use
 	if upd.DisplayName != nil {
 		u.DisplayName = cleanDisplayName(*upd.DisplayName, u.Username)
 	}
+	if upd.DiscoveryRange != nil {
+		if *upd.DiscoveryRange < 0 || *upd.DiscoveryRange > 4 {
+			return User{}, ErrInvalidRange
+		}
+		u.DiscoveryRange = *upd.DiscoveryRange
+	}
 	if upd.Role != nil && *upd.Role != u.Role {
 		if *upd.Role != RoleAdmin && *upd.Role != RoleUser {
 			return User{}, fmt.Errorf("invalid role %q", *upd.Role)
@@ -379,7 +390,7 @@ func (s *Service) UpdateUser(ctx context.Context, id int64, upd UserUpdate) (Use
 		}
 		u.Role = *upd.Role
 	}
-	if _, err := tx.Exec(ctx, `UPDATE users SET display_name = $2, role = $3 WHERE id = $1`, u.ID, u.DisplayName, u.Role); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE users SET display_name = $2, role = $3, discovery_range = $4 WHERE id = $1`, u.ID, u.DisplayName, u.Role, u.DiscoveryRange); err != nil {
 		return User{}, err
 	}
 	if upd.Password != nil {
