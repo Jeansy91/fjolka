@@ -10,9 +10,8 @@
   import UpNext from "../components/UpNext.svelte";
   import { session } from "../lib/session.svelte";
 
-  const RANGE_KEY = "fjolka.discoveryRange";
-  let range = $state(Number(localStorage.getItem(RANGE_KEY) ?? 2) || 0);
-  $effect(() => localStorage.setItem(RANGE_KEY, String(range)));
+  import { discoveryRange } from "../lib/discoveryRange.svelte";
+  import { toast } from "../lib/toast.svelte";
 
   let picks = $state<Album[]>([]);
   let recent = $state<Album[]>([]);
@@ -55,6 +54,14 @@
     session.user ? m.greeting_name({ greeting: greetingWord, name: session.user.displayName }) : greetingWord,
   );
 
+  async function artistRadio(id: number) {
+    try {
+      if (!(await player.startRadio("artist", id))) toast.show(m.radio_nothing());
+    } catch {
+      toast.show(m.radio_failed());
+    }
+  }
+
   async function playAlbum(id: number) {
     const album = await api.album(id);
     player.playTracks(album.tracks, 0, `album:${id}`);
@@ -77,7 +84,7 @@
             <div class="muted greeting">{greeting}</div>
             <h1 class="page-title">{m.discover_title()}</h1>
           </div>
-          <DiscoveryRange bind:value={range} />
+          <DiscoveryRange value={discoveryRange.value} onchange={(v) => discoveryRange.set(v)} />
           <p class="hint muted">{m.range_hint()}</p>
         </section>
 
@@ -99,7 +106,7 @@
             <p class="why"><b>{m.fresh_why()}</b> {m.fresh_reason()}</p>
             <div class="fresh-actions">
               <button type="button" class="btn on-block" onclick={() => playAlbum(find.id)}>{m.play()}</button>
-              <button type="button" class="btn on-block-outline" disabled title={m.coming_soon()}>{m.artist_radio()}</button>
+              <button type="button" class="btn on-block-outline" onclick={() => artistRadio(find.artist.id)}>{m.artist_radio()}</button>
               {#if finds.length > 1}
                 <button
                   type="button"

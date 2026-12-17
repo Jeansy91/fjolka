@@ -215,6 +215,48 @@ export interface DiscoverySettings {
   online: boolean;
 }
 
+export type RadioKind = "track" | "artist";
+
+/** Why a track is in a radio; which fields are set depends on `code`. */
+export interface RadioReason {
+  code:
+    | "seed"
+    | "similar_track"
+    | "similar_artist"
+    | "same_artist"
+    | "co_listened"
+    | "liked"
+    | "often_played"
+    | "new_to_you"
+    | "deep_cut"
+    | "genre"
+    | "library";
+  artistId?: number;
+  artistName?: string;
+  trackId?: number;
+  trackTitle?: string;
+  genre?: string;
+}
+
+export interface RadioBatch {
+  seed: { kind: RadioKind; id: number; title?: string; name?: string; artistId: number; artistName: string };
+  /** Play context to report with plays, e.g. "radio:artist:12". */
+  context: string;
+  items: { track: Track; reason: RadioReason }[];
+}
+
+export interface RadioStation {
+  kind: "artist";
+  artist: Artist;
+  reason: { code: "top_artist" | "liked_song" | "new_for_you"; playCount?: number; trackTitle?: string; artistId?: number; artistName?: string };
+}
+
+export interface RadioStations {
+  top: RadioStation[];
+  liked: RadioStation[];
+  fresh: RadioStation[];
+}
+
 export type CoverPreference = "local" | "fill" | "clean";
 
 export interface ArtworkStatus {
@@ -355,6 +397,12 @@ export const api = {
   discoverySettings: () => get<DiscoverySettings>("/api/settings/discovery"),
   /** Stores the Last.fm API key; an empty string removes it. */
   setLastfmKey: (lastfmKey: string) => request<DiscoverySettings>("PUT", "/api/settings/discovery", { lastfmKey }),
+  radio: (seed: { kind: RadioKind; id: number }, o: { range: number; exclude?: number[]; limit?: number; after?: number }, signal?: AbortSignal) =>
+    get<RadioBatch>(
+      `/api/radio${qs({ seed: `${seed.kind}:${seed.id}`, range: o.range, exclude: o.exclude?.join(","), limit: o.limit, after: o.after })}`,
+      signal,
+    ),
+  radioStations: (signal?: AbortSignal) => get<RadioStations>("/api/radio/stations", signal),
   coverCandidates: (albumId: number, signal?: AbortSignal) =>
     get<CoverCandidates>(`/api/albums/${albumId}/cover/candidates`, signal),
   setCover: (albumId: number, pick: { candidate: string } | { source: "local" | "auto" }) =>

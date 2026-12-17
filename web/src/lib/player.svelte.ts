@@ -1,11 +1,25 @@
 // The audio player. The <audio> element lives outside the component tree,
 // so playback survives navigation and language switches.
-import { api, coverUrl, type Track } from "./api";
+import { api, coverUrl, type RadioKind, type RadioReason, type Track } from "./api";
+import { discoveryRange } from "./discoveryRange.svelte";
 import { covers } from "./covers.svelte";
 import { streaming } from "./stream.svelte";
 
 // A play shorter than this isn't reported (accidental clicks).
 const MIN_REPORT_MS = 1000;
+
+// A radio fetches its next batch when this many songs or fewer are left.
+const RADIO_REFILL_AT = 5;
+// How many song IDs a radio request excludes (the server accepts 500).
+const RADIO_EXCLUDE_MAX = 500;
+
+/** The radio that is feeding the queue. */
+export interface ActiveRadio {
+  kind: RadioKind;
+  id: number;
+  /** Shown as "Radio: <label>": the artist's name or the song's title. */
+  label: string;
+}
 
 class Player {
   queue = $state<Track[]>([]);
@@ -20,6 +34,17 @@ class Player {
 
   /** Where the queue came from, e.g. "album:12"; stored with plays. */
   context = "";
+
+  /** Set while a radio keeps the queue filled; null otherwise. */
+  radio = $state<ActiveRadio | null>(null);
+  // Why each radio song is in the queue, by queue key.
+  private reasons = $state<Record<number, RadioReason>>({});
+  // Songs this radio already queued or played, oldest first.
+  private radioSeen: number[] = [];
+  private radioLoading = false;
+  private radioDone = false;
+  // Bumped whenever a radio starts or ends, so late answers are dropped.
+  private radioGen = 0;
 
   private audio: HTMLAudioElement;
   // Listening time of the current track, counted from timeupdate deltas so
@@ -89,15 +114,93 @@ class Player {
     return this.queue.slice(this.index + 1);
   }
 
-  /** Replace the queue and start playing at `start`. */
+  /** The reason a queued song is in the radio, if a radio is active. */
+  reasonAt(index: number): RadioReason | undefined {
+    return this.radio ? this.reasons[this.keys[index]] : undefined;
+  }
+
+  /** Replace the queue and start playing at `start`. Ends a radio. */
   playTracks(tracks: Track[], start = 0, context = "") {
     if (tracks.length === 0) return;
+    this.stopRadio();
+    this.startQueue(tracks, start, context);
+  }
+
+  private startQueue(tracks: Track[], start: number, context: string) {
     this.report(true);
     // A copy: the queue is edited in place and must not change the caller's list.
     this.queue = [...tracks];
     this.keys = tracks.map(() => this.nextKey++);
     this.context = context;
+    this.reasons = {};
     this.load(Math.min(Math.max(start, 0), tracks.length - 1));
+  }
+
+  /**
+   * Start a song or artist radio and play its first batch. Resolves to false
+   * when the radio has no songs. Errors are thrown (nothing changes then).
+   */
+  async startRadio(kind: RadioKind, id: number): Promise<boolean> {
+    const gen = ++this.radioGen;
+    const batch = await api.radio({ kind, id }, { range: discoveryRange.current(), limit: 20 });
+    if (gen !== this.radioGen) return true; // another playback or radio took over
+    if (batch.items.length === 0) return false;
+    this.stopRadio(); // a radio that was running must not refill the new queue
+    this.startQueue(
+      batch.items.map((i) => i.track),
+      0,
+      batch.context,
+    );
+    this.radio = { kind, id, label: (kind === "track" ? batch.seed.title : batch.seed.name) ?? batch.seed.artistName };
+    this.radioSeen = batch.items.map((i) => i.track.id);
+    this.radioDone = false;
+    this.radioLoading = false;
+    this.keys.forEach((k, i) => (this.reasons[k] = batch.items[i].reason));
+    this.refillRadio();
+    return true;
+  }
+
+  /** Leave radio mode. The queue and the current song stay as they are. */
+  stopRadio() {
+    this.radioGen++;
+    this.radio = null;
+    this.radioSeen = [];
+    this.radioLoading = false;
+    this.radioDone = false;
+  }
+
+  /** Append the next batch when the queue of a radio runs low. */
+  private async refillRadio() {
+    const radio = this.radio;
+    if (!radio || this.radioLoading || this.radioDone) return;
+    if (this.queue.length - this.index - 1 > RADIO_REFILL_AT) return;
+    const gen = this.radioGen;
+    this.radioLoading = true;
+    try {
+      // Everything played or queued so far, newest last, without duplicates.
+      const all = [...this.radioSeen, ...this.queue.map((t) => t.id)];
+      const exclude = [...new Set(all.reverse())].reverse().slice(-RADIO_EXCLUDE_MAX);
+      const batch = await api.radio(
+        { kind: radio.kind, id: radio.id },
+        { range: discoveryRange.current(), limit: 20, exclude, after: this.queue[this.queue.length - 1]?.id },
+      );
+      if (gen !== this.radioGen) return;
+      if (batch.items.length === 0) {
+        this.radioDone = true;
+        return;
+      }
+      const tracks = batch.items.map((i) => i.track);
+      const keys = tracks.map(() => this.nextKey++);
+      this.queue.push(...tracks);
+      this.keys.push(...keys);
+      keys.forEach((k, i) => (this.reasons[k] = batch.items[i].reason));
+      this.radioSeen.push(...tracks.map((t) => t.id));
+      if (this.radioSeen.length > RADIO_EXCLUDE_MAX * 2) this.radioSeen.splice(0, this.radioSeen.length - RADIO_EXCLUDE_MAX);
+    } catch {
+      // The next song change tries again.
+    } finally {
+      if (gen === this.radioGen) this.radioLoading = false;
+    }
   }
 
   /** Play the songs in random order. */
@@ -132,6 +235,7 @@ class Player {
     if (index <= this.index || index >= this.queue.length) return;
     this.queue.splice(index, 1);
     this.keys.splice(index, 1);
+    this.refillRadio();
   }
 
   /** Move an upcoming song to another upcoming position. */
@@ -148,6 +252,7 @@ class Player {
   clearUpcoming() {
     this.queue.splice(this.index + 1);
     this.keys.splice(this.index + 1);
+    this.refillRadio();
   }
 
   playAt(index: number) {
@@ -225,6 +330,7 @@ class Player {
 
   /** Stop and forget the queue, e.g. on sign-out. */
   reset() {
+    this.stopRadio();
     this.report(true);
     this.audio.pause();
     this.audio.removeAttribute("src");
@@ -271,6 +377,7 @@ class Player {
     this.duration = track.durationMs / 1000;
     this.fellBack = false;
     this.setSource(0, true);
+    this.refillRadio();
     if ("mediaSession" in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title,
