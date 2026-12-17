@@ -1,0 +1,24 @@
+name: Dependency review
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    # Needs the dependency graph API, which private repositories only get with
+    # GitHub Advanced Security. Starts on its own once the repository is public.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+          # The result is visible in the job summary and as a failed check. A PR
+          # comment would need pull-requests: write, which is not worth granting.
+          comment-summary-in-pr: never
