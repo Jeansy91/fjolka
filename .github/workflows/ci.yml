@@ -207,6 +207,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Scan image with Trivy
+        id: trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: fjolka:scan
@@ -216,6 +217,17 @@ jobs:
           ignore-unfixed: true
           limit-severities-for-sarif: true
           exit-code: "1"
+      # The SARIF file is not readable in the log, so list the findings as a table.
+      - name: Show Trivy findings
+        if: failure() && steps.trivy.outcome == 'failure'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: fjolka:scan
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          skip-setup-trivy: true
+          exit-code: "0"
       # Code scanning needs a public repository (or GitHub Advanced Security),
       # and fork pull requests get a read-only token. In those cases the result
       # stays in the log and the job status.

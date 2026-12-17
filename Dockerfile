@@ -26,7 +26,9 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 FROM alpine:3.24
 # ffmpeg converts formats the browser can't play and lowers the bitrate
 # for mobile listening.
-RUN apk add --no-cache ca-certificates tzdata ffmpeg \
+# apk upgrade pulls security fixes the base image does not have yet.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache ca-certificates tzdata ffmpeg \
  && adduser -D -H -u 1000 fjolka \
  && install -d -o fjolka -g fjolka /cache
 COPY --from=server /out/fjolka /usr/local/bin/fjolka

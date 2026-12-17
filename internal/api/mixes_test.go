@@ -219,8 +219,12 @@ func TestFreshAlbums(t *testing.T) {
 	// Played Artist 1; Artist 2 is similar and never played, Artist 4 is unrelated.
 	ctx := context.Background()
 	var a1, a2, t1 int64
-	pool.QueryRow(ctx, `SELECT ar.id, t.id FROM artists ar JOIN tracks t ON t.artist_id = ar.id WHERE ar.name = 'Artist 1'`).Scan(&a1, &t1)
-	pool.QueryRow(ctx, `SELECT id FROM artists WHERE name = 'Artist 2'`).Scan(&a2)
+	if err := pool.QueryRow(ctx, `SELECT ar.id, t.id FROM artists ar JOIN tracks t ON t.artist_id = ar.id WHERE ar.name = 'Artist 1'`).Scan(&a1, &t1); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT id FROM artists WHERE name = 'Artist 2'`).Scan(&a2); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pool.Exec(ctx, `INSERT INTO artist_similarity (artist_id, source, similar_key, similar_name, similar_artist_id, score)
 		VALUES ($1, 'lastfm', $2::text, 'x', $3::bigint, 1)`, a1, fmt.Sprint(a2), a2); err != nil {
 		t.Fatal(err)

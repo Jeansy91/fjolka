@@ -47,8 +47,11 @@ func TestLimiter(t *testing.T) {
 
 func TestLimiterReserveRelease(t *testing.T) {
 	l := newLimiter(2, 60e9)
-	if !l.reserve("a") || !l.reserve("a") {
-		t.Fatal("two reservations fit")
+	if !l.reserve("a") {
+		t.Fatal("first reservation fits")
+	}
+	if !l.reserve("a") {
+		t.Fatal("second reservation fits")
 	}
 	if l.reserve("a") {
 		t.Fatal("third must be refused")

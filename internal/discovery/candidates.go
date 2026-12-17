@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -207,7 +208,7 @@ func (e *Engine) resolve(ctx context.Context, userID int64, seed Seed) (*seedCtx
 }
 
 func notFound(err error) error {
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return library.ErrNotFound
 	}
 	return err

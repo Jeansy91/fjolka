@@ -100,8 +100,8 @@ func TestSearchAll(t *testing.T) {
 	}
 	if len(got) != 9 || !sort.SliceIsSorted(got, func(i, j int) bool {
 		var a, b int64
-		fmt.Sscanf(got[i], "tr-%d", &a)
-		fmt.Sscanf(got[j], "tr-%d", &b)
+		_, _ = fmt.Sscanf(got[i], "tr-%d", &a)
+		_, _ = fmt.Sscanf(got[j], "tr-%d", &b)
 		return a < b
 	}) {
 		t.Errorf("paged ids = %v", got)

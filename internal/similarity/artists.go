@@ -207,7 +207,7 @@ func (s *Service) saveArtist(ctx context.Context, id int64, bySource map[string]
 		var listeners []int32
 		var listens []int64
 		for _, p := range pop {
-			mbids, listeners, listens = append(mbids, p.mbid), append(listeners, int32(min(p.listeners, math.MaxInt32))), append(listens, p.listens)
+			mbids, listeners, listens = append(mbids, p.mbid), append(listeners, int32(max(0, min(p.listeners, math.MaxInt32)))), append(listens, p.listens)
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO track_popularity (track_id, listeners, listens, source)
