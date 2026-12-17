@@ -369,7 +369,7 @@ to their ten strongest artists, scored like range 3 at least; reasons `similar_a
 `deep_cut`. It is left out when fewer than 15 songs qualify.
 
 **Storage and timing.** Tables `mixes` (artists, genre, up to four albums for the collage, the range it was
-made with) and `mix_tracks` (position, track, reason as JSON), migration `0009`. `GET /api/mixes` returns
+made with) and `mix_tracks` (position, track, reason as JSON), migration `0010`. `GET /api/mixes` returns
 the stored mixes when all are from today (server time) and made with the current range, otherwise it
 regenerates: one generation per person at a time (a mutex, and `pg_advisory_xact_lock` around the write),
 old mixes are replaced in one transaction. Mix ids therefore change every day. At about 04:00 local time
