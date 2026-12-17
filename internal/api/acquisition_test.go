@@ -73,7 +73,7 @@ func setupAcquisition(t *testing.T, online bool) (*httptest.Server, *pgxpool.Poo
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(caa.Close)
-	srv, pool := setupWith(t, func(d *Deps, pool *pgxpool.Pool, log *slog.Logger) {
+	srv, pool := setupWith(t, func(d *Deps, pool *pgxpool.Pool, _ *slog.Logger) {
 		d.Acquisition = acquisition.New(acquisition.Options{
 			Pool: pool, Settings: settings.New(pool), MB: musicbrainz.New(musicbrainz.Options{BaseURL: mb.URL, Retries: 1}),
 			Online: online, CoverArtURL: caa.URL, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),

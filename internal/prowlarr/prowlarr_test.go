@@ -97,14 +97,14 @@ func TestIndexers(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
-	html := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	html := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("<html>login</html>"))
 	}))
 	defer html.Close()
 	if _, err := New(Options{BaseURL: html.URL}).Indexers(context.Background()); !errors.Is(err, ErrNotProwlarr) {
 		t.Errorf("html answer: %v", err)
 	}
-	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) }))
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }))
 	defer broken.Close()
 	if _, err := New(Options{BaseURL: broken.URL}).Indexers(context.Background()); err == nil || !strings.Contains(err.Error(), "500") {
 		t.Errorf("500: %v", err)
@@ -125,7 +125,7 @@ func TestErrors(t *testing.T) {
 
 func TestSearchRateLimit(t *testing.T) {
 	var n atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		n.Add(1)
 		_, _ = w.Write([]byte("[]"))
 	}))

@@ -560,7 +560,7 @@ export type WantedDetail =
   | "download_failed"
   | "cancelled";
 
-export type DownloadStatus = "queued" | "downloading" | "completed" | "failed" | "imported";
+export type DownloadStatus = "queued" | "downloading" | "completed" | "importing" | "import_blocked" | "failed" | "imported";
 
 /** The current download of a wanted album, as everybody sees it. */
 export interface WantedDownload {
@@ -600,6 +600,83 @@ export interface Download {
   updatedAt: string;
   completedAt: string | null;
   path?: string;
+  /** What the import did besides placing files (admins, imported downloads). */
+  summary?: ImportSummary;
+}
+
+export interface ImportSummary {
+  files: number;
+  tagsCleaned: number;
+  cover?: ImportCover;
+  lyrics?: { written: number; have: number; missing: number; skipped?: number };
+}
+
+export type ImportCover = "folder" | "embedded" | "both";
+
+export type ImportMode = "move" | "copy" | "hardlink";
+
+export interface ImportSettings {
+  modeTorrent: ImportMode;
+  modeUsenet: ImportMode;
+  template: string;
+  removeFromClient: boolean;
+  cover: ImportCover;
+}
+
+/** `ok`, `not_found`, `not_writable` or `not_set`. */
+export interface ImportInfo extends ImportSettings {
+  library: { path: string; status: "ok" | "not_found" | "not_writable" | "not_set" };
+  downloads: { paths: string[]; status: "ok" | "not_found" | "not_set" };
+  placeholders: string[];
+  defaultTemplate: string;
+}
+
+export interface TemplatePreview {
+  ok: boolean;
+  error?: string;
+  single?: string;
+  multi?: string;
+}
+
+export interface ImportReason {
+  code: string;
+  detail?: string;
+  n?: number;
+}
+
+/** A track of a release next to the file matched to it; either side can be missing. */
+export interface ImportRow {
+  disc?: number;
+  track?: number;
+  title?: string;
+  lengthMs?: number;
+  file?: string;
+  fileTitle?: string;
+  fileMs?: number;
+  score?: number;
+}
+
+export interface ImportCandidate {
+  mbid: string;
+  title: string;
+  artist: string;
+  date?: string;
+  country?: string;
+  format?: string;
+  disambiguation?: string;
+  status?: string;
+  tracks: number;
+  discs: number;
+  /** 0 to 1 */
+  confidence: number;
+  missing: number;
+  extra: number;
+  best?: boolean;
+  rows: ImportRow[];
+}
+
+export interface ImportItem extends Download {
+  report: { reasons: ImportReason[]; files: number; candidates?: ImportCandidate[] };
 }
 
 export interface ProwlarrConfig {
@@ -619,6 +696,9 @@ export interface DownloadClient {
   secretSet: boolean;
   category: string;
   savePath: string;
+  /** The download folder as the client sees it, and as Fjolka sees it; both empty = no mapping. */
+  remotePath: string;
+  localPath: string;
   enabled: boolean;
   priority: number;
   active: number;
@@ -634,13 +714,15 @@ export interface ClientInput {
   clearSecret?: boolean;
   category: string;
   savePath: string;
+  remotePath: string;
+  localPath: string;
   enabled: boolean;
   priority: number;
 }
 
 export interface ConnectionTest {
   ok: boolean;
-  code?: "unauthorized" | "unreachable" | "not_found" | "invalid";
+  code?: "unauthorized" | "unreachable" | "not_found" | "invalid" | "outside_downloads";
   message?: string;
   version?: string;
   indexers: number;
@@ -820,6 +902,13 @@ export const api = {
   removeMonitored: (mbid: string) => request<void>("DELETE", `/api/monitored/${mbid}`),
   wanted: (signal?: AbortSignal) => get<{ items: WantedAlbum[] }>("/api/wanted", signal).then((r) => r.items),
   removeWanted: (mbid: string) => request<void>("DELETE", `/api/wanted/${mbid}`),
+  importSettings: () => get<ImportInfo>("/api/settings/import"),
+  setImportSettings: (s: Partial<ImportSettings>) => request<ImportInfo>("PUT", "/api/settings/import", s),
+  previewImportTemplate: (template: string, signal?: AbortSignal) => request<TemplatePreview>("POST", "/api/settings/import/preview", { template }, signal),
+  imports: () => get<{ items: ImportItem[] }>("/api/imports").then((r) => r.items),
+  importWith: (id: number, releaseMbid: string) => request<void>("POST", `/api/downloads/${id}/import`, { releaseMbid }),
+  recheckImport: (id: number) => request<void>("POST", `/api/downloads/${id}/recheck`),
+  discardImport: (id: number) => request<void>("POST", `/api/downloads/${id}/discard`),
   downloads: (signal?: AbortSignal) => get<{ items: Download[] }>("/api/downloads", signal).then((r) => r.items),
   cancelDownload: (id: number, deleteFiles: boolean) => request<void>("DELETE", `/api/downloads/${id}${qs({ files: deleteFiles ? 1 : undefined })}`),
   searchReleases: (mbid: string, signal?: AbortSignal) => request<ReleaseSearch>("POST", `/api/wanted/${mbid}/search`, undefined, signal),

@@ -122,7 +122,7 @@ func (s *Service) WantedAlbums(ctx context.Context) ([]Wanted, error) {
 		       d.id, d.status, d.progress, d.speed, d.eta, d.format
 		  FROM wanted_albums w LEFT JOIN users u ON u.id = w.requested_by
 		  LEFT JOIN LATERAL (SELECT * FROM downloads x WHERE x.release_group_mbid = w.release_group_mbid
-		                        AND x.status IN ('queued', 'downloading', 'completed', 'imported') ORDER BY x.id DESC LIMIT 1) d ON true
+		                        AND x.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked', 'imported') ORDER BY x.id DESC LIMIT 1) d ON true
 		 ORDER BY w.added_at DESC, w.release_group_mbid`)
 	if err != nil {
 		return nil, err

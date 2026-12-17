@@ -4,6 +4,7 @@
 package imaging
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -145,4 +147,36 @@ func (s *Service) make(src, out string, px int) error {
 		return err
 	}
 	return os.Rename(tmp, out)
+}
+
+// JPEG converts an image to a baseline JPEG whose longer edge is at most
+// maxPx (0 keeps the size). The image is passed to ffmpeg on its input, so
+// nothing but the bytes is read. It serves covers that are written to files,
+// where WebP thumbnails don't fit. Without ffmpeg it returns ErrUnavailable.
+func (s *Service) JPEG(ctx context.Context, img []byte, maxPx int) ([]byte, error) {
+	if s == nil || s.ffmpeg == "" {
+		return nil, ErrUnavailable
+	}
+	s.slots <- struct{}{}
+	defer func() { <-s.slots }()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	filter := "format=yuvj420p"
+	if maxPx > 0 {
+		m := strconv.Itoa(maxPx)
+		filter = "scale='min(" + m + ",iw)':'min(" + m + ",ih)':force_original_aspect_ratio=decrease:flags=lanczos," + filter
+	}
+	cmd := exec.CommandContext(ctx, s.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", //nolint:gosec // fixed binary, no shell
+		"-protocol_whitelist", "pipe", "-i", "pipe:0", "-frames:v", "1", "-vf", filter,
+		"-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "pipe:1")
+	cmd.Stdin = bytes.NewReader(img)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("ffmpeg: %w: %s", err, strings.TrimSpace(errb.String()[:min(errb.Len(), 256)]))
+	}
+	if out.Len() == 0 {
+		return nil, errors.New("ffmpeg made no image")
+	}
+	return out.Bytes(), nil
 }

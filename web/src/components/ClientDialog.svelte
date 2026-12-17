@@ -4,6 +4,7 @@
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type ClientKind, type ConnectionTest, type DownloadClient } from "../lib/api";
   import { testMessage } from "../lib/downloads";
+  import { onMount } from "svelte";
   import Modal from "./Modal.svelte";
 
   let {
@@ -26,11 +27,23 @@
   let secret = $state("");
   let category = $state(start?.category ?? "fjolka");
   let savePath = $state(start?.savePath ?? "");
+  let remotePath = $state(start?.remotePath ?? "");
+  let localPath = $state(start?.localPath ?? "");
   let priority = $state(String(start?.priority ?? 1));
   let enabled = $state(start?.enabled ?? true);
   let busy = $state<"save" | "test" | null>(null);
   let error = $state("");
   let test = $state<ConnectionTest | null>(null);
+
+  // The folders Fjolka may read downloads from.
+  let allowed = $state<string[]>([]);
+  onMount(async () => {
+    try {
+      allowed = (await api.importSettings()).downloads.paths;
+    } catch {
+      allowed = [];
+    }
+  });
 
   const isSab = $derived(kind === "sabnzbd");
   const secretSaved = $derived(client?.secretSet ?? false);
@@ -52,6 +65,8 @@
     secret,
     category: category.trim(),
     savePath: isSab ? "" : savePath.trim(),
+    remotePath: remotePath.trim(),
+    localPath: localPath.trim(),
     enabled,
     priority: Number.parseInt(priority, 10) || 1,
   });
@@ -61,7 +76,7 @@
     error = "";
     try {
       const f = form();
-      test = await api.testDownloadClient({ id: client?.id, kind: f.kind, url: f.url, username: f.username, secret: f.secret, category: f.category });
+      test = await api.testDownloadClient({ id: client?.id, kind: f.kind, url: f.url, username: f.username, secret: f.secret, category: f.category, remotePath: f.remotePath, localPath: f.localPath });
     } catch {
       test = null;
       error = m.error_generic();
@@ -72,14 +87,18 @@
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    busy = "save";
     error = "";
+    if ((remotePath.trim() === "") !== (localPath.trim() === "")) {
+      error = m.imp_err_map_both();
+      return;
+    }
+    busy = "save";
     try {
       if (client) await api.updateDownloadClient(client.id, form());
       else await api.createDownloadClient(form());
       onsaved();
     } catch (err) {
-      error = err instanceof ApiError && err.code === "name_taken" ? m.dl_err_name_taken() : err instanceof ApiError && err.status === 400 ? m.dl_err_invalid({ message: err.message }) : err instanceof ApiError && err.code === "no_secret_key" ? m.dl_err_no_key() : m.error_generic();
+      error = err instanceof ApiError && err.code === "name_taken" ? m.dl_err_name_taken() : err instanceof ApiError && err.code === "outside_downloads" ? m.dl_err_outside_downloads({ dirs: (((err.data?.dirs as string[] | undefined) ?? allowed).join(", ")) }) : err instanceof ApiError && err.status === 400 ? m.dl_err_invalid({ message: err.message }) : err instanceof ApiError && err.code === "no_secret_key" ? m.dl_err_no_key() : m.error_generic();
       busy = null;
     }
   }
@@ -125,6 +144,21 @@
         <small class="muted">{m.dl_client_savepath_hint()}</small>
       </label>
     {/if}
+    <fieldset class="mapping">
+      <legend>{m.imp_map_title()}</legend>
+      <p class="muted hint">{m.imp_map_hint()}</p>
+      <div class="two">
+        <label>
+          <span>{m.imp_map_remote()}</span>
+          <input bind:value={remotePath} maxlength="300" autocomplete="off" spellcheck="false" placeholder="/downloads" />
+        </label>
+        <label>
+          <span>{m.imp_map_local()}</span>
+          <input bind:value={localPath} maxlength="300" autocomplete="off" spellcheck="false" placeholder={allowed[0] ?? "/downloads"} />
+          {#if allowed.length > 0}<small class="muted">{m.imp_map_local_hint({ dirs: allowed.join(", ") })}</small>{/if}
+        </label>
+      </div>
+    </fieldset>
     <div class="two">
       <label>
         <span>{m.dl_client_priority()}</span>
@@ -174,6 +208,17 @@
     font-size: 14px;
     padding: 0;
     margin-bottom: 8px;
+  }
+  .mapping {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 4px;
+  }
+  .hint {
+    margin: 0;
+    font-size: 13px;
+    max-width: 62ch;
   }
   .choices {
     display: flex;

@@ -22,7 +22,7 @@ var (
 	// ErrActiveDownload means the album is being downloaded already.
 	ErrActiveDownload = errors.New("the album is being downloaded already")
 	// ErrNotCancellable means a download can't be cancelled any more.
-	ErrNotCancellable = errors.New("the download is already imported")
+	ErrNotCancellable = errors.New("the download is already imported or being imported")
 )
 
 // UpstreamError wraps a failure of Prowlarr or a download client; the

@@ -301,7 +301,7 @@ func TestQBittorrentRemove(t *testing.T) {
 }
 
 func TestQBittorrentNotAClient(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("<html>hello</html>")) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html>hello</html>")) }))
 	defer srv.Close()
 	c, _ := New(Config{Kind: KindQBittorrent, URL: srv.URL})
 	if _, err := c.Test(context.Background()); err == nil {
@@ -409,7 +409,7 @@ func TestSABnzbdTest(t *testing.T) {
 	if _, err := f.client(t, "nope", "").Test(ctx); !errors.Is(err, ErrAuth) {
 		t.Errorf("wrong key: %v", err)
 	}
-	html := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("<html>")) }))
+	html := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html>")) }))
 	defer html.Close()
 	c, _ := New(Config{Kind: KindSABnzbd, URL: html.URL})
 	if _, err := c.Test(ctx); !errors.Is(err, ErrNotClient) {

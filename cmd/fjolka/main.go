@@ -118,9 +118,25 @@ func run(log *slog.Logger) error {
 		Lastfm: lastfm.New(lastfm.Options{BaseURL: cfg.LastfmURL, Version: version, Log: log}),
 	})
 	go similarityLoop(ctx, sim, log)
+	images := imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log)
+	lyricsSvc := lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL)
 	acq := acquisition.New(acquisition.Options{
 		Pool: pool, Settings: settings.New(pool), MB: mb, Online: cfg.MetadataOnline, CoverArtURL: cfg.CoverArtURL, Version: version, Log: log,
-		Keys: keys,
+		Keys: keys, MusicDir: cfg.MusicDir, DownloadsDirs: acquisition.SplitDirs(cfg.DownloadsDir), Covers: art, Images: images, Lyrics: lyricsSvc,
+		// After an import the new album folder is read, then matching and artwork follow like after any scan.
+		Scan: func(ctx context.Context, dir string, reread bool) error {
+			scan := sc.RunPath
+			if reread {
+				scan = sc.RescanPath
+			}
+			if err := scan(ctx, dir); err != nil {
+				return err
+			}
+			if err := matcher.Start(ctx, metadata.Options{}); err != nil && !errors.Is(err, metadata.ErrRunning) && !errors.Is(err, metadata.ErrOffline) {
+				log.Error("metadata matching failed to start", "err", err)
+			}
+			return nil
+		},
 	})
 	if err := acq.ReencryptSecrets(ctx); err != nil {
 		return fmt.Errorf("re-encrypt download client secrets: %w", err)
@@ -156,8 +172,8 @@ func run(log *slog.Logger) error {
 			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
 			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
-			Lyrics: lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL),
-			Images: imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log),
+			Lyrics: lyricsSvc,
+			Images: images,
 			Transcoder: transcode.New(transcode.Options{
 				FFmpeg: cfg.FFmpeg, CacheDir: subdir(cfg.CacheDir, "transcode"),
 				CacheSize: cfg.TranscodeCacheSize, Workers: cfg.TranscodeWorkers, Log: log,
