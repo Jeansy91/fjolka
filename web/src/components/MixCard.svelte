@@ -34,7 +34,6 @@
     padding: 10px 10px 14px;
     border-radius: 26px;
     background: color-mix(in srgb, var(--accent) 20%, var(--fj-surface));
-    border-top: 6px solid var(--accent);
     min-width: 0;
   }
   .mix[data-palette="0"] {
@@ -59,7 +58,6 @@
   .mix.discovery {
     --accent: var(--fj-text);
     background: var(--fj-surface);
-    border-top: 0;
     outline: 2px dashed var(--fj-text);
     outline-offset: -2px;
     padding-top: 16px;

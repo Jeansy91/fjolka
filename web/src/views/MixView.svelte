@@ -97,7 +97,6 @@
     padding: 20px;
     border-radius: 32px;
     background: color-mix(in srgb, var(--accent) 22%, var(--fj-surface));
-    border-top: 8px solid var(--accent);
   }
   [data-palette="1"] .head {
     --accent: var(--fj-alt);
@@ -117,7 +116,6 @@
   .discovery .head {
     --accent: var(--fj-text);
     background: var(--fj-surface);
-    border-top: 0;
     outline: 2px dashed var(--fj-text);
     outline-offset: -2px;
   }
