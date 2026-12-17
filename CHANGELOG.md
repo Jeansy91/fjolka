@@ -12,6 +12,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Downloads: approved albums are searched through Prowlarr and sent to qBittorrent or SABnzbd, with quality profiles, release scoring, retries with backoff, a blocklist, manual search, live status for members and an activity list. Settings, Downloads is admin only.
 - Import: finished downloads are matched against the MusicBrainz releases of the wished album, tagged from the best one (junk tags and duplicate tag blocks removed), renamed with a template and filed into the library (copy, move or hard link, per-client path mapping for containers), with the cover as `cover.jpg` and/or embedded and lyrics fetched from LRCLIB as `.lrc` files. Doubtful matches wait in "Import prüfen" for an admin; the album then appears in the library and leaves "Missing from your library".
 
+### Security
+
+- Import: only regular files are taken over (no links, pipes or devices), `.lrc` files are limited to 1 MiB of UTF-8 text and cover images to 20 MiB; lyrics files next to library tracks are read with the same limits.
+- Import: a move deletes only the files it imported and the folders that are empty afterwards, never a shared downloads folder; covers, tags and lyrics are handled for the imported files only; the album must get a folder (templates need at least one `/`); existing files are never overwritten, a repeated import replaces only files it wrote itself.
+- Settings: the saved key or password of Prowlarr and download clients is used only for the saved address; after changing the address it has to be entered again.
+
 ## [0.1.0] - 2026-12-17
 
 First public release. Fjolka is a self-hosted music server for your own library with a focus on discovery: radios, daily mixes and similar artists built from your own listening. This release covers milestones 1 to 5 of the [roadmap](docs/roadmap.md); downloading and requesting music is not part of it yet.

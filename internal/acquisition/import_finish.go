@@ -43,14 +43,17 @@ type ImportSummary struct {
 	// when no cover was written (none found, or the folder had one).
 	Cover  string         `json:"cover,omitempty"`
 	Lyrics *LyricsSummary `json:"lyrics,omitempty"`
+	// Placed lists the files the import wrote (below the library). It is kept
+	// for repeating an interrupted import and not shown.
+	Placed []string `json:"placed,omitempty"`
 }
 
 // finishAlbum does everything after the files are in place: let the scanner
-// read the album, write its cover, save lyrics. None of it can fail the
+// read the album, write its cover, save lyrics. It works on the files that
+// were placed (audio), never on what else is in the folder. None of it can fail the
 // import; what goes wrong is logged and left to a later scan.
-func (s *Service) finishAlbum(ctx context.Context, id int64, dir string, cfg ImportSettings, downloadCover string, sum *ImportSummary) {
+func (s *Service) finishAlbum(ctx context.Context, id int64, dir string, audio []string, cfg ImportSettings, downloadCover string, sum *ImportSummary) {
 	s.scanDone(ctx, dir, false)
-	audio := importer.AudioFiles(dir)
 	if res := s.writeCovers(ctx, id, dir, audio, cfg.Cover, downloadCover); res.Changed() {
 		switch {
 		case res.Folder && res.Embedded > 0:

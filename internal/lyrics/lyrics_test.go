@@ -185,3 +185,34 @@ func TestSidecar(t *testing.T) {
 		t.Errorf("offline: %s %v", out, err)
 	}
 }
+
+func TestFromFileIsCapped(t *testing.T) {
+	dir := t.TempDir()
+	audio := filepath.Join(dir, "a.flac")
+	lrc := filepath.Join(dir, "a.lrc")
+	if err := os.WriteFile(lrc, []byte("[00:01.00]fine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l, ok := fromFile(audio); !ok || len(l.Lines) != 1 {
+		t.Fatalf("normal file: %+v %v", l, ok)
+	}
+	// Too large: not read.
+	if err := os.WriteFile(lrc, []byte(strings.Repeat("a", maxLRCBytes+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fromFile(audio); ok {
+		t.Error("oversized file read")
+	}
+	// A link is not followed.
+	target := filepath.Join(dir, "elsewhere.txt")
+	if err := os.WriteFile(target, []byte("not lyrics"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(lrc)
+	if err := os.Symlink(target, lrc); err != nil {
+		t.Skip("no links:", err)
+	}
+	if _, ok := fromFile(audio); ok {
+		t.Error("linked file read")
+	}
+}

@@ -67,6 +67,8 @@ func (s *Server) acqFail(w http.ResponseWriter, r *http.Request, err error) {
 		var od acquisition.ErrOutsideDownloads
 		errors.As(err, &od)
 		writeCode(w, http.StatusBadRequest, "outside_downloads", err.Error(), map[string]any{"dirs": od.Dirs})
+	case errors.Is(err, acquisition.ErrSecretRequired):
+		writeCode(w, http.StatusBadRequest, "secret_required", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrNoKey):
 		writeCode(w, http.StatusServiceUnavailable, "no_secret_key", err.Error(), nil)
 	default:

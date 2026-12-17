@@ -79,6 +79,7 @@ func (e ErrTemplate) Error() string { return string(e) }
 
 // ParseTemplate checks and parses a template. A template needs "{track}" or
 // "{title}" in its file name part, may not be absolute or go up with "..",
+// at least one folder (so files never land directly in the library folder),
 // and may use only the Placeholders. When it does not end with "{ext}" the
 // extension is added.
 func ParseTemplate(src string) (*Template, error) {
@@ -143,6 +144,9 @@ func ParseTemplate(src string) (*Template, error) {
 		if strings.TrimSpace(seg) == "" || seg == ".." || seg == "." {
 			return nil, ErrTemplate("empty folder names and .. are not allowed")
 		}
+	}
+	if !strings.Contains(src, "/") {
+		return nil, ErrTemplate("the template needs at least one folder, like {albumartist}/{title} (die Vorlage braucht mindestens einen Ordner)")
 	}
 	if !strings.HasSuffix(src, "{ext}") {
 		t.parts = append(t.parts, part{lit: ".", start: len(src)}, part{name: "ext", start: len(src)})

@@ -162,6 +162,9 @@ type importJob struct {
 	ClientPath string
 	Forced     string
 	ImportDir  string
+	// Placed are the files (below the library, with "/") an earlier run of
+	// this import planned to write.
+	Placed []string
 }
 
 // importOutcome is how an import ended.
@@ -194,18 +197,25 @@ func (s *Service) importNext(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	var j importJob
+	var rawSummary []byte
 	err := s.pool.QueryRow(ctx, `
 		UPDATE downloads SET status = 'importing', error = '', updated_at = $1
 		 WHERE id = (SELECT id FROM downloads
 		              WHERE status = 'completed' AND (import_retry_at IS NULL OR import_retry_at <= $1)
 		              ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING id, release_group_mbid::text, protocol, client_id, client_ref, client_path, coalesce(import_release_mbid::text, ''), import_dir`,
-		s.now()).Scan(&j.ID, &j.MBID, &j.Protocol, &j.ClientID, &j.ClientRef, &j.ClientPath, &j.Forced, &j.ImportDir)
+		RETURNING id, release_group_mbid::text, protocol, client_id, client_ref, client_path, coalesce(import_release_mbid::text, ''), import_dir, import_summary`,
+		s.now()).Scan(&j.ID, &j.MBID, &j.Protocol, &j.ClientID, &j.ClientRef, &j.ClientPath, &j.Forced, &j.ImportDir, &rawSummary)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if len(rawSummary) > 0 {
+		var prev ImportSummary
+		if json.Unmarshal(rawSummary, &prev) == nil {
+			j.Placed = prev.Placed
+		}
 	}
 	if err := s.pool.QueryRow(ctx, `SELECT title, artist_name FROM wanted_albums WHERE release_group_mbid = $1`, j.MBID).Scan(&j.Album, &j.Artist); err != nil {
 		s.releaseImport(ctx, j.ID)
@@ -353,9 +363,9 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 	}
 	if err != nil {
 		// A repeated run after a crash: the files were moved already.
-		if j.ImportDir != "" && importer.HasAudio(j.ImportDir) {
-			sum := &ImportSummary{}
-			s.finishAlbum(ctx, j.ID, j.ImportDir, cfg, "", sum)
+		if files := s.placedFiles(j); len(files) > 0 {
+			sum := &ImportSummary{Files: len(files), Placed: j.Placed}
+			s.finishAlbum(ctx, j.ID, j.ImportDir, files, cfg, "", sum)
 			return importOutcome{done: true, albumDir: j.ImportDir, mode: mode, summary: sum}
 		}
 		return blocked(Reason{Code: ReasonSourceMissing, Detail: local})
@@ -438,24 +448,38 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 		dsts[i] = p.dst
 	}
 	albumDir := commonDir(dsts)
-	// An interrupted import of this very download may replace its own files.
-	replace := j.ImportDir != "" && j.ImportDir == albumDir
-	if !replace {
+	// The album gets a folder of its own, never the library folder itself.
+	if albumDir == "" || albumDir == s.libraryDir || !importer.Under(s.libraryDir, albumDir) {
+		rep.Reasons = append(rep.Reasons, Reason{Code: ReasonBadTemplate, Detail: "the files would land in the library folder itself, the template needs a folder for the album (die Vorlage braucht einen Ordner pro Album)"})
+		return importOutcome{blocked: rep}
+	}
+	// An interrupted import of this very download may replace the files it wrote itself.
+	resume := j.ImportDir != "" && j.ImportDir == albumDir
+	mine := map[string]bool{}
+	if resume {
+		for _, f := range s.placedFiles(j) {
+			mine[f] = true
+		}
+	}
+	if !resume {
 		if in, err := s.inLibrary(ctx, j.MBID, rel); err != nil {
 			return importOutcome{retryAfter: retryLibrary, errCode: "database"}
 		} else if in {
 			rep.Reasons = append(rep.Reasons, Reason{Code: ReasonInLibrary})
 			return importOutcome{blocked: rep}
 		}
-		if albumDir != s.libraryDir && importer.HasAudio(albumDir) {
+		if importer.HasAudio(albumDir) {
 			rep.Reasons = append(rep.Reasons, Reason{Code: ReasonInLibrary})
 			return importOutcome{blocked: rep}
 		}
-		for _, d := range dsts {
-			if _, err := os.Lstat(d); err == nil {
-				rep.Reasons = append(rep.Reasons, Reason{Code: ReasonTargetExists, Detail: strings.TrimPrefix(d, s.libraryDir+string(filepath.Separator))})
-				return importOutcome{blocked: rep}
-			}
+	}
+	for _, d := range dsts {
+		if mine[d] {
+			continue
+		}
+		if _, err := os.Lstat(d); err == nil {
+			rep.Reasons = append(rep.Reasons, Reason{Code: ReasonTargetExists, Detail: strings.TrimPrefix(d, s.libraryDir+string(filepath.Separator))})
+			return importOutcome{blocked: rep}
 		}
 	}
 
@@ -472,12 +496,20 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 		if mode == importer.ModeHardlink && clean && importer.SameTags(p.file.Tags, change) {
 			it.Tags, it.Link = nil, true
 		}
+		it.Replace = mine[p.dst]
 		items[i] = it
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE downloads SET import_dir = $2 WHERE id = $1`, j.ID, albumDir); err != nil {
+	// What this import is about to write is recorded first, so a repeated run
+	// may replace exactly these files and nothing else.
+	sum.Placed = make([]string, len(plan))
+	for i, p := range plan {
+		sum.Placed[i] = filepath.ToSlash(strings.TrimPrefix(p.dst, s.libraryDir+string(filepath.Separator)))
+	}
+	pre, _ := json.Marshal(sum)
+	if _, err := s.pool.Exec(ctx, `UPDATE downloads SET import_dir = $2, import_summary = $3 WHERE id = $1`, j.ID, albumDir, pre); err != nil {
 		return importOutcome{retryAfter: retryLibrary, errCode: "database"}
 	}
-	if _, err := importer.Place(j.ID, items, replace); err != nil {
+	if _, err := importer.Place(j.ID, items); err != nil {
 		code := ReasonWriteFailed
 		detail := err.Error()
 		if errors.Is(err, os.ErrExist) {
@@ -493,7 +525,11 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 			}
 		}
 	}
-	s.finishAlbum(ctx, j.ID, albumDir, cfg, src.Cover, sum)
+	placed := make([]string, len(plan))
+	for i, p := range plan {
+		placed[i] = p.dst
+	}
+	s.finishAlbum(ctx, j.ID, albumDir, placed, cfg, src.Cover, sum)
 	if mode == importer.ModeMove {
 		var used []string
 		for _, p := range plan {
@@ -502,7 +538,10 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 				used = append(used, p.file.Lyrics)
 			}
 		}
-		s.removeSource(local, mappedRoot, used)
+		if src.Cover != "" {
+			used = append(used, src.Cover)
+		}
+		s.removeSource(ctx, local, mappedRoot, used)
 	}
 	return importOutcome{done: true, albumDir: albumDir, mode: mode, summary: sum}
 }
@@ -535,9 +574,68 @@ func isScanBusy(err error) bool {
 
 // removeSource deletes what a move took over. The download folder itself
 // goes only when it is a folder of this download, not the one shared by all.
-func (s *Service) removeSource(local, mappedRoot string, files []string) {
-	keepRoot := local == mappedRoot || local == s.libraryDir || importer.Under(local, s.libraryDir) || importer.Under(s.libraryDir, local)
-	importer.RemoveSource(local, files, keepRoot)
+func (s *Service) removeSource(ctx context.Context, local, mappedRoot string, files []string) {
+	importer.RemoveSource(local, files, s.keepSourceRoot(ctx, local, mappedRoot))
+}
+
+// keepSourceRoot says whether the folder of a download must stay even when
+// the import leaves it empty: the folders all downloads share (a downloads
+// folder, the local folder of a path mapping, the save path of a client), the
+// library, and a single file's folder. Only files the import moved and the
+// folders that are empty afterwards are ever deleted, nothing is removed
+// recursively.
+func (s *Service) keepSourceRoot(ctx context.Context, local, mappedRoot string) bool {
+	if fi, err := os.Lstat(local); err != nil || !fi.IsDir() {
+		return true
+	}
+	same := func(p string) bool {
+		if p == "" {
+			return false
+		}
+		if r, err := resolvePath(p); err == nil {
+			p = r
+		}
+		return filepath.Clean(p) == filepath.Clean(local)
+	}
+	if same(mappedRoot) || same(s.libraryDir) || importer.Under(local, s.libraryDir) || importer.Under(s.libraryDir, local) {
+		return true
+	}
+	if slices.ContainsFunc(s.downloadsDirs, same) {
+		return true
+	}
+	rows, err := s.pool.Query(ctx, `SELECT save_path, local_path FROM download_clients`)
+	if err != nil {
+		return true
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var save, mapped string
+		if rows.Scan(&save, &mapped) != nil || same(save) || same(mapped) {
+			return true
+		}
+	}
+	return rows.Err() != nil
+}
+
+// placedFiles lists the library files an earlier run of this import wrote,
+// as far as they exist. They are checked to lie in the album folder and to be
+// regular files; nothing else is ever handed to finishAlbum.
+func (s *Service) placedFiles(j importJob) []string {
+	dir := j.ImportDir
+	if dir == "" || dir == s.libraryDir || !importer.Under(s.libraryDir, dir) {
+		return nil
+	}
+	var out []string
+	for _, rel := range j.Placed {
+		p := filepath.Join(s.libraryDir, filepath.FromSlash(rel))
+		if !importer.Under(dir, p) || p == dir {
+			continue
+		}
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func scrubLibrary(msg, lib string) string {

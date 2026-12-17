@@ -621,6 +621,7 @@
   "dl_search_queries": "searched for {queries}",
   "dl_search_summary": "{good} of {total} results qualify",
   "dl_search_title": "Search releases",
+  "dl_secret_required": "The address changed. For safety, enter the key or password again.",
   "dl_secret_saved": "Saved. Leave empty to keep it.",
   "dl_seeders": "{n} seeders",
   "dl_seeders_unknown": "Seeders unknown",
