@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Logo: app icon in all three themes, logo and wordmark files, favicon and Apple touch icon; the header now shows the logo.
 - Architecture and design documentation.
 - Repository tooling: CI for Go and the web frontend, container image builds with Trivy scans, security checks (govulncheck, npm audit, gitleaks), CodeQL, Dependabot, issue and pull request templates.
 

@@ -32,7 +32,17 @@
 
 <header>
   <a class="wordmark" href="/" aria-label="Fjolka">
-    <span class="mark" aria-hidden="true"></span><span class="word">fjolka</span>
+    <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+      <rect width="64" height="64" rx="15" fill="var(--fj-block)" />
+      <g fill="var(--fj-on-block)">
+        <rect x="11" y="40" width="7" height="12" rx="3.5" />
+        <rect x="19.75" y="30" width="7" height="22" rx="3.5" />
+        <rect x="28.5" y="26" width="7" height="26" rx="3.5" />
+        <rect x="37.25" y="30" width="7" height="22" rx="3.5" />
+        <rect x="46" y="40" width="7" height="12" rx="3.5" />
+      </g>
+      <rect x="28.5" y="10" width="7" height="9" rx="3.5" fill="#fff" />
+    </svg><span class="word">fjolka</span>
   </a>
 
   <div class="middle">
@@ -106,10 +116,9 @@
     letter-spacing: -0.03em;
   }
   .mark {
-    width: 26px;
-    height: 26px;
-    border-radius: 8px;
-    background: var(--fj-block);
+    flex: none;
+    width: 30px;
+    height: 30px;
   }
   .middle {
     height: 100%;
