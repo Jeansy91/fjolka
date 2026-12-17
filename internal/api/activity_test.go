@@ -95,4 +95,26 @@ func TestPlaysAndLikes(t *testing.T) {
 	if len(recent.Items) != 2 || recent.Items[0].ID != a1.ID {
 		t.Fatalf("recent albums = %+v", recent.Items)
 	}
+
+	// Artist page: admin's own top songs; anna has no plays, so she sees everyone's.
+	var artist library.ArtistDetail
+	getJSON(t, fmt.Sprintf("%s/api/artists/%d", srv.URL, t1.Artist.ID), &artist)
+	if artist.TopScope != "you" || len(artist.TopTracks) != 1 || artist.TopTracks[0].ID != t1.ID || artist.TrackCount != 1 {
+		t.Fatalf("artist = %+v", artist)
+	}
+	var annaArtist library.ArtistDetail
+	if err := json.NewDecoder(send(t, anna, "GET", fmt.Sprintf("%s/api/artists/%d", srv.URL, t1.Artist.ID), nil).Body).Decode(&annaArtist); err != nil {
+		t.Fatal(err)
+	}
+	if annaArtist.TopScope != "everyone" || len(annaArtist.TopTracks) != 1 {
+		t.Fatalf("anna artist = %+v", annaArtist)
+	}
+	var all struct{ Items []library.Track }
+	getJSON(t, fmt.Sprintf("%s/api/artists/%d/tracks", srv.URL, t1.Artist.ID), &all)
+	if len(all.Items) != 1 {
+		t.Fatalf("artist tracks = %+v", all.Items)
+	}
+	if artist.AppearsOn == nil || a1.MoreByArtist == nil {
+		t.Error("lists should be empty arrays, not null")
+	}
 }

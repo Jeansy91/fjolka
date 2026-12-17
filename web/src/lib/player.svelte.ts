@@ -99,6 +99,16 @@ class Player {
     this.load(Math.min(Math.max(start, 0), tracks.length - 1));
   }
 
+  /** Play the songs in random order. */
+  shuffle(tracks: Track[], context = "") {
+    const t = [...tracks];
+    for (let i = t.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [t[i], t[j]] = [t[j], t[i]];
+    }
+    this.playTracks(t, 0, context);
+  }
+
   /** Insert songs right after the current one. Starts playing if nothing is queued. */
   playNext(tracks: Track[]) {
     if (!tracks.length) return;

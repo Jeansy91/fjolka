@@ -21,6 +21,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
+	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/testaudio"
 	"github.com/jeansy91/fjolka/internal/testdb"
@@ -62,6 +63,7 @@ func setup(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
 		Library: library.New(pool), Scanner: sc, Auth: auth.New(pool),
 		MusicDir: root, WebDir: web, Log: log,
 		Images:     imaging.New("ffmpeg", t.TempDir(), 2, log),
+		Lyrics:     lyrics.New(pool, false, ""),
 		Transcoder: transcode.New(transcode.Options{FFmpeg: "ffmpeg", CacheDir: t.TempDir(), CacheSize: 1 << 30, Workers: 2, Log: log}),
 	}).Handler())
 	t.Cleanup(srv.Close)
@@ -190,6 +192,16 @@ func TestBrowseSearchStream(t *testing.T) {
 	}
 
 	// Range requests for seeking.
+	// Lyrics: none in the test files, and online lookups are off.
+	var ly lyrics.Lyrics
+	getJSON(t, fmt.Sprintf("%s/api/tracks/%d/lyrics", srv.URL, album.Tracks[0].ID), &ly)
+	if ly.Source != "" {
+		t.Errorf("lyrics = %+v", ly)
+	}
+	if res := get(t, srv.URL+"/api/tracks/999999/lyrics", nil); res.StatusCode != 404 {
+		t.Errorf("lyrics for missing track: %d", res.StatusCode)
+	}
+
 	// Transcoded: live first, then from the cache with Range support.
 	opusURL := fmt.Sprintf("%s/api/tracks/%d/stream?format=opus&bitrate=96", srv.URL, album.Tracks[0].ID)
 	for _, want := range []string{"live", "cache"} {

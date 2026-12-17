@@ -37,6 +37,18 @@ export interface Track {
   liked: boolean;
 }
 
+export interface LyricsLine {
+  start: number;
+  text: string;
+}
+
+export interface Lyrics {
+  source: "" | "file" | "tags" | "lrclib";
+  lines?: LyricsLine[];
+  text?: string;
+  instrumental?: boolean;
+}
+
 export interface HistoryItem {
   track: Track;
   startedAt: string;
@@ -59,10 +71,19 @@ export interface Page<T> {
 
 export interface ArtistDetail extends Artist {
   albums: Album[];
+  trackCount: number;
+  durationMs: number;
+  firstYear: number | null;
+  lastYear: number | null;
+  genres: string[];
+  topTracks: Track[];
+  topScope: "you" | "everyone";
+  appearsOn: Album[];
 }
 
 export interface AlbumDetail extends Album {
   tracks: Track[];
+  moreByArtist: Album[];
 }
 
 export interface SearchResult {
@@ -160,6 +181,7 @@ export const api = {
   artists: (cursor?: string, limit = 60, signal?: AbortSignal) =>
     get<Page<Artist>>(`/api/artists${qs({ cursor, limit })}`, signal),
   artist: (id: number, signal?: AbortSignal) => get<ArtistDetail>(`/api/artists/${id}`, signal),
+  artistTracks: (id: number) => get<{ items: Track[] }>(`/api/artists/${id}/tracks`).then((r) => r.items),
   albums: (sort: AlbumSort, cursor?: string, limit = 60, signal?: AbortSignal) =>
     get<Page<Album>>(`/api/albums${qs({ sort, cursor, limit })}`, signal),
   randomAlbums: (limit: number, signal?: AbortSignal) =>
@@ -180,6 +202,7 @@ export const api = {
   recordPlay: (p: PlayReport) => request<void>("POST", "/api/plays", p),
 
   authStatus: () => get<AuthStatus>("/api/auth/status"),
+  lyrics: (trackId: number) => get<Lyrics>(`/api/tracks/${trackId}/lyrics`),
   setup: (username: string, password: string, displayName: string) =>
     request<User>("POST", "/api/auth/setup", { username, password, displayName }),
   login: (username: string, password: string) => request<User>("POST", "/api/auth/login", { username, password }),
