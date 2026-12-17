@@ -47,6 +47,13 @@ func TestClient(t *testing.T) {
 				t.Errorf("inc not sent as plus-separated list: %s", r.URL.RawQuery)
 			}
 			_, _ = w.Write([]byte(releaseJSON))
+		case "/ws/2/artist/a74b1b7f-71a5-4011-9441-d0b5e4122711":
+			if !strings.Contains(r.URL.RawQuery, "inc=url-rels") {
+				t.Errorf("inc missing: %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"id":"a74b1b7f-71a5-4011-9441-d0b5e4122711","name":"Radiohead","relations":[
+			 {"type":"wikidata","url":{"resource":"https://www.wikidata.org/wiki/Q44190"}},
+			 {"type":"official homepage","url":{"resource":"https://radiohead.com/"}}]}`))
 		case "/ws/2/artist":
 			_, _ = w.Write([]byte(`{"count":1,"artists":[{"id":"a74b1b7f-71a5-4011-9441-d0b5e4122711","score":100,"name":"Radiohead","type":"Group"}]}`))
 		default:
@@ -85,6 +92,12 @@ func TestClient(t *testing.T) {
 	artists, err := c.SearchArtists(ctx, "artist:"+Quote("Radiohead"), 5)
 	if err != nil || len(artists) != 1 || artists[0].Score != 100 {
 		t.Errorf("artists: %v %v", artists, err)
+	}
+
+	withLinks, err := c.ArtistWithLinks(ctx, "a74b1b7f-71a5-4011-9441-d0b5e4122711")
+	if err != nil || len(withLinks.Relations) != 2 || withLinks.Relations[0].Type != "wikidata" ||
+		withLinks.Relations[0].URL.Resource != "https://www.wikidata.org/wiki/Q44190" {
+		t.Errorf("artist links: %+v %v", withLinks, err)
 	}
 
 	if _, err := c.Release(ctx, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, ErrNotFound) {

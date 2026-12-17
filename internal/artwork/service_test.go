@@ -506,3 +506,17 @@ func mustFile(t *testing.T, dir string) string {
 }
 
 func timeHourAgo() time.Time { return time.Now().Add(-2 * time.Hour) }
+
+func TestOnFinishRunsAfterTheJob(t *testing.T) {
+	e := newEnv(t, "")
+	done := make(chan struct{})
+	e.svc.OnFinish(func(context.Context) { close(done) })
+	if err := e.svc.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("follow-up job not started")
+	}
+}

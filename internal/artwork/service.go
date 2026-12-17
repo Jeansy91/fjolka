@@ -82,6 +82,7 @@ type Service struct {
 	running atomic.Bool
 	mu      sync.Mutex
 	st      Status
+	after   func(context.Context)
 	cache   map[int64]cached
 
 	processed, queued, chosen, clean, failed atomic.Int64
@@ -107,6 +108,11 @@ func New(o Options) *Service {
 	return &Service{pool: o.Pool, finder: o.Finder, set: o.Settings, dir: o.Dir, online: o.Online, log: o.Log, http: hc, ua: userAgent(o.Version),
 		cache: map[int64]cached{}}
 }
+
+// OnFinish sets a function that Start calls in the background after every
+// run that wasn't cancelled, for follow-up jobs such as artist info. Set
+// it before the first Start.
+func (s *Service) OnFinish(fn func(context.Context)) { s.after = fn }
 
 // Online reports whether online lookups are enabled.
 func (s *Service) Online() bool { return s.online }
@@ -250,9 +256,13 @@ func (s *Service) Start(ctx context.Context) error {
 		return ErrRunning
 	}
 	go func() {
-		defer s.running.Store(false)
-		if err := s.run(ctx); err != nil && ctx.Err() == nil {
+		err := s.run(ctx)
+		s.running.Store(false)
+		if err != nil && ctx.Err() == nil {
 			s.log.Error("artwork job failed", "err", err)
+		}
+		if s.after != nil && ctx.Err() == nil {
+			s.after(ctx)
 		}
 	}()
 	return nil

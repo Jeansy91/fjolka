@@ -14,6 +14,15 @@ export interface Artist {
   coverRev: number;
   /** MusicBrainz artist ID, from the tags or matched online. */
   mbid: string | null;
+  /** True when there is a photo of the artist; `imageRev` is part of its URL. */
+  hasImage: boolean;
+  imageRev: number;
+}
+
+/** A text in the languages with a biography; a missing one is null. */
+export interface Localized {
+  de: string | null;
+  en: string | null;
 }
 
 export interface Album {
@@ -80,6 +89,13 @@ export interface Page<T> {
 }
 
 export interface ArtistDetail extends Artist {
+  /** Wikipedia summary and the articles it is from (attribution). */
+  bio: Localized;
+  wikipediaUrl: Localized;
+  website: string | null;
+  /** Where the photo is from and the page that credits it. */
+  imageSource: "fanart" | "wikipedia" | null;
+  imageCreditUrl: string | null;
   albums: Album[];
   trackCount: number;
   durationMs: number;
@@ -144,6 +160,22 @@ export interface MetadataStatus {
   albums: MatchCounts;
   artists: MatchCounts;
   artwork?: ArtworkStatus;
+  artistInfo?: ArtistInfoStatus;
+}
+
+export interface ArtistInfoStatus {
+  online: boolean;
+  running: boolean;
+  startedAt?: string;
+  finishedAt?: string;
+  current?: string;
+  processed: number;
+  queued: number;
+  biosNow: number;
+  imagesNow: number;
+  failed: number;
+  error?: string;
+  artists: { eligible: number; withBio: number; withImage: number; pending: number };
 }
 
 export type CoverPreference = "local" | "fill" | "clean";
@@ -336,3 +368,10 @@ export const coverUrl = (albumId: number, size?: 64 | 128 | 256 | 512, rev?: num
 /** srcset with all thumbnail sizes; the browser picks one for the shown size and pixel density. */
 export const coverSrcset = (albumId: number, rev?: number) =>
   ([64, 128, 256, 512] as const).map((px) => `${coverUrl(albumId, px, rev)} ${px}w`).join(", ");
+
+/** URL of an artist's photo; with `size` a square WebP thumbnail. `rev` is the artist's `imageRev`. */
+export const artistImageUrl = (artistId: number, size?: 64 | 128 | 256 | 512, rev?: number) =>
+  `/api/artists/${artistId}/image${qs({ size, v: rev })}`;
+
+export const artistImageSrcset = (artistId: number, rev?: number) =>
+  ([64, 128, 256, 512] as const).map((px) => `${artistImageUrl(artistId, px, rev)} ${px}w`).join(", ");

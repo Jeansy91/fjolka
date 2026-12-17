@@ -1,0 +1,104 @@
+{
+ "entities": {
+  "Q42455": {
+   "type": "item",
+   "id": "Q42455",
+   "sitelinks": {
+    "commonswiki": {
+     "site": "commonswiki",
+     "title": "Björk",
+     "badges": []
+    },
+    "enwiki": {
+     "site": "enwiki",
+     "title": "Björk",
+     "badges": []
+    },
+    "dewiki": {
+     "site": "dewiki",
+     "title": "Björk",
+     "badges": []
+    },
+    "frwiki": {
+     "site": "frwiki",
+     "title": "Björk",
+     "badges": [
+      "Q17437798"
+     ]
+    }
+   },
+   "claims": {
+    "P856": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P856",
+       "hash": "1fb05937ca350b053e1959869e54c03bf40db97a",
+       "datavalue": {
+        "value": "https://bjork.com",
+        "type": "string"
+       },
+       "datatype": "url"
+      },
+      "type": "statement",
+      "qualifiers": {
+       "P407": [
+        {
+         "snaktype": "value",
+         "property": "P407",
+         "hash": "daf1c4fcb58181b02dff9cc89deb084004ddae4b",
+         "datavalue": {
+          "value": {
+           "entity-type": "item",
+           "numeric-id": 1860,
+           "id": "Q1860"
+          },
+          "type": "wikibase-entityid"
+         },
+         "datatype": "wikibase-item"
+        }
+       ]
+      },
+      "qualifiers-order": [
+       "P407"
+      ],
+      "id": "Q42455$3F6C2DDA-DD61-427D-9FC1-EB7E6B7A197C",
+      "rank": "normal"
+     }
+    ],
+    "P18": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "df35c7f79bdeeecf22e2254c9d874bcb95f67803",
+       "datavalue": {
+        "value": "Björk by Hello, I am Bruce at Nature Awareness Nattura concert Reykjavik 2008.jpg",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "type": "statement",
+      "id": "Q42455$d75dca89-4d19-c7c7-389f-926b27cbf5f0",
+      "rank": "normal"
+     },
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P18",
+       "hash": "c0f0143d68f26a6404291d238938a18ccbb4f93c",
+       "datavalue": {
+        "value": "Björk at Cannes.jpg",
+        "type": "string"
+       },
+       "datatype": "commonsMedia"
+      },
+      "type": "statement",
+      "id": "Q42455$9A7750EF-D529-4603-992D-691B4A7C86AB",
+      "rank": "preferred"
+     }
+    ]
+   }
+  }
+ }
+}

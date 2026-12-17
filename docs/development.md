@@ -12,6 +12,7 @@
 | `internal/musicbrainz` | MusicBrainz web service client (rate limit, retries) |
 | `internal/metadata` | Matching job that fills in MusicBrainz IDs |
 | `internal/artwork` | Online cover art: Cover Art Archive, fanart.tv, clean-first ranking, cover job |
+| `internal/artistinfo` | Artist biographies and photos: Wikidata, Wikipedia, fanart.tv, the job |
 | `internal/settings` | Server-wide settings stored in the database |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
@@ -63,6 +64,8 @@ cd web && npm install && npm run dev
 | `FJOLKA_MUSICBRAINZ_RATE` | `1` | Requests per second to that server, `0` for no limit (mirror) |
 | `FJOLKA_COVERART_URL` | `https://coverartarchive.org` | Cover Art Archive (also used when `FJOLKA_METADATA_ONLINE` is on) |
 | `FJOLKA_FANARTTV_KEY` | unset | fanart.tv API key; without it fanart.tv is skipped |
+| `FJOLKA_WIKIDATA_URL` | `https://www.wikidata.org` | Wikidata, for artist information (follows `FJOLKA_METADATA_ONLINE`) |
+| `FJOLKA_WIKIPEDIA_URL` | `https://{lang}.wikipedia.org` | Wikipedia; `{lang}` becomes `de` or `en` |
 
 ## Tests
 
@@ -99,6 +102,7 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/stats` | Library totals |
 | `GET /api/artists?cursor=&limit=` | Album artists A–Z |
 | `GET /api/artists/{id}` | Artist with albums, totals, genres, top songs (yours, else everyone's) and albums by others it appears on |
+| `GET /api/artists/{id}/image?size=&v=` | The artist's photo (404 without one); `size` and `v` work like for covers, `v` is `imageRev` |
 | `GET /api/artists/{id}/tracks` | All songs by the artist in album order (max. 1,000), for play all and shuffle |
 | `GET /api/albums?sort=title\|recent&cursor=&limit=` | Albums |
 | `GET /api/albums/random?limit=` | Random albums |
@@ -114,9 +118,12 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/search?q=&limit=` | Artists, albums and tracks; case- and accent-insensitive |
 | `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan (admin) |
 | `GET /api/metadata/status` | MusicBrainz matching: counts of matched, unmatched and pending albums and artists, running state, current item |
+| `POST /api/artistinfo/run` | Admin: run the artist information job now |
 | `POST /api/metadata/match` | Start matching (admin); body `{"retryUnmatched": true}` also retries recent misses |
 
-Albums, tracks and artists carry `coverRev` (see Cover art). The metadata status has an `artwork` object with the cover job's progress.
+Albums, tracks and artists carry `coverRev` (see Cover art). The metadata status has an `artwork` object with the cover job's progress and an `artistInfo` object with the progress of the artist information job.
+
+Artists carry `hasImage` and `imageRev`. The artist detail also has `bio` and `wikipediaUrl` (each `{de, en}`, `null` for a missing language; the client picks the language, as the UI language is a per-device setting), `website`, `imageSource` (`fanart` or `wikipedia`) and `imageCreditUrl`.
 
 Artists and albums in the JSON carry `mbid` (MusicBrainz artist and release ID, `null` if unknown);
 albums also `releaseGroupMbid`.
@@ -223,6 +230,44 @@ candidates}`; `mode` is `manual` after an admin pick. Each candidate has `id`, `
 the services), `width`/`height` when known, release `country`, `date`, `disambiguation`,
 `status`, the image `comment`, `clean` (true, false, null), `current`. The list is cached for
 ten minutes per album and ordered: clean ones, the local cover, unknown, explicit.
+
+### Artist biographies and photos
+
+Artists with a MusicBrainz ID (and at least one album, except "Various Artists") get a short
+biography and a photo. This sends MusicBrainz IDs to MusicBrainz and Wikidata, article
+titles to Wikipedia, the ID to fanart.tv (with a key) and downloads pictures from
+`upload.wikimedia.org` and `assets.fanart.tv`, so it follows `FJOLKA_METADATA_ONLINE`.
+
+**Job.** After the artwork job (scan, match, artwork, artist info; also `POST /api/artistinfo/run`)
+it handles artists never looked at, and again after 90 days. Per artist, one request at a time:
+
+1. MusicBrainz `artist/<id>?inc=url-rels` (shared rate limit) for the Wikidata ID, a direct
+   Wikipedia link and the official homepage.
+2. Wikidata `Special:EntityData/<Q>.json` for the German and English article titles (they
+   win over MusicBrainz' Wikipedia link) and the official website (P856, else MusicBrainz').
+3. Wikipedia REST `page/summary/<title>` in English and German: plain-text `extract`
+   (at most 2,000 characters), the page URL and the article picture. Disambiguation pages and
+   missing articles count as "none".
+4. With a fanart.tv key: `v3/music/<id>` for `artistthumb` and `artistbackground`.
+
+Requests to Wikimedia are paced (400 ms apart), send Fjolka's User-Agent, and a 429 or 503 is
+retried up to three times, waiting for `Retry-After` (else 5 s, doubling). Network errors leave the
+artist due, so the next run retries; five failures in a row end the run. "Nothing found" is
+remembered for 90 days. What was found before is kept if a later lookup finds less.
+
+**Picture.** The fanart.tv `artistthumb` with the most likes wins (the first on a tie); else
+the Wikipedia picture (English article first, then German); else none and the web app keeps
+the album cover. Wikipedia pictures come from `upload.wikimedia.org`: the original if it is a JPEG,
+PNG or WebP of at most 1000 px, else the 960 px thumbnail. Hosts other than Wikimedia (or the
+configured mirror) are never fetched. The file is stored as
+`$FJOLKA_CACHE_DIR/artists/<content hash>.<ext>` and served through the thumbnail pipeline of
+`GET /api/artists/{id}/image`. The web app credits the source ("Image: Wikipedia" or "fanart.tv",
+linked) and the text ("Text: Wikipedia (DE), CC BY-SA 4.0"). The fanart.tv background is only stored.
+
+**Storage.** Table `artist_info` (one row per looked-up artist, removed with the artist):
+`wikidata_qid`, `bio_de`, `bio_en`, `wikipedia_de_url`, `wikipedia_en_url`, `website`,
+`image_source`, `image_path`, `image_url`, `image_credit_url`, `image_rev` (grows when the stored
+picture changes), `background_url`, `checked_at`.
 
 ### Lyrics
 

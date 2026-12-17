@@ -4,6 +4,7 @@
   import { duration } from "../lib/format";
   import { player } from "../lib/player.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
+  import ArtistAvatar from "../components/ArtistAvatar.svelte";
   import Cover from "../components/Cover.svelte";
 
   let { q }: { q: string } = $props();
@@ -29,7 +30,7 @@
         <div class="album-grid">
           {#each result.artists as a (a.id)}
             <a class="artist" href={`/artists/${a.id}`}>
-              <Cover albumId={a.coverAlbumId ?? a.id} hasCover={a.coverAlbumId !== null} rev={a.coverRev} radius="50%" />
+              <ArtistAvatar artist={a} />
               <span class="name">{a.name}</span>
             </a>
           {/each}

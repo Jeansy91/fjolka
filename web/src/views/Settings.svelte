@@ -90,7 +90,7 @@
       } catch {
         /* ignore */
       }
-      if (!stopped) timer = setTimeout(poll, scan?.running || meta?.running || meta?.artwork?.running ? 1000 : 10000);
+      if (!stopped) timer = setTimeout(poll, scan?.running || meta?.running || meta?.artwork?.running || meta?.artistInfo?.running ? 1000 : 10000);
     };
     poll();
     return () => {
@@ -346,6 +346,17 @@
               <strong>{m.metadata_albums_matched({ matched: number(meta.albums.matched, prefs.locale), total: number(meta.albums.total, prefs.locale) })}</strong>
               <span class="muted"> · {m.metadata_artists_matched({ matched: number(meta.artists.matched, prefs.locale), total: number(meta.artists.total, prefs.locale) })}</span>
             </p>
+            {#if meta.artistInfo && meta.artistInfo.artists.eligible > 0}
+              {@const info = meta.artistInfo}
+              <p class="muted num" role={info.running ? "status" : undefined}>
+                {#if info.running}
+                  {m.artistinfo_running({ done: number(info.processed, prefs.locale), total: number(info.queued, prefs.locale) })}
+                {:else}
+                  {m.artistinfo_stats({ bios: number(info.artists.withBio, prefs.locale), total: number(info.artists.eligible, prefs.locale), images: number(info.artists.withImage, prefs.locale) })}
+                {/if}
+              </p>
+              {#if info.error}<p class="note">{info.error}</p>{/if}
+            {/if}
             {#if meta.albums.unmatched + meta.artists.unmatched > 0}
               <p class="muted num">{m.metadata_unmatched({ count: number(meta.albums.unmatched + meta.artists.unmatched, prefs.locale) })}</p>
             {/if}

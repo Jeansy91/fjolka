@@ -1,0 +1,54 @@
+{
+ "id": "87c5dedd-371d-4a53-9f7f-80522fb7f3cb",
+ "name": "Björk",
+ "relations": [
+  {
+   "type": "official homepage",
+   "target-type": "url",
+   "url": {
+    "resource": "https://bjork.com/",
+    "id": "34b3a998-5bf1-41fe-87af-ac8682c22f50"
+   }
+  },
+  {
+   "type": "social network",
+   "target-type": "url",
+   "url": {
+    "resource": "https://plus.google.com/111606759930100295781",
+    "id": "d9a2fc55-64be-4705-a1b7-53f637cc78b1"
+   }
+  },
+  {
+   "type": "social network",
+   "target-type": "url",
+   "url": {
+    "resource": "https://twitter.com/bjork",
+    "id": "5208c561-08db-43b0-9d20-fd747b875a9e"
+   }
+  },
+  {
+   "type": "social network",
+   "target-type": "url",
+   "url": {
+    "resource": "https://www.facebook.com/bjork",
+    "id": "a11fbdf9-a51c-4a16-957a-464738f52dc4"
+   }
+  },
+  {
+   "type": "social network",
+   "target-type": "url",
+   "url": {
+    "resource": "https://www.instagram.com/bjork/",
+    "id": "43a10126-ca73-449d-ad3a-c0a1a24db1ea"
+   }
+  },
+  {
+   "type": "wikidata",
+   "target-type": "url",
+   "url": {
+    "resource": "https://www.wikidata.org/wiki/Q42455",
+    "id": "b5a88837-b637-420a-a2a3-c229650dc7ed"
+   }
+  }
+ ]
+}

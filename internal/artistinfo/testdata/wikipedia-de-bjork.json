@@ -1,0 +1,29 @@
+{
+ "type": "standard",
+ "title": "Björk",
+ "thumbnail": {
+  "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0f/Bjork_Orkestral_Paris_%28cropped%29.png/330px-Bjork_Orkestral_Paris_%28cropped%29.png?utm_source=de.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+  "width": 330,
+  "height": 426
+ },
+ "originalimage": {
+  "source": "https://upload.wikimedia.org/wikipedia/commons/0/0f/Bjork_Orkestral_Paris_%28cropped%29.png?utm_source=de.wikipedia.org&utm_campaign=api&utm_content=thumbnail_unscaled",
+  "width": 1047,
+  "height": 1351
+ },
+ "content_urls": {
+  "desktop": {
+   "page": "https://de.wikipedia.org/wiki/Bj%C3%B6rk",
+   "revisions": "https://de.wikipedia.org/wiki/Bj%C3%B6rk?action=history",
+   "edit": "https://de.wikipedia.org/wiki/Bj%C3%B6rk?action=edit",
+   "talk": "https://de.wikipedia.org/wiki/Diskussion:Bj%C3%B6rk"
+  },
+  "mobile": {
+   "page": "https://de.wikipedia.org/wiki/Bj%C3%B6rk",
+   "revisions": "https://de.wikipedia.org/wiki/Special:History/Bj%C3%B6rk",
+   "edit": "https://de.wikipedia.org/wiki/Bj%C3%B6rk?action=edit",
+   "talk": "https://de.wikipedia.org/wiki/Diskussion:Bj%C3%B6rk"
+  }
+ },
+ "extract": "Björk Guðmundsdóttir [ˈpjœr̥k ˈkvʏðmʏntsˌtoʊhtɪr]  ist eine isländische Sängerin, Musikproduzentin, Komponistin, Songwriterin und Schauspielerin mit einem breiten Interesse an unterschiedlichen Arten von Musik, unter anderem Popmusik, Elektronische Musik, Trip-Hop, Alternative Rock, Jazz, Folk-Musik und Klassische Musik. Bislang hat sie weltweit über 20 Millionen Alben verkauft."
+}
