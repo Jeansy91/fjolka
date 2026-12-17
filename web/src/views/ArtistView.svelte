@@ -5,6 +5,7 @@
   import AlbumCard from "../components/AlbumCard.svelte";
   import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
+  import MusicBrainzLink from "../components/MusicBrainzLink.svelte";
   import TrackRow from "../components/TrackRow.svelte";
   import NotFound from "./NotFound.svelte";
 
@@ -73,6 +74,7 @@
           {m.album_count({ count: String(artist.albums.length) })} · {m.track_count({ count: String(artist.trackCount) })} · {longDuration(
             artist.durationMs,
           )}{years ? ` · ${years}` : ""}
+          {#if artist.mbid}<span> · </span><MusicBrainzLink kind="artist" mbid={artist.mbid} name={artist.name} />{/if}
         </p>
         {#if artist.genres.length}
           <ul class="genres">

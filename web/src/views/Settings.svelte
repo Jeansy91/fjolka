@@ -1,6 +1,6 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, accountError, ApiError, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
+  import { api, accountError, ApiError, type MetadataStatus, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
   import { number } from "../lib/format";
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
@@ -71,6 +71,7 @@
   // Library (admin)
   let scan = $state<ScanStatus | null>(null);
   let stats = $state<Stats | null>(null);
+  let meta = $state<MetadataStatus | null>(null);
   $effect(() => {
     if (active !== "library") return;
     let timer: ReturnType<typeof setTimeout>;
@@ -84,7 +85,12 @@
       } catch {
         /* ignore */
       }
-      if (!stopped) timer = setTimeout(poll, scan?.running ? 1000 : 10000);
+      try {
+        meta = await api.metadataStatus();
+      } catch {
+        /* ignore */
+      }
+      if (!stopped) timer = setTimeout(poll, scan?.running || meta?.running ? 1000 : 10000);
     };
     poll();
     return () => {
@@ -96,6 +102,12 @@
     await api.startScan().catch(() => {});
     scan = await api.scanStatus();
   }
+
+  async function startMatching(retryUnmatched: boolean) {
+    await api.startMatching(retryUnmatched).catch(() => {});
+    meta = await api.metadataStatus().catch(() => meta);
+  }
+  const albumPercent = $derived(meta && meta.albums.total > 0 ? Math.round((meta.albums.matched / meta.albums.total) * 100) : 0);
 
   // People (admin)
   let users = $state<User[]>([]);
@@ -304,6 +316,42 @@
               {scan?.running ? m.scan_running({ seen: String(scan.seen) }) : m.scan_now()}
             </button>
           </div>
+        </section>
+        <section class="card">
+          <h2>{m.metadata_section()}</h2>
+          {#if meta}
+            <div class="progress" role="progressbar" aria-label={m.metadata_progress()} aria-valuemin={0} aria-valuemax={100} aria-valuenow={albumPercent}>
+              <span style:width={`${albumPercent}%`}></span>
+            </div>
+            <p class="num">
+              <strong>{m.metadata_albums_matched({ matched: number(meta.albums.matched, prefs.locale), total: number(meta.albums.total, prefs.locale) })}</strong>
+              <span class="muted"> · {m.metadata_artists_matched({ matched: number(meta.artists.matched, prefs.locale), total: number(meta.artists.total, prefs.locale) })}</span>
+            </p>
+            {#if meta.albums.unmatched + meta.artists.unmatched > 0}
+              <p class="muted num">{m.metadata_unmatched({ count: number(meta.albums.unmatched + meta.artists.unmatched, prefs.locale) })}</p>
+            {/if}
+            {#if meta.running}
+              <p class="muted num" role="status">
+                {m.metadata_running({ done: number(meta.processed, prefs.locale), total: number(meta.queued, prefs.locale) })}
+                {#if meta.current}<br />{m.metadata_current({ name: meta.current })}{/if}
+              </p>
+            {:else if meta.finishedAt}
+              <p class="muted">{m.metadata_last({ date: dateFmt.format(new Date(meta.finishedAt)) })}</p>
+            {/if}
+            {#if meta.error}<p class="note">{meta.error}</p>{/if}
+            <p class="muted">{m.metadata_hint()}</p>
+            {#if !meta.online}<p class="note">{m.metadata_offline()}</p>{/if}
+            <div class="row">
+              <button type="button" class="btn btn-primary" disabled={meta.running || !meta.online} onclick={() => startMatching(false)}>
+                {m.metadata_run()}
+              </button>
+              {#if meta.albums.unmatched + meta.artists.unmatched > 0}
+                <button type="button" class="btn btn-quiet" disabled={meta.running || !meta.online} onclick={() => startMatching(true)}>
+                  {m.metadata_retry()}
+                </button>
+              {/if}
+            </div>
+          {/if}
         </section>
       {:else if active === "people"}
         <section class="card">
@@ -579,6 +627,19 @@
     width: 18px;
     height: 18px;
     border-radius: 9px;
+  }
+  .progress {
+    height: 8px;
+    border-radius: 4px;
+    background: var(--fj-track);
+    overflow: hidden;
+  }
+  .progress span {
+    display: block;
+    height: 100%;
+    border-radius: 4px;
+    background: var(--fj-block);
+    transition: width 0.4s ease;
   }
   .stats {
     display: grid;
