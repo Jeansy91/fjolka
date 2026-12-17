@@ -59,6 +59,54 @@
   });
 
   const multiDisc = $derived(album ? new Set(album.tracks.map((t) => t.discNo ?? 1)).size > 1 : false);
+  const discs = $derived(album ? [...new Set(album.tracks.map((t) => t.discNo ?? 1))] : []);
+
+  // The disc chips stick below the app header; its height differs on phones
+  // (two rows), so it is measured. The active chip follows the scroll position.
+  let hdr = $state(72);
+  let activeDisc = $state(1);
+  let barEl = $state<HTMLElement>();
+  $effect(() => {
+    const header = document.querySelector("header");
+    if (!header) return;
+    const measure = () => (hdr = header.offsetHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(header);
+    return () => ro.disconnect();
+  });
+  $effect(() => {
+    if (!multiDisc) return;
+    discs;
+    activeDisc = discs[0] ?? 1;
+    const update = () => {
+      const line = hdr + (barEl?.offsetHeight ?? 0) + 8;
+      let cur = discs[0] ?? 1;
+      for (const d of discs) {
+        const el = document.getElementById(`disc-${d}`);
+        if (el && el.getBoundingClientRect().top <= line) cur = d;
+      }
+      activeDisc = cur;
+    };
+    update();
+    addEventListener("scroll", update, { passive: true });
+    addEventListener("resize", update);
+    return () => {
+      removeEventListener("scroll", update);
+      removeEventListener("resize", update);
+    };
+  });
+  // Keep the active chip visible in the scrollable bar.
+  $effect(() => {
+    activeDisc;
+    barEl?.querySelector<HTMLElement>(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+  function goDisc(d: number) {
+    activeDisc = d;
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById(`disc-${d}`)?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  }
+
   const playingHere = $derived(player.current && album && player.current.album.id === album.id ? player.current.id : null);
 </script>
 
@@ -95,10 +143,18 @@
       </div>
     </header>
 
+    <div class="tracklist" style:--hdr={`${hdr}px`}>
+    {#if multiDisc}
+      <nav class="discs" aria-label={m.disc_nav()} bind:this={barEl}>
+        {#each discs as d (d)}
+          <button type="button" class="dchip" class:active={activeDisc === d} aria-current={activeDisc === d ? "true" : undefined} onclick={() => goDisc(d)}>{m.disc({ number: String(d) })}</button>
+        {/each}
+      </nav>
+    {/if}
     <ol class="tracks card">
       {#each album.tracks as t, i (t.id)}
         {#if multiDisc && (i === 0 || (album.tracks[i - 1].discNo ?? 1) !== (t.discNo ?? 1))}
-          <li class="disc muted">{m.disc({ number: String(t.discNo ?? 1) })}</li>
+          <li class="disc muted" id={`disc-${t.discNo ?? 1}`}>{m.disc({ number: String(t.discNo ?? 1) })}</li>
         {/if}
         <li class="row">
           <button type="button" class="track" class:current={playingHere === t.id} onclick={() => player.playTracks(album!.tracks, i, `album:${album!.id}`)}>
@@ -115,6 +171,7 @@
         </li>
       {/each}
     </ol>
+    </div>
 
     {#if album.moreByArtist.length}
       <section class="more">
@@ -207,7 +264,44 @@
     margin: 0;
     padding: 8px;
   }
+  .discs {
+    position: sticky;
+    top: var(--hdr);
+    z-index: 5;
+    display: flex;
+    gap: 8px;
+    padding: 10px 0;
+    margin-bottom: 4px;
+    background: var(--fj-bg);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .dchip {
+    flex: none;
+    min-height: 36px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 18px;
+    background: transparent;
+    box-shadow: 0 0 0 1px var(--fj-line);
+    color: var(--fj-muted);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .dchip:hover {
+    color: var(--fj-text);
+  }
+  .dchip.active {
+    background: var(--fj-block);
+    color: var(--fj-on-block);
+    box-shadow: none;
+    font-weight: 600;
+  }
   .disc {
+    scroll-margin-top: calc(var(--hdr) + 64px);
     padding: 14px 12px 6px;
     font-size: 13px;
     font-weight: 600;

@@ -457,8 +457,6 @@
   "req_disc_eps": "EPs",
   "req_disc_singles": "Singles",
   "req_disc_others": "Live, compilations and more",
-  "req_disc_show": "Show {count}",
-  "req_disc_hide": "Hide",
   "req_disc_empty": "MusicBrainz lists no releases for this artist.",
   "req_missing_title": "Missing from your library",
   "req_missing_none": "You have all albums and EPs of this artist.",
@@ -633,5 +631,13 @@
   "dl_url": "Address",
   "dl_usenet": "Usenet",
   "dl_via": "via {client}",
-  "dl_waiting_import": "waiting for import"
+  "dl_waiting_import": "waiting for import",
+  "show_all": "Show all {count}",
+  "show_less": "Show less",
+  "req_disc_tabs": "Discography",
+  "show_all_link": "Show all",
+  "discography": "Discography",
+  "sort_newest_first": "Newest first",
+  "sort_oldest_first": "Oldest first",
+  "disc_nav": "Discs"
 }

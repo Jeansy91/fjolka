@@ -5,6 +5,8 @@
   import { prefs } from "../lib/prefs.svelte";
   import { toast } from "../lib/toast.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
+  import AlbumRow from "../components/AlbumRow.svelte";
+  import CollapsibleGrid from "../components/CollapsibleGrid.svelte";
   import ArtistAvatar from "../components/ArtistAvatar.svelte";
   import Icon from "../components/Icon.svelte";
   import MissingAlbums from "../components/MissingAlbums.svelte";
@@ -17,6 +19,8 @@
   let artist = $state<ArtistDetail | null>(null);
   let status = $state<"loading" | "ok" | "missing" | "error">("loading");
   let busy = $state(false);
+  // Prototype switch: ?v=b shows single carousel rows instead of the collapsible grids.
+  const variantB = new URLSearchParams(location.search).get("v") === "b";
 
   $effect(() => {
     const ctrl = new AbortController();
@@ -177,12 +181,14 @@
 
     {#if artist.albums.length}
       <section>
+        {#if variantB}
+          <AlbumRow title={m.artist_albums()} albums={artist.albums} href={`/artists/${artist.id}/albums`} />
+        {:else}
         <h2 class="section-title">{m.artist_albums()}</h2>
-        <div class="album-grid">
-          {#each artist.albums as album (album.id)}
-            <AlbumCard {album} />
-          {/each}
-        </div>
+        <CollapsibleGrid items={artist.albums} key={(a) => a.id}>
+          {#snippet item(album)}<AlbumCard {album} />{/snippet}
+        </CollapsibleGrid>
+        {/if}
       </section>
     {/if}
 
@@ -231,12 +237,14 @@
 
     {#if artist.appearsOn.length}
       <section>
+        {#if variantB}
+          <AlbumRow title={m.appears_on()} albums={artist.appearsOn} href={`/artists/${artist.id}/albums?appearsOn`} />
+        {:else}
         <h2 class="section-title">{m.appears_on()}</h2>
-        <div class="album-grid">
-          {#each artist.appearsOn as album (album.id)}
-            <AlbumCard {album} />
-          {/each}
-        </div>
+        <CollapsibleGrid items={artist.appearsOn} key={(a) => a.id}>
+          {#snippet item(album)}<AlbumCard {album} />{/snippet}
+        </CollapsibleGrid>
+        {/if}
       </section>
     {/if}
   </div>
