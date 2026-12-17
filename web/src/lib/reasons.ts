@@ -25,6 +25,8 @@ export function reasonText(r: RadioReason | undefined): string {
       return m.reason_new_to_you();
     case "deep_cut":
       return m.reason_deep_cut();
+    case "fetched":
+      return artist ? m.reason_fetched({ artist }) : m.reason_fetched_plain();
     case "genre":
       return m.reason_genre({ genre: r.genre ?? "" });
     default:

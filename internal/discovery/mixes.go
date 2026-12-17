@@ -587,19 +587,49 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 	if err != nil {
 		return nil, err
 	}
+	if sc.fresh, err = e.freshFetched(ctx, userID); err != nil {
+		return nil, err
+	}
+	injected := map[int64]bool{}
+	if discovery {
+		// Fresh fetched music is a candidate even where the similarity graph
+		// doesn't reach it; the unplayed part of it is guaranteed a place below.
+		for id := range sc.fresh {
+			if cands[id] == nil {
+				cands[id] = &cand{id: id}
+				injected[id] = true
+			}
+		}
+	}
 	if err := e.score(ctx, userID, sc, o, cands); err != nil {
 		return nil, err
 	}
 
 	size, share := mixSize, discoveryShare[rng]
+	var guaranteed []*cand
 	if discovery {
 		size, share = discoveryMixSize, 1
+		guaranteed = freshSample(cands)
+		size -= len(guaranteed)
+	}
+	isGuaranteed := map[int64]bool{}
+	for _, c := range guaranteed {
+		isGuaranteed[c.id] = true
+	}
+	// Injected fresh tracks beyond the guaranteed share don't compete further.
+	for id := range injected {
+		if !isGuaranteed[id] {
+			delete(cands, id)
+		}
 	}
 	var fam, disc []*cand
 	for _, c := range cands {
 		switch {
+		case isGuaranteed[c.id]:
+			continue
 		case discovery:
-			if c.plays > 0 || c.liked || c.artistPlays > 0 || c.artistLikes > 0 || c.sameArtist {
+			// Fresh fetched music counts even when the artist is known.
+			if c.plays > 0 || c.liked || c.fresh == nil && (c.artistPlays > 0 || c.artistLikes > 0 || c.sameArtist) {
 				continue
 			}
 			disc = append(disc, c)
@@ -636,7 +666,7 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 		nFam = min(len(fam), nFam+nDisc-len(disc))
 		nDisc = len(disc)
 	}
-	if nFam+nDisc < minMixTracks || discovery && nDisc < minDiscoveryMix {
+	if nFam+nDisc+len(guaranteed) < minMixTracks || discovery && nDisc+len(guaranteed) < minDiscoveryMix {
 		return nil, nil
 	}
 
@@ -668,7 +698,8 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 				sel[c.id] = c
 			}
 		}
-		return e.sequence(sc, Options{Limit: nFam + nDisc}, sel, 0)
+		order := e.sequence(sc, Options{Limit: nFam + nDisc}, sel, 0)
+		return weave(order, guaranteed)
 	}
 	order := pick(nil)
 	if sameIDs(order, prevIDs) {
@@ -762,6 +793,9 @@ func collage(picks []Pick) []int64 {
 
 // clusterReason is the reason of a track of a mix.
 func clusterReason(c *cand, sc *seedCtx, rng int, n lookups) Reason {
+	if c.fresh != nil && c.plays == 0 {
+		return Reason{Code: ReasonFetched, ArtistName: c.fresh.via}
+	}
 	lowListens := c.listens != nil && *c.listens < deepCutListens
 	if sc.discovery {
 		switch {
@@ -817,7 +851,14 @@ func clusterReason(c *cand, sc *seedCtx, rng int, n lookups) Reason {
 // sample of the others), tracks of similar library artists, neighbours of the
 // most played songs in track_similarity and, with a thin graph, genre.
 func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCtx) (map[int64]*cand, error) {
-	g := &gatherer{cands: map[int64]*cand{}, excl: map[int64]bool{}}
+	g := &gatherer{cands: map[int64]*cand{}, excl: sc.exclude}
+	if g.excl == nil {
+		g.excl = map[int64]bool{}
+	}
+	excludeIDs := sc.excludeIDs
+	if excludeIDs == nil {
+		excludeIDs = []int64{}
+	}
 	memberIDs := make([]int64, len(sc.members))
 	isMember := map[int64]bool{}
 	maxW := sc.members[0].weight
@@ -836,9 +877,9 @@ func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCt
 			  LEFT JOIN (SELECT p.track_id, count(*) AS n FROM plays p JOIN tracks t2 ON t2.id = p.track_id
 			              WHERE p.user_id = $1 AND NOT p.skipped AND t2.artist_id = ANY($2) GROUP BY p.track_id) pl ON pl.track_id = t.id
 			  LEFT JOIN likes lk ON lk.user_id = $1 AND lk.track_id = t.id
-			 WHERE t.artist_id = ANY($2) AND (pl.n IS NOT NULL OR lk.track_id IS NOT NULL)
+			 WHERE t.artist_id = ANY($2) AND (pl.n IS NOT NULL OR lk.track_id IS NOT NULL) AND t.id <> ALL($4)
 			 ORDER BY coalesce(pl.n, 0) + CASE WHEN lk.track_id IS NOT NULL THEN 3 ELSE 0 END DESC, t.id
-			 LIMIT $3`, userID, memberIDs, mixFamiliarRows)
+			 LIMIT $3`, userID, memberIDs, mixFamiliarRows, excludeIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -848,7 +889,9 @@ func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCt
 				rows.Close()
 				return nil, err
 			}
-			g.get(id).sameArtist = true
+			if c := g.get(id); c != nil {
+				c.sameArtist = true
+			}
 			if len(sc.trackIDs) < seedTrackNeighbors {
 				sc.trackIDs = append(sc.trackIDs, id)
 			}
@@ -951,7 +994,7 @@ func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCt
 			caps = append(caps, mixOwnSample)
 		}
 	}
-	err = e.sampleTracks(ctx, userID, artistIDs, caps, []int64{}, func(id, aid int64) {
+	err = e.sampleTracks(ctx, userID, artistIDs, caps, excludeIDs, func(id, aid int64) {
 		c := g.get(id)
 		if c == nil {
 			return

@@ -111,7 +111,7 @@ type Wanted struct {
 	// Attempts is the number of fruitless searches; NextSearchAt when the next is due.
 	Attempts     int        `json:"attempts"`
 	NextSearchAt *time.Time `json:"nextSearchAt"`
-	// Source is request, new_release, upgrade or upgrade_manual; Upgrade is true
+	// Source is request, new_release, discovery (loaded for a person's mixes), upgrade or upgrade_manual; Upgrade is true
 	// while a better copy of an album in the library is searched.
 	Source  string `json:"source"`
 	Upgrade bool   `json:"upgrade"`

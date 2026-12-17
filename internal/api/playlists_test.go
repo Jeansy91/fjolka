@@ -1,0 +1,360 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jeansy91/fjolka/internal/discovery"
+	"github.com/jeansy91/fjolka/internal/library"
+	"github.com/jeansy91/fjolka/internal/playlists"
+)
+
+type playlistItems struct {
+	Items []playlists.Playlist `json:"items"`
+}
+
+func decodeBody(t *testing.T, res *http.Response, v any) {
+	t.Helper()
+	if err := json.NewDecoder(res.Body).Decode(v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func trackIDsOf(t *testing.T, pool *pgxpool.Pool, n int) []int64 {
+	t.Helper()
+	rows, err := pool.Query(context.Background(), `SELECT id FROM tracks ORDER BY id LIMIT $1`, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func listed(t *testing.T, url string) []int64 {
+	t.Helper()
+	var d struct {
+		Tracks []library.Track `json:"tracks"`
+	}
+	getJSON(t, url, &d)
+	var ids []int64
+	for _, tr := range d.Tracks {
+		ids = append(ids, tr.ID)
+	}
+	return ids
+}
+
+func TestPlaylistsCRUDAndPositions(t *testing.T) {
+	srv, pool := setup(t)
+	anon := newClient(t)
+	for _, c := range [][2]string{{"GET", "/api/playlists"}, {"POST", "/api/playlists"}, {"GET", "/api/playlists/1"}, {"GET", "/api/playlists/1/suggestions"}} {
+		if res := send(t, anon, c[0], srv.URL+c[1], nil); res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s %s anonymous: %d", c[0], c[1], res.StatusCode)
+		}
+	}
+	loginAdmin(t, srv)
+	ids := trackIDsOf(t, pool, 5)
+	base := srv.URL + "/api/playlists"
+
+	var l playlistItems
+	getJSON(t, base, &l)
+	if l.Items == nil || len(l.Items) != 0 {
+		t.Errorf("fresh: %+v", l)
+	}
+
+	// Validation.
+	for _, body := range []map[string]any{
+		{"name": "  "}, {"name": strings.Repeat("x", 201)}, {"name": "x", "trackIds": []int64{999999}},
+	} {
+		if res := send(t, client, "POST", base, body); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("create %v: %d", body, res.StatusCode)
+		}
+	}
+
+	// Create with two songs.
+	res := send(t, client, "POST", base, map[string]any{"name": " Road trip ", "trackIds": ids[:2]})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create: %d", res.StatusCode)
+	}
+	var p playlists.Playlist
+	decodeBody(t, res, &p)
+	if p.Name != "Road trip" || p.SongCount != 2 || !p.Blend || p.Public || !p.Own || p.DurationMS <= 0 || p.Owner != "jens" {
+		t.Fatalf("created: %+v", p)
+	}
+	one := fmt.Sprintf("%s/%d", base, p.ID)
+
+	// Append, insert in the middle, insert with a position past the end.
+	if res := send(t, client, "POST", one+"/tracks", map[string]any{"trackIds": ids[2:3]}); res.StatusCode != 200 {
+		t.Fatalf("append: %d", res.StatusCode)
+	}
+	if res := send(t, client, "POST", one+"/tracks", map[string]any{"trackIds": ids[3:4], "position": 1}); res.StatusCode != 200 {
+		t.Fatalf("insert: %d", res.StatusCode)
+	}
+	if res := send(t, client, "POST", one+"/tracks", map[string]any{"trackIds": ids[4:5], "position": 99}); res.StatusCode != 200 {
+		t.Fatalf("insert past the end: %d", res.StatusCode)
+	}
+	want := []int64{ids[0], ids[3], ids[1], ids[2], ids[4]}
+	if got := listed(t, one); !slices.Equal(got, want) {
+		t.Fatalf("order %v, want %v", got, want)
+	}
+	// The same song twice is fine.
+	if res := send(t, client, "POST", one+"/tracks", map[string]any{"trackIds": ids[:1], "position": 0}); res.StatusCode != 200 {
+		t.Fatalf("duplicate: %d", res.StatusCode)
+	}
+	for _, body := range []map[string]any{{"trackIds": []int64{}}, {"trackIds": []int64{999999}}, {"trackIds": ids[:1], "position": -1}} {
+		if res := send(t, client, "POST", one+"/tracks", body); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("add %v: %d", body, res.StatusCode)
+		}
+	}
+
+	// Remove: positions stay gap-free; a stale index is a conflict.
+	if res := send(t, client, "DELETE", one+"/tracks/0?trackId="+fmt.Sprint(ids[1]), nil); res.StatusCode != http.StatusConflict {
+		t.Errorf("stale remove: %d", res.StatusCode)
+	}
+	if res := send(t, client, "DELETE", one+"/tracks/0?trackId="+fmt.Sprint(ids[0]), nil); res.StatusCode != http.StatusNoContent {
+		t.Errorf("remove: %d", res.StatusCode)
+	}
+	if res := send(t, client, "DELETE", one+"/tracks/2", nil); res.StatusCode != http.StatusNoContent {
+		t.Errorf("remove 2: %d", res.StatusCode)
+	}
+	if res := send(t, client, "DELETE", one+"/tracks/50", nil); res.StatusCode != http.StatusNotFound {
+		t.Errorf("remove past the end: %d", res.StatusCode)
+	}
+	if res := send(t, client, "DELETE", one+"/tracks/x", nil); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("remove x: %d", res.StatusCode)
+	}
+	want = []int64{ids[0], ids[3], ids[2], ids[4]}
+	if got := listed(t, one); !slices.Equal(got, want) {
+		t.Errorf("after removing %v, want %v", got, want)
+	}
+	var pos []int
+	rows, _ := pool.Query(context.Background(), `SELECT position FROM playlist_tracks WHERE playlist_id = $1 ORDER BY position`, p.ID)
+	for rows.Next() {
+		var x int
+		_ = rows.Scan(&x)
+		pos = append(pos, x)
+	}
+	rows.Close()
+	if !slices.Equal(pos, []int{0, 1, 2, 3}) {
+		t.Errorf("positions %v", pos)
+	}
+
+	// Patch.
+	res = send(t, client, "PATCH", one, map[string]any{"name": "Roadtrip", "comment": "for the car", "blend": false, "public": true})
+	if res.StatusCode != 200 {
+		t.Fatalf("patch: %d", res.StatusCode)
+	}
+	decodeBody(t, res, &p)
+	if p.Name != "Roadtrip" || p.Comment != "for the car" || p.Blend || !p.Public || p.SongCount != 4 {
+		t.Errorf("patched: %+v", p)
+	}
+	if res := send(t, client, "PATCH", one, map[string]any{"name": ""}); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("empty name: %d", res.StatusCode)
+	}
+	if res := send(t, client, "PATCH", one, map[string]any{"comment": strings.Repeat("x", 2001)}); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("long comment: %d", res.StatusCode)
+	}
+	// A patch without fields changes nothing.
+	send(t, client, "PATCH", one, map[string]any{})
+	getJSON(t, base, &l)
+	if len(l.Items) != 1 || l.Items[0].Name != "Roadtrip" || l.Items[0].SongCount != 4 || len(l.Items[0].Albums) == 0 {
+		t.Errorf("list: %+v", l.Items)
+	}
+
+	// The playlist follows the library: a song that is gone leaves it.
+	if _, err := pool.Exec(context.Background(), `DELETE FROM tracks WHERE id = $1`, ids[4]); err != nil {
+		t.Fatal(err)
+	}
+	if got := listed(t, one); len(got) != 3 {
+		t.Errorf("after deleting a song: %v", got)
+	}
+
+	// Delete.
+	if res := send(t, client, "DELETE", one, nil); res.StatusCode != http.StatusNoContent {
+		t.Errorf("delete: %d", res.StatusCode)
+	}
+	if res := get(t, one, nil); res.StatusCode != http.StatusNotFound {
+		t.Errorf("deleted: %d", res.StatusCode)
+	}
+	if res := send(t, client, "DELETE", one, nil); res.StatusCode != http.StatusNotFound {
+		t.Errorf("delete twice: %d", res.StatusCode)
+	}
+	if res := get(t, base+"/x", nil); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("bad id: %d", res.StatusCode)
+	}
+}
+
+func TestPlaylistsOwnership(t *testing.T) {
+	srv, pool := setup(t)
+	loginAdmin(t, srv)
+	ids := trackIDsOf(t, pool, 2)
+	base := srv.URL + "/api/playlists"
+	mk := func(name string) int64 {
+		var p playlists.Playlist
+		decodeBody(t, send(t, client, "POST", base, map[string]any{"name": name, "trackIds": ids}), &p)
+		return p.ID
+	}
+	private, public := mk("Private"), mk("Shared")
+	send(t, client, "PATCH", fmt.Sprintf("%s/%d", base, public), map[string]any{"public": true})
+
+	send(t, client, "POST", srv.URL+"/api/users", map[string]string{"username": "anna", "password": "anna-password"})
+	main := client
+	client = newClient(t)
+	defer func() { client = main }()
+	send(t, client, "POST", srv.URL+"/api/auth/login", map[string]string{"username": "anna", "password": "anna-password"})
+
+	var l playlistItems
+	getJSON(t, base, &l)
+	if len(l.Items) != 0 {
+		t.Errorf("anna lists %d playlists", len(l.Items))
+	}
+	// A private playlist doesn't exist for others, a public one can be read.
+	priv, pub := fmt.Sprintf("%s/%d", base, private), fmt.Sprintf("%s/%d", base, public)
+	for _, u := range []string{priv, priv + "/suggestions"} {
+		if res := get(t, u, nil); res.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %s: %d", u, res.StatusCode)
+		}
+	}
+	var d struct {
+		playlists.Playlist
+		Tracks []library.Track `json:"tracks"`
+	}
+	getJSON(t, pub, &d)
+	if d.Own || d.Owner != "jens" || len(d.Tracks) != 2 {
+		t.Errorf("public playlist: %+v", d)
+	}
+	// Writes: 404 for private ones, 403 for public ones.
+	for _, c := range []struct {
+		method, url string
+		body        any
+		want        int
+	}{
+		{"PATCH", priv, map[string]any{"name": "x"}, 404},
+		{"DELETE", priv, nil, 404},
+		{"POST", priv + "/tracks", map[string]any{"trackIds": ids[:1]}, 404},
+		{"DELETE", priv + "/tracks/0", nil, 404},
+		{"PATCH", pub, map[string]any{"name": "x"}, 403},
+		{"DELETE", pub, nil, 403},
+		{"POST", pub + "/tracks", map[string]any{"trackIds": ids[:1]}, 403},
+		{"DELETE", pub + "/tracks/0", nil, 403},
+	} {
+		if res := send(t, client, c.method, c.url, c.body); res.StatusCode != c.want {
+			t.Errorf("%s %s: %d, want %d", c.method, c.url, res.StatusCode, c.want)
+		}
+	}
+	client = main
+	getJSON(t, pub, &d)
+	if d.Name != "Shared" || len(d.Tracks) != 2 {
+		t.Errorf("the owner's playlist changed: %+v", d)
+	}
+}
+
+func TestPlaylistBlendSetting(t *testing.T) {
+	srv, _ := setup(t)
+	loginAdmin(t, srv)
+	var me struct {
+		PlaylistBlend int `json:"playlistBlend"`
+	}
+	getJSON(t, srv.URL+"/api/me", &me)
+	if me.PlaylistBlend != 1 {
+		t.Errorf("default %d", me.PlaylistBlend)
+	}
+	for _, bad := range []int{-1, 4} {
+		if res := send(t, client, "PATCH", srv.URL+"/api/me", map[string]int{"playlistBlend": bad}); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("blend %d: %d", bad, res.StatusCode)
+		}
+	}
+	for _, v := range []int{0, 3} {
+		if res := send(t, client, "PATCH", srv.URL+"/api/me", map[string]int{"playlistBlend": v}); res.StatusCode != http.StatusOK {
+			t.Fatalf("patch %d: %d", v, res.StatusCode)
+		}
+		getJSON(t, srv.URL+"/api/me", &me)
+		if me.PlaylistBlend != v {
+			t.Errorf("blend after patch: %d, want %d", me.PlaylistBlend, v)
+		}
+	}
+	// Other changes leave it alone, and the range is independent.
+	send(t, client, "PATCH", srv.URL+"/api/me", map[string]int{"discoveryRange": 4})
+	getJSON(t, srv.URL+"/api/me", &me)
+	if me.PlaylistBlend != 3 {
+		t.Errorf("blend after range patch: %d", me.PlaylistBlend)
+	}
+}
+
+func TestPlaylistSuggestions(t *testing.T) {
+	srv, pool := setup(t)
+	loginAdmin(t, srv)
+	seedTastes(t, pool, userID(t, pool, "jens"))
+	rows, err := pool.Query(context.Background(), `
+		SELECT t.id FROM tracks t JOIN artists a ON a.id = t.artist_id WHERE a.name IN ('Rocker 0', 'Rocker 1') ORDER BY t.id LIMIT 10`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		_ = rows.Scan(&id)
+		ids = append(ids, id)
+	}
+	rows.Close()
+	var p playlists.Playlist
+	decodeBody(t, send(t, client, "POST", srv.URL+"/api/playlists", map[string]any{"name": "Rock", "trackIds": ids}), &p)
+	url := fmt.Sprintf("%s/api/playlists/%d/suggestions", srv.URL, p.ID)
+
+	var out struct {
+		Items []discovery.Pick `json:"items"`
+	}
+	getJSON(t, url+"?count=8", &out)
+	if len(out.Items) == 0 || len(out.Items) > 8 {
+		t.Fatalf("%d suggestions", len(out.Items))
+	}
+	var shown []string
+	for _, it := range out.Items {
+		if slices.Contains(ids, it.Track.ID) {
+			t.Errorf("%q is in the playlist", it.Track.Title)
+		}
+		if it.Reason.Code == "" || strings.HasPrefix(it.Track.Artist.Name, "Jazzer") {
+			t.Errorf("suggestion %q by %q: %+v", it.Track.Title, it.Track.Artist.Name, it.Reason)
+		}
+		shown = append(shown, fmt.Sprint(it.Track.ID))
+	}
+	var next struct {
+		Items []discovery.Pick `json:"items"`
+	}
+	getJSON(t, url+"?count=8&exclude="+strings.Join(shown, ","), &next)
+	for _, it := range next.Items {
+		if slices.Contains(shown, fmt.Sprint(it.Track.ID)) {
+			t.Errorf("%q was excluded", it.Track.Title)
+		}
+	}
+	for _, q := range []string{"?count=0", "?count=x", "?exclude=a", "?exclude=-1"} {
+		if res := get(t, url+q, nil); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d", q, res.StatusCode)
+		}
+	}
+	// The count is capped, an empty playlist gets no suggestions.
+	getJSON(t, url+"?count=5000", &out)
+	if len(out.Items) > 100 {
+		t.Errorf("%d suggestions", len(out.Items))
+	}
+	var empty playlists.Playlist
+	decodeBody(t, send(t, client, "POST", srv.URL+"/api/playlists", map[string]any{"name": "Empty"}), &empty)
+	getJSON(t, fmt.Sprintf("%s/api/playlists/%d/suggestions", srv.URL, empty.ID), &out)
+	if out.Items == nil || len(out.Items) != 0 {
+		t.Errorf("empty playlist: %+v", out.Items)
+	}
+}

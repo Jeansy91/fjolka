@@ -207,7 +207,8 @@ Fjolka's radio is the engine behind the "radio" or "instant mix" button of most 
   yours (and renames it if `name` is given). `updatePlaylist` takes `name`, `comment`, `public`, `songIdToAdd`
   and `songIndexToRemove` (0-based, counting the songs as `getPlaylist` lists them; removals happen before adds).
   A playlist's `coverArt` is the cover of the first song that has one. Songs that leave the library disappear
-  from playlists.
+  from playlists. `getPlaylist` returns only the saved songs, never the suggestions the web app can mix in
+  while a playlist plays, so editing by index stays correct.
 - **Mixes are playlists too.** Your daily mixes ("Mix 1" ...) and the discovery mix appear in `getPlaylists` with
   ids `mx-34`, `readonly: true`, you as owner, and the artists (or the hint of the discovery mix) as comment.
   The names are English, or German if the app sends `Accept-Language: de`. Mixes are made anew every day, so

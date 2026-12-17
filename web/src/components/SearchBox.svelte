@@ -3,6 +3,7 @@
   import { api, type SearchResult } from "../lib/api";
   import { router } from "../lib/router.svelte";
   import { player } from "../lib/player.svelte";
+  import { requests } from "../lib/requests.svelte";
   import ArtistAvatar from "./ArtistAvatar.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
@@ -14,6 +15,11 @@
   let input: HTMLInputElement;
 
   $effect(() => input.focus());
+  $effect(() => {
+    if (!requests.info) requests.loadInfo();
+  });
+  // Acquisition (and the server being online) decides whether MusicBrainz can be searched.
+  const beyond = $derived(!!requests.info?.online);
 
   // Debounced live results; stale requests are aborted.
   $effect(() => {
@@ -115,6 +121,12 @@
           </button>
         {/each}
       {/if}
+      {#if beyond}
+        <a class="row beyond" href={`/search?q=${encodeURIComponent(query.trim())}`} onclick={onclose}>
+          <span class="globe"><Icon name="search" size={18} /></span>
+          <span class="name">{m.search_beyond_link()}</span>
+        </a>
+      {/if}
     </div>
   {/if}
 </div>
@@ -202,6 +214,27 @@
   }
   .name .muted {
     font-weight: 400;
+  }
+  .beyond {
+    /* Stays in view at the bottom of the scrolling list. */
+    position: sticky;
+    bottom: -12px;
+    margin-top: 6px;
+    border-top: 1px solid var(--fj-line);
+    border-radius: 0 0 12px 12px;
+    padding-top: 10px;
+    min-height: 48px;
+    background: var(--fj-surface);
+  }
+  .globe {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: var(--fj-tint);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
   }
   .dot {
     width: 40px;

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -336,5 +337,37 @@ func TestReleasesOfGroupWithMedia(t *testing.T) {
 	rels, err := New(Options{BaseURL: srv.URL}).ReleasesOfGroupWithMedia(context.Background(), "rg1")
 	if err != nil || len(rels) != 1 || rels[0].Tracks() != 15 || len(rels[0].Media) != 2 || rels[0].Media[1].Format != "CD" {
 		t.Errorf("releases: %+v %v", rels, err)
+	}
+}
+
+func TestSearchRecordings(t *testing.T) {
+	var got url.Values
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, path = r.URL.Query(), r.URL.Path
+		_, _ = w.Write([]byte(`{"count":1,"recordings":[{"id":"r1","title":"Karma Police","length":261000,"score":100,
+			"first-release-date":"1997-05-21",
+			"artist-credit":[{"name":"Radiohead","joinphrase":"","artist":{"id":"a1","name":"Radiohead"}}],
+			"releases":[{"id":"rel1","title":"OK Computer","status":"Official","date":"1997-05-21",
+				"release-group":{"id":"rg1","title":"OK Computer","primary-type":"Album","secondary-types":[]}}]}]}`))
+	}))
+	defer srv.Close()
+	c := New(Options{BaseURL: srv.URL})
+	recs, err := c.SearchRecordings(context.Background(), `recording:"Karma Police"`, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != "/ws/2/recording" || got.Get("limit") != "5" || got.Get("fmt") != "json" || got.Get("query") != `recording:"Karma Police"` {
+		t.Errorf("request: %s %v", path, got)
+	}
+	if len(recs) != 1 {
+		t.Fatalf("recordings: %+v", recs)
+	}
+	r := recs[0]
+	if r.ID != "r1" || r.Length != 261000 || r.Score != 100 || r.FirstReleaseDate != "1997-05-21" || CreditName(r.ArtistCredit) != "Radiohead" {
+		t.Errorf("recording: %+v", r)
+	}
+	if len(r.Releases) != 1 || r.Releases[0].ReleaseGroup.ID != "rg1" || r.Releases[0].ReleaseGroup.PrimaryType != "Album" || r.Releases[0].Status != "Official" {
+		t.Errorf("releases: %+v", r.Releases)
 	}
 }

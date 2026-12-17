@@ -9,6 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Wishes can be removed again: every wish in "My wishes" has a "Remove" button, whatever its status, and "Remove finished" clears rejected, withdrawn and finished wishes at once. Removing an approved album wish also takes the album off the wanted list while it is still waiting to be found (a running download and imported albums stay; monitored artists stay too). Admins can remove anybody's wish through the API (`DELETE /api/requests/{id}`). Removed wishes keep counting towards the weekly quota for the rest of the 7 days. Migration 0021 adds `requests.removed_at`.
+- The search page also finds artists, albums and songs that are not in the library yet. Below the library results, "Not in your library" lists hits from MusicBrainz that can be wished for or requested (for a song, its album). The search box in the header links to it. Only shown when wishes are set up and the server is online.
+- The search page has filter chips (All, Artists, Albums, Songs; the choice is in the address, so the back button works). "All" is a short overview with a row of artists, a row of albums and a few songs, each with a "Show all" link. A single kind lists all library matches page by page ("Load more"). `GET /api/search` takes `type` (`artists`, `albums`, `tracks`) and `offset` and then also returns `total`; without them it works as before.
+- New music for your mixes: people without request limits (admins, or members whose approval is off and whose weekly limit is unlimited) get up to 3 albums a week from their weekly picks downloaded automatically. They are mixed into the discovery mix (up to 8 songs, marked "Neu für dich geladen" / "Fetched for you"), and lifted a little in daily mixes and radios. The new switch under Settings, Playback turns it off; it is only available with downloads set up. No request is created, so nothing counts against a limit. Migration `0019` adds `users.discovery_fetch` and the wanted source `discovery`.
+- "Neu in deiner Bibliothek" lists automatically loaded albums too, marked as loaded automatically; the wanted list shows them as "Für deine Mixe".
+- **Playlists in the web app, with discoveries mixed in.** The Playlists page lists your playlists, a playlist page plays, shuffles and edits one, and every song menu has "Add to playlist". With "Mix in discoveries" on, fitting songs you don't know yet appear between the songs of a playlist (like Spotify's Enhance, but a feature here): one after every 5, 3 or 2 songs, set under Settings, Playback, "Suggestions in playlists" (off, few, some, many). Each suggestion says why it fits, "+" makes it a real entry at its place and "×" drops it; Play and Shuffle include them and the queue marks them. Subsonic apps see only the songs you saved. Adds migration 0020.
+
+### Changed
+
+- The discovery range slider can be dragged with mouse or finger; it snaps to the nearest stop when released.
 
 ## [0.2.0] - 2026-12-17
 

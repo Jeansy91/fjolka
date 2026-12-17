@@ -15,7 +15,7 @@
       active: ["library", "album", "artist"].includes(router.route.name),
     },
     { href: "/radio", label: m.nav_radio(), active: router.route.name === "radio" },
-    { href: "/playlists", label: m.nav_playlists(), active: router.route.name === "playlists" },
+    { href: "/playlists", label: m.nav_playlists(), active: router.route.name === "playlists" || router.route.name === "playlist" },
     { href: "/requests", label: m.nav_requests(), active: ["requests", "requestArtist"].includes(router.route.name) },
   ]);
 
@@ -32,7 +32,7 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<header>
+<header class:searching={searchOpen}>
   <a class="wordmark" href="/" aria-label="Fjolka">
     <LogoMark /><span class="word">fjolka</span>
   </a>
@@ -153,6 +153,15 @@
     nav {
       gap: 16px;
       font-size: 15px;
+    }
+    /* The open search box needs breathing room: centred between the
+       header icons above and the header's bottom line. */
+    header.searching {
+      grid-template-rows: var(--fj-header-h) 64px;
+    }
+    header.searching .middle {
+      height: 64px;
+      padding: 4px 0 16px;
     }
   }
 </style>

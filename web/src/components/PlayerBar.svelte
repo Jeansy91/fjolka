@@ -6,6 +6,7 @@
   import Icon from "./Icon.svelte";
   import LikeButton from "./LikeButton.svelte";
   import RadioChip from "./RadioChip.svelte";
+  import SuggestionChip from "./SuggestionChip.svelte";
   import UpNext from "./UpNext.svelte";
 
   import LyricsPanel from "./LyricsPanel.svelte";
@@ -35,7 +36,10 @@
       <Cover albumId={track.album.id} hasCover={track.hasCover} rev={track.coverRev} size="44px" radius="10px" />
       <div class="meta">
         <a class="title" href={`/albums/${track.album.id}`}>{track.title}</a>
-        <a class="artist" href={`/artists/${track.artist.id}`}>{track.artist.name}</a>
+        <span class="by">
+          <a class="artist" href={`/artists/${track.artist.id}`}>{track.artist.name}</a>
+          {#if player.suggestionAt(player.index)}<SuggestionChip />{/if}
+        </span>
       </div>
       <LikeButton {track} />
     {:else}
@@ -183,6 +187,12 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
+  }
+  .by {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
   }
   .title,
   .artist {

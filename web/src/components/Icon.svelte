@@ -40,6 +40,7 @@
     download: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14",
     clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2",
     pencil: "M4 20l1-4.5L16.5 4a2 2 0 0 1 3 3L8 18.5zM14.5 6l3.5 3.5",
+    sparkle: "M10.5 4l1.7 4.8 4.8 1.7-4.8 1.7-1.7 4.8-1.7-4.8L4 10.5l4.8-1.7zM18.5 3v4M16.5 5h4M18 15.5v4M16 17.5h4",
     language: "M4 5h9M8.5 3v2M6 5c1 4 3.5 7 7 8.5M11 5c-1 4-3.5 7-7 8.5M13 21l4-10 4 10M14.5 17.5h5",
   } as const;
   export type IconName = keyof typeof paths;

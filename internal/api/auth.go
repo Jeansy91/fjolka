@@ -217,7 +217,7 @@ func (s *Server) authError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, auth.ErrUsernameTaken), errors.Is(err, auth.ErrSetupDone), errors.Is(err, auth.ErrLastAdmin):
 		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, auth.ErrInvalidUsername), errors.Is(err, auth.ErrWeakPassword), errors.Is(err, auth.ErrInvalidRange):
+	case errors.Is(err, auth.ErrInvalidUsername), errors.Is(err, auth.ErrWeakPassword), errors.Is(err, auth.ErrInvalidRange), errors.Is(err, auth.ErrInvalidBlend):
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, auth.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
@@ -326,11 +326,13 @@ func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		DisplayName    *string `json:"displayName"`
 		DiscoveryRange *int    `json:"discoveryRange"`
+		DiscoveryFetch *bool   `json:"discoveryFetch"`
+		PlaylistBlend  *int    `json:"playlistBlend"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
-	u, err := s.auth.UpdateUser(r.Context(), currentUser(r).ID, auth.UserUpdate{DisplayName: body.DisplayName, DiscoveryRange: body.DiscoveryRange})
+	u, err := s.auth.UpdateUser(r.Context(), currentUser(r).ID, auth.UserUpdate{DisplayName: body.DisplayName, DiscoveryRange: body.DiscoveryRange, DiscoveryFetch: body.DiscoveryFetch, PlaylistBlend: body.PlaylistBlend})
 	if err != nil {
 		s.authError(w, r, err)
 		return

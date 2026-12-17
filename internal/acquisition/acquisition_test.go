@@ -73,6 +73,40 @@ func group(id, title, primary, secondary, date string) string {
 	return fmt.Sprintf(`{"id":%q,"title":%q,"primary-type":%q,"secondary-types":%s,"first-release-date":%q,"score":90,%s}`, id, title, primary, secondary, date, credit())
 }
 
+const (
+	karma     = "11111111-aaaa-4000-8000-000000000001"
+	karmaLive = "11111111-aaaa-4000-8000-000000000002"
+	creepRec  = "11111111-aaaa-4000-8000-000000000003"
+	loose     = "11111111-aaaa-4000-8000-000000000004"
+	compil    = "21392450-e666-3926-a536-22c65f834433"
+)
+
+func rel(id, status, date, rg string) string {
+	return fmt.Sprintf(`{"id":%q,"title":"x","status":%q,"date":%q,"release-group":%s}`, id, status, date, rg)
+}
+
+func rec(id, title string, length, score int, rels ...string) string {
+	return fmt.Sprintf(`{"id":%q,"title":%q,"length":%d,"score":%d,%s,"releases":[%s]}`, id, title, length, score, credit(), strings.Join(rels, ","))
+}
+
+// recordings: Karma Police on a compilation (earlier) and on OK Computer; the
+// same song live with a lower score; Creep on a single only; one without releases.
+func recordings() []string {
+	rg := func(id, title, primary, secondary string) string {
+		return fmt.Sprintf(`{"id":%q,"title":%q,"primary-type":%q,"secondary-types":%s}`, id, title, primary, secondary)
+	}
+	return []string{
+		rec(karma, "Karma Police", 261000, 100,
+			rel("r1", "Official", "1996-01-01", rg(compil, "Best Of", "Album", `["Compilation"]`)),
+			rel("r2", "Bootleg", "1997-01-01", rg(liveAlb, "Bootleg", "Album", "[]")),
+			rel("r3", "Official", "1997-06-16", rg(okc, "OK Computer", "Album", "[]")),
+			rel("r4", "Official", "1997-05-21", rg(okc, "OK Computer", "Album", "[]"))),
+		rec(karmaLive, "Karma Police", 250000, 90, rel("r5", "Official", "2001-11-12", rg(liveAlb, "I Might Be Wrong", "Album", `["Live"]`))),
+		rec(creepRec, "Creep", 238000, 95, rel("r6", "Official", "1992-09-21", rg(creep, "Creep", "Single", "[]"))),
+		rec(loose, "Untitled Jam", 0, 70),
+	}
+}
+
 func newFakeMB(t *testing.T) *fakeMB {
 	t.Helper()
 	f := &fakeMB{calls: map[string]int{}}
@@ -98,6 +132,10 @@ func newFakeMB(t *testing.T) *fakeMB {
 			f.calls["artist-search"]++
 			f.queries = append(f.queries, q.Get("query"))
 			_, _ = fmt.Fprintf(w, `{"count":1,"artists":[{"id":%q,"name":"Radiohead","sort-name":"Radiohead","type":"Group","score":100,"disambiguation":"UK rock band"}]}`, radiohead)
+		case r.URL.Path == "/ws/2/recording" && q.Get("query") != "":
+			f.calls["recording-search"]++
+			f.queries = append(f.queries, q.Get("query"))
+			_, _ = fmt.Fprintf(w, `{"count":4,"recordings":[%s]}`, strings.Join(recordings(), ","))
 		case r.URL.Path == "/ws/2/release-group" && q.Get("query") != "":
 			f.calls["group-search"]++
 			f.queries = append(f.queries, q.Get("query"))
@@ -213,7 +251,7 @@ func TestSearchMarksWhatIsThere(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := e.svc.Search(ctx, `Radiohead: "OK" (Computer)`, 8)
+	res, err := e.svc.Search(ctx, `Radiohead: "OK" (Computer)`, SearchOptions{Limit: 8})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,25 +281,25 @@ func TestSearchMarksWhatIsThere(t *testing.T) {
 
 	// An empty query asks nobody; a wanted album shows as wanted.
 	before := e.mb.count("artist-search")
-	if r, err := e.svc.Search(ctx, "  ", 8); err != nil || len(r.Artists) != 0 || e.mb.count("artist-search") != before {
+	if r, err := e.svc.Search(ctx, "  ", SearchOptions{Limit: 8}); err != nil || len(r.Artists) != 0 || e.mb.count("artist-search") != before {
 		t.Errorf("empty search: %+v %v", r, err)
 	}
 	e.exec(t, `INSERT INTO wanted_albums (release_group_mbid, title) VALUES ($1, 'Kid A')`, kidA)
-	res, _ = e.svc.Search(ctx, "radiohead", 8)
+	res, _ = e.svc.Search(ctx, "radiohead", SearchOptions{Limit: 8})
 	if got := statuses(res.Albums); got != "OK Computer=library,Kid A=wanted" {
 		t.Errorf("albums: %s", got)
 	}
 
 	// MusicBrainz down.
 	e.mb.setDown(true)
-	if _, err := e.svc.Search(ctx, "radiohead", 8); !errors.Is(err, ErrUnavailable) {
+	if _, err := e.svc.Search(ctx, "radiohead", SearchOptions{Limit: 8}); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("down: %v", err)
 	}
 }
 
 func TestSearchOffline(t *testing.T) {
 	e := newEnv(t, false)
-	if _, err := e.svc.Search(context.Background(), "radiohead", 8); !errors.Is(err, ErrOffline) {
+	if _, err := e.svc.Search(context.Background(), "radiohead", SearchOptions{Limit: 8}); !errors.Is(err, ErrOffline) {
 		t.Errorf("offline: %v", err)
 	}
 	if e.svc.Online() {
@@ -1076,5 +1114,65 @@ func TestRemoveDone(t *testing.T) {
 	}
 	if other, _ := e.svc.Requests(ctx, ListOptions{UserID: bob.ID}); len(other) != 1 {
 		t.Errorf("bob's wishes touched: %+v", other)
+	}
+}
+
+func TestSearchSongs(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+	e.libraryAlbum(t, "Radiohead", radiohead, "Creep", creep)
+	var arID int64
+	if err := e.pool.QueryRow(ctx, `SELECT id FROM artists LIMIT 1`).Scan(&arID); err != nil {
+		t.Fatal(err)
+	}
+	var alID, trID int64
+	if err := e.pool.QueryRow(ctx, `SELECT id FROM albums LIMIT 1`).Scan(&alID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.pool.QueryRow(ctx, `
+		INSERT INTO tracks (album_id, artist_id, title, path, size, mtime_us, format, search_key, mbid) VALUES ($1, $2, 'Creep', '/x/creep.mp3', 1, 1, 'mp3', 'creep', $3::uuid) RETURNING id`,
+		alID, arID, creepRec).Scan(&trID); err != nil {
+		t.Fatal(err)
+	}
+	// OK Computer is wanted.
+	e.exec(t, `INSERT INTO wanted_albums (release_group_mbid, title) VALUES ($1, 'OK Computer')`, okc)
+
+	// Songs are only searched when asked.
+	res, err := e.svc.Search(ctx, "radiohead", SearchOptions{Limit: 8})
+	if err != nil || len(res.Songs) != 0 || e.mb.count("recording-search") != 0 {
+		t.Fatalf("without songs: %+v %v", res.Songs, err)
+	}
+	res, err = e.svc.Search(ctx, "karma police", SearchOptions{Limit: 8, Songs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Songs) != 3 {
+		t.Fatalf("songs: %+v", res.Songs)
+	}
+	k := res.Songs[0]
+	if k.MBID != karma || k.Title != "Karma Police" || k.Artist != "Radiohead" || k.LengthMs != 261000 || k.Score != 100 || k.LibraryTrackID != nil {
+		t.Errorf("karma: %+v", k)
+	}
+	if k.Album == nil || k.Album.MBID != okc || k.Album.Status != StatusWanted || k.Album.Year == nil || *k.Album.Year != 1997 || k.Album.Artist != "Radiohead" {
+		t.Errorf("karma album: %+v", k.Album)
+	}
+	c := res.Songs[1]
+	if c.MBID != creepRec || c.LibraryTrackID == nil || *c.LibraryTrackID != trID || c.Album == nil || c.Album.Status != StatusLibrary {
+		t.Errorf("creep: %+v", c)
+	}
+	if j := res.Songs[2]; j.Album != nil || j.ArtistMBID == nil || *j.ArtistMBID != radiohead {
+		t.Errorf("jam: %+v", j)
+	}
+	if q := e.mb.queries[len(e.mb.queries)-1]; !strings.Contains(q, "recording:karma OR artist:karma") {
+		t.Errorf("query: %s", q)
+	}
+	// The album is cached so it can be requested.
+	var n int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM catalog_release_groups WHERE mbid = $1`, okc).Scan(&n); err != nil || n != 1 {
+		t.Errorf("cached groups: %d %v", n, err)
+	}
+	// Limit applies after dropping duplicates.
+	if res, _ = e.svc.Search(ctx, "karma", SearchOptions{Limit: 1, Songs: true}); len(res.Songs) != 1 {
+		t.Errorf("limit: %d", len(res.Songs))
 	}
 }

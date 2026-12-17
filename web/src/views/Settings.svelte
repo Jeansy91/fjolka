@@ -4,6 +4,7 @@
   import { number } from "../lib/format";
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
+  import { requests } from "../lib/requests.svelte";
   import { session } from "../lib/session.svelte";
   import { toast } from "../lib/toast.svelte";
   import { qualities, streaming, type Quality } from "../lib/stream.svelte";
@@ -50,6 +51,20 @@
 
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
 
+  // Suggestions in playlists (per profile, stored on the server)
+  const blendLevels = $derived([m.blend_off(), m.blend_few(), m.blend_some(), m.blend_many()]);
+  async function setBlend(level: number) {
+    if (!session.user || session.user.playlistBlend === level) return;
+    const before = session.user;
+    session.user = { ...before, playlistBlend: level };
+    try {
+      session.user = await api.setPlaylistBlend(level);
+    } catch {
+      session.user = before;
+      toast.show(m.blend_saved_failed());
+    }
+  }
+
   // Profile
   let displayName = $state(session.user?.displayName ?? "");
   let profileMsg = $state("");
@@ -61,6 +76,22 @@
     } catch (err) {
       profileMsg = m[accountError(err)]();
     }
+  }
+
+  // Playback: loading new music for the mixes
+  let fetchBusy = $state(false);
+  $effect(() => {
+    if (active === "playback") requests.loadInfo();
+  });
+  const canFetch = $derived(requests.info?.autoFetch === true);
+  async function setFetch(on: boolean) {
+    fetchBusy = true;
+    try {
+      session.user = await api.setDiscoveryFetch(on);
+    } catch {
+      toast.show(m.error_generic());
+    }
+    fetchBusy = false;
   }
 
   // Password
@@ -464,6 +495,35 @@
             <small class="muted">{streaming.available ? m.quality_device() : m.transcode_unavailable()}</small>
           </fieldset>
         </section>
+        {#if session.user}
+          <section class="card">
+            <h2><Icon name="sparkle" size={20} /> {m.blend_label()}</h2>
+            <fieldset>
+              <legend class="visually-hidden">{m.blend_label()}</legend>
+              <div class="choices">
+                {#each blendLevels as label, i (i)}
+                  <button type="button" class="choice" aria-pressed={session.user.playlistBlend === i} onclick={() => setBlend(i)}>{label}</button>
+                {/each}
+              </div>
+              <small class="muted">{m.blend_hint()}</small>
+            </fieldset>
+          </section>
+          <section class="card">
+            <h2>{m.nav_discover()}</h2>
+            <label class="option" class:on={canFetch && session.user.discoveryFetch}>
+              <input
+                type="checkbox"
+                checked={canFetch && session.user.discoveryFetch}
+                disabled={!canFetch || fetchBusy}
+                onchange={(e) => setFetch(e.currentTarget.checked)}
+              />
+              <span>
+                <strong>{m.fetch_label()}</strong>
+                <small class="muted">{canFetch ? m.fetch_hint() : m.fetch_unavailable()}</small>
+              </span>
+            </label>
+          </section>
+        {/if}
       {:else if active === "password"}
         <section class="card">
           <h2>{m.change_password()}</h2>
