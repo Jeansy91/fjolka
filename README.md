@@ -15,6 +15,24 @@ Fjolka is a self-hosted, Spotify-like music app for your own music library, simi
 
 ## Status
 
-Very early. See [docs/architecture.md](docs/architecture.md) for the planned architecture.
+Early. The first milestone (library scanning, browsing, search, streaming and the web app
+shell) is being built; see the [roadmap](docs/roadmap.md). There is no login yet, so don't
+expose Fjolka to the internet.
+
+## Quick start
+
+```sh
+cp .env.example .env   # set MUSIC_DIR to your music folder
+docker compose up -d
+```
+
+Open http://localhost:8090. The first scan starts automatically.
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Design](docs/design.md)
+- [Roadmap](docs/roadmap.md)
+- [Development](docs/development.md)
 
 Documentation is written in English.
