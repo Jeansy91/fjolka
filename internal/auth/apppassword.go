@@ -309,10 +309,10 @@ func (a *AppPasswords) lookup(ctx context.Context, c Credentials, userKey string
 		var got []byte
 		var id int64
 		err := a.svc.pool.QueryRow(ctx, `
-			SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.last_login_at, u.discovery_range, ap.id, ap.secret_hash
+			SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.last_login_at, u.discovery_range, u.playlist_blend, ap.id, ap.secret_hash
 			  FROM subsonic_app_passwords ap JOIN users u ON u.id = ap.user_id
 			 WHERE ap.secret_hash = $1`, want).
-			Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &id, &got)
+			Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.PlaylistBlend, &id, &got)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && subtle.ConstantTimeCompare(got, want) != 1) {
 			return User{}, 0, ErrInvalidAPIKey
 		}
@@ -320,7 +320,7 @@ func (a *AppPasswords) lookup(ctx context.Context, c Credentials, userKey string
 
 	case c.Token != "":
 		rows, err := a.svc.pool.Query(ctx, `
-			SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.last_login_at, u.discovery_range, ap.id, ap.secret_enc, ap.key_id
+			SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.last_login_at, u.discovery_range, u.playlist_blend, ap.id, ap.secret_enc, ap.key_id
 			  FROM subsonic_app_passwords ap JOIN users u ON u.id = ap.user_id
 			 WHERE u.username_key = $1`, userKey)
 		if err != nil {
@@ -335,7 +335,7 @@ func (a *AppPasswords) lookup(ctx context.Context, c Credentials, userKey string
 			var id int64
 			var enc []byte
 			var keyID string
-			if err := rows.Scan(&cand.ID, &cand.Username, &cand.DisplayName, &cand.Role, &cand.CreatedAt, &cand.LastLoginAt, &cand.DiscoveryRange, &id, &enc, &keyID); err != nil {
+			if err := rows.Scan(&cand.ID, &cand.Username, &cand.DisplayName, &cand.Role, &cand.CreatedAt, &cand.LastLoginAt, &cand.DiscoveryRange, &cand.PlaylistBlend, &id, &enc, &keyID); err != nil {
 				return User{}, 0, err
 			}
 			secret, err := a.keys.Open(enc, keyID)
@@ -362,10 +362,10 @@ func (a *AppPasswords) lookup(ctx context.Context, c Credentials, userKey string
 		var got []byte
 		var id int64
 		err := a.svc.pool.QueryRow(ctx, `
-			SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.last_login_at, u.discovery_range, ap.id, ap.secret_hash
+			SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.last_login_at, u.discovery_range, u.playlist_blend, ap.id, ap.secret_hash
 			  FROM subsonic_app_passwords ap JOIN users u ON u.id = ap.user_id
 			 WHERE u.username_key = $1 AND ap.secret_hash = $2`, userKey, want).
-			Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &id, &got)
+			Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.PlaylistBlend, &id, &got)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && subtle.ConstantTimeCompare(got, want) != 1) {
 			return User{}, 0, ErrInvalidCredentials
 		}

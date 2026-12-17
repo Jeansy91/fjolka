@@ -25,6 +25,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
+	"github.com/jeansy91/fjolka/internal/playlists"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/testaudio"
 	"github.com/jeansy91/fjolka/internal/testdb"
@@ -74,7 +75,7 @@ func setupWith(t *testing.T, tweak func(d *Deps, pool *pgxpool.Pool, log *slog.L
 	}
 	deps := Deps{
 		SetupToken: setupToken,
-		Library:    library.New(pool), Discovery: discovery.New(pool, library.New(pool)), Scanner: sc, Auth: auth.New(pool),
+		Library:    library.New(pool), Playlists: playlists.New(pool, library.New(pool)), Discovery: discovery.New(pool, library.New(pool)), Scanner: sc, Auth: auth.New(pool),
 		Metadata: metadata.New(pool, musicbrainz.New(musicbrainz.Options{}), false, log),
 		MusicDir: root, WebDir: web, Log: log,
 		Images:     imaging.New("ffmpeg", t.TempDir(), 2, log),

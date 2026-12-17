@@ -6,11 +6,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/jeansy91/fjolka/internal/discovery"
+	"github.com/jeansy91/fjolka/internal/playlists"
 )
 
 const (
@@ -18,12 +18,12 @@ const (
 	prefixMix      = "mx"
 
 	// maxPlaylistSongs and maxPlaylists bound what one person can store.
-	maxPlaylistSongs = 10000
-	maxPlaylists     = 1000
+	maxPlaylistSongs = playlists.MaxSongs
+	maxPlaylists     = playlists.MaxPlaylists
 	// maxListedPlaylists bounds getPlaylists (own, shared by others, mixes).
 	maxListedPlaylists = 1000
-	maxPlaylistName    = 200
-	maxPlaylistComment = 2000
+	maxPlaylistName    = playlists.MaxName
+	maxPlaylistComment = playlists.MaxComment
 )
 
 func playlistID(id int64) string { return formatID(prefixPlaylist, id) }
@@ -310,47 +310,32 @@ func songIDParams(c *call, name string) ([]int64, error) {
 func checkSongs(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, ids []int64) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	var n int
-	if err := q.QueryRow(ctx, `SELECT count(*) FROM tracks WHERE id = ANY($1::bigint[])`, ids).Scan(&n); err != nil {
-		return err
-	}
-	if n != len(uniq(append([]int64(nil), ids...))) {
+	if err := playlists.CheckSongs(ctx, q, ids); errors.Is(err, playlists.ErrUnknownSong) {
 		return errNotFound("Song")
+	} else if err != nil {
+		return err
 	}
 	return nil
 }
 
-// replaceSongs writes the songs of a playlist anew: one delete and one insert
-// from an array, inside the caller's transaction. That is as fast for 5,000
-// songs as for 5 and leaves no gaps in the positions.
+// replaceSongs writes the songs of a playlist anew inside the caller's
+// transaction (see package playlists).
 func replaceSongs(ctx context.Context, tx pgx.Tx, id int64, songs []int64) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM playlist_tracks WHERE playlist_id = $1`, id); err != nil {
-		return err
-	}
-	if len(songs) == 0 {
-		return nil
-	}
-	_, err := tx.Exec(ctx, `
-		INSERT INTO playlist_tracks (playlist_id, position, track_id)
-		SELECT $1, (w.ord - 1)::int, w.id FROM unnest($2::bigint[]) WITH ORDINALITY AS w(id, ord)`, id, songs)
-	return err
+	return playlists.ReplaceSongs(ctx, tx, id, songs)
 }
 
 func validName(s string) error {
-	if s == "" {
+	switch err := playlists.ValidName(s); {
+	case errors.Is(err, playlists.ErrNameMissing):
 		return errMissing("name")
-	}
-	if utf8.RuneCountInString(s) > maxPlaylistName {
+	case err != nil:
 		return errGeneric("The name is too long")
 	}
 	return nil
 }
 
 func validComment(s string) error {
-	if utf8.RuneCountInString(s) > maxPlaylistComment {
+	if playlists.ValidComment(s) != nil {
 		return errGeneric("The comment is too long")
 	}
 	return nil

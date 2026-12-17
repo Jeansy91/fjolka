@@ -1,0 +1,291 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/jeansy91/fjolka/internal/library"
+	"github.com/jeansy91/fjolka/internal/playlists"
+)
+
+// maxPlaylistBody bounds the body of a request that sends song ids: 10,000
+// ids with separators.
+const maxPlaylistBody = 256 << 10
+
+// readPlaylistJSON is readJSON with room for a long list of song ids.
+func readPlaylistJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxPlaylistBody)
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
+		return false
+	}
+	return true
+}
+
+// playlistFail maps playlist errors to HTTP responses.
+func (s *Server) playlistFail(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, playlists.ErrForbidden):
+		writeError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, playlists.ErrConflict):
+		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, playlists.ErrUnknownSong):
+		writeError(w, http.StatusBadRequest, err.Error())
+	default:
+		s.fail(w, r, err)
+	}
+}
+
+// playlistRoute answers 404 when the server has no playlist store.
+func (s *Server) playlistRoute(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.playlists == nil {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		next(w, r)
+	}
+}
+
+// listPlaylists returns the playlists of the signed-in person.
+//
+//	GET /api/playlists → {"items": [...]}
+func (s *Server) listPlaylists(w http.ResponseWriter, r *http.Request) {
+	items, err := s.playlists.List(r.Context(), currentUser(r).ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
+
+// createPlaylist makes a playlist, optionally with songs.
+//
+//	POST /api/playlists {"name": "...", "trackIds": [1, 2]} → the playlist
+func (s *Server) createPlaylist(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name     string  `json:"name"`
+		TrackIDs []int64 `json:"trackIds"`
+	}
+	if !readPlaylistJSON(w, r, &body) {
+		return
+	}
+	u := currentUser(r)
+	id, err := s.playlists.Create(r.Context(), u.ID, strings.TrimSpace(body.Name), body.TrackIDs)
+	if err != nil {
+		s.playlistFail(w, r, err)
+		return
+	}
+	p, err := s.playlists.Get(r.Context(), u.ID, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(p)
+}
+
+// playlistDetail is a playlist with its songs.
+type playlistDetail struct {
+	playlists.Playlist
+	Tracks []library.Track `json:"tracks"`
+}
+
+// playlist returns one playlist with its songs: the person's own or a public one.
+func (s *Server) playlist(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	p, tracks, err := s.playlists.Songs(r.Context(), currentUser(r).ID, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, playlistDetail{Playlist: p, Tracks: tracks})
+}
+
+// updatePlaylist changes name, comment, visibility or the suggestions switch.
+//
+//	PATCH /api/playlists/{id} {"name"?, "comment"?, "public"?, "blend"?}
+func (s *Server) updatePlaylist(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var body struct {
+		Name    *string `json:"name"`
+		Comment *string `json:"comment"`
+		Public  *bool   `json:"public"`
+		Blend   *bool   `json:"blend"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	patch := playlists.Patch{Public: body.Public, Blend: body.Blend}
+	if body.Name != nil {
+		n := strings.TrimSpace(*body.Name)
+		patch.Name = &n
+	}
+	if body.Comment != nil {
+		c := strings.TrimSpace(*body.Comment)
+		patch.Comment = &c
+	}
+	u := currentUser(r)
+	if err := s.playlists.Update(r.Context(), u.ID, id, patch); err != nil {
+		s.playlistFail(w, r, err)
+		return
+	}
+	p, err := s.playlists.Get(r.Context(), u.ID, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, p)
+}
+
+// deletePlaylist removes a playlist of the signed-in person.
+func (s *Server) deletePlaylist(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	if err := s.playlists.Delete(r.Context(), currentUser(r).ID, id); err != nil {
+		s.playlistFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// addPlaylistTracks adds songs at the end or in front of a position (0-based).
+//
+//	POST /api/playlists/{id}/tracks {"trackIds": [1, 2], "position": 3} → the playlist
+func (s *Server) addPlaylistTracks(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var body struct {
+		TrackIDs []int64 `json:"trackIds"`
+		Position *int    `json:"position"`
+	}
+	if !readPlaylistJSON(w, r, &body) {
+		return
+	}
+	if len(body.TrackIDs) == 0 {
+		writeError(w, http.StatusBadRequest, "trackIds is required")
+		return
+	}
+	u := currentUser(r)
+	if err := s.playlists.AddSongs(r.Context(), u.ID, id, body.TrackIDs, body.Position); err != nil {
+		s.playlistFail(w, r, err)
+		return
+	}
+	p, err := s.playlists.Get(r.Context(), u.ID, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, p)
+}
+
+// removePlaylistTrack removes the entry at a position (0-based, as listed).
+// With ?trackId= the entry must be that song, or the answer is 409.
+//
+//	DELETE /api/playlists/{id}/tracks/{position}[?trackId=5]
+func (s *Server) removePlaylistTrack(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	pos, err := strconv.Atoi(r.PathValue("position"))
+	if !ok || err != nil || pos < 0 {
+		writeError(w, http.StatusBadRequest, "invalid id or position")
+		return
+	}
+	var song int64
+	if v := r.URL.Query().Get("trackId"); v != "" {
+		if song, err = strconv.ParseInt(v, 10, 64); err != nil || song <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid trackId")
+			return
+		}
+	}
+	if err := s.playlists.RemoveSong(r.Context(), currentUser(r).ID, id, pos, song); err != nil {
+		s.playlistFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// playlistSuggestions returns songs that fit a playlist and are not in it,
+// each with the reason. The client decides whether to show them (the
+// playlist's switch and the person's setting).
+//
+//	GET /api/playlists/{id}/suggestions?count=10&exclude=1,2,3 → {"items": [{"track", "reason"}]}
+func (s *Server) playlistSuggestions(w http.ResponseWriter, r *http.Request) {
+	if s.disc == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	q := r.URL.Query()
+	count := 10
+	if v := q.Get("count"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "invalid count")
+			return
+		}
+		count = min(n, 100)
+	}
+	var exclude []int64
+	if v := q.Get("exclude"); v != "" {
+		parts := strings.Split(v, ",")
+		if len(parts) > 2000 {
+			writeError(w, http.StatusBadRequest, "too many excluded tracks")
+			return
+		}
+		for _, p := range parts {
+			n, err := strconv.ParseInt(p, 10, 64)
+			if err != nil || n <= 0 {
+				writeError(w, http.StatusBadRequest, "invalid exclude list")
+				return
+			}
+			exclude = append(exclude, n)
+		}
+	}
+	u := currentUser(r)
+	if _, err := s.playlists.Get(r.Context(), u.ID, id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	ids, err := s.playlists.SongIDs(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	picks, err := s.disc.PlaylistSuggestions(r.Context(), u.ID, ids, exclude, count, u.DiscoveryRange)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	items := make([]radioItem, len(picks))
+	for i, p := range picks {
+		items[i] = radioItem{Track: p.Track, Reason: p.Reason}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
