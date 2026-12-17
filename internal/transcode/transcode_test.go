@@ -1,0 +1,144 @@
+package transcode
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/jeansy91/fjolka/internal/testaudio"
+)
+
+func newService(t *testing.T, size int64) (*Service, string) {
+	t.Helper()
+	cache := t.TempDir()
+	s := New(Options{FFmpeg: "ffmpeg", CacheDir: cache, CacheSize: size, Workers: 2, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if !s.Available() {
+		t.Skip("ffmpeg not installed")
+	}
+	return s, cache
+}
+
+func request(t *testing.T, path, format string, kbps int, start float64) Request {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, ok := Lookup(format)
+	if !ok {
+		t.Fatalf("unknown format %s", format)
+	}
+	return Request{Source: path, ModTime: fi.ModTime(), Size: fi.Size(), Format: f, Bitrate: NormalizeBitrate(f, kbps), Start: start}
+}
+
+func serve(t *testing.T, s *Service, q Request, hdr map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	for k, v := range hdr {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	if err := s.Serve(w, r, q); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func cacheFiles(t *testing.T, dir string) int {
+	t.Helper()
+	n := 0
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && filepath.Base(filepath.Dir(p)) != "tmp" {
+			n++
+		}
+		return nil
+	})
+	return n
+}
+
+func TestServeLiveThenCached(t *testing.T) {
+	s, cache := newService(t, 1<<30)
+	src := filepath.Join(t.TempDir(), "a.flac")
+	testaudio.Write(t, src, map[string]string{"title": "A"})
+
+	q := request(t, src, "opus", 100, 0)
+	if q.Bitrate != 96 {
+		t.Fatalf("bitrate %d, want 96", q.Bitrate)
+	}
+	live := serve(t, s, q, nil)
+	if live.Header().Get("X-Transcode") != "live" || live.Header().Get("Content-Type") != "audio/ogg" {
+		t.Fatalf("headers %v", live.Header())
+	}
+	if !bytes.HasPrefix(live.Body.Bytes(), []byte("OggS")) {
+		t.Fatalf("not an ogg stream: % x", live.Body.Bytes()[:min(8, live.Body.Len())])
+	}
+	if cacheFiles(t, cache) != 1 {
+		t.Fatal("transcode was not cached")
+	}
+
+	cached := serve(t, s, q, map[string]string{"Range": "bytes=0-3"})
+	if cached.Header().Get("X-Transcode") != "cache" || cached.Code != http.StatusPartialContent || cached.Body.String() != "OggS" {
+		t.Fatalf("cached: %d %v %q", cached.Code, cached.Header(), cached.Body.String())
+	}
+	full := serve(t, s, q, nil)
+	if !bytes.Equal(full.Body.Bytes(), live.Body.Bytes()) {
+		t.Fatal("cached file differs from the live stream")
+	}
+
+	// A transcode that starts later is never cached.
+	later := serve(t, s, request(t, src, "mp3", 0, 0.5), nil)
+	if later.Header().Get("X-Transcode") != "live" || later.Body.Len() == 0 {
+		t.Fatalf("start offset: %v, %d bytes", later.Header(), later.Body.Len())
+	}
+	if cacheFiles(t, cache) != 1 {
+		t.Fatal("offset transcode must not be cached")
+	}
+}
+
+func TestServeBrokenFile(t *testing.T) {
+	s, cache := newService(t, 1<<30)
+	src := filepath.Join(t.TempDir(), "broken.mp3")
+	if err := os.WriteFile(src, []byte("not audio at all"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	err := s.Serve(w, httptest.NewRequest(http.MethodGet, "/", nil), request(t, src, "aac", 0, 0))
+	if !errors.Is(err, ErrNoOutput) {
+		t.Fatalf("err = %v, want ErrNoOutput", err)
+	}
+	if w.Body.Len() != 0 || cacheFiles(t, cache) != 0 {
+		t.Fatal("broken transcode wrote output")
+	}
+}
+
+func TestEvict(t *testing.T) {
+	s, cache := newService(t, 1)
+	dir := t.TempDir()
+	for _, name := range []string{"a", "b", "c"} {
+		src := filepath.Join(dir, name+".wav")
+		testaudio.Write(t, src, nil)
+		serve(t, s, request(t, src, "mp3", 128, 0), nil)
+	}
+	s.evict()
+	if n := cacheFiles(t, cache); n != 0 {
+		t.Fatalf("%d files left after eviction", n)
+	}
+}
+
+func TestUnavailable(t *testing.T) {
+	s := New(Options{FFmpeg: "/nonexistent/ffmpeg", Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if s.Available() {
+		t.Fatal("should be unavailable")
+	}
+	err := s.Serve(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), Request{})
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+}

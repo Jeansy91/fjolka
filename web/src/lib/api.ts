@@ -104,6 +104,7 @@ export interface User {
 export interface AuthStatus {
   setupRequired: boolean;
   user: User | null;
+  transcode: boolean;
 }
 
 export class ApiError extends Error {
@@ -207,4 +208,3 @@ export function accountError(e: unknown): "login_failed" | "login_locked" | "use
 }
 
 export const coverUrl = (albumId: number) => `/api/albums/${albumId}/cover`;
-export const streamUrl = (trackId: number) => `/api/tracks/${trackId}/stream`;

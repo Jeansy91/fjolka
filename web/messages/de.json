@@ -137,5 +137,17 @@
   "liked_empty": "Songs, die dir gefallen, landen hier. Tipp auf das Herz im Player oder in einem Album.",
   "recently_played": "Zuletzt gehört",
   "history": "Verlauf",
-  "history_empty": "Noch nichts gehört."
+  "history_empty": "Noch nichts gehört.",
+  "playback_section": "Wiedergabe",
+  "quality_label": "Streaming-Qualität",
+  "quality_original": "Original",
+  "quality_original_hint": "Dateien wie sie sind, verlustfrei bleibt verlustfrei. Formate, die dieser Browser nicht abspielen kann, werden automatisch umgewandelt.",
+  "quality_high": "Hoch",
+  "quality_high_hint": "Etwa 192 kbit/s. Klingt für fast alle wie das Original.",
+  "quality_normal": "Normal",
+  "quality_normal_hint": "Etwa 128 kbit/s. Gut für mobile Daten.",
+  "quality_low": "Datensparer",
+  "quality_low_hint": "Etwa 64 kbit/s. Für schwache Verbindungen.",
+  "quality_device": "Gilt nur für dieses Gerät.",
+  "transcode_unavailable": "Auf dem Server ist kein ffmpeg installiert, deshalb werden immer die Originaldateien gestreamt."
 }

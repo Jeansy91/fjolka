@@ -1,6 +1,7 @@
 // The audio player. The <audio> element lives outside the component tree,
 // so playback survives navigation and language switches.
-import { api, coverUrl, streamUrl, type Track } from "./api";
+import { api, coverUrl, type Track } from "./api";
+import { streaming } from "./stream.svelte";
 
 // A play shorter than this isn't reported (accidental clicks).
 const MIN_REPORT_MS = 1000;
@@ -22,6 +23,12 @@ class Player {
   private listenedMs = 0;
   private lastTime = 0;
   private startedAt = new Date();
+  // A transcode started with ?start= begins at `offset` seconds into the
+  // track, and live transcodes can't seek past what has arrived; seeking
+  // there restarts the stream at the new position.
+  private offset = 0;
+  private transcoded = false;
+  private fellBack = false;
 
   constructor() {
     this.audio = new Audio();
@@ -36,15 +43,22 @@ class Player {
     this.audio.addEventListener("play", () => (this.playing = true));
     this.audio.addEventListener("pause", () => (this.playing = false));
     this.audio.addEventListener("timeupdate", () => {
-      const t = this.audio.currentTime;
+      const t = this.offset + this.audio.currentTime;
       const delta = t - this.lastTime;
       if (delta > 0 && delta < 2) this.listenedMs += delta * 1000;
       this.lastTime = t;
       this.currentTime = t;
     });
-    this.audio.addEventListener("seeking", () => (this.lastTime = this.audio.currentTime));
+    this.audio.addEventListener("seeking", () => (this.lastTime = this.offset + this.audio.currentTime));
     this.audio.addEventListener("durationchange", () => {
-      if (Number.isFinite(this.audio.duration)) this.duration = this.audio.duration;
+      // Live transcodes report no or a guessed duration; the library knows better.
+      if (!this.transcoded && Number.isFinite(this.audio.duration)) this.duration = this.audio.duration;
+    });
+    // The browser couldn't play the original (e.g. ALAC in Chrome): try a transcode once.
+    this.audio.addEventListener("error", () => {
+      if (!this.current || this.transcoded || this.fellBack || !streaming.available || !this.audio.getAttribute("src")) return;
+      this.fellBack = true;
+      this.setSource(this.currentTime, true, true);
     });
     this.audio.addEventListener("ended", () => {
       this.report(false);
@@ -98,7 +112,7 @@ class Player {
     if (this.index + 1 < this.queue.length) this.load(this.index + 1);
     else {
       this.audio.pause();
-      this.audio.currentTime = 0;
+      this.seek(0);
     }
   }
 
@@ -112,9 +126,35 @@ class Player {
   }
 
   seek(seconds: number) {
-    if (!Number.isFinite(seconds)) return;
-    this.audio.currentTime = seconds;
+    if (!Number.isFinite(seconds) || !this.current) return;
+    seconds = Math.max(0, seconds);
     this.currentTime = seconds;
+    const local = seconds - this.offset;
+    if (this.transcoded && (local < 0 || !this.isSeekable(local))) {
+      this.setSource(seconds, !this.audio.paused);
+      return;
+    }
+    this.audio.currentTime = local;
+  }
+
+  private isSeekable(t: number): boolean {
+    const r = this.audio.seekable;
+    for (let i = 0; i < r.length; i++) if (t >= r.start(i) && t <= r.end(i)) return true;
+    return false;
+  }
+
+  /** Point the audio element at the current track, starting at `start` seconds. */
+  private setSource(start: number, play: boolean, force = false) {
+    const track = this.current;
+    if (!track) return;
+    const src = streaming.source(track, start, force || this.fellBack);
+    this.transcoded = src.transcoded;
+    // Originals are seekable, so they always start at 0 and seek locally.
+    this.offset = src.transcoded ? Math.max(0, Math.round(start * 10) / 10) : 0;
+    this.lastTime = start;
+    this.audio.src = src.url;
+    if (!src.transcoded && start > 0) this.audio.currentTime = start;
+    if (play) this.audio.play().catch(() => (this.playing = false));
   }
 
   setVolume(v: number) {
@@ -135,6 +175,8 @@ class Player {
     this.audio.load();
     this.queue = [];
     this.index = -1;
+    this.offset = 0;
+    this.transcoded = false;
     this.currentTime = 0;
     this.duration = 0;
   }
@@ -167,12 +209,11 @@ class Player {
     const track = this.queue[index];
     this.index = index;
     this.listenedMs = 0;
-    this.lastTime = 0;
     this.startedAt = new Date();
     this.currentTime = 0;
     this.duration = track.durationMs / 1000;
-    this.audio.src = streamUrl(track.id);
-    this.audio.play().catch(() => (this.playing = false));
+    this.fellBack = false;
+    this.setSource(0, true);
     if ("mediaSession" in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title,

@@ -137,5 +137,17 @@
   "liked_empty": "Songs you like show up here. Tap the heart in the player or on an album.",
   "recently_played": "Recently played",
   "history": "History",
-  "history_empty": "Nothing played yet."
+  "history_empty": "Nothing played yet.",
+  "playback_section": "Playback",
+  "quality_label": "Streaming quality",
+  "quality_original": "Original",
+  "quality_original_hint": "Files as they are, lossless stays lossless. Formats this browser can't play are converted automatically.",
+  "quality_high": "High",
+  "quality_high_hint": "About 192 kbit/s. Sounds like the original for nearly everyone.",
+  "quality_normal": "Normal",
+  "quality_normal_hint": "About 128 kbit/s. A good choice for mobile data.",
+  "quality_low": "Data saver",
+  "quality_low_hint": "About 64 kbit/s. For weak connections.",
+  "quality_device": "Applies to this device only.",
+  "transcode_unavailable": "ffmpeg isn't installed on the server, so original files are always streamed."
 }

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,6 +22,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/testaudio"
 	"github.com/jeansy91/fjolka/internal/testdb"
+	"github.com/jeansy91/fjolka/internal/transcode"
 )
 
 func setup(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
@@ -52,6 +54,7 @@ func setup(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
 	srv := httptest.NewServer(New(context.Background(), Deps{
 		Library: library.New(pool), Scanner: sc, Auth: auth.New(pool),
 		MusicDir: root, WebDir: web, Log: log,
+		Transcoder: transcode.New(transcode.Options{FFmpeg: "ffmpeg", CacheDir: t.TempDir(), CacheSize: 1 << 30, Workers: 2, Log: log}),
 	}).Handler())
 	t.Cleanup(srv.Close)
 	return srv, pool
@@ -179,6 +182,24 @@ func TestBrowseSearchStream(t *testing.T) {
 	}
 
 	// Range requests for seeking.
+	// Transcoded: live first, then from the cache with Range support.
+	opusURL := fmt.Sprintf("%s/api/tracks/%d/stream?format=opus&bitrate=96", srv.URL, album.Tracks[0].ID)
+	for _, want := range []string{"live", "cache"} {
+		res := get(t, opusURL, nil)
+		b, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 200 || res.Header.Get("X-Transcode") != want || !bytes.HasPrefix(b, []byte("OggS")) {
+			t.Fatalf("opus %s: %d %v", want, res.StatusCode, res.Header)
+		}
+	}
+	if res := get(t, opusURL[:strings.Index(opusURL, "?")]+"?format=flac", nil); res.StatusCode != 400 {
+		t.Errorf("unknown format: %d, want 400", res.StatusCode)
+	}
+	var st struct{ Transcode bool }
+	getJSON(t, srv.URL+"/api/auth/status", &st)
+	if !st.Transcode {
+		t.Error("auth status should report transcoding")
+	}
+
 	stream := get(t, fmt.Sprintf("%s/api/tracks/%d/stream", srv.URL, album.Tracks[0].ID), map[string]string{"Range": "bytes=100-199"})
 	body, _ := io.ReadAll(stream.Body)
 	if stream.StatusCode != http.StatusPartialContent || len(body) != 100 || stream.Header.Get("Content-Type") != "audio/mpeg" {

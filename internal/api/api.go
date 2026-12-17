@@ -22,12 +22,14 @@ import (
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/scanner"
+	"github.com/jeansy91/fjolka/internal/transcode"
 )
 
 type Server struct {
 	lib     *library.Library
 	scanner *scanner.Scanner
 	auth    *auth.Service
+	tc      *transcode.Service
 	// musicDir is the absolute library root; files outside it are never served.
 	musicDir string
 	webDir   string
@@ -38,12 +40,14 @@ type Server struct {
 
 // Deps are the services the HTTP layer needs.
 type Deps struct {
-	Library  *library.Library
-	Scanner  *scanner.Scanner
-	Auth     *auth.Service
-	MusicDir string
-	WebDir   string
-	Log      *slog.Logger
+	Library *library.Library
+	Scanner *scanner.Scanner
+	Auth    *auth.Service
+	// Transcoder is optional; without it only original files are served.
+	Transcoder *transcode.Service
+	MusicDir   string
+	WebDir     string
+	Log        *slog.Logger
 }
 
 func New(ctx context.Context, d Deps) *Server {
@@ -52,7 +56,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	return &Server{
-		lib: d.Library, scanner: d.Scanner, auth: d.Auth,
+		lib: d.Library, scanner: d.Scanner, auth: d.Auth, tc: d.Transcoder,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx,
 	}
 }
@@ -301,8 +305,10 @@ var audioTypes = map[string]string{
 	".ape": "audio/x-ape", ".wma": "audio/x-ms-wma", ".mpc": "audio/x-musepack", ".dsf": "audio/x-dsf",
 }
 
-// stream serves the original file. http.ServeContent handles Range,
-// If-Range and conditional requests, so browsers can seek.
+// stream serves a track. Without a format parameter it sends the original
+// file; http.ServeContent handles Range, If-Range and conditional requests,
+// so browsers can seek. With ?format=opus|aac|mp3 (plus optional bitrate in
+// kbit/s and start in seconds) the file is transcoded with ffmpeg.
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
@@ -332,11 +338,44 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if name := r.URL.Query().Get("format"); name != "" && name != "raw" {
+		s.transcode(w, r, path, fi, name)
+		return
+	}
 	if ct, ok := audioTypes[strings.ToLower(filepath.Ext(path))]; ok {
 		w.Header().Set("Content-Type", ct)
 	}
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	http.ServeContent(w, r, "", fi.ModTime(), f)
+}
+
+func (s *Server) transcode(w http.ResponseWriter, r *http.Request, path string, fi os.FileInfo, name string) {
+	f, ok := transcode.Lookup(name)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "unknown format")
+		return
+	}
+	if !s.tc.Available() {
+		writeError(w, http.StatusServiceUnavailable, "transcoding unavailable")
+		return
+	}
+	q := r.URL.Query()
+	kbps, _ := strconv.Atoi(q.Get("bitrate"))
+	start, err := strconv.ParseFloat(q.Get("start"), 64)
+	if err != nil || start < 0 || start > 86400 {
+		start = 0
+	}
+	err = s.tc.Serve(w, r, transcode.Request{
+		Source: path, ModTime: fi.ModTime(), Size: fi.Size(),
+		Format: f, Bitrate: transcode.NormalizeBitrate(f, kbps), Start: start,
+	})
+	switch {
+	case errors.Is(err, transcode.ErrNoOutput):
+		w.Header().Del("X-Transcode")
+		writeError(w, http.StatusUnprocessableEntity, "cannot transcode this file")
+	case err != nil && r.Context().Err() == nil:
+		s.log.Warn("transcode", "path", path, "err", err)
+	}
 }
 
 var imageTypes = map[string]string{".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}

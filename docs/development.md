@@ -19,7 +19,7 @@
 - Go (version in `go.mod`)
 - Node.js 22 or newer and npm
 - PostgreSQL 16 or newer with the `pg_trgm` extension (bundled with PostgreSQL)
-- ffmpeg, only for the tests (they generate small audio files)
+- ffmpeg, for transcoding and for the tests (they generate small audio files). Without it Fjolka only streams original files.
 
 ## Running locally
 
@@ -48,6 +48,10 @@ cd web && npm install && npm run dev
 | `FJOLKA_SCAN_INTERVAL` | `1h` | Periodic scan, `0` disables |
 | `FJOLKA_SCAN_WORKERS` | CPU count, max 8 | Files read in parallel |
 | `FJOLKA_ADMIN_USER`, `FJOLKA_ADMIN_PASSWORD` | unset | Create this admin on start if no account exists. Otherwise the web app asks for the first account. |
+| `FJOLKA_FFMPEG` | `ffmpeg` | ffmpeg binary for transcoding |
+| `FJOLKA_CACHE_DIR` | user cache dir + `/fjolka` (`/cache` in Docker) | Transcode cache and other derived files |
+| `FJOLKA_TRANSCODE_CACHE_SIZE` | `2G` | Limit for cached transcodes (`K`, `M`, `G`, `T`) |
+| `FJOLKA_TRANSCODE_WORKERS` | half the CPU count | Concurrent ffmpeg processes |
 
 ## Tests
 
@@ -89,8 +93,26 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/albums/{id}` | Album with tracks |
 | `GET /api/albums/{id}/cover` | Cover image |
 | `GET /api/tracks/{id}/stream` | Original audio file, supports `Range` |
+| `GET /api/tracks/{id}/stream?format=opus\|aac\|mp3&bitrate=&start=` | Transcoded audio, see below |
 | `GET /api/search?q=&limit=` | Artists, albums and tracks; case- and accent-insensitive |
 | `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan (admin) |
+
+### Transcoding
+
+With `format` set, the stream is converted by ffmpeg (stereo, tags stripped).
+`bitrate` is in kbit/s and rounded down to 64, 96, 128, 160, 192, 256 or 320;
+without it Opus uses 128 and AAC/MP3 use 192. The response is streamed while
+ffmpeg runs and written to the cache at the same time, so the first byte
+arrives quickly and later requests are plain files with `Range` support
+(`X-Transcode: live` or `cache`). Least recently used files are deleted when
+the cache passes its limit. `start` skips into the track; such streams are
+not cached. The web app uses this to seek in a live transcode.
+
+The web app streams the original when the browser can play it and the
+listener picked "Original" quality (Settings → Playback, per device).
+Otherwise it asks for Opus, or AAC/MP3 where Opus isn't supported. If an
+original fails to play, it retries once with a transcode.
+`GET /api/auth/status` reports `transcode: false` when ffmpeg is missing.
 
 ### Accounts and sessions
 

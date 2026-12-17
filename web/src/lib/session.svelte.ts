@@ -1,5 +1,6 @@
 // Who is signed in, and whether the app should show setup or login first.
 import { api, setUnauthorizedHandler, type User } from "./api";
+import { streaming } from "./stream.svelte";
 
 type State = "loading" | "setup" | "login" | "ready" | "offline";
 
@@ -22,6 +23,7 @@ class Session {
     try {
       const st = await api.authStatus();
       this.user = st.user;
+      streaming.available = st.transcode;
       this.state = st.user ? "ready" : st.setupRequired ? "setup" : "login";
     } catch {
       this.state = "offline";

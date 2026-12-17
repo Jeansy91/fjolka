@@ -20,6 +20,8 @@ services:
     volumes:
       # Fjolka only reads your music in this milestone.
       - ${MUSIC_DIR:-./music}:/music:ro
+      # Transcoded files; safe to delete, they are recreated on demand.
+      - cache:/cache
 
   postgres:
     # pgvector is needed for audio similarity in a later milestone.
@@ -39,3 +41,4 @@ services:
 
 volumes:
   postgres:
+  cache:

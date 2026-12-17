@@ -22,13 +22,17 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o /out/fjolka ./cmd/fjolka
 
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates tzdata \
- && adduser -D -H -u 1000 fjolka
+# ffmpeg converts formats the browser can't play and lowers the bitrate
+# for mobile listening.
+RUN apk add --no-cache ca-certificates tzdata ffmpeg \
+ && adduser -D -H -u 1000 fjolka \
+ && install -d -o fjolka -g fjolka /cache
 COPY --from=server /out/fjolka /usr/local/bin/fjolka
 COPY --from=web /src/web/dist /app/web
 ENV FJOLKA_LISTEN=:8090 \
     FJOLKA_WEB_DIR=/app/web \
-    FJOLKA_MUSIC_DIR=/music
+    FJOLKA_MUSIC_DIR=/music \
+    FJOLKA_CACHE_DIR=/cache
 USER fjolka
 EXPOSE 8090
 HEALTHCHECK --interval=30s --timeout=3s --start-period=30s \
