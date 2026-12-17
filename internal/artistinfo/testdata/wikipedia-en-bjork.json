@@ -1,0 +1,29 @@
+{
+ "type": "standard",
+ "title": "Björk",
+ "thumbnail": {
+  "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0f/Bjork_Orkestral_Paris_%28cropped%29.png/330px-Bjork_Orkestral_Paris_%28cropped%29.png?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+  "width": 330,
+  "height": 426
+ },
+ "originalimage": {
+  "source": "https://upload.wikimedia.org/wikipedia/commons/0/0f/Bjork_Orkestral_Paris_%28cropped%29.png?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail_unscaled",
+  "width": 1047,
+  "height": 1351
+ },
+ "content_urls": {
+  "desktop": {
+   "page": "https://en.wikipedia.org/wiki/Bj%C3%B6rk",
+   "revisions": "https://en.wikipedia.org/wiki/Bj%C3%B6rk?action=history",
+   "edit": "https://en.wikipedia.org/wiki/Bj%C3%B6rk?action=edit",
+   "talk": "https://en.wikipedia.org/wiki/Talk:Bj%C3%B6rk"
+  },
+  "mobile": {
+   "page": "https://en.wikipedia.org/wiki/Bj%C3%B6rk",
+   "revisions": "https://en.wikipedia.org/wiki/Special:History/Bj%C3%B6rk",
+   "edit": "https://en.wikipedia.org/wiki/Bj%C3%B6rk?action=edit",
+   "talk": "https://en.wikipedia.org/wiki/Talk:Bj%C3%B6rk"
+  }
+ },
+ "extract": "Björk Guðmundsdóttir is an Icelandic singer, songwriter, composer, record producer, and actress. Noted for her distinct voice, three-octave vocal range, and eccentric public persona, she has developed an eclectic musical style over a career spanning five decades, drawing on electronica, pop, dance, trip hop, jazz, and avant-garde music. She is regarded as one of the most influential musicians of her era."
+}

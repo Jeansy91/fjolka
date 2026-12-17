@@ -53,6 +53,10 @@ type Config struct {
 	MusicBrainzRate float64
 	// CoverArtURL is the Cover Art Archive (a mirror works too).
 	CoverArtURL string
+	// WikidataURL is the Wikidata site, used for artist information.
+	WikidataURL string
+	// WikipediaURL is the Wikipedia address with a {lang} placeholder.
+	WikipediaURL string
 	// FanartKey is the fanart.tv API key; without it fanart.tv is not used.
 	FanartKey string
 }
@@ -79,6 +83,8 @@ func Load() (Config, error) {
 		MusicBrainzURL:     env("FJOLKA_MUSICBRAINZ_URL", "https://musicbrainz.org"),
 		MusicBrainzRate:    1,
 		CoverArtURL:        env("FJOLKA_COVERART_URL", "https://coverartarchive.org"),
+		WikidataURL:        env("FJOLKA_WIKIDATA_URL", "https://www.wikidata.org"),
+		WikipediaURL:       env("FJOLKA_WIKIPEDIA_URL", "https://{lang}.wikipedia.org"),
 		FanartKey:          os.Getenv("FJOLKA_FANARTTV_KEY"),
 	}
 	if c.CacheDir == "" {

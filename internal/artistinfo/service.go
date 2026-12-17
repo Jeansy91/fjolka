@@ -1,0 +1,525 @@
+package artistinfo
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jeansy91/fjolka/internal/artwork"
+	"github.com/jeansy91/fjolka/internal/musicbrainz"
+)
+
+var (
+	// ErrRunning is returned when a run is requested while one is active.
+	ErrRunning = errors.New("artist info job already running")
+	// ErrOffline is returned when online lookups are switched off.
+	ErrOffline = errors.New("online lookups are disabled")
+)
+
+const (
+	// RecheckAfter is how long an artist's information is kept before the
+	// job looks again.
+	RecheckAfter = 90 * 24 * time.Hour
+	batchSize    = 50
+	// maxFailures aborts a run after this many failed artists in a row.
+	maxFailures = 5
+	// maxImageBytes is the largest picture accepted.
+	maxImageBytes = 12 << 20
+	// variousArtists is MusicBrainz' fixed ID for compilations; it has no biography.
+	variousArtists = "89ad4ac3-39f7-470e-963a-56509c546377"
+)
+
+// eligible selects the artists the job is for: with a MusicBrainz ID, an
+// album and not "Various Artists".
+const eligible = `ar.mbid IS NOT NULL AND ar.mbid <> '` + variousArtists + `'
+	AND EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)`
+
+// due adds "never looked at, or not for RecheckAfter" to eligible. The
+// artist_info table must be joined as i.
+var due = fmt.Sprintf(`%s AND (i.artist_id IS NULL OR i.checked_at < now() - interval '%d seconds')`, eligible, int(RecheckAfter.Seconds()))
+
+// Options configure a Service.
+type Options struct {
+	Pool *pgxpool.Pool
+	MB   *musicbrainz.Client
+	Wiki *Wiki
+	// Fanart may be nil or without a key.
+	Fanart *artwork.Fanart
+	// Dir holds the downloaded pictures; empty disables storing them.
+	Dir string
+	// Online is false when lookups are switched off.
+	Online bool
+	Log    *slog.Logger
+}
+
+// Service looks up and stores artist information, and runs the background job.
+type Service struct {
+	pool   *pgxpool.Pool
+	mb     *musicbrainz.Client
+	wiki   *Wiki
+	fanart *artwork.Fanart
+	dir    string
+	online bool
+	log    *slog.Logger
+
+	running atomic.Bool
+	mu      sync.Mutex
+	st      Status
+
+	processed, queued, bios, images, failed atomic.Int64
+}
+
+// New creates the service.
+func New(o Options) *Service {
+	if o.Dir != "" {
+		if err := os.MkdirAll(o.Dir, 0o750); err != nil {
+			o.Log.Warn("artist picture cache disabled", "dir", o.Dir, "err", err)
+			o.Dir = ""
+		}
+	}
+	return &Service{pool: o.Pool, mb: o.MB, wiki: o.Wiki, fanart: o.Fanart, dir: o.Dir, online: o.Online, log: o.Log}
+}
+
+// File returns the path of a stored picture by its file name, or "" if the
+// name is empty or there is no cache directory.
+func (s *Service) File(name string) string {
+	if s == nil || s.dir == "" || name == "" {
+		return ""
+	}
+	return filepath.Join(s.dir, filepath.Base(name))
+}
+
+// Counts describe the library's artist information.
+type Counts struct {
+	// Eligible artists have a MusicBrainz ID and an album.
+	Eligible int `json:"eligible"`
+	// WithBio and WithImage have a biography and a picture.
+	WithBio   int `json:"withBio"`
+	WithImage int `json:"withImage"`
+	// Pending artists are waiting for the job.
+	Pending int `json:"pending"`
+}
+
+// Status describes the job and the library's artist information.
+type Status struct {
+	Online     bool       `json:"online"`
+	Running    bool       `json:"running"`
+	StartedAt  *time.Time `json:"startedAt,omitempty"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	Current    string     `json:"current,omitempty"`
+	Processed  int64      `json:"processed"`
+	Queued     int64      `json:"queued"`
+	// Bios and Images count the artists that got a biography or a new
+	// picture in this run.
+	Bios    int64  `json:"biosNow"`
+	Images  int64  `json:"imagesNow"`
+	Failed  int64  `json:"failed"`
+	Error   string `json:"error,omitempty"`
+	Artists Counts `json:"artists"`
+}
+
+// Status returns the progress of the current or last run with the counts.
+func (s *Service) Status(ctx context.Context) (Status, error) {
+	s.mu.Lock()
+	st := s.st
+	s.mu.Unlock()
+	st.Online = s.online
+	st.Running = s.running.Load()
+	if st.Running {
+		st.Processed, st.Queued = s.processed.Load(), s.queued.Load()
+		st.Bios, st.Images, st.Failed = s.bios.Load(), s.images.Load(), s.failed.Load()
+	}
+	err := s.pool.QueryRow(ctx, `
+		SELECT count(*),
+		       count(*) FILTER (WHERE i.bio_de IS NOT NULL OR i.bio_en IS NOT NULL),
+		       count(*) FILTER (WHERE i.image_path IS NOT NULL),
+		       count(*) FILTER (WHERE `+due+`)
+		  FROM artists ar LEFT JOIN artist_info i ON i.artist_id = ar.id
+		 WHERE `+eligible).Scan(&st.Artists.Eligible, &st.Artists.WithBio, &st.Artists.WithImage, &st.Artists.Pending)
+	return st, err
+}
+
+// Start runs the job in the background. It returns ErrRunning if a run is
+// active and ErrOffline if online lookups are disabled.
+func (s *Service) Start(ctx context.Context) error {
+	if !s.online {
+		return ErrOffline
+	}
+	if !s.running.CompareAndSwap(false, true) {
+		return ErrRunning
+	}
+	go func() {
+		defer s.running.Store(false)
+		if err := s.run(ctx); err != nil && ctx.Err() == nil {
+			s.log.Error("artist info job failed", "err", err)
+		}
+	}()
+	return nil
+}
+
+// Run does the job synchronously, for tests.
+func (s *Service) Run(ctx context.Context) error {
+	if !s.online {
+		return ErrOffline
+	}
+	if !s.running.CompareAndSwap(false, true) {
+		return ErrRunning
+	}
+	defer s.running.Store(false)
+	return s.run(ctx)
+}
+
+func (s *Service) setCurrent(c string) {
+	s.mu.Lock()
+	s.st.Current = c
+	s.mu.Unlock()
+}
+
+type artistRow struct {
+	id   int64
+	name string
+	mbid string
+}
+
+func (s *Service) run(ctx context.Context) (err error) {
+	start := time.Now()
+	for _, c := range []*atomic.Int64{&s.processed, &s.queued, &s.bios, &s.images, &s.failed} {
+		c.Store(0)
+	}
+	s.mu.Lock()
+	s.st = Status{StartedAt: &start}
+	s.mu.Unlock()
+	defer func() {
+		end := time.Now()
+		st := Status{StartedAt: &start, FinishedAt: &end, Processed: s.processed.Load(), Queued: s.queued.Load(),
+			Bios: s.bios.Load(), Images: s.images.Load(), Failed: s.failed.Load()}
+		if err != nil && ctx.Err() == nil {
+			st.Error = err.Error()
+		}
+		s.mu.Lock()
+		s.st = st
+		s.mu.Unlock()
+		if err == nil {
+			s.log.Info("artist info job finished", "took", end.Sub(start).Round(time.Second),
+				"processed", st.Processed, "bios", st.Bios, "images", st.Images, "failed", st.Failed)
+		}
+		s.sweep(context.WithoutCancel(ctx))
+	}()
+
+	var todo int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM artists ar LEFT JOIN artist_info i ON i.artist_id = ar.id WHERE `+due).Scan(&todo); err != nil {
+		return err
+	}
+	s.queued.Store(todo)
+	if todo == 0 {
+		return nil
+	}
+	s.log.Info("artist info job started", "queued", todo)
+
+	var last int64
+	fails := 0
+	for {
+		batch, err := s.batch(ctx, last)
+		if err != nil {
+			return err
+		}
+		if len(batch) == 0 {
+			return nil
+		}
+		for _, a := range batch {
+			last = a.id
+			s.setCurrent(a.name)
+			err := s.process(ctx, a)
+			s.processed.Add(1)
+			if err == nil {
+				fails = 0
+				continue
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			s.failed.Add(1)
+			fails++
+			s.log.Warn("artist info lookup failed", "artist", a.name, "err", err)
+			if fails >= maxFailures {
+				return fmt.Errorf("giving up after %d failed artists in a row: %w", maxFailures, err)
+			}
+		}
+	}
+}
+
+func (s *Service) batch(ctx context.Context, after int64) ([]artistRow, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT ar.id, ar.name, ar.mbid::text
+		  FROM artists ar LEFT JOIN artist_info i ON i.artist_id = ar.id
+		 WHERE ar.id > $1 AND `+due+` ORDER BY ar.id LIMIT $2`, after, batchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []artistRow
+	for rows.Next() {
+		var a artistRow
+		if err := rows.Scan(&a.id, &a.name, &a.mbid); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// info is the stored information of one artist.
+type info struct {
+	qid, website               string
+	bio, wikipedia             map[string]string // by language
+	imgSource, imgPath, imgURL string
+	imgCredit, background      string
+	imgRev                     int
+}
+
+func (s *Service) load(ctx context.Context, id int64) (info, error) {
+	in := info{bio: map[string]string{}, wikipedia: map[string]string{}}
+	var bioDE, bioEN, wpDE, wpEN string
+	err := s.pool.QueryRow(ctx, `
+		SELECT coalesce(wikidata_qid, ''), coalesce(bio_de, ''), coalesce(bio_en, ''), coalesce(wikipedia_de_url, ''),
+		       coalesce(wikipedia_en_url, ''), coalesce(website, ''), coalesce(image_source, ''), coalesce(image_path, ''),
+		       coalesce(image_url, ''), coalesce(image_credit_url, ''), image_rev, coalesce(background_url, '')
+		  FROM artist_info WHERE artist_id = $1`, id).Scan(&in.qid, &bioDE, &bioEN, &wpDE, &wpEN, &in.website,
+		&in.imgSource, &in.imgPath, &in.imgURL, &in.imgCredit, &in.imgRev, &in.background)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return in, nil
+	}
+	in.bio["de"], in.bio["en"], in.wikipedia["de"], in.wikipedia["en"] = bioDE, bioEN, wpDE, wpEN
+	return in, err
+}
+
+func (s *Service) save(ctx context.Context, id int64, in info) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO artist_info (artist_id, wikidata_qid, bio_de, bio_en, wikipedia_de_url, wikipedia_en_url, website,
+		                         image_source, image_path, image_url, image_credit_url, image_rev, background_url, checked_at)
+		VALUES ($1, nullif($2, ''), nullif($3, ''), nullif($4, ''), nullif($5, ''), nullif($6, ''), nullif($7, ''),
+		        nullif($8, ''), nullif($9, ''), nullif($10, ''), nullif($11, ''), $12, nullif($13, ''), now())
+		ON CONFLICT (artist_id) DO UPDATE SET
+		       wikidata_qid = excluded.wikidata_qid, bio_de = excluded.bio_de, bio_en = excluded.bio_en,
+		       wikipedia_de_url = excluded.wikipedia_de_url, wikipedia_en_url = excluded.wikipedia_en_url,
+		       website = excluded.website, image_source = excluded.image_source, image_path = excluded.image_path,
+		       image_url = excluded.image_url, image_credit_url = excluded.image_credit_url, image_rev = excluded.image_rev,
+		       background_url = excluded.background_url, checked_at = excluded.checked_at`,
+		id, in.qid, in.bio["de"], in.bio["en"], in.wikipedia["de"], in.wikipedia["en"], in.website,
+		in.imgSource, in.imgPath, in.imgURL, in.imgCredit, in.imgRev, in.background)
+	return err
+}
+
+// process looks up one artist and stores the result. Things that were found
+// before but are missing now stay as they were. Network trouble is returned
+// and leaves the artist due; "nothing there" is a result and is remembered.
+func (s *Service) process(ctx context.Context, a artistRow) error {
+	in, err := s.load(ctx, a.id)
+	if err != nil {
+		return err
+	}
+	var rels []musicbrainz.Relation
+	mbArtist, err := s.mb.ArtistWithLinks(ctx, a.mbid)
+	switch {
+	case errors.Is(err, musicbrainz.ErrNotFound):
+	case err != nil:
+		return err
+	default:
+		rels = mbArtist.Relations
+	}
+
+	titles := WikipediaTitles(rels)
+	website := Homepage(rels)
+	qid := WikidataID(rels)
+	if qid != "" {
+		ent, err := s.wiki.Entity(ctx, qid)
+		switch {
+		case errors.Is(err, ErrNotFound):
+		case err != nil:
+			return err
+		default:
+			for lang, t := range ent.Titles { // sitelinks are newer than MusicBrainz' links
+				titles[lang] = t
+			}
+			if ent.Website != "" {
+				website = ent.Website
+			}
+		}
+		in.qid = qid
+	}
+	if website != "" {
+		in.website = website
+	}
+
+	var pics []wikiImage
+	for _, lang := range languages {
+		if titles[lang] == "" {
+			continue
+		}
+		sum, err := s.wiki.Summary(ctx, lang, titles[lang])
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		in.bio[lang], in.wikipedia[lang] = sum.Extract, sum.PageURL
+		pics = append(pics, wikiImage{URL: sum.ImageURL, PageURL: sum.PageURL})
+	}
+	hasBio := in.bio["de"] != "" || in.bio["en"] != ""
+
+	var fan artwork.ArtistImages
+	if s.fanart.Enabled() {
+		if fan, err = s.fanart.ArtistImages(ctx, a.mbid); err != nil {
+			return err
+		}
+	}
+	if bg, ok := bestFanart(fan.Backgrounds); ok {
+		in.background = upgradeFanart(bg.URL)
+	}
+
+	newImage := false
+	if c, ok := chooseImage(a.mbid, fan.Thumbs, pics); ok {
+		changed, err := s.useImage(ctx, &in, c)
+		if err != nil {
+			return err
+		}
+		newImage = changed
+	}
+	if err := s.save(ctx, a.id, in); err != nil {
+		return err
+	}
+	if hasBio {
+		s.bios.Add(1)
+	}
+	if newImage {
+		s.images.Add(1)
+	}
+	return nil
+}
+
+// useImage downloads the chosen picture into the stored information. A
+// picture that can't be used (not allowed, gone, not an image) is skipped
+// and the old one stays; network trouble is returned. It reports whether
+// the stored picture changed.
+func (s *Service) useImage(ctx context.Context, in *info, c Choice) (bool, error) {
+	if s.dir == "" {
+		return false, nil
+	}
+	if c.Source == SourceWikipedia && !s.wiki.AllowedImage(c.URL) {
+		s.log.Warn("artist picture skipped: unexpected host", "url", c.URL)
+		return false, nil
+	}
+	path := in.imgPath
+	if c.URL != in.imgURL || path == "" || !fileExists(s.File(path)) {
+		name, err := s.download(ctx, c.URL)
+		var se *StatusError
+		switch {
+		case errors.Is(err, ErrNotImage), errors.Is(err, ErrNotFound), errors.As(err, &se) && se.Code != http.StatusTooManyRequests:
+			s.log.Warn("artist picture skipped", "url", c.URL, "err", err)
+			return false, nil
+		case err != nil:
+			return false, err
+		}
+		path = name
+	}
+	changed := path != in.imgPath
+	if changed {
+		in.imgRev++
+	}
+	in.imgSource, in.imgPath, in.imgURL, in.imgCredit = c.Source, path, c.URL, c.CreditURL
+	return changed, nil
+}
+
+func fileExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// download stores the picture at url in the cache directory and returns its
+// file name, derived from the content.
+func (s *Service) download(ctx context.Context, url string) (string, error) {
+	b, err := s.wiki.Download(ctx, url, maxImageBytes)
+	if err != nil {
+		return "", err
+	}
+	ext := ""
+	switch http.DetectContentType(b) {
+	case "image/jpeg":
+		ext = ".jpg"
+	case "image/png":
+		ext = ".png"
+	case "image/webp":
+		ext = ".webp"
+	default:
+		return "", ErrNotImage
+	}
+	sum := sha256.Sum256(b)
+	name := hex.EncodeToString(sum[:])[:24] + ext
+	path := filepath.Join(s.dir, name)
+	if fileExists(path) {
+		return name, nil
+	}
+	if err := os.MkdirAll(s.dir, 0o750); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(s.dir, ".download-*")
+	if err != nil {
+		return "", err
+	}
+	_, werr := tmp.Write(b)
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(tmp.Name())
+		return "", errors.Join(werr, cerr)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		_ = os.Remove(tmp.Name())
+		return "", err
+	}
+	return name, nil
+}
+
+// sweep deletes pictures no artist uses any more. Files younger than an
+// hour are kept, they may be about to be stored.
+func (s *Service) sweep(ctx context.Context) {
+	if s.dir == "" {
+		return
+	}
+	rows, err := s.pool.Query(ctx, `SELECT image_path FROM artist_info WHERE image_path IS NOT NULL`)
+	if err != nil {
+		return
+	}
+	used := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if rows.Scan(&n) == nil {
+			used[n] = true
+		}
+	}
+	rows.Close()
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() || used[e.Name()] {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > time.Hour {
+			_ = os.Remove(filepath.Join(s.dir, e.Name()))
+		}
+	}
+}

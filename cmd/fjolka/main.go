@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/api"
+	"github.com/jeansy91/fjolka/internal/artistinfo"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/config"
@@ -81,13 +82,21 @@ func run(log *slog.Logger) error {
 	// One MusicBrainz client, so matching and artwork share the rate limit.
 	mb := musicbrainz.New(musicbrainz.Options{BaseURL: cfg.MusicBrainzURL, Interval: interval, Version: version})
 	matcher := metadata.New(pool, mb, cfg.MetadataOnline, log)
+	fanart := artwork.NewFanart("", cfg.FanartKey, version)
 	art := artwork.New(artwork.Options{
 		Pool: pool, Settings: settings.New(pool), Dir: subdir(cfg.CacheDir, "artwork"), Online: cfg.MetadataOnline, Log: log, Version: version,
-		Finder: &artwork.Finder{
-			MB: mb, CAA: artwork.NewCAA(cfg.CoverArtURL, version), Fanart: artwork.NewFanart("", cfg.FanartKey, version), Log: log,
-		},
+		Finder: &artwork.Finder{MB: mb, CAA: artwork.NewCAA(cfg.CoverArtURL, version), Fanart: fanart, Log: log},
 	})
-	// One chain: scan, then matching, then artwork.
+	info := artistinfo.New(artistinfo.Options{
+		Pool: pool, MB: mb, Fanart: fanart, Dir: subdir(cfg.CacheDir, "artists"), Online: cfg.MetadataOnline, Log: log,
+		Wiki: artistinfo.NewWiki(artistinfo.WikiOptions{WikidataURL: cfg.WikidataURL, WikipediaURL: cfg.WikipediaURL, UserAgent: mb.UserAgent()}),
+	})
+	// One chain: scan, then matching, then artwork, then artist information.
+	art.OnFinish(func(ctx context.Context) {
+		if err := info.Start(ctx); err != nil && !errors.Is(err, artistinfo.ErrRunning) && !errors.Is(err, artistinfo.ErrOffline) {
+			log.Error("artist info job failed to start", "err", err)
+		}
+	})
 	matcher.OnFinish(func(ctx context.Context) {
 		if err := art.Start(ctx); err != nil && !errors.Is(err, artwork.ErrRunning) && !errors.Is(err, artwork.ErrOffline) {
 			log.Error("artwork job failed to start", "err", err)
@@ -98,7 +107,7 @@ func run(log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Scanner: sc, Metadata: matcher, Artwork: art, Auth: accounts,
+			Library: library.New(pool), Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Auth: accounts,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL),
 			Images: imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log),
