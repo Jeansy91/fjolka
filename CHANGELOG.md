@@ -12,6 +12,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Downloads: approved albums are searched through Prowlarr and sent to qBittorrent or SABnzbd, with quality profiles, release scoring, retries with backoff, a blocklist, manual search, live status for members and an activity list. Settings, Downloads is admin only.
 - Import: finished downloads are matched against the MusicBrainz releases of the wished album, tagged from the best one (junk tags and duplicate tag blocks removed), renamed with a template and filed into the library (copy, move or hard link, per-client path mapping for containers), with the cover as `cover.jpg` and/or embedded and lyrics fetched from LRCLIB as `.lrc` files. Doubtful matches wait in "Import prüfen" for an admin; the album then appears in the library and leaves "Missing from your library".
 
+### Changed
+
+- Artist pages show albums and "Appears on" as one scrollable row with a "Show all" link to a new discography page (newest or oldest first), so similar artists and missing albums stay close to the top. "Appears on" now lists up to 60 albums.
+- The MusicBrainz discography of an artist on the wishes side uses tabs (Albums, EPs, Singles, Live/compilations and more) with counts instead of long stacked sections.
+- Release cards show availability on the cover: a check and a play button for albums in the library, a status badge for wanted or requested ones, and a "+" button to wish the rest. Albums not in the library are slightly dimmed.
+- Admins change the cover, remove a logo or restore the original from a button on the album cover instead of the album menu.
+- Box sets with three or more discs and a long track list show each disc as a collapsible row with track count, length and a play button.
+
 ### Security
 
 - First-run setup now requires a one-time setup token. The server prints a random token to its log at start while no account exists (or uses `FJOLKA_SETUP_TOKEN`), and the setup form asks for it. Until now the first visitor to the web app could become the admin. Wrong tokens are rate limited per client address; the token lives in memory only and stops working after the setup. Breaking for automated setups that posted to `/api/auth/setup`: add `setupToken`, or use `FJOLKA_ADMIN_USER` and `FJOLKA_ADMIN_PASSWORD`.
