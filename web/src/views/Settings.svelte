@@ -4,6 +4,7 @@
   import { number } from "../lib/format";
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
+  import { requests } from "../lib/requests.svelte";
   import { session } from "../lib/session.svelte";
   import { toast } from "../lib/toast.svelte";
   import { qualities, streaming, type Quality } from "../lib/stream.svelte";
@@ -61,6 +62,22 @@
     } catch (err) {
       profileMsg = m[accountError(err)]();
     }
+  }
+
+  // Playback: loading new music for the mixes
+  let fetchBusy = $state(false);
+  $effect(() => {
+    if (active === "playback") requests.loadInfo();
+  });
+  const canFetch = $derived(requests.info?.autoFetch === true);
+  async function setFetch(on: boolean) {
+    fetchBusy = true;
+    try {
+      session.user = await api.setDiscoveryFetch(on);
+    } catch {
+      toast.show(m.error_generic());
+    }
+    fetchBusy = false;
   }
 
   // Password
@@ -464,6 +481,23 @@
             <small class="muted">{streaming.available ? m.quality_device() : m.transcode_unavailable()}</small>
           </fieldset>
         </section>
+        {#if session.user}
+          <section class="card">
+            <h2>{m.nav_discover()}</h2>
+            <label class="option" class:on={canFetch && session.user.discoveryFetch}>
+              <input
+                type="checkbox"
+                checked={canFetch && session.user.discoveryFetch}
+                disabled={!canFetch || fetchBusy}
+                onchange={(e) => setFetch(e.currentTarget.checked)}
+              />
+              <span>
+                <strong>{m.fetch_label()}</strong>
+                <small class="muted">{canFetch ? m.fetch_hint() : m.fetch_unavailable()}</small>
+              </span>
+            </label>
+          </section>
+        {/if}
       {:else if active === "password"}
         <section class="card">
           <h2>{m.change_password()}</h2>

@@ -11,6 +11,7 @@ import (
 //	score = sim*wSim + affinity*wAff*(0.35+0.65*sim)   (wAff > 0; unrelated favourites count a third)
 //	      + wNewTrack*[track never played] + wNewArtist*[artist never played]
 //	      + wDeep*deepness + wSecond*[reached over a second-degree artist]
+//	      + boostFresh*[unplayed track of an album fetched for the person lately]
 //	      - penalties + jitter
 type weights struct{ sim, aff, newTrack, newArtist, deep, second float64 }
 
@@ -187,6 +188,12 @@ func (e *Engine) score(ctx context.Context, userID int64, sc *seedCtx, o Options
 		}
 	}
 
+	if sc.fresh == nil {
+		if sc.fresh, err = e.freshFetched(ctx, userID); err != nil {
+			return err
+		}
+	}
+
 	w := rangeWeights[o.Range]
 	now := time.Now()
 	for id, c := range cands {
@@ -244,6 +251,12 @@ func (e *Engine) score(ctx context.Context, userID int64, sc *seedCtx, o Options
 			s += w.second
 		}
 		s += w.deep * deepness(c)
+		// New music loaded for the person: unplayed tracks of it get a lift, but
+		// only here, among the candidates that belong to the seed anyway.
+		if f, ok := sc.fresh[id]; ok && c.plays == 0 {
+			c.fresh = &f
+			s += boostFresh
+		}
 
 		if c.last != nil && now.Sub(*c.last) < recentPlayWindow {
 			s -= penaltyRecentPlay

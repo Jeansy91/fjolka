@@ -326,11 +326,12 @@ func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		DisplayName    *string `json:"displayName"`
 		DiscoveryRange *int    `json:"discoveryRange"`
+		DiscoveryFetch *bool   `json:"discoveryFetch"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
-	u, err := s.auth.UpdateUser(r.Context(), currentUser(r).ID, auth.UserUpdate{DisplayName: body.DisplayName, DiscoveryRange: body.DiscoveryRange})
+	u, err := s.auth.UpdateUser(r.Context(), currentUser(r).ID, auth.UserUpdate{DisplayName: body.DisplayName, DiscoveryRange: body.DiscoveryRange, DiscoveryFetch: body.DiscoveryFetch})
 	if err != nil {
 		s.authError(w, r, err)
 		return

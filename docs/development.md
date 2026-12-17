@@ -346,7 +346,7 @@ window rule, then the back-to-back rule. Song radios start with the seed song, a
 of the artist's three best known songs.
 
 **Reasons** (`reason.code`): `seed`, `similar_track`, `similar_artist`, `same_artist`, `co_listened`,
-`liked`, `often_played`, `new_to_you`, `deep_cut`, `genre`, `library` (filler). Own history comes
+`liked`, `often_played`, `new_to_you`, `deep_cut`, `genre`, `fetched` (new music loaded for the person, `artistName` is the artist it is similar to, if known), `library` (filler). Own history comes
 first at range 0 and 1, deep cuts at range 3 and 4, relations in between.
 
 The web player starts a radio with the first batch, and when five or fewer songs are left it fetches
@@ -384,7 +384,9 @@ count slightly less, and an order identical to the previous day's is shuffled ag
 
 **Discovery mix.** 30 songs, only never played songs of artists the person never played or liked, similar
 to their ten strongest artists, scored like range 3 at least; reasons `similar_artist`, `co_listened` or
-`deep_cut`. It is left out when fewer than 15 songs qualify.
+`deep_cut`. It is left out when fewer than 15 songs qualify. Up to 8 of its songs come from albums that were
+loaded for the person lately (reason `fetched`, see [acquisition.md](acquisition.md#loading-new-music-for-the-mixes)),
+at most 3 per album; the size stays 30.
 
 **Storage and timing.** Tables `mixes` (artists, genre, up to four albums for the collage, the range it was
 made with) and `mix_tracks` (position, track, reason as JSON), migration `0010`. `GET /api/mixes` returns
@@ -489,7 +491,7 @@ After 10 failed logins within 15 minutes per IP or per username, logins are refu
 | `GET /api/auth/status` | `{setupRequired, user}` |
 | `POST /api/auth/setup` | Create the first (admin) account; only while none exists. Body `{username, password, displayName?, setupToken}`; a missing or wrong `setupToken` answers 403 `invalid setup token`, too many wrong ones 429 |
 | `POST /api/auth/login`, `POST /api/auth/logout` | |
-| `GET /api/me`, `PATCH /api/me`, `POST /api/me/password` | Own profile and password; `PATCH` takes `displayName` and `discoveryRange` (0..4, stored per profile, default 2) |
+| `GET /api/me`, `PATCH /api/me`, `POST /api/me/password` | Own profile and password; `PATCH` takes `displayName`, `discoveryRange` (0..4, stored per profile, default 2) and `discoveryFetch` (bool, default true: load new music for the mixes, only for people without request limits) |
 | `GET/POST /api/users`, `PATCH/DELETE /api/users/{id}` | Admin: manage accounts |
 
 ### Plays and likes
