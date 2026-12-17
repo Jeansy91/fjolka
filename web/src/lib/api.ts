@@ -10,6 +10,8 @@ export interface Artist {
   name: string;
   albumCount: number;
   coverAlbumId: number | null;
+  /** Revision of that album's cover; part of the cover URL. */
+  coverRev: number;
   /** MusicBrainz artist ID, from the tags or matched online. */
   mbid: string | null;
 }
@@ -23,6 +25,8 @@ export interface Album {
   trackCount: number;
   durationMs: number;
   hasCover: boolean;
+  /** Changes whenever the cover image changes; keeps caches from showing an old one. */
+  coverRev: number;
   /** MusicBrainz release ID and release group ID. */
   mbid: string | null;
   releaseGroupMbid: string | null;
@@ -39,6 +43,7 @@ export interface Track {
   format: string;
   bitrate: number | null;
   hasCover: boolean;
+  coverRev: number;
   liked: boolean;
 }
 
@@ -138,6 +143,57 @@ export interface MetadataStatus {
   error?: string;
   albums: MatchCounts;
   artists: MatchCounts;
+  artwork?: ArtworkStatus;
+}
+
+export type CoverPreference = "local" | "fill" | "clean";
+
+export interface ArtworkStatus {
+  online: boolean;
+  fanart: boolean;
+  preference: CoverPreference;
+  running: boolean;
+  startedAt?: string;
+  finishedAt?: string;
+  current?: string;
+  processed: number;
+  queued: number;
+  chosenNow: number;
+  cleanNow: number;
+  failed: number;
+  error?: string;
+  albums: { eligible: number; online: number; clean: number; manual: number; pending: number };
+}
+
+export interface ArtworkSettings {
+  preference: CoverPreference;
+  /** True when a fanart.tv API key is configured. */
+  fanart: boolean;
+  online: boolean;
+}
+
+export interface CoverCandidate {
+  id: string;
+  source: "local" | "caa" | "fanart";
+  previewUrl: string;
+  width?: number;
+  height?: number;
+  releaseMbid?: string;
+  country?: string;
+  date?: string;
+  disambiguation?: string;
+  status?: string;
+  comment?: string;
+  /** true = clean edition, false = explicit, null = unknown. */
+  clean: boolean | null;
+  current: boolean;
+}
+
+export interface CoverCandidates {
+  mode: "auto" | "manual";
+  online: boolean;
+  fanart: boolean;
+  candidates: CoverCandidate[];
 }
 
 export type Role = "admin" | "user";
@@ -221,6 +277,14 @@ export const api = {
   scanStatus: () => get<ScanStatus>("/api/scan"),
   startScan: () => request<void>("POST", "/api/scan"),
   metadataStatus: () => get<MetadataStatus>("/api/metadata/status"),
+  artworkSettings: () => get<ArtworkSettings>("/api/settings/artwork"),
+  setArtworkPreference: (preference: CoverPreference) =>
+    request<ArtworkSettings>("PUT", "/api/settings/artwork", { preference }),
+  startArtwork: () => request<void>("POST", "/api/artwork/run"),
+  coverCandidates: (albumId: number, signal?: AbortSignal) =>
+    get<CoverCandidates>(`/api/albums/${albumId}/cover/candidates`, signal),
+  setCover: (albumId: number, pick: { candidate: string } | { source: "local" | "auto" }) =>
+    request<{ coverRev: number; hasCover: boolean }>("PUT", `/api/albums/${albumId}/cover`, pick),
   startMatching: (retryUnmatched = false) => request<void>("POST", "/api/metadata/match", { retryUnmatched }),
 
   likes: (cursor?: string, limit = 100, signal?: AbortSignal) =>
@@ -261,10 +325,14 @@ export function accountError(e: unknown): "login_failed" | "login_locked" | "use
   return "error_generic";
 }
 
-/** Cover URL; with `size` a square WebP thumbnail (64, 128, 256 or 512 px). */
-export const coverUrl = (albumId: number, size?: 64 | 128 | 256 | 512) =>
-  `/api/albums/${albumId}/cover${size ? `?size=${size}` : ""}`;
+/**
+ * Cover URL; with `size` a square WebP thumbnail (64, 128, 256 or 512 px).
+ * `rev` is the album's cover revision: a new value makes browsers fetch the
+ * new image instead of showing a cached one.
+ */
+export const coverUrl = (albumId: number, size?: 64 | 128 | 256 | 512, rev?: number) =>
+  `/api/albums/${albumId}/cover${qs({ size, v: rev })}`;
 
 /** srcset with all thumbnail sizes; the browser picks one for the shown size and pixel density. */
-export const coverSrcset = (albumId: number) =>
-  ([64, 128, 256, 512] as const).map((px) => `${coverUrl(albumId, px)} ${px}w`).join(", ");
+export const coverSrcset = (albumId: number, rev?: number) =>
+  ([64, 128, 256, 512] as const).map((px) => `${coverUrl(albumId, px, rev)} ${px}w`).join(", ");

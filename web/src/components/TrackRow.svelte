@@ -13,7 +13,7 @@
 
 <li class="row">
   <button type="button" class="track" class:current onclick={onplay}>
-    <Cover albumId={track.album.id} hasCover={track.hasCover} size="44px" radius="10px" />
+    <Cover albumId={track.album.id} hasCover={track.hasCover} rev={track.coverRev} size="44px" radius="10px" />
     <span class="t">
       <span class="title">{track.title}</span>
       <span class="muted small">{track.artist.name} · {track.album.name}</span>

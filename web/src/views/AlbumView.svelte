@@ -3,7 +3,9 @@
   import { api, type AlbumDetail } from "../lib/api";
   import { duration } from "../lib/format";
   import { player } from "../lib/player.svelte";
+  import { session } from "../lib/session.svelte";
   import Cover from "../components/Cover.svelte";
+  import CoverPicker from "../components/CoverPicker.svelte";
   import Icon from "../components/Icon.svelte";
   import TrackMenu from "../components/TrackMenu.svelte";
   import LikeButton from "../components/LikeButton.svelte";
@@ -15,6 +17,7 @@
 
   let album = $state<AlbumDetail | null>(null);
   let status = $state<"loading" | "ok" | "missing" | "error">("loading");
+  let picking = $state(false);
 
   $effect(() => {
     const ctrl = new AbortController();
@@ -43,7 +46,7 @@
 {:else if album}
   <div class="page">
     <header class="album-head">
-      <Cover albumId={album.id} hasCover={album.hasCover} size="clamp(160px, 22vw, 260px)" sizes="260px" radius="24px" alt={album.title} />
+      <Cover albumId={album.id} hasCover={album.hasCover} rev={album.coverRev} size="clamp(160px, 22vw, 260px)" sizes="260px" radius="24px" alt={album.title} />
       <div class="info">
         <h1 class="page-title">{album.title}</h1>
         <p class="byline">
@@ -58,7 +61,7 @@
             <Icon name="play" size={16} />
             {m.play_all()}
           </button>
-          <TrackMenu tracks={album.tracks} label={album.title} />
+          <TrackMenu tracks={album.tracks} label={album.title} onchangecover={session.isAdmin ? () => (picking = true) : undefined} />
         </div>
       </div>
     </header>
@@ -95,6 +98,21 @@
       </section>
     {/if}
   </div>
+{/if}
+
+{#if picking && album}
+  <CoverPicker
+    albumId={album.id}
+    title={album.title}
+    hasRelease={album.releaseGroupMbid !== null}
+    onclose={() => (picking = false)}
+    onchanged={(c) => {
+      if (album) {
+        album.coverRev = c.coverRev;
+        album.hasCover = c.hasCover;
+      }
+    }}
+  />
 {/if}
 
 <style>

@@ -1,6 +1,7 @@
 // The audio player. The <audio> element lives outside the component tree,
 // so playback survives navigation and language switches.
 import { api, coverUrl, type Track } from "./api";
+import { covers } from "./covers.svelte";
 import { streaming } from "./stream.svelte";
 
 // A play shorter than this isn't reported (accidental clicks).
@@ -277,8 +278,8 @@ class Player {
         album: track.album.name,
         artwork: track.hasCover
           ? [
-              { src: coverUrl(track.album.id, 256), sizes: "256x256", type: "image/webp" },
-              { src: coverUrl(track.album.id, 512), sizes: "512x512", type: "image/webp" },
+              { src: coverUrl(track.album.id, 256, covers.rev(track.album.id, track.coverRev)), sizes: "256x256", type: "image/webp" },
+              { src: coverUrl(track.album.id, 512, covers.rev(track.album.id, track.coverRev)), sizes: "512x512", type: "image/webp" },
             ]
           : [],
       });

@@ -6,7 +6,7 @@
 </script>
 
 <a class="album" href={`/albums/${album.id}`}>
-  <Cover albumId={album.id} hasCover={album.hasCover} />
+  <Cover albumId={album.id} hasCover={album.hasCover} rev={album.coverRev} />
   <span class="title">{album.title}</span>
   <span class="artist">{album.artist.name}{album.year ? ` · ${album.year}` : ""}</span>
 </a>

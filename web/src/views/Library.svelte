@@ -131,7 +131,7 @@
     <VirtualList items={artists} key={(a) => a.id} class="album-grid">
       {#snippet item(artist)}
         <a class="artist" href={`/artists/${artist.id}`}>
-          <Cover albumId={artist.coverAlbumId ?? artist.id} hasCover={artist.coverAlbumId !== null} radius="50%" />
+          <Cover albumId={artist.coverAlbumId ?? artist.id} hasCover={artist.coverAlbumId !== null} rev={artist.coverRev} radius="50%" />
           <span class="name">{artist.name}</span>
           <span class="muted small">{m.album_count({ count: String(artist.albumCount) })}</span>
         </a>

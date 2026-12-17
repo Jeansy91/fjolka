@@ -81,7 +81,7 @@
         {#each result.artists as a (a.id)}
           <a class="row" href={`/artists/${a.id}`} onclick={onclose}>
             {#if a.coverAlbumId}
-              <Cover albumId={a.coverAlbumId} hasCover size="40px" radius="20px" />
+              <Cover albumId={a.coverAlbumId} hasCover rev={a.coverRev} size="40px" radius="20px" />
             {:else}
               <span class="dot" aria-hidden="true"></span>
             {/if}
@@ -93,7 +93,7 @@
         <h2>{m.search_albums()}</h2>
         {#each result.albums as al (al.id)}
           <a class="row" href={`/albums/${al.id}`} onclick={onclose}>
-            <Cover albumId={al.id} hasCover={al.hasCover} size="40px" radius="10px" />
+            <Cover albumId={al.id} hasCover={al.hasCover} rev={al.coverRev} size="40px" radius="10px" />
             <span class="name">{al.title} <span class="muted">· {al.artist.name}</span></span>
           </a>
         {/each}
@@ -109,7 +109,7 @@
               onclose();
             }}
           >
-            <Cover albumId={t.album.id} hasCover={t.hasCover} size="40px" radius="10px" />
+            <Cover albumId={t.album.id} hasCover={t.hasCover} rev={t.coverRev} size="40px" radius="10px" />
             <span class="name">{t.title} <span class="muted">· {t.artist.name}</span></span>
           </button>
         {/each}

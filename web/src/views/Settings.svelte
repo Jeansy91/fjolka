@@ -1,6 +1,6 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, accountError, ApiError, type MetadataStatus, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
+  import { api, accountError, ApiError, type ArtworkSettings, type CoverPreference, type MetadataStatus, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
   import { number } from "../lib/format";
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
@@ -90,7 +90,7 @@
       } catch {
         /* ignore */
       }
-      if (!stopped) timer = setTimeout(poll, scan?.running || meta?.running ? 1000 : 10000);
+      if (!stopped) timer = setTimeout(poll, scan?.running || meta?.running || meta?.artwork?.running ? 1000 : 10000);
     };
     poll();
     return () => {
@@ -105,6 +105,25 @@
 
   async function startMatching(retryUnmatched: boolean) {
     await api.startMatching(retryUnmatched).catch(() => {});
+    meta = await api.metadataStatus().catch(() => meta);
+  }
+  let artSettings = $state<ArtworkSettings | null>(null);
+  $effect(() => {
+    if (active === "library") api.artworkSettings().then((a) => (artSettings = a)).catch(() => {});
+  });
+  const coverPrefs: CoverPreference[] = ["clean", "fill", "local"];
+  const coverPrefText: Record<CoverPreference, () => [string, string]> = {
+    clean: () => [m.cover_pref_clean(), m.cover_pref_clean_hint()],
+    fill: () => [m.cover_pref_fill(), m.cover_pref_fill_hint()],
+    local: () => [m.cover_pref_local(), m.cover_pref_local_hint()],
+  };
+  async function setCoverPreference(p: CoverPreference) {
+    if (artSettings?.preference === p) return;
+    artSettings = await api.setArtworkPreference(p).catch(() => artSettings);
+    meta = await api.metadataStatus().catch(() => meta);
+  }
+  async function startArtwork() {
+    await api.startArtwork().catch(() => {});
     meta = await api.metadataStatus().catch(() => meta);
   }
   const albumPercent = $derived(meta && meta.albums.total > 0 ? Math.round((meta.albums.matched / meta.albums.total) * 100) : 0);
@@ -350,6 +369,48 @@
                   {m.metadata_retry()}
                 </button>
               {/if}
+            </div>
+          {/if}
+        </section>
+        <section class="card">
+          <h2>{m.cover_section()}</h2>
+          {#if artSettings}
+            <fieldset>
+              <legend>{m.cover_pref_label()}</legend>
+              <div class="choices">
+                {#each coverPrefs as p (p)}
+                  <button type="button" class="choice" aria-pressed={artSettings.preference === p} onclick={() => setCoverPreference(p)}>
+                    {coverPrefText[p]()[0]}
+                  </button>
+                {/each}
+              </div>
+              <small class="muted">{coverPrefText[artSettings.preference]()[1]}</small>
+            </fieldset>
+            <p class="muted">{artSettings.fanart ? m.cover_fanart_on() : m.cover_fanart_off()}</p>
+            {#if meta?.artwork}
+              {@const art = meta.artwork}
+              {#if art.albums.eligible > 0}
+                <p class="num">
+                  <strong>{m.cover_stats({ online: number(art.albums.online, prefs.locale), total: number(art.albums.eligible, prefs.locale), clean: number(art.albums.clean, prefs.locale) })}</strong>
+                </p>
+              {/if}
+              {#if art.running}
+                <p class="muted num" role="status">
+                  {m.cover_running({ done: number(art.processed, prefs.locale), total: number(art.queued, prefs.locale) })}
+                  {#if art.current}<br />{m.metadata_current({ name: art.current })}{/if}
+                </p>
+              {:else}
+                {#if art.albums.pending > 0}<p class="muted num">{m.cover_pending({ count: number(art.albums.pending, prefs.locale) })}</p>{/if}
+                {#if art.finishedAt}<p class="muted">{m.cover_last({ date: dateFmt.format(new Date(art.finishedAt)) })}</p>{/if}
+              {/if}
+              {#if art.error}<p class="note">{art.error}</p>{/if}
+            {/if}
+            <p class="muted">{m.cover_hint()}</p>
+            {#if !artSettings.online}<p class="note">{m.metadata_offline()}</p>{/if}
+            <div class="row">
+              <button type="button" class="btn btn-primary" disabled={!artSettings.online || meta?.artwork?.running || artSettings.preference === "local"} onclick={startArtwork}>
+                {m.cover_run()}
+              </button>
             </div>
           {/if}
         </section>
