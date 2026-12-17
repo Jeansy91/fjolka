@@ -1,9 +1,11 @@
 <script lang="ts">
+  import LogoMark from "./LogoMark.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { router } from "../lib/router.svelte";
-  import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
+  import { prefs } from "../lib/prefs.svelte";
   import Icon from "./Icon.svelte";
   import SearchBox from "./SearchBox.svelte";
+  import ProfileMenu from "./ProfileMenu.svelte";
 
   const tabs = $derived([
     { href: "/", label: m.nav_discover(), active: router.route.name === "discover" },
@@ -32,17 +34,7 @@
 
 <header>
   <a class="wordmark" href="/" aria-label="Fjolka">
-    <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
-      <rect width="64" height="64" rx="15" fill="var(--fj-block)" />
-      <g fill="var(--fj-on-block)">
-        <rect x="11" y="40" width="7" height="12" rx="3.5" />
-        <rect x="19.75" y="30" width="7" height="22" rx="3.5" />
-        <rect x="28.5" y="26" width="7" height="26" rx="3.5" />
-        <rect x="37.25" y="30" width="7" height="22" rx="3.5" />
-        <rect x="46" y="40" width="7" height="12" rx="3.5" />
-      </g>
-      <rect x="28.5" y="10" width="7" height="9" rx="3.5" fill="#fff" />
-    </svg><span class="word">fjolka</span>
+    <LogoMark /><span class="word">fjolka</span>
   </a>
 
   <div class="middle">
@@ -58,20 +50,6 @@
   </div>
 
   <div class="actions">
-    <div class="themes" role="group" aria-label={m.theme_group()}>
-      {#each themes as t (t)}
-        <button
-          type="button"
-          class="swatch"
-          aria-label={themeNames[t]}
-          aria-pressed={prefs.theme === t}
-          title={themeNames[t]}
-          onclick={() => prefs.setTheme(t)}
-        >
-          <span style:background={themeSwatch[t]} class:on={prefs.theme === t}></span>
-        </button>
-      {/each}
-    </div>
     <button
       type="button"
       class="icon-btn"
@@ -81,15 +59,12 @@
     >
       <Icon name={prefs.mode === "light" ? "moon" : "sun"} />
     </button>
-    <button type="button" class="icon-btn lang" aria-label={m.language_switch()} title={m.language_switch()} onclick={() => prefs.toggleLocale()}>
-      {prefs.locale === "de" ? "EN" : "DE"}
-    </button>
     {#if !searchOpen}
       <button type="button" class="icon-btn" aria-label={m.search()} title={`${m.search()} (/)`} onclick={() => (searchOpen = true)}>
         <Icon name="search" />
       </button>
     {/if}
-    <button type="button" class="icon-btn avatar" aria-label={m.profile()} title={m.profile()}>J</button>
+    <ProfileMenu />
   </div>
 </header>
 
@@ -114,11 +89,6 @@
     font-size: 26px;
     font-weight: 700;
     letter-spacing: -0.03em;
-  }
-  .mark {
-    flex: none;
-    width: 30px;
-    height: 30px;
   }
   .middle {
     height: 100%;
@@ -155,39 +125,6 @@
     align-items: center;
     gap: 8px;
   }
-  .themes {
-    display: flex;
-  }
-  .swatch {
-    width: 36px;
-    height: 44px;
-    border: 0;
-    background: transparent;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-  }
-  .swatch span {
-    width: 20px;
-    height: 20px;
-    border-radius: 10px;
-    box-shadow: 0 0 0 2px var(--fj-surface);
-  }
-  .swatch span.on {
-    box-shadow:
-      0 0 0 2px var(--fj-surface),
-      0 0 0 4px var(--fj-text);
-  }
-  .lang {
-    font-size: 13px;
-    font-weight: 700;
-  }
-  .avatar {
-    background: var(--fj-alt-tint);
-    box-shadow: none;
-    font-weight: 700;
-  }
 
   @media (max-width: 1100px) {
     header {
@@ -216,10 +153,6 @@
     nav {
       gap: 22px;
       font-size: 15px;
-    }
-    .themes,
-    .lang {
-      display: none;
     }
   }
 </style>

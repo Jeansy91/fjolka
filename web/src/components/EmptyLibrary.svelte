@@ -1,6 +1,7 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
   import { api, type ScanStatus } from "../lib/api";
+  import { session } from "../lib/session.svelte";
 
   // Shown when the library has no albums. Offers a scan and reports progress.
   let { onfinished }: { onfinished: () => void } = $props();
@@ -40,9 +41,11 @@
   {#if status?.error}
     <p class="error">{status.error}</p>
   {/if}
-  <button type="button" class="btn btn-primary" disabled={status?.running} onclick={scan}>
-    {status?.running ? m.scan_running({ seen: String(status.seen) }) : m.scan_now()}
-  </button>
+  {#if session.isAdmin}
+    <button type="button" class="btn btn-primary" disabled={status?.running} onclick={scan}>
+      {status?.running ? m.scan_running({ seen: String(status.seen) }) : m.scan_now()}
+    </button>
+  {/if}
 </section>
 
 <style>

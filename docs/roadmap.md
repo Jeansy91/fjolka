@@ -2,10 +2,10 @@
 
 Milestones in planned order. Each one ships as a set of small pull requests.
 
-1. **Foundation** *(in progress)*: Go server, PostgreSQL migrations, incremental library
+1. **Foundation** *(done)*: Go server, PostgreSQL migrations, incremental library
    scanner, browse and search API, streaming with range requests, web app shell
    (header, player, three themes in light and dark, German and English).
-2. **Users and playback**: login and per-user profiles, play queue, play history and likes,
+2. **Users and playback** *(in progress)*: login and per-user profiles, play queue, play history and likes,
    on-demand transcoding (Opus/AAC), pre-scaled cover images, virtualized lists.
 3. **Metadata**: MusicBrainz matching, Cover Art Archive and fanart.tv, artist and album
    pages with rich data, lyrics (embedded tags, `.lrc` files next to the audio, and LRCLIB

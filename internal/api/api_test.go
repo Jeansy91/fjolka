@@ -1,12 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/testaudio"
@@ -46,9 +49,51 @@ func setup(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
 	if err := sc.Run(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(New(context.Background(), library.New(pool), sc, root, web, log).Handler())
+	srv := httptest.NewServer(New(context.Background(), Deps{
+		Library: library.New(pool), Scanner: sc, Auth: auth.New(pool),
+		MusicDir: root, WebDir: web, Log: log,
+	}).Handler())
 	t.Cleanup(srv.Close)
 	return srv, pool
+}
+
+// client is shared by the helpers; its cookie jar holds the session.
+var client *http.Client
+
+func newClient(t *testing.T) *http.Client {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &http.Client{Jar: jar}
+}
+
+func send(t *testing.T, c *http.Client, method, url string, body any) *http.Response {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, url, r)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { res.Body.Close() })
+	return res
+}
+
+// loginAdmin creates the first account and logs the shared client in.
+func loginAdmin(t *testing.T, srv *httptest.Server) {
+	t.Helper()
+	client = newClient(t)
+	res := send(t, client, "POST", srv.URL+"/api/auth/setup", map[string]string{"username": "jens", "password": "correct horse"})
+	if res.StatusCode != 200 {
+		t.Fatalf("setup: %d", res.StatusCode)
+	}
 }
 
 func get(t *testing.T, url string, hdr map[string]string) *http.Response {
@@ -57,7 +102,7 @@ func get(t *testing.T, url string, hdr map[string]string) *http.Response {
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +123,7 @@ func getJSON(t *testing.T, url string, v any) {
 
 func TestBrowseSearchStream(t *testing.T) {
 	srv, pool := setup(t)
+	loginAdmin(t, srv)
 
 	// Cursor pagination visits every artist exactly once.
 	var names []string

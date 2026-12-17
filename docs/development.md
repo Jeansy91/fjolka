@@ -8,6 +8,7 @@
 | `internal/config` | Settings from environment variables |
 | `internal/db` | Connection pool and embedded SQL migrations (`internal/db/migrations`) |
 | `internal/scanner` | Incremental library scanner |
+| `internal/auth` | Accounts, password hashing, sessions |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
 | `internal/textnorm` | Accent-folding and sort keys |
@@ -46,6 +47,7 @@ cd web && npm install && npm run dev
 | `FJOLKA_SCAN_ON_START` | `true` | Scan when the server starts |
 | `FJOLKA_SCAN_INTERVAL` | `1h` | Periodic scan, `0` disables |
 | `FJOLKA_SCAN_WORKERS` | CPU count, max 8 | Files read in parallel |
+| `FJOLKA_ADMIN_USER`, `FJOLKA_ADMIN_PASSWORD` | unset | Create this admin on start if no account exists. Otherwise the web app asks for the first account. |
 
 ## Tests
 
@@ -88,10 +90,26 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/albums/{id}/cover` | Cover image |
 | `GET /api/tracks/{id}/stream` | Original audio file, supports `Range` |
 | `GET /api/search?q=&limit=` | Artists, albums and tracks; case- and accent-insensitive |
-| `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan |
+| `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan (admin) |
 
-There is no authentication yet; it arrives with milestone 2. Don't expose this version to
-the internet.
+### Accounts and sessions
+
+Every endpoint except `/api/health` and `/api/auth/*` needs a session. Logging in sets an
+HttpOnly `fjolka_session` cookie (SameSite=Lax, `Secure` when the request came over HTTPS,
+also behind a reverse proxy on the local network that sends `X-Forwarded-Proto`). Sessions
+last 30 days and are extended while in use. Passwords are hashed with Argon2id.
+Cross-site requests that change state are rejected (`http.CrossOriginProtection`).
+After 10 failed logins within 15 minutes per IP or per username, logins are refused for a while.
+
+| Endpoint | |
+|----------|-|
+| `GET /api/auth/status` | `{setupRequired, user}` |
+| `POST /api/auth/setup` | Create the first (admin) account; only while none exists |
+| `POST /api/auth/login`, `POST /api/auth/logout` | |
+| `GET /api/me`, `PATCH /api/me`, `POST /api/me/password` | Own profile and password |
+| `GET/POST /api/users`, `PATCH/DELETE /api/users/{id}` | Admin: manage accounts |
+
+Starting a scan is admin-only. The last admin can't be removed or demoted.
 
 ## Translations
 

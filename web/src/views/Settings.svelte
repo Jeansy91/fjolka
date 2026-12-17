@@ -1,0 +1,655 @@
+<script lang="ts">
+  import { m } from "../lib/paraglide/messages.js";
+  import { api, accountError, ApiError, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
+  import { number } from "../lib/format";
+  import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
+  import type { SettingsSection } from "../lib/router.svelte";
+  import { session } from "../lib/session.svelte";
+  import Icon, { type IconName } from "../components/Icon.svelte";
+
+  let { section }: { section: SettingsSection } = $props();
+
+  const sections = $derived(
+    [
+      { id: "profile", label: m.profile_section(), icon: "user", admin: false },
+      { id: "appearance", label: m.appearance_section(), icon: "palette", admin: false },
+      { id: "password", label: m.password_section(), icon: "lock", admin: false },
+      { id: "library", label: m.library_section(), icon: "disc", admin: true },
+      { id: "people", label: m.users_section(), icon: "people", admin: true },
+    ].filter((s) => !s.admin || session.isAdmin) as { id: SettingsSection; label: string; icon: IconName }[],
+  );
+  // Members who open an admin section see their profile instead.
+  const active = $derived(sections.some((s) => s.id === section) ? section : "profile");
+
+  // On narrow screens the section list scrolls sideways: keep the active one visible.
+  let sideNav = $state<HTMLElement>();
+  $effect(() => {
+    active;
+    sideNav?.querySelector<HTMLElement>("a.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+
+  const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
+
+  // Profile
+  let displayName = $state(session.user?.displayName ?? "");
+  let profileMsg = $state("");
+  async function saveProfile(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      session.user = await api.updateMe(displayName);
+      profileMsg = m.saved();
+    } catch (err) {
+      profileMsg = m[accountError(err)]();
+    }
+  }
+
+  // Password
+  let current = $state("");
+  let next = $state("");
+  let passwordMsg = $state("");
+  async function savePassword(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      await api.changePassword(current, next);
+      current = next = "";
+      passwordMsg = m.password_changed();
+    } catch (err) {
+      passwordMsg = err instanceof ApiError && err.status === 403 ? m.wrong_current_password() : m[accountError(err)]();
+    }
+  }
+
+  // Library (admin)
+  let scan = $state<ScanStatus | null>(null);
+  let stats = $state<Stats | null>(null);
+  $effect(() => {
+    if (active !== "library") return;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    let wasRunning = false;
+    const poll = async () => {
+      try {
+        scan = await api.scanStatus();
+        if (!stats || (wasRunning && !scan.running)) stats = await api.stats();
+        wasRunning = scan.running;
+      } catch {
+        /* ignore */
+      }
+      if (!stopped) timer = setTimeout(poll, scan?.running ? 1000 : 10000);
+    };
+    poll();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  });
+  async function startScan() {
+    await api.startScan().catch(() => {});
+    scan = await api.scanStatus();
+  }
+
+  // People (admin)
+  let users = $state<User[]>([]);
+  let usersMsg = $state("");
+  const loadUsers = () => api.users().then((u) => (users = u));
+  $effect(() => {
+    if (active === "people") loadUsers();
+  });
+
+  let adding = $state(false);
+  let nu = $state({ username: "", displayName: "", password: "", role: "user" as Role });
+  async function addUser(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      await api.createUser(nu);
+      nu = { username: "", displayName: "", password: "", role: "user" };
+      usersMsg = "";
+      adding = false;
+      await loadUsers();
+    } catch (err) {
+      usersMsg = m[accountError(err)]();
+    }
+  }
+
+  let menuFor = $state<number | null>(null);
+  let confirmDelete = $state<number | null>(null);
+  let resetFor = $state<number | null>(null);
+  let resetPassword = $state("");
+
+  async function setRole(u: User, role: Role) {
+    menuFor = null;
+    try {
+      await api.updateUser(u.id, { role });
+      usersMsg = "";
+      await loadUsers();
+    } catch (err) {
+      usersMsg = m[accountError(err)]();
+    }
+  }
+  async function remove(u: User) {
+    try {
+      await api.deleteUser(u.id);
+      confirmDelete = null;
+      usersMsg = "";
+      await loadUsers();
+    } catch (err) {
+      usersMsg = m[accountError(err)]();
+    }
+  }
+  async function doReset(e: SubmitEvent, u: User) {
+    e.preventDefault();
+    try {
+      await api.updateUser(u.id, { password: resetPassword });
+      resetFor = null;
+      resetPassword = "";
+      usersMsg = m.saved();
+    } catch (err) {
+      usersMsg = m[accountError(err)]();
+    }
+  }
+
+  function closeMenu(e: FocusEvent) {
+    const next = e.relatedTarget as Node | null;
+    if (!next || !(e.currentTarget as HTMLElement).contains(next)) menuFor = null;
+  }
+
+  const initial = (u: { displayName: string; username: string }) => (u.displayName || u.username).charAt(0).toUpperCase();
+</script>
+
+<div class="page">
+  <h1 class="page-title">{m.settings()}</h1>
+
+  <div class="layout">
+    <nav class="side" bind:this={sideNav} aria-label={m.settings()}>
+      {#each sections as s (s.id)}
+        <a href={`/settings/${s.id}`} class:active={active === s.id} aria-current={active === s.id ? "page" : undefined}>
+          <Icon name={s.icon} />
+          <span>{s.label}</span>
+        </a>
+      {/each}
+    </nav>
+
+    <div class="content">
+      {#if active === "profile" && session.user}
+        <section class="card">
+          <div class="identity">
+            <span class="avatar big" aria-hidden="true">{initial(session.user)}</span>
+            <div>
+              <h2>{session.user.displayName}</h2>
+              <p class="muted">
+                {session.user.username} · {session.user.role === "admin" ? m.role_admin() : m.role_user()}
+              </p>
+            </div>
+          </div>
+          <form onsubmit={saveProfile}>
+            <label>
+              <span>{m.display_name()}</span>
+              <input bind:value={displayName} maxlength="64" autocomplete="name" />
+              <small class="muted">{m.username_fixed()}</small>
+            </label>
+            <div class="row">
+              <button type="submit" class="btn btn-primary">{m.save()}</button>
+              {#if profileMsg}<span class="muted" role="status">{profileMsg}</span>{/if}
+            </div>
+          </form>
+        </section>
+      {:else if active === "appearance"}
+        <section class="card">
+          <h2>{m.appearance_section()}</h2>
+          <fieldset>
+            <legend>{m.theme_label()}</legend>
+            <div class="choices">
+              {#each themes as t (t)}
+                <button type="button" class="choice" aria-pressed={prefs.theme === t} onclick={() => prefs.setTheme(t)}>
+                  <span class="swatch" style:background={themeSwatch[t]} aria-hidden="true"></span>
+                  {themeNames[t]}
+                </button>
+              {/each}
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>{m.mode_label()}</legend>
+            <div class="choices">
+              <button type="button" class="choice" aria-pressed={prefs.mode === "light"} onclick={() => prefs.setMode("light")}>
+                <Icon name="sun" />{m.mode_light()}
+              </button>
+              <button type="button" class="choice" aria-pressed={prefs.mode === "dark"} onclick={() => prefs.setMode("dark")}>
+                <Icon name="moon" />{m.mode_dark()}
+              </button>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>{m.language_label()}</legend>
+            <div class="choices">
+              <button type="button" class="choice" aria-pressed={prefs.locale === "de"} onclick={() => prefs.setLocale("de")}>Deutsch</button>
+              <button type="button" class="choice" aria-pressed={prefs.locale === "en"} onclick={() => prefs.setLocale("en")}>English</button>
+            </div>
+          </fieldset>
+        </section>
+      {:else if active === "password"}
+        <section class="card">
+          <h2>{m.change_password()}</h2>
+          <form onsubmit={savePassword}>
+            <label><span>{m.current_password()}</span><input type="password" bind:value={current} autocomplete="current-password" required /></label>
+            <label>
+              <span>{m.new_password()}</span>
+              <input type="password" bind:value={next} autocomplete="new-password" minlength="8" required />
+              <small class="muted">{m.password_hint()}</small>
+            </label>
+            <div class="row">
+              <button type="submit" class="btn btn-primary">{m.save()}</button>
+              {#if passwordMsg}<span class="muted" role="status">{passwordMsg}</span>{/if}
+            </div>
+          </form>
+        </section>
+      {:else if active === "library"}
+        <section class="card">
+          <h2>{m.library_section()}</h2>
+          {#if stats}
+            <div class="stats">
+              <div><strong class="num">{number(stats.artists, prefs.locale)}</strong><span class="muted">{m.library_artists()}</span></div>
+              <div><strong class="num">{number(stats.albums, prefs.locale)}</strong><span class="muted">{m.library_albums()}</span></div>
+              <div><strong class="num">{number(stats.tracks, prefs.locale)}</strong><span class="muted">{m.search_tracks()}</span></div>
+            </div>
+          {/if}
+          <p class="muted">
+            {#if scan?.finishedAt}
+              {m.scan_last({
+                date: dateFmt.format(new Date(scan.finishedAt)),
+                added: String(scan.added),
+                updated: String(scan.updated),
+                removed: String(scan.removed),
+              })}
+            {:else if !scan?.running}
+              {m.scan_never()}
+            {/if}
+          </p>
+          {#if scan?.error}<p class="note">{scan.error}</p>{/if}
+          <p class="muted">{m.scan_hint()}</p>
+          <div class="row">
+            <button type="button" class="btn btn-primary" disabled={scan?.running} onclick={startScan}>
+              {scan?.running ? m.scan_running({ seen: String(scan.seen) }) : m.scan_now()}
+            </button>
+          </div>
+        </section>
+      {:else if active === "people"}
+        <section class="card">
+          <div class="head">
+            <div>
+              <h2>{m.users_section()}</h2>
+              <p class="muted">{m.users_hint()}</p>
+            </div>
+            {#if !adding}
+              <button type="button" class="btn btn-primary" onclick={() => (adding = true)}><Icon name="plus" />{m.add_user()}</button>
+            {/if}
+          </div>
+          {#if usersMsg}<p class="note" role="status">{usersMsg}</p>{/if}
+
+          {#if adding}
+            <form class="add" onsubmit={addUser}>
+              <div class="fields">
+                <label><span>{m.username()}</span><input bind:value={nu.username} autocapitalize="none" spellcheck="false" required maxlength="64" autocomplete="off" /></label>
+                <label><span>{m.display_name()}</span><input bind:value={nu.displayName} maxlength="64" autocomplete="off" /></label>
+                <label><span>{m.password()}</span><input type="password" bind:value={nu.password} minlength="8" required autocomplete="new-password" /></label>
+                <label>
+                  <span>{m.role()}</span>
+                  <select bind:value={nu.role}>
+                    <option value="user">{m.role_user()}</option>
+                    <option value="admin">{m.role_admin()}</option>
+                  </select>
+                </label>
+              </div>
+              <div class="row">
+                <button type="submit" class="btn btn-primary">{m.add_user()}</button>
+                <button type="button" class="btn btn-quiet" onclick={() => (adding = false)}>{m.cancel()}</button>
+              </div>
+            </form>
+          {/if}
+
+          <ul class="users">
+            {#each users as u (u.id)}
+              <li>
+                <span class="avatar" aria-hidden="true">{initial(u)}</span>
+                <span class="who">
+                  <strong>
+                    {u.displayName}{u.id === session.user?.id ? ` (${m.you()})` : ""}
+                    {#if u.role === "admin"}<span class="badge">{m.admin_badge()}</span>{/if}
+                  </strong>
+                  <span class="muted small">
+                    {u.username} · {u.lastLoginAt ? m.last_login({ date: dateFmt.format(new Date(u.lastLoginAt)) }) : m.never_logged_in()}
+                  </span>
+                </span>
+                <!-- svelte-ignore a11y_no_static_element_interactions (focus tracking only) -->
+                <div class="more" onfocusout={closeMenu} onkeydown={(e) => e.key === "Escape" && (menuFor = null)}>
+                  <button
+                    type="button"
+                    class="icon-btn quiet"
+                    aria-label={m.more_actions({ name: u.displayName })}
+                    aria-haspopup="menu"
+                    aria-expanded={menuFor === u.id}
+                    onclick={() => (menuFor = menuFor === u.id ? null : u.id)}
+                  >
+                    <Icon name="dots" />
+                  </button>
+                  {#if menuFor === u.id}
+                    <div class="menu card" role="menu">
+                      {#if u.role === "admin"}
+                        <button role="menuitem" type="button" onclick={() => setRole(u, "user")}>{m.make_member()}</button>
+                      {:else}
+                        <button role="menuitem" type="button" onclick={() => setRole(u, "admin")}>{m.make_admin()}</button>
+                      {/if}
+                      {#if u.id !== session.user?.id}
+                        <button role="menuitem" type="button" onclick={() => ((resetFor = u.id), (resetPassword = ""), (menuFor = null))}>{m.reset_password()}</button>
+                        <button role="menuitem" type="button" onclick={() => ((confirmDelete = u.id), (menuFor = null))}>{m.delete_user()}</button>
+                      {/if}
+                    </div>
+                  {/if}
+                </div>
+                {#if confirmDelete === u.id}
+                  <div class="inline">
+                    <p class="small">{m.delete_user_confirm({ name: u.displayName })}</p>
+                    <div class="row">
+                      <button type="button" class="btn btn-primary" onclick={() => remove(u)}>{m.delete_user()}</button>
+                      <button type="button" class="btn btn-quiet" onclick={() => (confirmDelete = null)}>{m.cancel()}</button>
+                    </div>
+                  </div>
+                {/if}
+                {#if resetFor === u.id}
+                  <form class="inline" onsubmit={(e) => doReset(e, u)}>
+                    <label>
+                      <span>{m.new_password_for({ name: u.displayName })}</span>
+                      <input type="password" bind:value={resetPassword} autocomplete="new-password" minlength="8" required />
+                    </label>
+                    <div class="row">
+                      <button type="submit" class="btn btn-primary">{m.save()}</button>
+                      <button type="button" class="btn btn-quiet" onclick={() => (resetFor = null)}>{m.cancel()}</button>
+                    </div>
+                  </form>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+    </div>
+  </div>
+</div>
+
+<style>
+  .layout {
+    margin-top: 28px;
+    display: grid;
+    grid-template-columns: 220px minmax(0, 720px);
+    gap: 32px;
+    align-items: start;
+  }
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    position: sticky;
+    top: calc(var(--fj-header-h) + 28px);
+  }
+  .side a {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 44px;
+    padding: 0 14px;
+    border-radius: 22px;
+    color: var(--fj-muted);
+    font-size: 15px;
+  }
+  .side a:hover {
+    color: var(--fj-text);
+  }
+  .side a.active {
+    background: var(--fj-tint);
+    color: var(--fj-text);
+    font-weight: 600;
+  }
+  section {
+    padding: 28px 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  h2 {
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  p {
+    margin: 0;
+  }
+  form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-weight: 600;
+    font-size: 14px;
+  }
+  small,
+  .small {
+    font-weight: 400;
+    font-size: 13px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .note {
+    background: var(--fj-tint);
+    padding: 10px 14px;
+    border-radius: 12px;
+    font-size: 14px;
+  }
+  .identity {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+  }
+  .avatar {
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    background: var(--fj-alt-tint);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .avatar.big {
+    width: 64px;
+    height: 64px;
+    border-radius: 32px;
+    font-size: 24px;
+  }
+  fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  legend {
+    font-weight: 600;
+    font-size: 14px;
+    padding: 0;
+    margin-bottom: 10px;
+  }
+  .choices {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .choice {
+    height: 44px;
+    padding: 0 18px;
+    border-radius: 22px;
+    border: 0;
+    background: var(--fj-bg);
+    box-shadow: 0 0 0 1px var(--fj-line);
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 15px;
+  }
+  .choice[aria-pressed="true"] {
+    box-shadow: 0 0 0 2px var(--fj-text);
+    font-weight: 600;
+  }
+  .swatch {
+    width: 18px;
+    height: 18px;
+    border-radius: 9px;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .stats div {
+    background: var(--fj-bg);
+    border-radius: 18px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+  }
+  .stats strong {
+    font-size: 28px;
+    letter-spacing: -0.02em;
+  }
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+  }
+  .head p {
+    margin-top: 4px;
+  }
+  .add {
+    background: var(--fj-bg);
+    border-radius: 18px;
+    padding: 20px;
+  }
+  .fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .add input,
+  .add select {
+    background: var(--fj-surface);
+  }
+  .btn-quiet {
+    background: transparent;
+    color: var(--fj-text);
+  }
+  .users {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .users li {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 0;
+    border-top: 1px solid var(--fj-line);
+  }
+  .who {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .who strong {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .badge {
+    background: var(--fj-block);
+    color: var(--fj-on-block);
+    font-size: 12px;
+    font-weight: 700;
+    padding: 2px 10px;
+    border-radius: 10px;
+  }
+  .more {
+    position: relative;
+  }
+  .quiet {
+    box-shadow: none;
+    background: transparent;
+  }
+  .quiet:hover {
+    background: var(--fj-bg);
+  }
+  .menu {
+    position: absolute;
+    right: 0;
+    top: 48px;
+    min-width: 210px;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    z-index: 10;
+  }
+  .menu button {
+    height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    text-align: left;
+    font-size: 15px;
+  }
+  .menu button:hover,
+  .menu button:focus-visible {
+    background: var(--fj-tint);
+  }
+  .inline {
+    grid-column: 2 / -1;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  @media (max-width: 900px) {
+    .layout {
+      grid-template-columns: 1fr;
+      gap: 16px;
+    }
+    .side {
+      position: static;
+      flex-direction: row;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .side a {
+      flex-shrink: 0;
+    }
+  }
+  @media (max-width: 720px) {
+    section {
+      padding: 22px 18px;
+    }
+    .fields {
+      grid-template-columns: 1fr;
+    }
+    .head {
+      flex-direction: column;
+    }
+  }
+</style>

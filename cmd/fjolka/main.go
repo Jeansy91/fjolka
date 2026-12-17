@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/api"
+	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/config"
 	"github.com/jeansy91/fjolka/internal/db"
 	"github.com/jeansy91/fjolka/internal/library"
@@ -46,12 +48,29 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	accounts := auth.New(pool)
+	if cfg.AdminUser != "" {
+		created, err := accounts.EnsureAdmin(ctx, cfg.AdminUser, cfg.AdminPassword)
+		if err != nil {
+			return fmt.Errorf("create admin from FJOLKA_ADMIN_USER: %w", err)
+		}
+		if created {
+			log.Info("created admin account", "username", cfg.AdminUser)
+		}
+	} else if setup, err := accounts.SetupRequired(ctx); err == nil && setup {
+		log.Warn("no accounts yet: open the web app to create the admin account")
+	}
+	go sessionCleanup(ctx, accounts, log)
+
 	sc := scanner.New(pool, cfg.MusicDir, cfg.ScanWorkers, log)
 	go scanLoop(ctx, sc, cfg, log)
 
 	srv := &http.Server{
-		Addr:              cfg.Listen,
-		Handler:           api.New(ctx, library.New(pool), sc, cfg.MusicDir, cfg.WebDir, log).Handler(),
+		Addr: cfg.Listen,
+		Handler: api.New(ctx, api.Deps{
+			Library: library.New(pool), Scanner: sc, Auth: accounts,
+			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
+		}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
@@ -113,6 +132,21 @@ func scanLoop(ctx context.Context, sc *scanner.Scanner, cfg config.Config, log *
 			if err := sc.Run(ctx, false); err != nil && !errors.Is(err, scanner.ErrRunning) {
 				log.Error("library scan failed", "err", err)
 			}
+		}
+	}
+}
+
+func sessionCleanup(ctx context.Context, accounts *auth.Service, log *slog.Logger) {
+	t := time.NewTicker(6 * time.Hour)
+	defer t.Stop()
+	for {
+		if err := accounts.DeleteExpiredSessions(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("delete expired sessions", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
 	}
 }

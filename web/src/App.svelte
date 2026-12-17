@@ -11,12 +11,32 @@
   import ArtistView from "./views/ArtistView.svelte";
   import SearchView from "./views/SearchView.svelte";
   import NotFound from "./views/NotFound.svelte";
+  import Settings from "./views/Settings.svelte";
+  import Login from "./views/Login.svelte";
+  import { session } from "./lib/session.svelte";
+  import { player } from "./lib/player.svelte";
 
   const route = $derived(router.route);
+
+  session.init();
+  // Signing out stops the music and forgets the queue.
+  $effect(() => {
+    if (session.state !== "ready") player.reset();
+  });
 </script>
 
 <!-- Re-render on language change; audio lives outside the tree and keeps playing. -->
 {#key prefs.locale}
+  {#if session.state === "loading"}
+    <div class="boot" aria-busy="true"></div>
+  {:else if session.state === "offline"}
+    <div class="boot">
+      <p class="muted">{m.load_error()}</p>
+      <button type="button" class="btn btn-secondary" onclick={() => session.init()}>{m.retry()}</button>
+    </div>
+  {:else if session.state === "setup" || session.state === "login"}
+    <Login mode={session.state} />
+  {:else}
   <Header />
   <main>
     {#if route.name === "discover"}
@@ -35,14 +55,25 @@
       <ComingSoon title={m.playlists_soon_title()} body={m.playlists_soon_body()} />
     {:else if route.name === "requests"}
       <ComingSoon title={m.requests_soon_title()} body={m.requests_soon_body()} />
+    {:else if route.name === "settings"}
+      <Settings section={route.section} />
     {:else}
       <NotFound />
     {/if}
   </main>
   <PlayerBar />
+  {/if}
 {/key}
 
 <style>
+  .boot {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    align-items: center;
+    justify-content: center;
+  }
   main {
     padding-bottom: var(--fj-player-h);
   }

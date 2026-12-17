@@ -8,6 +8,7 @@
   import EmptyLibrary from "../components/EmptyLibrary.svelte";
   import Icon from "../components/Icon.svelte";
   import UpNext from "../components/UpNext.svelte";
+  import { session } from "../lib/session.svelte";
 
   const RANGE_KEY = "fjolka.discoveryRange";
   let range = $state(Number(localStorage.getItem(RANGE_KEY) ?? 2) || 0);
@@ -43,7 +44,10 @@
   const crate = $derived(picks.slice(finds.length, finds.length + 6));
 
   const hour = new Date().getHours();
-  const greeting = hour < 11 ? m.greeting_morning() : hour < 18 ? m.greeting_afternoon() : m.greeting_evening();
+  const greetingWord = hour < 11 ? m.greeting_morning() : hour < 18 ? m.greeting_afternoon() : m.greeting_evening();
+  const greeting = $derived(
+    session.user ? m.greeting_name({ greeting: greetingWord, name: session.user.displayName }) : greetingWord,
+  );
 
   async function playAlbum(id: number) {
     const album = await api.album(id);

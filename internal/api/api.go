@@ -19,6 +19,7 @@ import (
 	"github.com/klauspost/compress/gzhttp"
 	"go.senan.xyz/taglib"
 
+	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/scanner"
 )
@@ -26,6 +27,7 @@ import (
 type Server struct {
 	lib     *library.Library
 	scanner *scanner.Scanner
+	auth    *auth.Service
 	// musicDir is the absolute library root; files outside it are never served.
 	musicDir string
 	webDir   string
@@ -34,11 +36,25 @@ type Server struct {
 	baseCtx context.Context
 }
 
-func New(ctx context.Context, lib *library.Library, sc *scanner.Scanner, musicDir, webDir string, log *slog.Logger) *Server {
+// Deps are the services the HTTP layer needs.
+type Deps struct {
+	Library  *library.Library
+	Scanner  *scanner.Scanner
+	Auth     *auth.Service
+	MusicDir string
+	WebDir   string
+	Log      *slog.Logger
+}
+
+func New(ctx context.Context, d Deps) *Server {
+	musicDir := d.MusicDir
 	if abs, err := filepath.Abs(musicDir); err == nil {
 		musicDir = abs
 	}
-	return &Server{lib: lib, scanner: sc, musicDir: musicDir, webDir: webDir, log: log, baseCtx: ctx}
+	return &Server{
+		lib: d.Library, scanner: d.Scanner, auth: d.Auth,
+		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx,
+	}
 }
 
 // libraryPath checks that a path from the database lies inside the music
@@ -55,16 +71,32 @@ func (s *Server) libraryPath(path string) (string, bool) {
 // Handler returns the complete HTTP handler.
 func (s *Server) Handler() http.Handler {
 	api := http.NewServeMux()
+	// Public: health check and everything needed to log in.
 	api.HandleFunc("GET /api/health", s.health)
-	api.HandleFunc("GET /api/stats", s.stats)
-	api.HandleFunc("GET /api/artists", s.artists)
-	api.HandleFunc("GET /api/artists/{id}", s.artist)
-	api.HandleFunc("GET /api/albums", s.albums)
-	api.HandleFunc("GET /api/albums/random", s.randomAlbums)
-	api.HandleFunc("GET /api/albums/{id}", s.album)
-	api.HandleFunc("GET /api/search", s.search)
-	api.HandleFunc("GET /api/scan", s.scanStatus)
-	api.HandleFunc("POST /api/scan", s.startScan)
+	api.HandleFunc("GET /api/auth/status", s.authStatus)
+	api.HandleFunc("POST /api/auth/setup", s.setup)
+	api.HandleFunc("POST /api/auth/login", s.login)
+	api.HandleFunc("POST /api/auth/logout", s.logout)
+
+	// Everything else needs a session.
+	api.HandleFunc("GET /api/me", s.authed(s.me))
+	api.HandleFunc("PATCH /api/me", s.authed(s.updateMe))
+	api.HandleFunc("POST /api/me/password", s.authed(s.changePassword))
+	api.HandleFunc("GET /api/stats", s.authed(s.stats))
+	api.HandleFunc("GET /api/artists", s.authed(s.artists))
+	api.HandleFunc("GET /api/artists/{id}", s.authed(s.artist))
+	api.HandleFunc("GET /api/albums", s.authed(s.albums))
+	api.HandleFunc("GET /api/albums/random", s.authed(s.randomAlbums))
+	api.HandleFunc("GET /api/albums/{id}", s.authed(s.album))
+	api.HandleFunc("GET /api/search", s.authed(s.search))
+	api.HandleFunc("GET /api/scan", s.authed(s.scanStatus))
+
+	// Admin only.
+	api.HandleFunc("POST /api/scan", s.admin(s.startScan))
+	api.HandleFunc("GET /api/users", s.admin(s.listUsers))
+	api.HandleFunc("POST /api/users", s.admin(s.createUser))
+	api.HandleFunc("PATCH /api/users/{id}", s.admin(s.updateUser))
+	api.HandleFunc("DELETE /api/users/{id}", s.admin(s.deleteUser))
 	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
@@ -72,13 +104,14 @@ func (s *Server) Handler() http.Handler {
 	root := http.NewServeMux()
 	// Audio and images are already compressed and need range support,
 	// so they bypass the gzip wrapper.
-	root.HandleFunc("GET /api/tracks/{id}/stream", s.stream)
-	root.HandleFunc("GET /api/albums/{id}/cover", s.cover)
+	root.HandleFunc("GET /api/tracks/{id}/stream", s.authed(s.stream))
+	root.HandleFunc("GET /api/albums/{id}/cover", s.authed(s.cover))
 	root.Handle("/api/", gzhttp.GzipHandler(api))
 	if s.webDir != "" {
 		root.Handle("/", gzhttp.GzipHandler(s.static()))
 	}
-	return s.timing(root)
+	// Reject cross-site form posts and fetches (CSRF) for all non-GET requests.
+	return s.timing(http.NewCrossOriginProtection().Handler(root))
 }
 
 type ctxKey struct{}
