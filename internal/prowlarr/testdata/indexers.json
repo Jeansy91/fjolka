@@ -1,0 +1,5 @@
+[
+  {"id": 3, "name": "Fictional Tracker", "enable": true, "protocol": "torrent", "priority": 25, "appProfileId": 1, "implementation": "Cardigann", "implementationName": "Cardigann", "configContract": "CardigannSettings", "fields": [{"order": 0, "name": "apiKey", "value": "hidden", "type": "textbox", "privacy": "apiKey"}], "tags": []},
+  {"id": 5, "name": "Magnet Index", "enable": false, "protocol": "torrent", "priority": 25},
+  {"id": 9, "name": "Fictional Usenet", "enable": true, "protocol": "usenet", "priority": 25}
+]

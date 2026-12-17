@@ -19,6 +19,11 @@
 | `internal/lastfm` | Last.fm client: similar artists and tracks (needs an API key) |
 | `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
 | `internal/discovery` | Radio engine: candidates, scoring by discovery range, sequencing, reasons; radio stations; daily mixes; fresh finds |
+| `internal/acquisition` | Wishes and downloads: MusicBrainz catalog cache, requests, approval and quota, monitored artists, wanted albums, Prowlarr search, download clients, quality profiles, the search and poll job, see [acquisition.md](acquisition.md) |
+| `internal/prowlarr` | Prowlarr client: search, indexer list, release fetch (rate limit) |
+| `internal/downloadclient` | qBittorrent WebUI v2 and SABnzbd clients behind one interface |
+| `internal/release` | Release title parsing, quality profiles, scoring and rejection reasons |
+| `internal/importer` | Import of finished downloads: reading the files, matching them to a MusicBrainz release, tags and tag policy, one tag block per file, file name template, cover files, copy, move or hard link, path mapping (files only, no database) |
 | `internal/settings` | Server-wide settings stored in the database |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
@@ -52,7 +57,8 @@ cd web && npm install && npm run dev
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `FJOLKA_DATABASE_URL` | `postgres://fjolka:fjolka@localhost:5432/fjolka` | PostgreSQL connection |
-| `FJOLKA_MUSIC_DIR` | `/music` | Library root, read-only is fine |
+| `FJOLKA_MUSIC_DIR` | `/music` | Library root. Read-only is fine as long as nothing is downloaded; the importer needs write access, see [acquisition.md](acquisition.md#import) |
+| `FJOLKA_DOWNLOADS_DIR` | `/downloads` | Where the importer reads finished downloads, as Fjolka sees them. Several folders separated by `:`. Path mappings of download clients must lie inside; empty switches importing off, see [acquisition.md](acquisition.md#folders-containers-and-permissions) |
 | `FJOLKA_LISTEN` | `:8090` | HTTP address |
 | `FJOLKA_WEB_DIR` | `web/dist` | Built web app; empty disables it |
 | `FJOLKA_SCAN_ON_START` | `true` | Scan when the server starts |
@@ -61,12 +67,12 @@ cd web && npm install && npm run dev
 | `FJOLKA_ADMIN_USER`, `FJOLKA_ADMIN_PASSWORD` | unset | Create this admin on start if no account exists. Otherwise the web app asks for the first account. |
 | `FJOLKA_TRUSTED_PROXIES` | loopback and private ranges | Comma-separated IPs/CIDRs whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed (login rate limit, Secure cookie). `none` trusts nobody |
 | `FJOLKA_SECURE_COOKIES` | `auto` | `auto` sets the Secure flag on the session cookie when the request came over HTTPS (also via a trusted proxy); `true` always sets it, `false` never forces it |
-| `FJOLKA_SECRET_KEY` | generated, kept in the database | Base64 32-byte key for the Subsonic app passwords, see [subsonic.md](subsonic.md) |
+| `FJOLKA_SECRET_KEY` | generated, kept in the database | Base64 32-byte key for the Subsonic app passwords and the Prowlarr and download client secrets, see [subsonic.md](subsonic.md) |
 | `FJOLKA_FFMPEG` | `ffmpeg` | ffmpeg binary for transcoding |
 | `FJOLKA_CACHE_DIR` | user cache dir + `/fjolka` (`/cache` in Docker) | Transcodes and cover thumbnails |
 | `FJOLKA_TRANSCODE_CACHE_SIZE` | `2G` | Limit for cached transcodes (`K`, `M`, `G`, `T`) |
 | `FJOLKA_TRANSCODE_WORKERS` | half the CPU count | Concurrent ffmpeg processes |
-| `FJOLKA_LYRICS_ONLINE` | `true` | Look up lyrics on LRCLIB when there are no local ones (sends title, artist, album and length) |
+| `FJOLKA_LYRICS_ONLINE` | `true` | Look up lyrics on LRCLIB when there are no local ones (sends title, artist, album and length); the importer also saves them as `.lrc` files |
 | `FJOLKA_LRCLIB_URL` | `https://lrclib.net` | LRCLIB instance, can be self-hosted |
 | `FJOLKA_METADATA_ONLINE` | `true` | Look up MusicBrainz IDs for music without them (sends album titles and artist names) |
 | `FJOLKA_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz server, a local mirror works too |
@@ -80,6 +86,9 @@ cd web && npm install && npm run dev
 | `FJOLKA_LISTENBRAINZ_TOKEN` | unset | Optional ListenBrainz user token, sent as `Authorization: Token <t>` |
 | `FJOLKA_LASTFM_URL` | `https://ws.audioscrobbler.com/2.0/` | Last.fm API |
 | `FJOLKA_LASTFM_KEY` | unset | Last.fm API key; an admin can also store one in Settings (that one wins). Without a key Last.fm is skipped |
+
+Prowlarr and the download clients have no environment variables: an admin enters them under Settings, Downloads.
+Tests of the acquisition package use fake Prowlarr, qBittorrent and SABnzbd servers (`httptest`).
 
 ## Tests
 
@@ -142,6 +151,7 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/discover/fresh?limit=7` | `{items: [{album, reason}]}`: albums by library artists the person never played that are similar to their top artists (`reason` is `similar_artist` with the artist it is similar to); random albums with `reason: null` fill up or stand in without history. `limit` max 20 |
 | `GET /api/radio?seed=track:1\|artist:2&range=0..4&exclude=1,2&limit=20&after=7` | Next batch of a song or artist radio: `{seed, context, items: [{track, reason}]}`. `range` defaults to the profile's discovery range, `limit` to 20 (max 50), `exclude` takes at most 500 IDs (played or queued), `after` is the last queued track. 404 for an unknown seed, 400 for bad parameters. Never cached |
 | `GET /api/radio/stations` | Seeds for the radio page: `top` (most played artists of 90 days), `liked` (artists of recently liked songs), `fresh` (never played, similar to the top artists); each `{kind: "artist", artist, reason}` |
+| `/api/acquisition/*`, `/api/requests`, `/api/monitored`, `/api/wanted`, `/api/settings/requests` | Wishes and approvals, see [acquisition.md](acquisition.md) |
 | `POST /api/metadata/match` | Start matching (admin); body `{"retryUnmatched": true}` also retries recent misses |
 
 Albums, tracks and artists carry `coverRev` (see Cover art). The metadata status has an `artwork` object with the cover job's progress and an `artistInfo` object with the progress of the artist information job.

@@ -3,6 +3,10 @@ package imaging
 import (
 	"bytes"
 	"context"
+	"errors"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"log/slog"
 	"os"
@@ -64,5 +68,42 @@ func TestScaled(t *testing.T) {
 	}
 	if _, err := s.Scaled(context.Background(), Source{Path: filepath.Join(dir, "missing.jpg")}, 64); err == nil {
 		t.Fatal("missing source should fail")
+	}
+}
+
+func TestJPEG(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "big.png")
+	if out, err := exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=2400x1800", "-frames:v", "1", src).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	png, _ := os.ReadFile(src)
+	s := New("ffmpeg", "", 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	out, err := s.JPEG(context.Background(), png, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(out))
+	if err != nil || format != "jpeg" || cfg.Width != 1000 || cfg.Height != 750 {
+		t.Errorf("scaled: %v %s %dx%d", err, format, cfg.Width, cfg.Height)
+	}
+	// 0 keeps the size; a small image isn't enlarged.
+	full, err := s.JPEG(context.Background(), png, 0)
+	if cfg, _, e := image.DecodeConfig(bytes.NewReader(full)); err != nil || e != nil || cfg.Width != 2400 {
+		t.Errorf("full size: %v %v %d", err, e, cfg.Width)
+	}
+	if small, err := s.JPEG(context.Background(), out, 2000); err != nil {
+		t.Error(err)
+	} else if cfg, _, _ := image.DecodeConfig(bytes.NewReader(small)); cfg.Width != 1000 {
+		t.Errorf("enlarged to %d", cfg.Width)
+	}
+	if _, err := s.JPEG(context.Background(), []byte("not an image"), 1000); err == nil {
+		t.Error("garbage accepted")
+	}
+	if _, err := (*Service)(nil).JPEG(context.Background(), png, 0); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("nil service: %v", err)
 	}
 }

@@ -1,7 +1,7 @@
 // Package musicbrainz is a small client for the MusicBrainz web service (WS/2).
 //
-// It only offers what Fjolka needs: release and artist search, and a release
-// lookup with its tracks. Requests are paced to the configured rate (one per
+// It only offers what Fjolka needs: release, release group and artist search,
+// a release lookup with its tracks, and the release groups of an artist. Requests are paced to the configured rate (one per
 // second on the public server) and retried with a back-off when the server
 // answers 503 or 429. A local mirror can be used by changing the base URL
 // and disabling the rate limit.
@@ -134,6 +134,26 @@ type ReleaseGroup struct {
 	ID          string `json:"id"`
 	Title       string `json:"title"`
 	PrimaryType string `json:"primary-type"`
+	// SecondaryTypes are for example "Compilation" or "Live".
+	SecondaryTypes []string `json:"secondary-types"`
+	// FirstReleaseDate may be partial: "1997", "1997-05" or "1997-05-21".
+	FirstReleaseDate string   `json:"first-release-date"`
+	Disambiguation   string   `json:"disambiguation"`
+	ArtistCredit     []Credit `json:"artist-credit"`
+	// Score is the search ranking, 0 to 100. Only set in search results.
+	Score int `json:"score"`
+}
+
+// Year returns the year of the first release, or 0 if it is unknown.
+func (g ReleaseGroup) Year() int {
+	if len(g.FirstReleaseDate) < 4 {
+		return 0
+	}
+	y, err := strconv.Atoi(g.FirstReleaseDate[:4])
+	if err != nil {
+		return 0
+	}
+	return y
 }
 
 type Recording struct {
@@ -249,6 +269,68 @@ func (c *Client) SearchArtists(ctx context.Context, query string, limit int) ([]
 	return out.Artists, nil
 }
 
+// SearchReleaseGroups runs a Lucene query against the release group index,
+// for example `releasegroup:"OK Computer" AND artist:"Radiohead"`.
+func (c *Client) SearchReleaseGroups(ctx context.Context, query string, limit int) ([]ReleaseGroup, error) {
+	var out struct {
+		ReleaseGroups []ReleaseGroup `json:"release-groups"`
+	}
+	if err := c.get(ctx, "/ws/2/release-group", search(query, limit), &out); err != nil {
+		return nil, err
+	}
+	return out.ReleaseGroups, nil
+}
+
+// maxBrowsePages limits paging through the release groups of one artist.
+const maxBrowsePages = 10
+
+// ReleaseGroupsOfArtist lists the release groups of an artist (albums, EPs,
+// singles and the rest) with their types, first release date and artist
+// credit. It pages through at most 1,000 release groups, 100 per request.
+// Unknown artist IDs give ErrNotFound.
+func (c *Client) ReleaseGroupsOfArtist(ctx context.Context, artistMBID string) ([]ReleaseGroup, error) {
+	const limit = 100
+	var all []ReleaseGroup
+	for page := 0; page < maxBrowsePages; page++ {
+		q := url.Values{
+			"artist": {artistMBID}, "inc": {"artist-credits"},
+			"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(page * limit)},
+		}
+		var out struct {
+			Count         int            `json:"release-group-count"`
+			ReleaseGroups []ReleaseGroup `json:"release-groups"`
+		}
+		if err := c.get(ctx, "/ws/2/release-group", q, &out); err != nil {
+			return nil, err
+		}
+		all = append(all, out.ReleaseGroups...)
+		if len(out.ReleaseGroups) < limit || len(all) >= out.Count {
+			break
+		}
+	}
+	return all, nil
+}
+
+// ReleaseGroupByID looks up one release group with its artist credit. It
+// returns ErrNotFound for unknown IDs.
+func (c *Client) ReleaseGroupByID(ctx context.Context, mbid string) (*ReleaseGroup, error) {
+	q := url.Values{"inc": {"artist-credits"}}
+	var g ReleaseGroup
+	if err := c.get(ctx, "/ws/2/release-group/"+url.PathEscape(mbid), q, &g); err != nil {
+		return nil, err
+	}
+	return &g, nil
+}
+
+// ArtistByID looks up an artist by ID. It returns ErrNotFound for unknown IDs.
+func (c *Client) ArtistByID(ctx context.Context, mbid string) (*Artist, error) {
+	var a Artist
+	if err := c.get(ctx, "/ws/2/artist/"+url.PathEscape(mbid), url.Values{}, &a); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
 // Release looks up a release with its media, tracks, recordings, artist
 // credits and release group. It returns ErrNotFound for unknown IDs.
 func (c *Client) Release(ctx context.Context, mbid string) (*Release, error) {
@@ -279,10 +361,24 @@ const maxGroupPages = 5
 // formats), with their status, date, country, disambiguation and whether the
 // Cover Art Archive has a front image. It pages through at most 500 releases.
 func (c *Client) ReleasesOfGroup(ctx context.Context, groupMBID string) ([]Release, error) {
+	return c.releasesOfGroup(ctx, groupMBID, "")
+}
+
+// ReleasesOfGroupWithMedia is ReleasesOfGroup with the media of each release
+// (format and number of tracks per disc, without the tracks themselves) and
+// the artist credit. The importer uses it to tell editions apart.
+func (c *Client) ReleasesOfGroupWithMedia(ctx context.Context, groupMBID string) ([]Release, error) {
+	return c.releasesOfGroup(ctx, groupMBID, "media+artist-credits")
+}
+
+func (c *Client) releasesOfGroup(ctx context.Context, groupMBID, inc string) ([]Release, error) {
 	const limit = 100
 	var all []Release
 	for page := 0; page < maxGroupPages; page++ {
 		q := url.Values{"release-group": {groupMBID}, "limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(page * limit)}}
+		if inc != "" {
+			q.Set("inc", inc)
+		}
 		var out struct {
 			Count    int       `json:"release-count"`
 			Releases []Release `json:"releases"`

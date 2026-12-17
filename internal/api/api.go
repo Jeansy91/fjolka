@@ -21,6 +21,7 @@ import (
 	"github.com/klauspost/compress/gzhttp"
 	"go.senan.xyz/taglib"
 
+	"github.com/jeansy91/fjolka/internal/acquisition"
 	"github.com/jeansy91/fjolka/internal/artistinfo"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
@@ -46,6 +47,7 @@ type Server struct {
 	sim     *similarity.Service
 	disc    *discovery.Engine
 	retouch *retouch.Service
+	acq     *acquisition.Service
 	// covercheck is nil when there is no cover check; its endpoints answer 404.
 	covercheck *covercheck.Service
 	auth       *auth.Service
@@ -88,6 +90,8 @@ type Deps struct {
 	Retouch *retouch.Service
 	// CoverCheck is optional; without it the cover check endpoints answer 404.
 	CoverCheck *covercheck.Service
+	// Acquisition is optional; without it the request endpoints answer 404.
+	Acquisition *acquisition.Service
 	// Transcoder is optional; without it only original files are served.
 	Transcoder *transcode.Service
 	// Images is optional; without it covers are served at full size.
@@ -115,7 +119,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	srv := &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, covercheck: d.CoverCheck, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords,
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies,
 	}
@@ -165,6 +169,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/artists", s.authed(s.artists))
 	api.HandleFunc("GET /api/artists/{id}", s.authed(s.artist))
 	api.HandleFunc("GET /api/artists/{id}/tracks", s.authed(s.artistTracks))
+	api.HandleFunc("GET /api/artists/{id}/missing", s.authed(s.acqRoute(s.missingAlbums)))
 	api.HandleFunc("GET /api/albums", s.authed(s.albums))
 	api.HandleFunc("GET /api/albums/random", s.authed(s.randomAlbums))
 	api.HandleFunc("GET /api/albums/{id}", s.authed(s.album))
@@ -187,7 +192,51 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /api/likes/{id}", s.authed(s.like))
 	api.HandleFunc("DELETE /api/likes/{id}", s.authed(s.unlike))
 
+	api.HandleFunc("GET /api/acquisition/info", s.authed(s.acqRoute(s.acquisitionInfo)))
+	api.HandleFunc("GET /api/acquisition/search", s.authed(s.acqRoute(s.acquisitionSearch)))
+	api.HandleFunc("GET /api/acquisition/artists/{mbid}", s.authed(s.acqRoute(s.acquisitionArtist)))
+	api.HandleFunc("GET /api/requests", s.authed(s.acqRoute(s.listRequests)))
+	api.HandleFunc("POST /api/requests", s.authed(s.acqRoute(s.createRequest)))
+	api.HandleFunc("DELETE /api/requests/{id}", s.authed(s.acqRoute(s.cancelRequest)))
+	api.HandleFunc("GET /api/monitored", s.authed(s.acqRoute(s.monitoredArtists)))
+	api.HandleFunc("GET /api/wanted", s.authed(s.acqRoute(s.wantedAlbums)))
+	api.HandleFunc("GET /api/downloads", s.authed(s.acqRoute(s.downloads)))
+
 	// Admin only.
+	api.HandleFunc("POST /api/requests/{id}/approve", s.admin(s.acqRoute(s.decideRequest(true))))
+	api.HandleFunc("POST /api/requests/{id}/reject", s.admin(s.acqRoute(s.decideRequest(false))))
+	api.HandleFunc("PATCH /api/monitored/{mbid}", s.admin(s.acqRoute(s.setMonitored)))
+	api.HandleFunc("DELETE /api/monitored/{mbid}", s.admin(s.acqRoute(s.removeMonitored)))
+	api.HandleFunc("DELETE /api/wanted/{mbid}", s.admin(s.acqRoute(s.removeWanted)))
+	api.HandleFunc("GET /api/settings/requests", s.admin(s.acqRoute(s.requestSettings)))
+	api.HandleFunc("PUT /api/settings/requests", s.admin(s.acqRoute(s.setRequestSettings)))
+	api.HandleFunc("GET /api/settings/requests/users", s.admin(s.acqRoute(s.requestUserOverrides)))
+	api.HandleFunc("PUT /api/settings/requests/users/{id}", s.admin(s.acqRoute(s.setRequestUserOverride)))
+	api.HandleFunc("GET /api/settings/prowlarr", s.admin(s.acqRoute(s.prowlarrConfig)))
+	api.HandleFunc("PUT /api/settings/prowlarr", s.admin(s.acqRoute(s.setProwlarrConfig)))
+	api.HandleFunc("POST /api/settings/prowlarr/test", s.admin(s.acqRoute(s.testProwlarr)))
+	api.HandleFunc("GET /api/download-clients", s.admin(s.acqRoute(s.downloadClients)))
+	api.HandleFunc("POST /api/download-clients", s.admin(s.acqRoute(s.createDownloadClient)))
+	api.HandleFunc("POST /api/download-clients/test", s.admin(s.acqRoute(s.testDownloadClient)))
+	api.HandleFunc("PATCH /api/download-clients/{id}", s.admin(s.acqRoute(s.updateDownloadClient)))
+	api.HandleFunc("DELETE /api/download-clients/{id}", s.admin(s.acqRoute(s.deleteDownloadClient)))
+	api.HandleFunc("GET /api/quality-profiles", s.admin(s.acqRoute(s.qualityProfiles)))
+	api.HandleFunc("POST /api/quality-profiles", s.admin(s.acqRoute(s.createQualityProfile)))
+	api.HandleFunc("PATCH /api/quality-profiles/{id}", s.admin(s.acqRoute(s.updateQualityProfile)))
+	api.HandleFunc("DELETE /api/quality-profiles/{id}", s.admin(s.acqRoute(s.deleteQualityProfile)))
+	api.HandleFunc("POST /api/quality-profiles/{id}/default", s.admin(s.acqRoute(s.defaultQualityProfile)))
+	api.HandleFunc("DELETE /api/downloads/{id}", s.admin(s.acqRoute(s.cancelDownload)))
+	api.HandleFunc("GET /api/settings/import", s.admin(s.acqRoute(s.importSettings)))
+	api.HandleFunc("PUT /api/settings/import", s.admin(s.acqRoute(s.setImportSettings)))
+	api.HandleFunc("POST /api/settings/import/preview", s.admin(s.acqRoute(s.previewImportTemplate)))
+	api.HandleFunc("GET /api/imports", s.admin(s.acqRoute(s.importReview)))
+	api.HandleFunc("POST /api/downloads/{id}/import", s.admin(s.acqRoute(s.importWith)))
+	api.HandleFunc("POST /api/downloads/{id}/recheck", s.admin(s.acqRoute(s.recheckImport)))
+	api.HandleFunc("POST /api/downloads/{id}/discard", s.admin(s.acqRoute(s.discardImport)))
+	api.HandleFunc("POST /api/wanted/{mbid}/search", s.admin(s.acqRoute(s.searchWanted)))
+	api.HandleFunc("POST /api/wanted/{mbid}/grab", s.admin(s.acqRoute(s.grabWanted)))
+	api.HandleFunc("POST /api/wanted/{mbid}/retry", s.admin(s.acqRoute(s.retryWanted)))
+	api.HandleFunc("PUT /api/wanted/{mbid}/profile", s.admin(s.acqRoute(s.setWantedProfile)))
 	api.HandleFunc("POST /api/scan", s.admin(s.startScan))
 	api.HandleFunc("POST /api/metadata/match", s.admin(s.startMatching))
 	api.HandleFunc("PUT /api/albums/{id}/cover", s.admin(s.setCover))
@@ -238,6 +287,7 @@ func (s *Server) Handler() http.Handler {
 	root.HandleFunc("GET /api/albums/{id}/cover", s.authed(s.cover))
 	root.HandleFunc("GET /api/albums/{id}/retouch/image", s.authed(s.retouchImage))
 	root.HandleFunc("GET /api/artists/{id}/image", s.authed(s.artistImage))
+	root.HandleFunc("GET /api/acquisition/cover/{mbid}", s.authed(s.acquisitionCover))
 	root.HandleFunc("GET /api/albums/{id}/cover/candidates/{candidate}/preview", s.authed(s.coverPreview))
 	root.Handle("/api/", gzhttp.GzipHandler(api))
 	// The Subsonic API sends audio and covers itself and compresses its own

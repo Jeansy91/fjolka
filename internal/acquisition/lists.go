@@ -1,0 +1,180 @@
+package acquisition
+
+import (
+	"context"
+	"time"
+
+	"github.com/jeansy91/fjolka/internal/release"
+)
+
+// Monitored is an artist whose new releases are watched.
+type Monitored struct {
+	MBID       string `json:"mbid"`
+	Name       string `json:"name"`
+	MonitorNew bool   `json:"monitorNew"`
+	// LibraryID is set when the artist has albums in the library.
+	LibraryID     *int64     `json:"libraryId"`
+	AddedBy       *Person    `json:"addedBy"`
+	AddedAt       time.Time  `json:"addedAt"`
+	LastCheckedAt *time.Time `json:"lastCheckedAt"`
+}
+
+// MonitoredArtists lists the monitored artists by name.
+func (s *Service) MonitoredArtists(ctx context.Context) ([]Monitored, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.artist_mbid::text, m.name, m.monitor_new, u.id, u.display_name, m.added_at, m.last_checked_at,
+		       (SELECT min(ar.id) FROM artists ar WHERE ar.mbid = m.artist_mbid AND EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id))
+		  FROM monitored_artists m LEFT JOIN users u ON u.id = m.added_by
+		 ORDER BY lower(m.name), m.artist_mbid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Monitored{}
+	for rows.Next() {
+		var m Monitored
+		var uid *int64
+		var uname *string
+		if err := rows.Scan(&m.MBID, &m.Name, &m.MonitorNew, &uid, &uname, &m.AddedAt, &m.LastCheckedAt, &m.LibraryID); err != nil {
+			return nil, err
+		}
+		if uid != nil && uname != nil {
+			m.AddedBy = &Person{ID: *uid, Name: *uname}
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// SetMonitorNew switches the watching for new releases of a monitored artist.
+func (s *Service) SetMonitorNew(ctx context.Context, mbid string, on bool) error {
+	mbid, err := NormalizeID(mbid)
+	if err != nil {
+		return err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE monitored_artists SET monitor_new = $2 WHERE artist_mbid = $1`, mbid, on)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RemoveMonitored stops monitoring an artist. Wanted albums stay.
+func (s *Service) RemoveMonitored(ctx context.Context, mbid string) error {
+	mbid, err := NormalizeID(mbid)
+	if err != nil {
+		return err
+	}
+	tag, err := s.pool.Exec(ctx, `DELETE FROM monitored_artists WHERE artist_mbid = $1`, mbid)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// Wanted is an album Fjolka should get.
+type Wanted struct {
+	MBID        string  `json:"mbid"`
+	Title       string  `json:"title"`
+	Artist      string  `json:"artist"`
+	ArtistMBID  *string `json:"artistMbid"`
+	PrimaryType string  `json:"primaryType"`
+	Year        *int    `json:"year"`
+	// Status is wanted, searching, downloading, imported or failed.
+	Status string `json:"status"`
+	// Detail says why an album waits or failed: no_results, only_rejected,
+	// search_error, send_failed, not_configured, download_failed, cancelled.
+	Detail string `json:"detail"`
+	// Attempts is the number of fruitless searches; NextSearchAt when the next is due.
+	Attempts     int        `json:"attempts"`
+	NextSearchAt *time.Time `json:"nextSearchAt"`
+	// ProfileID is the quality profile chosen for the album, null for the default.
+	ProfileID   *int64    `json:"profileId"`
+	RequestedBy *Person   `json:"requestedBy"`
+	AddedAt     time.Time `json:"addedAt"`
+	// Download is the current download, if any.
+	Download *WantedDownload `json:"download"`
+}
+
+// WantedDownload is the download of a wanted album as everybody sees it.
+type WantedDownload struct {
+	ID          int64   `json:"id"`
+	Status      string  `json:"status"`
+	Progress    float64 `json:"progress"`
+	Speed       int64   `json:"speed"`
+	ETA         int     `json:"eta"`
+	Format      string  `json:"format"`
+	FormatLabel string  `json:"formatLabel"`
+}
+
+// WantedAlbums lists the wanted albums, newest first.
+func (s *Service) WantedAlbums(ctx context.Context) ([]Wanted, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT w.release_group_mbid::text, w.title, w.artist_name, w.artist_mbid::text, w.primary_type,
+		       nullif(left(w.first_release_date, 4), ''), w.status, w.status_detail, w.search_attempts, w.next_search_at,
+		       w.quality_profile_id, u.id, u.display_name, w.added_at,
+		       d.id, d.status, d.progress, d.speed, d.eta, d.format
+		  FROM wanted_albums w LEFT JOIN users u ON u.id = w.requested_by
+		  LEFT JOIN LATERAL (SELECT * FROM downloads x WHERE x.release_group_mbid = w.release_group_mbid
+		                        AND x.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked', 'imported') ORDER BY x.id DESC LIMIT 1) d ON true
+		 ORDER BY w.added_at DESC, w.release_group_mbid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Wanted{}
+	for rows.Next() {
+		var w Wanted
+		var year *string
+		var uid *int64
+		var uname *string
+		var did *int64
+		var dstatus, dformat *string
+		var dprogress *float32
+		var dspeed *int64
+		var deta *int
+		if err := rows.Scan(&w.MBID, &w.Title, &w.Artist, &w.ArtistMBID, &w.PrimaryType, &year, &w.Status, &w.Detail, &w.Attempts, &w.NextSearchAt,
+			&w.ProfileID, &uid, &uname, &w.AddedAt, &did, &dstatus, &dprogress, &dspeed, &deta, &dformat); err != nil {
+			return nil, err
+		}
+		if did != nil {
+			w.Download = &WantedDownload{ID: *did, Status: *dstatus, Progress: float64(*dprogress), Speed: *dspeed, ETA: *deta, Format: *dformat}
+			if *dformat != "" {
+				w.Download.FormatLabel = release.Label(*dformat)
+			}
+		}
+		if year != nil {
+			if y, ok := atoi(*year); ok {
+				w.Year = &y
+			}
+		}
+		if uid != nil && uname != nil {
+			w.RequestedBy = &Person{ID: *uid, Name: *uname}
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// RemoveWanted drops an album from the wanted list.
+func (s *Service) RemoveWanted(ctx context.Context, mbid string) error {
+	mbid, err := NormalizeID(mbid)
+	if err != nil {
+		return err
+	}
+	s.removeActiveAtClients(ctx, mbid)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM wanted_albums WHERE release_group_mbid = $1`, mbid)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

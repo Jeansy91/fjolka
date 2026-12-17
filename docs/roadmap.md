@@ -18,6 +18,6 @@ Release v0.1.0 contains milestones 1 to 5.
    Weekly discovery of music outside the library (previews, request button) and the release radar come with milestone 6.
 5. **Subsonic API** *(done)*: OpenSubsonic-compatible endpoints for mobile apps, with app passwords, search, stars,
    playlists (mixes included), play queue, lyrics, and the discovery radio behind the apps' "instant mix" buttons.
-6. **Acquisition**: Prowlarr search, qBittorrent/SABnzbd, importer, requests and quotas.
+6. **Acquisition** *(in progress; wishes and approvals done)*: Prowlarr search, qBittorrent/SABnzbd, importer, requests and quotas.
 7. **Extras**: audio analyzer (embeddings, BPM, key), Spotify taste import, smart
    playlists, offline PWA.

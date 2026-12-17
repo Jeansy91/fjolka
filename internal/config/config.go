@@ -18,6 +18,10 @@ type Config struct {
 	DatabaseURL string
 	// MusicDir is the root of the music library (read-only is fine).
 	MusicDir string
+	// DownloadsDir is where finished downloads are read from, as Fjolka sees
+	// them. Several folders are separated like PATH (":"). Path mappings of
+	// download clients must lie inside. Empty switches importing off.
+	DownloadsDir string
 	// WebDir holds the built frontend. Empty disables static file serving.
 	WebDir string
 	// ScanOnStart runs an incremental scan when the server starts.
@@ -89,6 +93,7 @@ func Load() (Config, error) {
 		Listen:        env("FJOLKA_LISTEN", ":8090"),
 		DatabaseURL:   env("FJOLKA_DATABASE_URL", "postgres://fjolka:fjolka@localhost:5432/fjolka"),
 		MusicDir:      env("FJOLKA_MUSIC_DIR", "/music"),
+		DownloadsDir:  env("FJOLKA_DOWNLOADS_DIR", "/downloads"),
 		WebDir:        env("FJOLKA_WEB_DIR", "web/dist"),
 		ScanOnStart:   true,
 		ScanInterval:  time.Hour,

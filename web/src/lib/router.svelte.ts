@@ -1,8 +1,8 @@
 // A tiny History API router. Fjolka has few routes, so a dependency
 // would cost more than it saves.
 
-export type SettingsSection = "profile" | "appearance" | "playback" | "password" | "apps" | "library" | "covers" | "people";
-const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "password", "apps", "library", "covers", "people"];
+export type SettingsSection = "profile" | "appearance" | "playback" | "password" | "apps" | "library" | "covers" | "requests" | "downloads" | "people";
+const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "password", "apps", "library", "covers", "requests", "downloads", "people"];
 export type LibraryTab = "albums" | "artists" | "liked" | "history";
 const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history"];
 
@@ -15,7 +15,8 @@ export type Route =
   | { name: "mix"; id: number }
   | { name: "radio" }
   | { name: "playlists" }
-  | { name: "requests" }
+  | { name: "requests"; q: string }
+  | { name: "requestArtist"; mbid: string }
   | { name: "settings"; section: SettingsSection }
   | { name: "notfound" };
 
@@ -39,9 +40,13 @@ function parse(url: URL): Route {
       return Number.isInteger(id) && id > 0 ? { name: "mix", id } : { name: "notfound" };
     case "search":
       return { name: "search", q: url.searchParams.get("q") ?? "" };
+    case "requests":
+      if (parts[1] === "artist" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parts[2] ?? "")) {
+        return { name: "requestArtist", mbid: parts[2].toLowerCase() };
+      }
+      return parts.length > 1 ? { name: "notfound" } : { name: "requests", q: url.searchParams.get("q") ?? "" };
     case "radio":
     case "playlists":
-    case "requests":
       return { name: parts[0] };
     case "settings":
       return {
