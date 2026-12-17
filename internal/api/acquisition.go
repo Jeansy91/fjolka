@@ -147,9 +147,10 @@ func (s *Server) acquisitionInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, in)
 }
 
-// acquisitionSearch searches MusicBrainz for artists and albums.
+// acquisitionSearch searches MusicBrainz for artists and albums, and with
+// songs=1 for songs too.
 //
-//	GET /api/acquisition/search?q=&limit=
+//	GET /api/acquisition/search?q=&limit=&songs=1
 func (s *Server) acquisitionSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	if len(q) > 200 {
@@ -160,7 +161,7 @@ func (s *Server) acquisitionSearch(w http.ResponseWriter, r *http.Request) {
 	if limit == 0 {
 		limit = 8
 	}
-	res, err := s.acq.Search(r.Context(), q, limit)
+	res, err := s.acq.Search(r.Context(), q, acquisition.SearchOptions{Limit: limit, Songs: r.URL.Query().Get("songs") == "1"})
 	if err != nil {
 		s.acqFail(w, r, err)
 		return
