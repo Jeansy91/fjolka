@@ -114,7 +114,7 @@ Without the analyzer (e.g. on a Pi), discovery keeps working through tags and th
 ## Hardware targets
 
 - **Raspberry Pi 5 (8 GB):** core app, streaming, discovery via external graphs. Analyzer off.
-- **x86 server without GPU** (e.g. i9-14900T): everything on; initial analysis of ~70k tracks is expected to take roughly a night.
+- **x86 server without GPU** (e.g. a 14th-gen Intel Core i9): everything on; initial analysis of ~70k tracks is expected to take roughly a night.
 
 ## Open points
 

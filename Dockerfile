@@ -12,6 +12,8 @@ RUN npm run build
 
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS server
 ARG TARGETOS TARGETARCH
+# Set by CI from the git tag; shown in logs and to Subsonic apps.
+ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -19,7 +21,7 @@ COPY cmd/ cmd/
 COPY internal/ internal/
 # Pure Go (tag reading runs TagLib as WebAssembly), so no cgo toolchain is needed.
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w" -o /out/fjolka ./cmd/fjolka
+    go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/fjolka ./cmd/fjolka
 
 FROM alpine:3.22
 # ffmpeg converts formats the browser can't play and lowers the bitrate
