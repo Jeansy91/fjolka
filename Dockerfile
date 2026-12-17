@@ -23,7 +23,7 @@ COPY internal/ internal/
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/fjolka ./cmd/fjolka
 
-FROM alpine:3.22
+FROM alpine:3.24
 # ffmpeg converts formats the browser can't play and lowers the bitrate
 # for mobile listening.
 RUN apk add --no-cache ca-certificates tzdata ffmpeg \
