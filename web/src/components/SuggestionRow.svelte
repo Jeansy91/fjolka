@@ -115,12 +115,14 @@
     overflow: hidden;
     line-height: 1.3;
   }
+  /* Same size as the like and menu buttons of a TrackRow, so duration, "+" and
+     "×" line up with the duration, heart and menu columns of the songs. */
   .act {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     flex-shrink: 0;
     border: 0;
-    border-radius: 20px;
+    border-radius: 22px;
     background: transparent;
     color: var(--fj-muted);
     display: flex;
@@ -149,9 +151,6 @@
     .why-mobile {
       display: inline;
     }
-    .dur {
-      display: none;
-    }
     /* The reason wraps to a second line instead of being cut off. */
     .by {
       white-space: normal;
@@ -163,13 +162,6 @@
     }
     .row {
       min-height: 58px;
-    }
-    .track {
-      gap: 10px;
-      padding: 6px 8px 6px 10px;
-    }
-    .act {
-      width: 36px;
     }
   }
 </style>
