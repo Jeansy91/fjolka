@@ -12,13 +12,15 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/testaudio"
 	"github.com/jeansy91/fjolka/internal/testdb"
 )
 
-func setup(t *testing.T) *httptest.Server {
+func setup(t *testing.T) (*httptest.Server, *pgxpool.Pool) {
 	t.Helper()
 	pool := testdb.New(t)
 	root := t.TempDir()
@@ -31,18 +33,22 @@ func setup(t *testing.T) *httptest.Server {
 			"title": fmt.Sprintf("Song %d", i), "artist": artist, "album": fmt.Sprintf("Album %d", i), "track": "1",
 		})
 	}
-	os.WriteFile(filepath.Join(root, "Sigur Rós", "Album", "folder.png"), []byte("\x89PNG\r\n\x1a\nfake"), 0o644)
+	if err := os.WriteFile(filepath.Join(root, "Sigur Rós", "Album", "folder.png"), []byte("\x89PNG\r\n\x1a\nfake"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	web := t.TempDir()
-	os.WriteFile(filepath.Join(web, "index.html"), []byte("<!doctype html><title>Fjolka</title>"), 0o644)
+	if err := os.WriteFile(filepath.Join(web, "index.html"), []byte("<!doctype html><title>Fjolka</title>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	sc := scanner.New(pool, root, 2, log)
 	if err := sc.Run(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(New(context.Background(), library.New(pool), sc, web, log).Handler())
+	srv := httptest.NewServer(New(context.Background(), library.New(pool), sc, root, web, log).Handler())
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, pool
 }
 
 func get(t *testing.T, url string, hdr map[string]string) *http.Response {
@@ -71,7 +77,7 @@ func getJSON(t *testing.T, url string, v any) {
 }
 
 func TestBrowseSearchStream(t *testing.T) {
-	srv := setup(t)
+	srv, pool := setup(t)
 
 	// Cursor pagination visits every artist exactly once.
 	var names []string
@@ -145,6 +151,17 @@ func TestBrowseSearchStream(t *testing.T) {
 	}
 	if res := get(t, srv.URL+"/api/artists?cursor=bad!cursor", nil); res.StatusCode != 400 {
 		t.Errorf("bad cursor: %d", res.StatusCode)
+	}
+
+	// Paths outside the music folder are never served, even if the database says so.
+	if _, err := pool.Exec(context.Background(), `UPDATE tracks SET path = '/etc/hostname' WHERE id = $1`, album.Tracks[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if res := get(t, fmt.Sprintf("%s/api/tracks/%d/stream", srv.URL, album.Tracks[0].ID), nil); res.StatusCode != 404 {
+		t.Errorf("stream outside library: %d, want 404", res.StatusCode)
+	}
+	if res := get(t, srv.URL+"/../../etc/hostname", nil); res.StatusCode != 200 || res.Header.Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Errorf("static traversal: %d %s", res.StatusCode, res.Header.Get("Content-Type"))
 	}
 
 	// Client-side routes fall back to the app shell.

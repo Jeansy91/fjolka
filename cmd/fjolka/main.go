@@ -51,7 +51,7 @@ func run(log *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           api.New(ctx, library.New(pool), sc, cfg.WebDir, log).Handler(),
+		Handler:           api.New(ctx, library.New(pool), sc, cfg.MusicDir, cfg.WebDir, log).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

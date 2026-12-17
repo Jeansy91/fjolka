@@ -80,7 +80,9 @@ func TestIncrementalScan(t *testing.T) {
 	// Changed file is picked up.
 	testaudio.Write(t, a2, map[string]string{"title": "Crying (Remix)", "artist": "Björk", "album": "Debut", "track": "2"})
 	later := time.Now().Add(time.Minute)
-	os.Chtimes(a2, later, later)
+	if err := os.Chtimes(a2, later, later); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Run(ctx, false); err != nil {
 		t.Fatal(err)
 	}

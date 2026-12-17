@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"hash/fnv"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,14 +26,30 @@ import (
 type Server struct {
 	lib     *library.Library
 	scanner *scanner.Scanner
-	webDir  string
-	log     *slog.Logger
+	// musicDir is the absolute library root; files outside it are never served.
+	musicDir string
+	webDir   string
+	log      *slog.Logger
 	// baseCtx outlives single requests; scans started over HTTP use it.
 	baseCtx context.Context
 }
 
-func New(ctx context.Context, lib *library.Library, sc *scanner.Scanner, webDir string, log *slog.Logger) *Server {
-	return &Server{lib: lib, scanner: sc, webDir: webDir, log: log, baseCtx: ctx}
+func New(ctx context.Context, lib *library.Library, sc *scanner.Scanner, musicDir, webDir string, log *slog.Logger) *Server {
+	if abs, err := filepath.Abs(musicDir); err == nil {
+		musicDir = abs
+	}
+	return &Server{lib: lib, scanner: sc, musicDir: musicDir, webDir: webDir, log: log, baseCtx: ctx}
+}
+
+// libraryPath checks that a path from the database lies inside the music
+// folder. The check is lexical on purpose: symlinks inside the library that
+// point elsewhere (a common setup) keep working.
+func (s *Server) libraryPath(path string) (string, bool) {
+	rel, err := filepath.Rel(s.musicDir, filepath.Clean(path))
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	return filepath.Join(s.musicDir, rel), true
 }
 
 // Handler returns the complete HTTP handler.
@@ -47,7 +65,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/search", s.search)
 	api.HandleFunc("GET /api/scan", s.scanStatus)
 	api.HandleFunc("POST /api/scan", s.startScan)
-	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
 
@@ -99,13 +117,13 @@ func writeJSON(w http.ResponseWriter, r *http.Request, v any) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	w.Write(body)
+	_, _ = w.Write(body) // nothing useful to do if the client went away
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
@@ -257,7 +275,13 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	f, err := os.Open(path)
+	path, ok = s.libraryPath(path)
+	if !ok {
+		writeError(w, http.StatusNotFound, "file missing")
+		return
+	}
+	f, err := os.Open(path) //nolint:gosec // confined to the music folder by libraryPath
+
 	if err != nil {
 		s.log.Warn("cannot open track", "path", path, "err", err)
 		writeError(w, http.StatusNotFound, "file missing")
@@ -291,7 +315,12 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	fi, err := os.Stat(path)
+	path, ok = s.libraryPath(path)
+	if !ok {
+		writeError(w, http.StatusNotFound, "cover missing")
+		return
+	}
+	fi, err := os.Stat(path) //nolint:gosec // confined to the music folder by libraryPath
 	if err != nil {
 		writeError(w, http.StatusNotFound, "cover missing")
 		return
@@ -305,7 +334,7 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 	}
 	ext := strings.ToLower(filepath.Ext(path))
 	if ct, ok := imageTypes[ext]; ok {
-		f, err := os.Open(path)
+		f, err := os.Open(path) //nolint:gosec // confined to the music folder by libraryPath
 		if err != nil {
 			writeError(w, http.StatusNotFound, "cover missing")
 			return
@@ -321,26 +350,32 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", http.DetectContentType(img))
-	w.Write(img)
+	_, _ = w.Write(img)
 }
 
 // static serves the built web app. Unknown paths get index.html so the
 // client-side router can handle them; hashed assets are cached forever.
+// Files are opened through os.Root, so nothing outside webDir is reachable.
 func (s *Server) static() http.Handler {
-	fs := http.FileServer(http.Dir(s.webDir))
-	index := filepath.Join(s.webDir, "index.html")
+	root, err := os.OpenRoot(s.webDir)
+	if err != nil {
+		s.log.Warn("web app not found; only the API is served", "dir", s.webDir, "err", err)
+		return http.NotFoundHandler()
+	}
+	fsys := root.FS()
+	files := http.FileServerFS(fsys)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		clean := filepath.Clean("/" + r.URL.Path)
-		if clean != "/" {
-			if fi, err := os.Stat(filepath.Join(s.webDir, clean)); err == nil && !fi.IsDir() {
-				if strings.HasPrefix(clean, "/assets/") {
+		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if name != "" {
+			if fi, err := fs.Stat(fsys, name); err == nil && !fi.IsDir() {
+				if strings.HasPrefix(name, "assets/") {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 				}
-				fs.ServeHTTP(w, r)
+				files.ServeHTTP(w, r)
 				return
 			}
 		}
 		w.Header().Set("Cache-Control", "no-cache")
-		http.ServeFile(w, r, index)
+		http.ServeFileFS(w, r, fsys, "index.html")
 	})
 }
