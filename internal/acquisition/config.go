@@ -29,6 +29,32 @@ type ErrBadConfig string
 
 func (e ErrBadConfig) Error() string { return string(e) }
 
+// ErrSecretRequired means the address of a service changed, so the stored key
+// or password may not be sent to it: it has to be entered again.
+var ErrSecretRequired = errors.New("enter the key or password again when the address changes")
+
+// sameOrigin reports whether two addresses have the same scheme, host and port.
+func sameOrigin(a, b string) bool {
+	ua, err := url.Parse(strings.TrimSpace(a))
+	if err != nil {
+		return false
+	}
+	ub, err := url.Parse(strings.TrimSpace(b))
+	if err != nil {
+		return false
+	}
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if strings.EqualFold(u.Scheme, "https") {
+			return "443"
+		}
+		return "80"
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Hostname(), ub.Hostname()) && port(ua) == port(ub)
+}
+
 func checkURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
@@ -85,6 +111,7 @@ func (s *Service) SetProwlarrConfig(ctx context.Context, in ProwlarrInput) (Prow
 	if err != nil {
 		return ProwlarrConfig{}, err
 	}
+	oldURL := cur.url
 	if in.URL != nil {
 		cur.url = strings.TrimSpace(*in.URL)
 		if cur.url != "" {
@@ -92,6 +119,10 @@ func (s *Service) SetProwlarrConfig(ctx context.Context, in ProwlarrInput) (Prow
 				return ProwlarrConfig{}, err
 			}
 		}
+	}
+	newKey := in.APIKey != nil && strings.TrimSpace(*in.APIKey) != ""
+	if len(cur.enc) > 0 && cur.url != "" && !newKey && !in.ClearAPIKey && !sameOrigin(oldURL, cur.url) {
+		return ProwlarrConfig{}, ErrSecretRequired
 	}
 	if in.Enabled != nil {
 		cur.enabled = *in.Enabled
@@ -172,7 +203,9 @@ func failed(err error) TestResult {
 }
 
 // TestProwlarr checks the connection. Empty url or apiKey mean the stored ones,
-// so the settings form can test without sending the key again.
+// so the settings form can test without sending the key again. The stored key
+// is used only for the stored address (same scheme, host and port); for
+// another one it has to be entered.
 func (s *Service) TestProwlarr(ctx context.Context, rawURL, apiKey string) (TestResult, error) {
 	cur, err := s.prowlarrRow(ctx)
 	if err != nil {
@@ -182,6 +215,9 @@ func (s *Service) TestProwlarr(ctx context.Context, rawURL, apiKey string) (Test
 		rawURL = cur.url
 	}
 	if strings.TrimSpace(apiKey) == "" {
+		if len(cur.enc) > 0 && !sameOrigin(rawURL, cur.url) {
+			return TestResult{Code: "secret_required", Message: ErrSecretRequired.Error()}, nil
+		}
 		if apiKey, err = s.open(cur.enc, cur.keyID); err != nil {
 			return failed(err), nil
 		}
@@ -300,6 +336,7 @@ type ClientInput struct {
 
 func (s *Service) mergeClient(in ClientInput, c clientRow) (clientRow, error) {
 	var err error
+	oldURL, hadSecret := c.URL, len(c.enc) > 0
 	if in.Kind != nil {
 		c.Kind = *in.Kind
 	}
@@ -356,6 +393,10 @@ func (s *Service) mergeClient(in ClientInput, c clientRow) (clientRow, error) {
 	}
 	if c.Kind == downloadclient.KindSABnzbd {
 		c.Username, c.SavePath = "", ""
+	}
+	// The stored secret goes only to the address it was saved for.
+	if hadSecret && !in.ClearSecret && (in.Secret == nil || *in.Secret == "") && !sameOrigin(oldURL, c.URL) {
+		return c, ErrSecretRequired
 	}
 	switch {
 	case in.ClearSecret:
@@ -526,6 +567,9 @@ func (s *Service) TestDownloadClient(ctx context.Context, id int64, in ClientInp
 	var od ErrOutsideDownloads
 	if errors.As(err, &od) {
 		return TestResult{Code: "outside_downloads", Message: strings.Join(s.downloadsDirs, ", ")}, nil
+	}
+	if errors.Is(err, ErrSecretRequired) {
+		return TestResult{Code: "secret_required", Message: err.Error()}, nil
 	}
 	if err != nil {
 		var bc ErrBadConfig

@@ -29,6 +29,8 @@ export function testMessage(t: ConnectionTest, what: "prowlarr" | "client"): str
       return m.dl_test_not_found();
     case "invalid":
       return m.dl_test_invalid();
+    case "secret_required":
+      return m.dl_secret_required();
     case "outside_downloads":
       return m.dl_test_outside_downloads({ dirs: t.message ?? "" });
     default:

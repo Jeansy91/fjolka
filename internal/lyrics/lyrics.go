@@ -84,16 +84,47 @@ func (s *Service) Get(ctx context.Context, t Track) (Lyrics, error) {
 	return l, s.store(ctx, t.ID, l)
 }
 
+// maxLRCBytes caps what is read of a .lrc file; real lyrics are far smaller.
+const maxLRCBytes = 1 << 20
+
 func fromFile(audio string) (Lyrics, bool) {
 	base := strings.TrimSuffix(audio, extOf(audio))
 	for _, ext := range []string{".lrc", ".LRC"} {
-		b, err := os.ReadFile(base + ext) //nolint:gosec // next to a library file
+		b, err := readLRC(base + ext)
 		if err != nil {
 			continue
 		}
 		return decode("file", string(b))
 	}
 	return Lyrics{}, false
+}
+
+// readLRC reads a lyrics file that is a regular file (no link, pipe or device)
+// and not larger than maxLRCBytes.
+func readLRC(path string) ([]byte, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > maxLRCBytes {
+		return nil, errors.New("not a lyrics file")
+	}
+	f, err := os.Open(path) //nolint:gosec // next to a library file, checked above
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !os.SameFile(fi, st) {
+		return nil, errors.New("not a lyrics file")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxLRCBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxLRCBytes {
+		return nil, errors.New("lyrics file too large")
+	}
+	return b, nil
 }
 
 func fromTags(audio string) (Lyrics, bool) {

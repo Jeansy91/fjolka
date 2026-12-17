@@ -74,6 +74,8 @@ func scanDownload(row pgx.Row) (Download, error) {
 		d.Summary = &ImportSummary{}
 		if json.Unmarshal(summary, d.Summary) != nil {
 			d.Summary = nil
+		} else {
+			d.Summary.Placed = nil
 		}
 	}
 	d.FormatLabel = release.Label(d.Format)

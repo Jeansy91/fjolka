@@ -787,7 +787,7 @@ export interface ClientInput {
 
 export interface ConnectionTest {
   ok: boolean;
-  code?: "unauthorized" | "unreachable" | "not_found" | "invalid" | "outside_downloads";
+  code?: "unauthorized" | "unreachable" | "not_found" | "invalid" | "outside_downloads" | "secret_required";
   message?: string;
   version?: string;
   indexers: number;

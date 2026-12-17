@@ -13,8 +13,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Import: finished downloads are matched against the MusicBrainz releases of the wished album, tagged from the best one (junk tags and duplicate tag blocks removed), renamed with a template and filed into the library (copy, move or hard link, per-client path mapping for containers), with the cover as `cover.jpg` and/or embedded and lyrics fetched from LRCLIB as `.lrc` files. Doubtful matches wait in "Import prüfen" for an admin; the album then appears in the library and leaves "Missing from your library".
 - Cover check: a background job looks at the current cover of every album after each scan and flags covers that are not clean (borders, skew, uneven edges, low resolution, upscaled images, JPEG artifacts, Parental Advisory logo, explicit edition). Admins review the flagged albums and can ignore them; nothing is changed automatically. See [docs/covercheck.md](docs/covercheck.md).
 
+### Changed
+
+- Artist pages show albums and "Appears on" as one scrollable row with a "Show all" link to a new discography page (newest or oldest first), so similar artists and missing albums stay close to the top. "Appears on" now lists up to 60 albums.
+- The MusicBrainz discography of an artist on the wishes side uses tabs (Albums, EPs, Singles, Live/compilations and more) with counts instead of long stacked sections.
+- Release cards show availability on the cover: a check and a play button for albums in the library, a status badge for wanted or requested ones, and a "+" button to wish the rest. Albums not in the library are slightly dimmed.
+- Admins change the cover, remove a logo or restore the original from a button on the album cover instead of the album menu.
+- Box sets with three or more discs and a long track list show each disc as a collapsible row with track count, length and a play button.
+
 ### Security
 
+- Import: only regular files are taken over (no links, pipes or devices), `.lrc` files are limited to 1 MiB of UTF-8 text and cover images to 20 MiB; lyrics files next to library tracks are read with the same limits.
+- Import: a move deletes only the files it imported and the folders that are empty afterwards, never a shared downloads folder; covers, tags and lyrics are handled for the imported files only; the album must get a folder (templates need at least one `/`); existing files are never overwritten, a repeated import replaces only files it wrote itself.
+- Settings: the saved key or password of Prowlarr and download clients is used only for the saved address; after changing the address it has to be entered again.
 - First-run setup now requires a one-time setup token. The server prints a random token to its log at start while no account exists (or uses `FJOLKA_SETUP_TOKEN`), and the setup form asks for it. Until now the first visitor to the web app could become the admin. Wrong tokens are rate limited per client address; the token lives in memory only and stops working after the setup. Breaking for automated setups that posted to `/api/auth/setup`: add `setupToken`, or use `FJOLKA_ADMIN_USER` and `FJOLKA_ADMIN_PASSWORD`.
 - Login rate limits no longer depend on the client address alone: failures are also counted per username across all addresses (50 in 15 minutes), so a spoofed `X-Forwarded-For` can't give unlimited guesses. A person under attack can be locked out until the window passes. IPv6 clients are grouped by /64, the Subsonic API has its own counters, and successful logins give their count back. Usernames that are too long or contain invalid characters are rejected before any limiter or password hashing work, and the limiter prunes expired entries instead of clearing all counters when it grows large.
 - Changing a password (your own or an admin reset) now revokes all app passwords of that account.

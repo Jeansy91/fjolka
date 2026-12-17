@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
-  import { api, type AlbumDetail } from "../lib/api";
+  import { api, type AlbumDetail, type Track } from "../lib/api";
   import { covers } from "../lib/covers.svelte";
   import { retouch } from "../lib/retouch.svelte";
   import { toast } from "../lib/toast.svelte";
@@ -42,6 +43,52 @@
     }
   }
 
+  // Cover actions (admins): one action is a direct button, several open a menu.
+  const coverActions = $derived.by(() => {
+    if (!album || !session.isAdmin) return [];
+    const list: { icon: "image" | "wand" | "restore"; label: string; run: () => void }[] = [
+      { icon: "image", label: m.cover_change(), run: () => (picking = true) },
+    ];
+    if (retouch.ready && album.hasCover && !album.coverRetouched) list.push({ icon: "wand", label: m.retouch_remove_logo(), run: () => (retouching = true) });
+    if (album.coverRetouched) list.push({ icon: "restore", label: m.retouch_restore(), run: restoreOriginal });
+    return list;
+  });
+  let menuOpen = $state(false);
+  let coverRoot = $state<HTMLElement>();
+  let coverBtn = $state<HTMLButtonElement>();
+
+  function coverClick() {
+    if (coverActions.length === 1) {
+      coverActions[0].run();
+      return;
+    }
+    menuOpen = !menuOpen;
+    if (menuOpen) queueMicrotask(() => coverRoot?.querySelector<HTMLElement>('[role="menuitem"]')?.focus());
+  }
+  function runCoverAction(run: () => void) {
+    menuOpen = false;
+    run();
+  }
+  function coverKey(e: KeyboardEvent) {
+    if (e.key === "Escape" && menuOpen) {
+      e.stopPropagation();
+      menuOpen = false;
+      coverBtn?.focus();
+    }
+  }
+  function coverFocusOut(e: FocusEvent) {
+    if (e.relatedTarget && !coverRoot?.contains(e.relatedTarget as Node)) menuOpen = false;
+  }
+  // A click or tap elsewhere closes the menu.
+  $effect(() => {
+    if (!menuOpen) return;
+    const away = (e: PointerEvent) => {
+      if (!coverRoot?.contains(e.target as Node)) menuOpen = false;
+    };
+    addEventListener("pointerdown", away);
+    return () => removeEventListener("pointerdown", away);
+  });
+
   $effect(() => {
     const ctrl = new AbortController();
     status = "loading";
@@ -59,8 +106,48 @@
   });
 
   const multiDisc = $derived(album ? new Set(album.tracks.map((t) => t.discNo ?? 1)).size > 1 : false);
+  const groups = $derived.by(() => {
+    if (!album) return [];
+    const out: { no: number; start: number; count: number; minutes: number }[] = [];
+    album.tracks.forEach((t, i) => {
+      const no = t.discNo ?? 1;
+      const last = out[out.length - 1];
+      if (last && last.no === no) {
+        last.count++;
+        last.minutes += t.durationMs;
+      } else out.push({ no, start: i, count: 1, minutes: t.durationMs });
+    });
+    return out.map((g) => ({ ...g, minutes: Math.max(1, Math.round(g.minutes / 60000)) }));
+  });
+
+  // Big box sets (at least 3 discs, list taller than about two screens) get a
+  // collapsible disc accordion; otherwise plain "CD n" headings.
+  const ROW_H = 56;
+  let vh = $state(innerHeight);
+  const accordion = $derived(!!album && groups.length >= 3 && album.tracks.length * ROW_H > 2 * vh);
+
   const playingHere = $derived(player.current && album && player.current.album.id === album.id ? player.current.id : null);
+
+  // Open discs, reset per album: the disc with the playing track, else the first.
+  let openDiscs = $state<number[]>([]);
+  let openFor = -1;
+  $effect(() => {
+    if (!album || openFor === album.id) return;
+    openFor = album.id;
+    const cur = untrack(() => album!.tracks.find((t) => t.id === playingHere));
+    openDiscs = [cur ? (cur.discNo ?? 1) : (groups[0]?.no ?? 1)];
+  });
+  const allOpen = $derived(groups.length > 0 && groups.every((g) => openDiscs.includes(g.no)));
+  function toggleDisc(no: number) {
+    openDiscs = openDiscs.includes(no) ? openDiscs.filter((n) => n !== no) : [...openDiscs, no];
+  }
+  // Starts at the disc's first track and continues with the following discs.
+  function playDisc(start: number) {
+    if (album) player.playTracks(album.tracks, start, `album:${album.id}`);
+  }
 </script>
+
+<svelte:window bind:innerHeight={vh} />
 
 {#if status === "missing"}
   <NotFound />
@@ -69,7 +156,31 @@
 {:else if album}
   <div class="page">
     <header class="album-head">
-      <Cover albumId={album.id} hasCover={album.hasCover} rev={album.coverRev} size="clamp(160px, 22vw, 260px)" sizes="260px" radius="24px" alt={album.title} />
+      <!-- svelte-ignore a11y_no_static_element_interactions (focus tracking and Escape only) -->
+      <div class="cover-wrap" class:open={menuOpen} bind:this={coverRoot} onfocusout={coverFocusOut} onkeydown={coverKey}>
+        <Cover albumId={album.id} hasCover={album.hasCover} rev={album.coverRev} size="100%" sizes="260px" radius="24px" alt={album.title} />
+        {#if coverActions.length}
+          <button
+            type="button"
+            class="cover-btn"
+            bind:this={coverBtn}
+            title={coverActions.length === 1 ? coverActions[0].label : m.more_actions({ name: album.title })}
+            aria-label={coverActions.length === 1 ? coverActions[0].label : m.more_actions({ name: album.title })}
+            aria-haspopup={coverActions.length > 1 ? "menu" : undefined}
+            aria-expanded={coverActions.length > 1 ? menuOpen : undefined}
+            onclick={coverClick}
+          >
+            <Icon name={coverActions.length === 1 ? "pencil" : "dots"} size={20} />
+          </button>
+          {#if menuOpen && coverActions.length > 1}
+            <div class="cover-menu card" role="menu">
+              {#each coverActions as a (a.icon)}
+                <button role="menuitem" type="button" onclick={() => runCoverAction(a.run)}><Icon name={a.icon} />{a.label}</button>
+              {/each}
+            </div>
+          {/if}
+        {/if}
+      </div>
       <div class="info">
         <h1 class="page-title">{album.title}</h1>
         <p class="byline">
@@ -84,37 +195,69 @@
             <Icon name="play" size={16} />
             {m.play_all()}
           </button>
-          <TrackMenu
-            tracks={album.tracks}
-            label={album.title}
-            onchangecover={session.isAdmin ? () => (picking = true) : undefined}
-            onremovelogo={session.isAdmin && retouch.ready && album.hasCover && !album.coverRetouched ? () => (retouching = true) : undefined}
-            onrestorecover={session.isAdmin && album.coverRetouched ? restoreOriginal : undefined}
-          />
+          <TrackMenu tracks={album.tracks} label={album.title} />
         </div>
       </div>
     </header>
 
-    <ol class="tracks card">
-      {#each album.tracks as t, i (t.id)}
-        {#if multiDisc && (i === 0 || (album.tracks[i - 1].discNo ?? 1) !== (t.discNo ?? 1))}
-          <li class="disc muted">{m.disc({ number: String(t.discNo ?? 1) })}</li>
-        {/if}
-        <li class="row">
-          <button type="button" class="track" class:current={playingHere === t.id} onclick={() => player.playTracks(album!.tracks, i, `album:${album!.id}`)}>
-            <span class="no num muted">{t.trackNo ?? "–"}</span>
-            <span class="t">
-              <span class="title">{t.title}</span>
-              {#if t.artist.id !== album.artist.id}<span class="muted small">{t.artist.name}</span>{/if}
-            </span>
-            <span class="fmt muted small">{t.format.toUpperCase()}</span>
-            <span class="num muted small">{duration(t.durationMs)}</span>
+    {#snippet row(t: Track, i: number)}
+      <li class="row">
+        <button type="button" class="track" class:current={playingHere === t.id} onclick={() => player.playTracks(album!.tracks, i, `album:${album!.id}`)}>
+          <span class="no num muted">{t.trackNo ?? "–"}</span>
+          <span class="t">
+            <span class="title">{t.title}</span>
+            {#if t.artist.id !== album!.artist.id}<span class="muted small">{t.artist.name}</span>{/if}
+          </span>
+          <span class="fmt muted small">{t.format.toUpperCase()}</span>
+          <span class="num muted small">{duration(t.durationMs)}</span>
+        </button>
+        <LikeButton track={t} />
+        <TrackMenu tracks={[t]} label={t.title} />
+      </li>
+    {/snippet}
+
+    <div class="tracklist">
+      {#if accordion}
+        <div class="expand-all">
+          <button type="button" class="linkbtn" onclick={() => (openDiscs = allOpen ? [] : groups.map((g) => g.no))}>
+            {allOpen ? m.disc_collapse_all() : m.disc_expand_all()}
           </button>
-          <LikeButton track={t} />
-          <TrackMenu tracks={[t]} label={t.title} />
-        </li>
-      {/each}
-    </ol>
+        </div>
+        <div class="tracks card accordion">
+          {#each groups as g (g.no)}
+            {@const open = openDiscs.includes(g.no)}
+            <section class="dgroup">
+              <div class="dhead">
+                <button type="button" class="dtoggle" aria-expanded={open} aria-controls={`discbody-${g.no}`} onclick={() => toggleDisc(g.no)}>
+                  <span class="chev" class:open><Icon name="chevron" size={18} /></span>
+                  <span class="dname">{m.disc({ number: String(g.no) })}</span>
+                  <span class="muted small dmeta">{m.disc_meta({ count: String(g.count), minutes: String(g.minutes) })}</span>
+                </button>
+                <button type="button" class="dplay" title={m.disc_play({ number: String(g.no) })} aria-label={m.disc_play({ number: String(g.no) })} onclick={() => playDisc(g.start)}>
+                  <Icon name="play" size={14} />
+                </button>
+              </div>
+              <div class="dbody" class:open id={`discbody-${g.no}`}>
+                <ol class="dinner">
+                  {#each album.tracks.slice(g.start, g.start + g.count) as t, k (t.id)}
+                    {@render row(t, g.start + k)}
+                  {/each}
+                </ol>
+              </div>
+            </section>
+          {/each}
+        </div>
+      {:else}
+        <ol class="tracks card">
+          {#each album.tracks as t, i (t.id)}
+            {#if multiDisc && (i === 0 || (album.tracks[i - 1].discNo ?? 1) !== (t.discNo ?? 1))}
+              <li class="disc muted">{m.disc({ number: String(t.discNo ?? 1) })}</li>
+            {/if}
+            {@render row(t, i)}
+          {/each}
+        </ol>
+      {/if}
+    </div>
 
     {#if album.moreByArtist.length}
       <section class="more">
@@ -166,6 +309,74 @@
     align-items: flex-end;
     margin-bottom: 32px;
   }
+  .cover-wrap {
+    position: relative;
+    flex-shrink: 0;
+    width: clamp(160px, 22vw, 260px);
+  }
+  .cover-btn {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--fj-surface);
+    color: var(--fj-text);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.3);
+    transition:
+      opacity 0.15s,
+      transform 0.15s;
+  }
+  .cover-btn:hover {
+    transform: scale(1.06);
+  }
+  .cover-btn:focus-visible {
+    outline: 3px solid var(--fj-text);
+    outline-offset: 2px;
+  }
+  @media (hover: hover) {
+    .cover-btn {
+      opacity: 0;
+    }
+    .cover-wrap:hover .cover-btn,
+    .cover-wrap:focus-within .cover-btn,
+    .cover-wrap.open .cover-btn {
+      opacity: 1;
+    }
+  }
+  .cover-menu {
+    position: absolute;
+    right: 10px;
+    bottom: 62px;
+    min-width: 250px;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    z-index: 20;
+    box-shadow: 0 16px 40px -16px rgb(0 0 0 / 0.35);
+  }
+  .cover-menu button {
+    height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    text-align: left;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    white-space: nowrap;
+  }
+  .cover-menu button:hover,
+  .cover-menu button:focus-visible {
+    background: var(--fj-tint);
+  }
   .info {
     display: flex;
     flex-direction: column;
@@ -211,6 +422,116 @@
     padding: 14px 12px 6px;
     font-size: 13px;
     font-weight: 600;
+  }
+  .expand-all {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 6px;
+  }
+  .linkbtn {
+    border: 0;
+    background: transparent;
+    padding: 6px 4px;
+    font: inherit;
+    font-size: 14px;
+    color: var(--fj-muted);
+    cursor: pointer;
+  }
+  .linkbtn:hover {
+    color: var(--fj-text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .accordion {
+    padding: 4px 8px;
+  }
+  .dgroup + .dgroup {
+    border-top: 1px solid var(--fj-line);
+  }
+  .dhead {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .dtoggle {
+    flex: 1;
+    min-width: 0;
+    min-height: 52px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 14px;
+    background: transparent;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .dtoggle:hover {
+    background: var(--fj-bg);
+  }
+  .dname {
+    font-weight: 600;
+  }
+  .dmeta {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chev {
+    display: flex;
+    transition: transform 0.2s;
+    transform: rotate(-90deg);
+  }
+  .chev.open {
+    transform: none;
+  }
+  .dplay {
+    flex: none;
+    width: 36px;
+    height: 36px;
+    margin-right: 6px;
+    border: 0;
+    border-radius: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    box-shadow: 0 0 0 1px var(--fj-line);
+    color: var(--fj-text);
+    cursor: pointer;
+  }
+  .dplay:hover {
+    background: var(--fj-tint);
+  }
+  .dbody {
+    display: grid;
+    grid-template-rows: 0fr;
+    visibility: hidden;
+    transition:
+      grid-template-rows 0.25s ease,
+      visibility 0.25s;
+  }
+  .dbody.open {
+    grid-template-rows: 1fr;
+    visibility: visible;
+  }
+  .dinner {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .dbody.open .dinner {
+    padding-bottom: 6px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dbody,
+    .chev {
+      transition: none;
+    }
   }
   .row {
     display: flex;
@@ -261,6 +582,10 @@
     text-align: right;
   }
   @media (max-width: 720px) {
+    .cover-menu {
+      right: auto;
+      left: 10px;
+    }
     .album-head {
       flex-direction: column;
       align-items: flex-start;
