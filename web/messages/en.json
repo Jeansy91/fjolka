@@ -94,6 +94,7 @@
   "current_password": "Current password",
   "new_password": "New password",
   "password_changed": "Password changed. Other devices have been signed out.",
+  "app_passwords_revoked": "All app passwords were revoked.",
   "wrong_current_password": "The current password is wrong.",
   "users_section": "People",
   "users_hint": "Everyone shares the library and has their own plays, likes and mixes.",

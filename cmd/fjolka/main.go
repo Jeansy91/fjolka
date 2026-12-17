@@ -156,6 +156,11 @@ func run(log *slog.Logger) error {
 	if err := acq.ReencryptSecrets(ctx); err != nil {
 		return fmt.Errorf("re-encrypt download client secrets: %w", err)
 	}
+	// Only now that app passwords and acquisition secrets are re-encrypted
+	// can the key stored in the database go.
+	if err := keys.RemoveDBKeyIfUnused(ctx, pool, log); err != nil {
+		return fmt.Errorf("remove stored secret key: %w", err)
+	}
 	// Searches wanted albums and follows downloads; Prowlarr and the clients are set up in the web app.
 	go acq.Run(ctx)
 	disc := discovery.New(pool, library.New(pool))

@@ -15,6 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 
 - First-run setup now requires a one-time setup token. The server prints a random token to its log at start while no account exists (or uses `FJOLKA_SETUP_TOKEN`), and the setup form asks for it. Until now the first visitor to the web app could become the admin. Wrong tokens are rate limited per client address; the token lives in memory only and stops working after the setup. Breaking for automated setups that posted to `/api/auth/setup`: add `setupToken`, or use `FJOLKA_ADMIN_USER` and `FJOLKA_ADMIN_PASSWORD`.
+- Login rate limits no longer depend on the client address alone: failures are also counted per username across all addresses (50 in 15 minutes), so a spoofed `X-Forwarded-For` can't give unlimited guesses. A person under attack can be locked out until the window passes. IPv6 clients are grouped by /64, the Subsonic API has its own counters, and successful logins give their count back. Usernames that are too long or contain invalid characters are rejected before any limiter or password hashing work, and the limiter prunes expired entries instead of clearing all counters when it grows large.
+- Changing a password (your own or an admin reset) now revokes all app passwords of that account.
+- Cover candidates, their previews and retouch images are admin only.
+- Demoting an admin takes the same lock as deleting one, so two concurrent changes can't remove the last admin.
+- Added `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy` (not for `/rest/`) and, over HTTPS, `Strict-Transport-Security` headers.
+- The encryption key stored in the database (used when `FJOLKA_SECRET_KEY` is not set) is only deleted after switching to `FJOLKA_SECRET_KEY` once app passwords, download client and Prowlarr secrets are all re-encrypted; before, download client secrets could become unreadable. The startup warning now mentions these secrets.
 
 ## [0.1.0] - 2026-12-17
 

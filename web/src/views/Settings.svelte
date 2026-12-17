@@ -68,7 +68,7 @@
     try {
       await api.changePassword(current, next);
       current = next = "";
-      passwordMsg = m.password_changed();
+      passwordMsg = `${m.password_changed()} ${m.app_passwords_revoked()}`;
     } catch (err) {
       passwordMsg = err instanceof ApiError && err.status === 403 ? m.wrong_current_password() : m[accountError(err)]();
     }
@@ -352,7 +352,7 @@
       await api.updateUser(u.id, { password: resetPassword });
       resetFor = null;
       resetPassword = "";
-      usersMsg = m.saved();
+      usersMsg = `${m.saved()} ${m.app_passwords_revoked()}`;
     } catch (err) {
       usersMsg = m[accountError(err)]();
     }
