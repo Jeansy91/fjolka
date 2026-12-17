@@ -1,0 +1,734 @@
+package acquisition
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jeansy91/fjolka/internal/musicbrainz"
+	"github.com/jeansy91/fjolka/internal/settings"
+	"github.com/jeansy91/fjolka/internal/testdb"
+)
+
+const (
+	radiohead = "a74b1b7f-71a5-4011-9441-d0b5e4122711"
+	okc       = "b1392450-e666-3926-a536-22c65f834433" // OK Computer
+	kidA      = "c1392450-e666-3926-a536-22c65f834433"
+	amnesiac  = "d1392450-e666-3926-a536-22c65f834433"
+	creep     = "e1392450-e666-3926-a536-22c65f834433" // single
+	liveAlb   = "f1392450-e666-3926-a536-22c65f834433" // album + Live
+	ep        = "01392450-e666-3926-a536-22c65f834433"
+	undated   = "02392450-e666-3926-a536-22c65f834433"
+)
+
+// fakeMB answers like MusicBrainz for one artist with seven release groups.
+type fakeMB struct {
+	*httptest.Server
+	mu      sync.Mutex
+	calls   map[string]int
+	queries []string
+	down    bool
+}
+
+func (f *fakeMB) count(key string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls[key]
+}
+
+func (f *fakeMB) setDown(v bool) {
+	f.mu.Lock()
+	f.down = v
+	f.mu.Unlock()
+}
+
+func credit() string {
+	return `"artist-credit":[{"name":"Radiohead","joinphrase":"","artist":{"id":"` + radiohead + `","name":"Radiohead"}}]`
+}
+
+func group(id, title, primary, secondary, date string) string {
+	if secondary == "" {
+		secondary = "[]"
+	}
+	return fmt.Sprintf(`{"id":%q,"title":%q,"primary-type":%q,"secondary-types":%s,"first-release-date":%q,"score":90,%s}`, id, title, primary, secondary, date, credit())
+}
+
+func newFakeMB(t *testing.T) *fakeMB {
+	t.Helper()
+	f := &fakeMB{calls: map[string]int{}}
+	groups := []string{
+		group(okc, "OK Computer", "Album", "", "1997-05-21"),
+		group(kidA, "Kid A", "Album", "", "2000-10-02"),
+		group(amnesiac, "Amnesiac", "Album", "", "2001-06-05"),
+		group(creep, "Creep", "Single", "", "1992-09-21"),
+		group(liveAlb, "I Might Be Wrong", "Album", `["Live"]`, "2001-11-12"),
+		group(ep, "Airbag / How Am I Driving?", "EP", "", "1998-03-23"),
+		group(undated, "Mystery Tape", "Album", "", ""),
+	}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.down {
+			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
+		q := r.URL.Query()
+		switch {
+		case r.URL.Path == "/ws/2/artist" && q.Get("query") != "":
+			f.calls["artist-search"]++
+			f.queries = append(f.queries, q.Get("query"))
+			_, _ = fmt.Fprintf(w, `{"count":1,"artists":[{"id":%q,"name":"Radiohead","sort-name":"Radiohead","type":"Group","score":100,"disambiguation":"UK rock band"}]}`, radiohead)
+		case r.URL.Path == "/ws/2/release-group" && q.Get("query") != "":
+			f.calls["group-search"]++
+			f.queries = append(f.queries, q.Get("query"))
+			_, _ = fmt.Fprintf(w, `{"count":2,"release-groups":[%s,%s]}`, groups[0], groups[1])
+		case r.URL.Path == "/ws/2/release-group" && q.Get("artist") == radiohead:
+			f.calls["browse"]++
+			_, _ = fmt.Fprintf(w, `{"release-group-count":%d,"release-groups":[%s]}`, len(groups), strings.Join(groups, ","))
+		case r.URL.Path == "/ws/2/artist/"+radiohead:
+			f.calls["artist"]++
+			_, _ = fmt.Fprintf(w, `{"id":%q,"name":"Radiohead","sort-name":"Radiohead","type":"Group","disambiguation":"UK rock band"}`, radiohead)
+		case strings.HasPrefix(r.URL.Path, "/ws/2/release-group/"):
+			f.calls["group"]++
+			id := strings.TrimPrefix(r.URL.Path, "/ws/2/release-group/")
+			for _, g := range groups {
+				if strings.Contains(g, `"`+id+`"`) {
+					_, _ = w.Write([]byte(g))
+					return
+				}
+			}
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+type env struct {
+	svc   *Service
+	pool  *pgxpool.Pool
+	mb    *fakeMB
+	admin Actor
+	anna  Actor
+	now   *time.Time
+}
+
+func newEnv(t *testing.T, online bool) *env {
+	t.Helper()
+	pool := testdb.New(t)
+	f := newFakeMB(t)
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	e := &env{pool: pool, mb: f, now: &now}
+	e.svc = New(Options{
+		Pool: pool, Settings: settings.New(pool), MB: musicbrainz.New(musicbrainz.Options{BaseURL: f.URL, Retries: 1, Backoff: time.Millisecond}),
+		Online: online, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return now },
+	})
+	e.admin = Actor{ID: e.user(t, "jens", "admin"), Admin: true}
+	e.anna = Actor{ID: e.user(t, "anna", "user")}
+	return e
+}
+
+func (e *env) user(t *testing.T, name, role string) int64 {
+	t.Helper()
+	var id int64
+	if err := e.pool.QueryRow(context.Background(), `
+		INSERT INTO users (username, username_key, display_name, password_hash, role) VALUES ($1, $1, $1, 'x', $2) RETURNING id`, name, role).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func (e *env) exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if _, err := e.pool.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// libraryAlbum adds an artist with one album; empty IDs stay NULL.
+func (e *env) libraryAlbum(t *testing.T, artist, artistMBID, title, groupMBID string) int64 {
+	t.Helper()
+	var arID, alID int64
+	err := e.pool.QueryRow(context.Background(), `
+		INSERT INTO artists (name, name_key, sort_key, search_key, mbid) VALUES ($1, $1, $1, $1, nullif($2::text, '')::uuid)
+		ON CONFLICT (name_key) DO UPDATE SET name = excluded.name RETURNING id`, artist, artistMBID).Scan(&arID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = e.pool.QueryRow(context.Background(), `
+		INSERT INTO albums (title, artist_id, album_key, sort_key, search_key, release_group_mbid) VALUES ($1, $2, gen_random_uuid()::text, $1, $1, nullif($3::text, '')::uuid) RETURNING id`,
+		title, arID, groupMBID).Scan(&alID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return alID
+}
+
+func statuses(albums []Album) string {
+	var s []string
+	for _, a := range albums {
+		s = append(s, a.Title+"="+a.Status)
+	}
+	return strings.Join(s, ",")
+}
+
+func titles(albums []Album) string {
+	var s []string
+	for _, a := range albums {
+		s = append(s, a.Title)
+	}
+	return strings.Join(s, ",")
+}
+
+func TestSearchMarksWhatIsThere(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+	e.libraryAlbum(t, "Radiohead", radiohead, "OK Computer", okc)
+	e.exec(t, `INSERT INTO monitored_artists (artist_mbid, name) VALUES ($1, 'Radiohead')`, radiohead)
+	// Kid A is waiting for approval.
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := e.svc.Search(ctx, `Radiohead: "OK" (Computer)`, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Artists) != 1 {
+		t.Fatalf("artists: %+v", res.Artists)
+	}
+	a := res.Artists[0]
+	if a.MBID != radiohead || a.LibraryID == nil || !a.Monitored || a.Requested || a.Disambiguation != "UK rock band" {
+		t.Errorf("artist: %+v", a)
+	}
+	if got := statuses(res.Albums); got != "OK Computer=library,Kid A=requested" {
+		t.Errorf("albums: %s", got)
+	}
+	if res.Albums[0].Library == nil || res.Albums[0].Year == nil || *res.Albums[0].Year != 1997 || res.Albums[0].Artist != "Radiohead" {
+		t.Errorf("first album: %+v", res.Albums[0])
+	}
+	// Special characters are escaped, every word has to match.
+	q := e.mb.queries[0]
+	if !strings.Contains(q, `(artist:Radiohead\: OR alias:Radiohead\: OR sortname:Radiohead\:) AND (artist:\"OK\" `) {
+		t.Errorf("query: %s", q)
+	}
+	// Results are cached for later requests.
+	var n int
+	if err := e.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM catalog_artists) + (SELECT count(*) FROM catalog_release_groups)`).Scan(&n); err != nil || n != 3 {
+		t.Errorf("catalog rows: %d %v", n, err)
+	}
+
+	// An empty query asks nobody; a wanted album shows as wanted.
+	before := e.mb.count("artist-search")
+	if r, err := e.svc.Search(ctx, "  ", 8); err != nil || len(r.Artists) != 0 || e.mb.count("artist-search") != before {
+		t.Errorf("empty search: %+v %v", r, err)
+	}
+	e.exec(t, `INSERT INTO wanted_albums (release_group_mbid, title) VALUES ($1, 'Kid A')`, kidA)
+	res, _ = e.svc.Search(ctx, "radiohead", 8)
+	if got := statuses(res.Albums); got != "OK Computer=library,Kid A=wanted" {
+		t.Errorf("albums: %s", got)
+	}
+
+	// MusicBrainz down.
+	e.mb.setDown(true)
+	if _, err := e.svc.Search(ctx, "radiohead", 8); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("down: %v", err)
+	}
+}
+
+func TestSearchOffline(t *testing.T) {
+	e := newEnv(t, false)
+	if _, err := e.svc.Search(context.Background(), "radiohead", 8); !errors.Is(err, ErrOffline) {
+		t.Errorf("offline: %v", err)
+	}
+	if e.svc.Online() {
+		t.Error("Online")
+	}
+	if _, err := e.svc.CreateRequest(context.Background(), e.anna, KindAlbum, kidA); !errors.Is(err, ErrOffline) {
+		t.Errorf("request of unknown album offline: %v", err)
+	}
+	if n := e.mb.count("group") + e.mb.count("browse") + e.mb.count("artist-search"); n != 0 {
+		t.Errorf("%d calls to MusicBrainz while offline", n)
+	}
+}
+
+func TestDiscography(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+	// Library: OK Computer by ID; "Kid A (Deluxe Edition)" without a release group ID, found by title.
+	e.libraryAlbum(t, "Radiohead", radiohead, "OK Computer", okc)
+	e.libraryAlbum(t, "Radiohead", radiohead, "KID A (Deluxe Edition)", "")
+	e.exec(t, `INSERT INTO wanted_albums (release_group_mbid, title) VALUES ($1, 'Creep')`, creep)
+
+	d, err := e.svc.Discography(ctx, strings.ToUpper(radiohead), DiscographyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Artist.Name != "Radiohead" || d.Artist.LibraryID == nil || d.Artist.Monitored || !d.Online || d.Stale {
+		t.Errorf("artist: %+v", d.Artist)
+	}
+	// Newest first, undated last; secondary types and other primary types are split off.
+	if got := statuses(d.Groups.Albums); got != "Amnesiac=none,Kid A=library,OK Computer=library,Mystery Tape=none" {
+		t.Errorf("albums: %s", got)
+	}
+	if got := statuses(d.Groups.Singles); got != "Creep=wanted" {
+		t.Errorf("singles: %s", got)
+	}
+	if got := titles(d.Groups.EPs); got != "Airbag / How Am I Driving?" {
+		t.Errorf("eps: %s", got)
+	}
+	if got := titles(d.Groups.Others); got != "I Might Be Wrong" || d.Groups.Others[0].SecondaryTypes[0] != "Live" {
+		t.Errorf("others: %s", got)
+	}
+	if k := d.Groups.Albums[1]; k.Library == nil || k.Year == nil || *k.Year != 2000 {
+		t.Errorf("Kid A: %+v", k)
+	}
+	if e.mb.count("browse") != 1 || e.mb.count("artist") != 1 {
+		t.Fatalf("calls: %v", e.mb.calls)
+	}
+
+	// The second view comes from the cache.
+	if _, err := e.svc.Discography(ctx, radiohead, DiscographyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if e.mb.count("browse") != 1 {
+		t.Errorf("cache not used: %v", e.mb.calls)
+	}
+	// Only what is missing.
+	m, err := e.svc.Discography(ctx, radiohead, DiscographyOptions{MissingOnly: true})
+	if err != nil || m.Owned != 2 || titles(m.Groups.Albums) != "Amnesiac,Mystery Tape" {
+		t.Errorf("missing: %+v %v", m.Groups.Albums, err)
+	}
+	if e.mb.count("browse") != 1 {
+		t.Errorf("cache not used: %v", e.mb.calls)
+	}
+
+	// After a week MusicBrainz is asked again.
+	*e.now = e.now.Add(DiscographyTTL + time.Hour)
+	if _, err := e.svc.Discography(ctx, radiohead, DiscographyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if e.mb.count("browse") != 2 {
+		t.Errorf("not refreshed: %v", e.mb.calls)
+	}
+	// An explicit refresh ignores the age.
+	if _, err := e.svc.Discography(ctx, radiohead, DiscographyOptions{Refresh: true}); err != nil || e.mb.count("browse") != 3 {
+		t.Errorf("forced refresh: %v %v", e.mb.calls, err)
+	}
+
+	// A stale cache is served while MusicBrainz is down; without lookups too.
+	*e.now = e.now.Add(DiscographyTTL + time.Hour)
+	e.mb.setDown(true)
+	d, err = e.svc.Discography(ctx, radiohead, DiscographyOptions{})
+	if err != nil || !d.Stale || len(d.Groups.Albums) != 4 {
+		t.Errorf("stale: %+v %v", d.Stale, err)
+	}
+	off := New(Options{Pool: e.pool, Settings: settings.New(e.pool), MB: musicbrainz.New(musicbrainz.Options{BaseURL: e.mb.URL}), Online: false, Now: func() time.Time { return *e.now }})
+	d, err = off.Discography(ctx, radiohead, DiscographyOptions{})
+	if err != nil || !d.Stale || d.Online {
+		t.Errorf("offline with cache: %+v %v", d.Stale, err)
+	}
+	// Unknown artist: nothing cached, MusicBrainz down.
+	if _, err := e.svc.Discography(ctx, "11111111-1111-4111-8111-111111111111", DiscographyOptions{}); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("unknown while down: %v", err)
+	}
+	if _, err := off.Discography(ctx, "11111111-1111-4111-8111-111111111111", DiscographyOptions{}); !errors.Is(err, ErrOffline) {
+		t.Errorf("unknown offline: %v", err)
+	}
+	e.mb.setDown(false)
+	if _, err := e.svc.Discography(ctx, "11111111-1111-4111-8111-111111111111", DiscographyOptions{}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown: %v", err)
+	}
+	if _, err := e.svc.Discography(ctx, "nope", DiscographyOptions{}); !errors.Is(err, ErrBadID) {
+		t.Errorf("bad id: %v", err)
+	}
+}
+
+func TestMissingForLibraryArtist(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+	e.libraryAlbum(t, "Radiohead", radiohead, "OK Computer", okc)
+	e.libraryAlbum(t, "Nobody", "", "Nothing", "")
+	var rh, nobody int64
+	_ = e.pool.QueryRow(ctx, `SELECT id FROM artists WHERE name = 'Radiohead'`).Scan(&rh)
+	_ = e.pool.QueryRow(ctx, `SELECT id FROM artists WHERE name = 'Nobody'`).Scan(&nobody)
+
+	d, err := e.svc.Missing(ctx, rh)
+	if err != nil || d.Owned != 1 || titles(d.Groups.Albums) != "Amnesiac,Kid A,Mystery Tape" {
+		t.Fatalf("missing: %+v %v", d.Groups.Albums, err)
+	}
+	if _, err := e.svc.Missing(ctx, nobody); !errors.Is(err, ErrNoMBID) {
+		t.Errorf("no mbid: %v", err)
+	}
+	if _, err := e.svc.Missing(ctx, 9999); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown: %v", err)
+	}
+}
+
+func TestRequestApprovalFlow(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+
+	req, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, strings.ToUpper(amnesiac))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Title and artist come from MusicBrainz, not from the caller.
+	if req.Status != RequestPending || req.Title != "Amnesiac" || req.Artist != "Radiohead" || req.User.Name != "anna" ||
+		req.ReleaseGroupMBID == nil || *req.ReleaseGroupMBID != amnesiac || req.ArtistMBID == nil || *req.ArtistMBID != radiohead || req.DecidedBy != nil {
+		t.Errorf("request: %+v", req)
+	}
+	if w, _ := e.svc.WantedAlbums(ctx); len(w) != 0 {
+		t.Errorf("wanted before approval: %+v", w)
+	}
+	// Same thing again, by anybody, is refused while it is open.
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac); !errors.Is(err, ErrRequested) {
+		t.Errorf("duplicate: %v", err)
+	}
+	if _, err := e.svc.CreateRequest(ctx, e.admin, KindAlbum, amnesiac); !errors.Is(err, ErrRequested) {
+		t.Errorf("duplicate by admin: %v", err)
+	}
+	in, _ := e.svc.Info(ctx, e.admin)
+	if in.Pending != 1 || in.Remaining != -1 {
+		t.Errorf("admin info: %+v", in)
+	}
+
+	got, err := e.svc.Decide(ctx, e.admin.ID, req.ID, true, "  enjoy  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != RequestApproved || got.DecidedBy == nil || got.DecidedBy.Name != "jens" || got.DecidedAt == nil || got.Note != "enjoy" {
+		t.Errorf("approved: %+v", got)
+	}
+	w, _ := e.svc.WantedAlbums(ctx)
+	if len(w) != 1 || w[0].MBID != amnesiac || w[0].Status != "wanted" || w[0].RequestedBy == nil || w[0].RequestedBy.Name != "anna" ||
+		w[0].Year == nil || *w[0].Year != 2001 || w[0].PrimaryType != "Album" {
+		t.Errorf("wanted: %+v", w)
+	}
+	// Decided requests can't be decided or cancelled again; wanted ones can't be requested.
+	if _, err := e.svc.Decide(ctx, e.admin.ID, req.ID, false, ""); !errors.Is(err, ErrNotPending) {
+		t.Errorf("decide twice: %v", err)
+	}
+	if err := e.svc.Cancel(ctx, e.anna.ID, req.ID); !errors.Is(err, ErrNotPending) {
+		t.Errorf("cancel approved: %v", err)
+	}
+	if _, err := e.svc.CreateRequest(ctx, e.admin, KindAlbum, amnesiac); !errors.Is(err, ErrWanted) {
+		t.Errorf("wanted: %v", err)
+	}
+	if _, err := e.svc.Decide(ctx, e.admin.ID, 9999, true, ""); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown: %v", err)
+	}
+
+	// Rejection leaves nothing wanted and the album can be asked for again.
+	e.exec(t, `DELETE FROM wanted_albums`)
+	req, _ = e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac)
+	if got, err = e.svc.Decide(ctx, e.admin.ID, req.ID, false, "not now"); err != nil || got.Status != RequestRejected || got.Note != "not now" {
+		t.Fatalf("reject: %+v %v", got, err)
+	}
+	if w, _ := e.svc.WantedAlbums(ctx); len(w) != 0 {
+		t.Errorf("wanted after rejection: %+v", w)
+	}
+	// Cancelling: only the owner, only while pending.
+	req, err = e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Cancel(ctx, e.admin.ID, req.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("cancel foreign: %v", err)
+	}
+	if err := e.svc.Cancel(ctx, e.anna.ID, req.ID); err != nil {
+		t.Errorf("cancel: %v", err)
+	}
+	if err := e.svc.Cancel(ctx, e.anna.ID, 9999); !errors.Is(err, ErrNotFound) {
+		t.Errorf("cancel unknown: %v", err)
+	}
+
+	// Lists: own, all, by status; newest first.
+	mine, _ := e.svc.Requests(ctx, ListOptions{UserID: e.anna.ID})
+	if len(mine) != 3 || mine[0].Status != RequestCancelled || mine[2].Status != RequestApproved {
+		t.Errorf("own: %+v", mine)
+	}
+	if none, _ := e.svc.Requests(ctx, ListOptions{UserID: e.admin.ID}); len(none) != 0 {
+		t.Errorf("admin has requests: %+v", none)
+	}
+	if rej, _ := e.svc.Requests(ctx, ListOptions{Status: RequestRejected}); len(rej) != 1 {
+		t.Errorf("rejected: %+v", rej)
+	}
+}
+
+func TestAdminAndNoApproval(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+
+	// Admins are approved right away, and the album is wanted.
+	r, err := e.svc.CreateRequest(ctx, e.admin, KindAlbum, amnesiac)
+	if err != nil || r.Status != RequestApproved || r.DecidedBy == nil || r.DecidedBy.ID != e.admin.ID {
+		t.Fatalf("admin request: %+v %v", r, err)
+	}
+	if w, _ := e.svc.WantedAlbums(ctx); len(w) != 1 {
+		t.Errorf("wanted: %+v", w)
+	}
+
+	// With approval off members are approved too (no decider).
+	never := ApprovalNever
+	if err := e.svc.SetSettings(ctx, &never, nil); err != nil {
+		t.Fatal(err)
+	}
+	r, err = e.svc.CreateRequest(ctx, e.anna, KindArtist, radiohead)
+	if err != nil || r.Status != RequestApproved || r.DecidedBy != nil || r.DecidedAt == nil {
+		t.Fatalf("member request: %+v %v", r, err)
+	}
+	m, _ := e.svc.MonitoredArtists(ctx)
+	if len(m) != 1 || m[0].MBID != radiohead || !m[0].MonitorNew || m[0].AddedBy == nil || m[0].AddedBy.Name != "anna" || m[0].LibraryID != nil {
+		t.Errorf("monitored: %+v", m)
+	}
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindArtist, radiohead); !errors.Is(err, ErrMonitored) {
+		t.Errorf("monitored again: %v", err)
+	}
+}
+
+func TestRequestRefusals(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+	e.libraryAlbum(t, "Radiohead", radiohead, "OK Computer", okc)
+	e.exec(t, `INSERT INTO catalog_release_groups (mbid, title, artist_name) VALUES ($1, 'OK Computer', 'Radiohead')`, okc)
+
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, okc); !errors.Is(err, ErrInLibrary) {
+		t.Errorf("in library: %v", err)
+	}
+	if _, err := e.svc.CreateRequest(ctx, e.anna, "track", okc); !errors.Is(err, ErrBadKind) {
+		t.Errorf("kind: %v", err)
+	}
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, "1234"); !errors.Is(err, ErrBadID) {
+		t.Errorf("id: %v", err)
+	}
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, "11111111-1111-4111-8111-111111111111"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown: %v", err)
+	}
+	// A library artist can be monitored (that is how new releases are followed).
+	req, err := e.svc.CreateRequest(ctx, e.anna, KindArtist, radiohead)
+	if err != nil || req.Artist != "Radiohead" {
+		t.Fatalf("artist request: %+v %v", req, err)
+	}
+	if _, err := e.svc.CreateRequest(ctx, e.admin, KindArtist, radiohead); !errors.Is(err, ErrRequested) {
+		t.Errorf("artist duplicate: %v", err)
+	}
+	// Approving an album that reached the library meanwhile wants nothing.
+	e.exec(t, `INSERT INTO catalog_release_groups (mbid, title, artist_name) VALUES ($1, 'Kid A', 'Radiohead')`, kidA)
+	r2, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.libraryAlbum(t, "Radiohead", radiohead, "Kid A", kidA)
+	if _, err := e.svc.Decide(ctx, e.admin.ID, r2.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := e.svc.WantedAlbums(ctx); len(w) != 0 {
+		t.Errorf("wanted: %+v", w)
+	}
+}
+
+func TestWeeklyQuota(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+	two := 2
+	if err := e.svc.SetSettings(ctx, nil, &two); err != nil {
+		t.Fatal(err)
+	}
+	r1, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac)
+	if err != nil {
+		t.Fatal(err)
+	}
+	*e.now = e.now.Add(24 * time.Hour)
+	e.exec(t, `INSERT INTO catalog_release_groups (mbid, title, artist_name) VALUES ($1, 'Kid A', 'Radiohead'), ($2, 'Creep', 'Radiohead')`, kidA, creep)
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA); err != nil {
+		t.Fatal(err)
+	}
+	in, _ := e.svc.Info(ctx, e.anna)
+	if in.Used != 2 || in.Remaining != 0 || in.WeeklyQuota != 2 || in.ResetsAt == nil || !in.ResetsAt.Equal(r1.CreatedAt.Add(QuotaWindow)) {
+		t.Errorf("info: %+v", in)
+	}
+	_, err = e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep)
+	var qe *QuotaError
+	if !errors.Is(err, ErrQuota) || !errors.As(err, &qe) || qe.Limit != 2 || qe.Used != 2 || !qe.ResetsAt.Equal(r1.CreatedAt.Add(QuotaWindow)) {
+		t.Fatalf("quota: %v", err)
+	}
+	// Duplicates are reported before the quota; admins have none.
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA); !errors.Is(err, ErrRequested) {
+		t.Errorf("duplicate at quota: %v", err)
+	}
+	if _, err := e.svc.CreateRequest(ctx, e.admin, KindAlbum, creep); err != nil {
+		t.Errorf("admin: %v", err)
+	}
+	e.exec(t, `DELETE FROM wanted_albums`)
+	// Cancelling gives the request back; so does time.
+	if err := e.svc.Cancel(ctx, e.anna.ID, r1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep); err != nil {
+		t.Errorf("after cancel: %v", err)
+	}
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac); !errors.Is(err, ErrQuota) {
+		t.Errorf("full again: %v", err)
+	}
+	*e.now = e.now.Add(QuotaWindow)
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac); err != nil {
+		t.Errorf("a week later: %v", err)
+	}
+}
+
+func TestSettings(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+	st, err := e.svc.Settings(ctx)
+	if err != nil || st.Approval != ApprovalAlways || st.WeeklyQuota != 0 {
+		t.Fatalf("defaults: %+v %v", st, err)
+	}
+	never, five := ApprovalNever, 5
+	if err := e.svc.SetSettings(ctx, &never, &five); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ = e.svc.Settings(ctx); st.Approval != ApprovalNever || st.WeeklyQuota != 5 {
+		t.Errorf("stored: %+v", st)
+	}
+	bad, neg, big := "sometimes", -1, MaxWeeklyQuota+1
+	for _, c := range []struct {
+		a *string
+		q *int
+	}{{&bad, nil}, {nil, &neg}, {nil, &big}} {
+		if err := e.svc.SetSettings(ctx, c.a, c.q); !errors.Is(err, ErrBadSettings) {
+			t.Errorf("bad settings accepted: %v", err)
+		}
+	}
+	if st, _ = e.svc.Settings(ctx); st.Approval != ApprovalNever || st.WeeklyQuota != 5 {
+		t.Errorf("changed by bad update: %+v", st)
+	}
+	// Garbage in the table falls back to the defaults.
+	e.exec(t, `INSERT INTO settings (key, value) VALUES ('requests.approval', 'x') ON CONFLICT (key) DO UPDATE SET value = 'x'`)
+	e.exec(t, `INSERT INTO settings (key, value) VALUES ('requests.weekly_quota', 'many') ON CONFLICT (key) DO UPDATE SET value = 'many'`)
+	if st, _ = e.svc.Settings(ctx); st.Approval != ApprovalAlways || st.WeeklyQuota != 0 {
+		t.Errorf("garbage: %+v", st)
+	}
+}
+
+func TestMonitoredAndWanted(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+	e.exec(t, `INSERT INTO monitored_artists (artist_mbid, name, added_by) VALUES ($1, 'Radiohead', $2), ('11111111-1111-4111-8111-111111111111', 'Aphex Twin', NULL)`, radiohead, e.admin.ID)
+	m, _ := e.svc.MonitoredArtists(ctx)
+	if len(m) != 2 || m[0].Name != "Aphex Twin" || m[0].AddedBy != nil || m[1].AddedBy == nil {
+		t.Errorf("monitored: %+v", m)
+	}
+	if err := e.svc.SetMonitorNew(ctx, radiohead, false); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ = e.svc.MonitoredArtists(ctx); m[1].MonitorNew {
+		t.Error("monitorNew not changed")
+	}
+	if err := e.svc.RemoveMonitored(ctx, radiohead); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.RemoveMonitored(ctx, radiohead); !errors.Is(err, ErrNotFound) {
+		t.Errorf("remove twice: %v", err)
+	}
+	if err := e.svc.SetMonitorNew(ctx, radiohead, true); !errors.Is(err, ErrNotFound) {
+		t.Errorf("set removed: %v", err)
+	}
+	if err := e.svc.RemoveMonitored(ctx, "x"); !errors.Is(err, ErrBadID) {
+		t.Errorf("bad id: %v", err)
+	}
+
+	e.exec(t, `INSERT INTO wanted_albums (release_group_mbid, title, first_release_date) VALUES ($1, 'Kid A', '2000-10-02')`, kidA)
+	w, _ := e.svc.WantedAlbums(ctx)
+	if len(w) != 1 || w[0].Year == nil || *w[0].Year != 2000 || w[0].RequestedBy != nil {
+		t.Errorf("wanted: %+v", w)
+	}
+	if err := e.svc.RemoveWanted(ctx, kidA); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.RemoveWanted(ctx, kidA); !errors.Is(err, ErrNotFound) {
+		t.Errorf("remove wanted twice: %v", err)
+	}
+	// A deleted account keeps what it requested, but its requests go.
+	e.exec(t, `INSERT INTO wanted_albums (release_group_mbid, title, requested_by) VALUES ($1, 'Kid A', $2)`, kidA, e.anna.ID)
+	e.exec(t, `DELETE FROM users WHERE id = $1`, e.anna.ID)
+	if w, _ = e.svc.WantedAlbums(ctx); len(w) != 1 || w[0].RequestedBy != nil {
+		t.Errorf("wanted after delete: %+v", w)
+	}
+}
+
+func TestCover(t *testing.T) {
+	var hits int
+	caa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		switch r.URL.Path {
+		case "/release-group/" + okc + "/front-250":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte("jpeg"))
+		case "/release-group/" + okc + "/front-500":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte("bigger"))
+		case "/release-group/" + kidA + "/front-250":
+			w.Header().Set("Content-Type", "image/svg+xml")
+			_, _ = w.Write([]byte("<svg/>"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer caa.Close()
+	ctx := context.Background()
+	s := New(Options{Online: true, CoverArtURL: caa.URL + "/", Version: "1"})
+	data, typ, err := s.Cover(ctx, strings.ToUpper(okc), 0)
+	if err != nil || string(data) != "jpeg" || typ != "image/jpeg" {
+		t.Fatalf("cover: %q %q %v", data, typ, err)
+	}
+	if _, _, err := s.Cover(ctx, okc, 250); err != nil || hits != 1 {
+		t.Errorf("not cached: %d %v", hits, err)
+	}
+	if data, _, _ := s.Cover(ctx, okc, 500); string(data) != "bigger" {
+		t.Errorf("500: %q", data)
+	}
+	if _, _, err := s.Cover(ctx, amnesiac, 250); !errors.Is(err, ErrNoCover) {
+		t.Errorf("missing: %v", err)
+	}
+	if _, _, err := s.Cover(ctx, amnesiac, 250); !errors.Is(err, ErrNoCover) || hits != 3 {
+		t.Errorf("miss not cached: %d %v", hits, err)
+	}
+	if _, _, err := s.Cover(ctx, kidA, 250); err == nil || errors.Is(err, ErrNoCover) {
+		t.Errorf("svg accepted: %v", err)
+	}
+	if _, _, err := s.Cover(ctx, "x", 250); !errors.Is(err, ErrBadID) {
+		t.Errorf("bad id: %v", err)
+	}
+	off := New(Options{Online: false, CoverArtURL: caa.URL})
+	if _, _, err := off.Cover(ctx, okc, 250); !errors.Is(err, ErrOffline) {
+		t.Errorf("offline: %v", err)
+	}
+}
+
+func TestTitleKey(t *testing.T) {
+	for _, c := range [][2]string{
+		{"OK Computer", "ok computer"}, {"Kid A (Deluxe Edition)", "kid a"}, {"  Björk  [2xCD] ", "bjork"},
+		// A bracket at the start is part of the title.
+		{"(What's the Story) Morning Glory?", "(what's the story) morning glory?"},
+	} {
+		if got := titleKey(c[0]); got != c[1] {
+			t.Errorf("titleKey(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+	if got := titleKey("(untitled)"); got != "(untitled)" {
+		t.Errorf("only brackets: %q", got)
+	}
+}

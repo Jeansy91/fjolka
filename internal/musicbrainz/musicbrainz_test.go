@@ -3,6 +3,7 @@ package musicbrainz
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -232,5 +233,93 @@ func TestReleasesOfGroup(t *testing.T) {
 	r := rels[0]
 	if r.Disambiguation != "clean" || r.Country != "US" || !r.CoverArt.Front || r.CoverArt.Count != 2 || r.Packaging != "Jewel Case" {
 		t.Errorf("release: %+v", r)
+	}
+}
+
+func TestReleaseGroups(t *testing.T) {
+	const artist = "a74b1b7f-71a5-4011-9441-d0b5e4122711"
+	var offsets []string
+	var searched string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case r.URL.Path == "/ws/2/release-group" && q.Get("artist") == artist:
+			if !strings.Contains(r.URL.RawQuery, "inc=artist-credits") || q.Get("limit") != "100" {
+				t.Errorf("browse query: %s", r.URL.RawQuery)
+			}
+			offsets = append(offsets, q.Get("offset"))
+			// 130 release groups in two pages.
+			start, n := 0, 100
+			if q.Get("offset") == "100" {
+				start, n = 100, 30
+			}
+			var b strings.Builder
+			for i := start; i < start+n; i++ {
+				if i > start {
+					b.WriteString(",")
+				}
+				fmt.Fprintf(&b, `{"id":"00000000-0000-4000-8000-%012d","title":"Release %d","primary-type":"Album","secondary-types":["Live"],"first-release-date":"199%d-05",
+				  "artist-credit":[{"name":"Radiohead","joinphrase":"","artist":{"id":%q,"name":"Radiohead"}}]}`, i, i, i%10, artist)
+			}
+			fmt.Fprintf(w, `{"release-group-count":130,"release-group-offset":%s,"release-groups":[%s]}`, q.Get("offset"), b.String())
+		case r.URL.Path == "/ws/2/release-group" && q.Get("artist") != "":
+			http.NotFound(w, r)
+		case r.URL.Path == "/ws/2/release-group":
+			searched = q.Get("query")
+			_, _ = w.Write([]byte(`{"count":1,"release-groups":[{"id":"b1392450-e666-3926-a536-22c65f834433","score":100,"title":"OK Computer","primary-type":"Album",
+			  "first-release-date":"1997-05-21","artist-credit":[{"name":"Radiohead","artist":{"id":"` + artist + `","name":"Radiohead"}}]}]}`))
+		case r.URL.Path == "/ws/2/release-group/b1392450-e666-3926-a536-22c65f834433":
+			if !strings.Contains(r.URL.RawQuery, "inc=artist-credits") {
+				t.Errorf("lookup query: %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"id":"b1392450-e666-3926-a536-22c65f834433","title":"OK Computer","primary-type":"Album","first-release-date":"1997-05-21",
+			  "artist-credit":[{"name":"Radiohead","artist":{"id":"` + artist + `","name":"Radiohead"}}]}`))
+		case r.URL.Path == "/ws/2/artist/"+artist:
+			_, _ = w.Write([]byte(`{"id":"` + artist + `","name":"Radiohead","type":"Group","disambiguation":"UK rock band"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := New(Options{BaseURL: srv.URL})
+	ctx := context.Background()
+
+	groups, err := c.ReleaseGroupsOfArtist(ctx, artist)
+	if err != nil || len(groups) != 130 {
+		t.Fatalf("browse: %d %v", len(groups), err)
+	}
+	if strings.Join(offsets, ",") != "0,100" {
+		t.Errorf("offsets: %v", offsets)
+	}
+	g := groups[7]
+	if g.Title != "Release 7" || g.PrimaryType != "Album" || len(g.SecondaryTypes) != 1 || g.SecondaryTypes[0] != "Live" ||
+		g.FirstReleaseDate != "1997-05" || g.Year() != 1997 || CreditName(g.ArtistCredit) != "Radiohead" {
+		t.Errorf("release group: %+v", g)
+	}
+
+	found, err := c.SearchReleaseGroups(ctx, `releasegroup:`+Quote("OK Computer"), 5)
+	if err != nil || len(found) != 1 || found[0].Score != 100 || found[0].Year() != 1997 {
+		t.Errorf("search: %v %v", found, err)
+	}
+	if searched != `releasegroup:"OK Computer"` {
+		t.Errorf("query %q", searched)
+	}
+
+	one, err := c.ReleaseGroupByID(ctx, "b1392450-e666-3926-a536-22c65f834433")
+	if err != nil || one.Title != "OK Computer" || CreditName(one.ArtistCredit) != "Radiohead" {
+		t.Errorf("lookup: %+v %v", one, err)
+	}
+	a, err := c.ArtistByID(ctx, artist)
+	if err != nil || a.Name != "Radiohead" || a.Type != "Group" || a.Disambiguation != "UK rock band" {
+		t.Errorf("artist: %+v %v", a, err)
+	}
+	if _, err := c.ArtistByID(ctx, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown artist: %v", err)
+	}
+	if _, err := c.ReleaseGroupsOfArtist(ctx, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown artist browse: %v", err)
+	}
+	if (ReleaseGroup{}).Year() != 0 {
+		t.Error("empty date should have no year")
 	}
 }

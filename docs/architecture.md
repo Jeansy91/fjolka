@@ -84,7 +84,7 @@ Without the analyzer (e.g. on a Pi), discovery keeps working through tags and th
 
 ## Acquisition (Lidarr replacement)
 
-1. Users monitor artists or albums, or request them from discovery. Admins can require approval or set per-user quotas.
+1. Users monitor artists or albums, or request them from discovery. Admins can require approval or set per-user quotas (implemented, see [acquisition.md](acquisition.md)).
 2. Fjolka searches via the **Prowlarr** API (Torznab/Newznab) and optionally **slskd** (Soulseek, off by default).
 3. The best result according to the **quality profile** (e.g. FLAC preferred, MP3 320 fallback) goes to **qBittorrent** or **SABnzbd**.
 4. The **importer** matches the release against MusicBrainz, tags, renames and moves it into the library.
@@ -101,7 +101,7 @@ Without the analyzer (e.g. on a Pi), discovery keeps working through tags and th
 - `similarity_edges` (from, to, source, weight)
 - `embeddings` (recording, model, vector)
 - `catalog_items` (known entities not in the library, e.g. for previews and requests)
-- `wanted`, `requests`, `downloads`, `quality_profiles`
+- `requests`, `wanted_albums`, `monitored_artists`, `catalog_artists`, `catalog_release_groups` (see [acquisition.md](acquisition.md)); later `downloads`, `quality_profiles`
 
 ## Performance plan
 

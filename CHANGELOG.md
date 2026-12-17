@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Wishes: search MusicBrainz for artists and albums outside the library and request them per profile, with admin approval (optional) and a weekly quota; monitored artists, wanted albums and a "missing from your library" section on artist pages. Downloading follows in a later release.
+
 ## [0.1.0] - 2026-12-17
 
 First public release. Fjolka is a self-hosted music server for your own library with a focus on discovery: radios, daily mixes and similar artists built from your own listening. This release covers milestones 1 to 5 of the [roadmap](docs/roadmap.md); downloading and requesting music is not part of it yet.

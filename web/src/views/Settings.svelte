@@ -1,6 +1,6 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, accountError, ApiError, type AppPassword, type ArtworkSettings, type CoverPreference, type DiscoverySettings, type DiscoveryStatus, type MetadataStatus, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
+  import { api, accountError, ApiError, type AppPassword, type ArtworkSettings, type CoverPreference, type DiscoverySettings, type DiscoveryStatus, type MetadataStatus, type RequestSettings, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
   import { number } from "../lib/format";
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
@@ -20,6 +20,7 @@
       { id: "password", label: m.password_section(), icon: "lock", admin: false },
       { id: "apps", label: m.apps_section(), icon: "phone", admin: false },
       { id: "library", label: m.library_section(), icon: "disc", admin: true },
+      { id: "requests", label: m.requests_section(), icon: "inbox", admin: true },
       { id: "people", label: m.users_section(), icon: "people", admin: true },
     ].filter((s) => !s.admin || session.isAdmin) as { id: SettingsSection; label: string; icon: IconName }[],
   );
@@ -207,6 +208,44 @@
     }
   }
   const albumPercent = $derived(meta && meta.albums.total > 0 ? Math.round((meta.albums.matched / meta.albums.total) * 100) : 0);
+
+  // Requests (admin)
+  let reqSettings = $state<RequestSettings | null>(null);
+  let reqQuota = $state("0");
+  let reqMsg = $state("");
+  let reqOnline = $state(true);
+  $effect(() => {
+    if (active !== "requests") return;
+    api.requestSettings().then((s) => {
+      reqSettings = s;
+      reqQuota = String(s.weeklyQuota);
+    }).catch(() => {});
+    api.requestsInfo().then((i) => (reqOnline = i.online)).catch(() => {});
+  });
+  async function setApproval(approval: "always" | "never") {
+    if (reqSettings?.approval === approval) return;
+    try {
+      reqSettings = await api.setRequestSettings({ approval });
+      reqMsg = m.saved();
+    } catch {
+      reqMsg = m.error_generic();
+    }
+  }
+  async function saveQuota(e: SubmitEvent) {
+    e.preventDefault();
+    const n = Number(reqQuota);
+    if (!Number.isInteger(n) || n < 0 || n > 1000) {
+      reqMsg = m.error_generic();
+      return;
+    }
+    try {
+      reqSettings = await api.setRequestSettings({ weeklyQuota: n });
+      reqQuota = String(reqSettings.weeklyQuota);
+      reqMsg = m.saved();
+    } catch {
+      reqMsg = m.error_generic();
+    }
+  }
 
   // People (admin)
   let users = $state<User[]>([]);
@@ -627,6 +666,35 @@
           {/if}
         </section>
         <RetouchCard />
+      {:else if active === "requests"}
+        <section class="card">
+          <h2>{m.req_set_title()}</h2>
+          {#if reqSettings}
+            <fieldset>
+              <legend>{m.req_set_approval()}</legend>
+              <div class="options">
+                {#each [["always", m.req_set_always(), m.req_set_always_hint()], ["never", m.req_set_never(), m.req_set_never_hint()]] as [value, label, hint] (value)}
+                  <label class="option" class:on={reqSettings.approval === value}>
+                    <input type="radio" name="approval" {value} checked={reqSettings.approval === value} onchange={() => setApproval(value as "always" | "never")} />
+                    <span><strong>{label}</strong><small class="muted">{hint}</small></span>
+                  </label>
+                {/each}
+              </div>
+            </fieldset>
+            <form onsubmit={saveQuota}>
+              <label>
+                <span>{m.req_set_quota()}</span>
+                <input bind:value={reqQuota} type="number" inputmode="numeric" min="0" max="1000" step="1" />
+                <small class="muted">{m.req_set_quota_hint()}</small>
+              </label>
+              <div class="row">
+                <button type="submit" class="btn btn-secondary" disabled={reqQuota === String(reqSettings.weeklyQuota)}>{m.save()}</button>
+                {#if reqMsg}<span class="muted" role="status">{reqMsg}</span>{/if}
+              </div>
+            </form>
+            {#if !reqOnline}<p class="note">{m.req_set_offline()}</p>{/if}
+          {/if}
+        </section>
       {:else if active === "people"}
         <section class="card">
           <div class="head">
