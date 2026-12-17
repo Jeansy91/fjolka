@@ -4,7 +4,7 @@
   import { player } from "../lib/player.svelte";
   import { prefs } from "../lib/prefs.svelte";
   import { toast } from "../lib/toast.svelte";
-  import AlbumCard from "../components/AlbumCard.svelte";
+  import AlbumRow from "../components/AlbumRow.svelte";
   import ArtistAvatar from "../components/ArtistAvatar.svelte";
   import Icon from "../components/Icon.svelte";
   import MissingAlbums from "../components/MissingAlbums.svelte";
@@ -177,12 +177,7 @@
 
     {#if artist.albums.length}
       <section>
-        <h2 class="section-title">{m.artist_albums()}</h2>
-        <div class="album-grid">
-          {#each artist.albums as album (album.id)}
-            <AlbumCard {album} />
-          {/each}
-        </div>
+        <AlbumRow title={m.artist_albums()} albums={artist.albums} href={`/artists/${artist.id}/albums`} />
       </section>
     {/if}
 
@@ -231,12 +226,7 @@
 
     {#if artist.appearsOn.length}
       <section>
-        <h2 class="section-title">{m.appears_on()}</h2>
-        <div class="album-grid">
-          {#each artist.appearsOn as album (album.id)}
-            <AlbumCard {album} />
-          {/each}
-        </div>
+        <AlbumRow title={m.appears_on()} albums={artist.appearsOn} href={`/artists/${artist.id}/albums?appearsOn`} />
       </section>
     {/if}
   </div>

@@ -16,6 +16,7 @@ export type Route =
   | { name: "library"; tab: LibraryTab; sort: "title" | "recent" }
   | { name: "album"; id: number }
   | { name: "artist"; id: number }
+  | { name: "artistAlbums"; id: number }
   | { name: "search"; q: string }
   | { name: "mix"; id: number }
   | { name: "radio" }
@@ -40,7 +41,9 @@ function parse(url: URL): Route {
     case "albums":
       return Number.isInteger(id) && id > 0 ? { name: "album", id } : { name: "notfound" };
     case "artists":
-      return Number.isInteger(id) && id > 0 ? { name: "artist", id } : { name: "notfound" };
+      if (!(Number.isInteger(id) && id > 0)) return { name: "notfound" };
+      if (parts[2] === "albums" && parts.length === 3) return { name: "artistAlbums", id };
+      return parts.length > 2 ? { name: "notfound" } : { name: "artist", id };
     case "mixes":
       return Number.isInteger(id) && id > 0 ? { name: "mix", id } : { name: "notfound" };
     case "search":

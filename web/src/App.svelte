@@ -14,6 +14,7 @@
   import RequestArtist from "./views/RequestArtist.svelte";
   import Library from "./views/Library.svelte";
   import AlbumView from "./views/AlbumView.svelte";
+  import ArtistAlbums from "./views/ArtistAlbums.svelte";
   import ArtistView from "./views/ArtistView.svelte";
   import SearchView from "./views/SearchView.svelte";
   import NotFound from "./views/NotFound.svelte";
@@ -53,6 +54,8 @@
       <AlbumView id={route.id} />
     {:else if route.name === "artist"}
       <ArtistView id={route.id} />
+    {:else if route.name === "artistAlbums"}
+      <ArtistAlbums id={route.id} />
     {:else if route.name === "search"}
       <SearchView q={route.q} />
     {:else if route.name === "mix"}
