@@ -1,10 +1,11 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, accountError, ApiError, type ArtworkSettings, type CoverPreference, type DiscoverySettings, type DiscoveryStatus, type MetadataStatus, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
+  import { api, accountError, ApiError, type AppPassword, type ArtworkSettings, type CoverPreference, type DiscoverySettings, type DiscoveryStatus, type MetadataStatus, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
   import { number } from "../lib/format";
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
   import { session } from "../lib/session.svelte";
+  import { toast } from "../lib/toast.svelte";
   import { qualities, streaming, type Quality } from "../lib/stream.svelte";
   import Icon, { type IconName } from "../components/Icon.svelte";
   import RetouchCard from "../components/RetouchCard.svelte";
@@ -17,6 +18,7 @@
       { id: "appearance", label: m.appearance_section(), icon: "palette", admin: false },
       { id: "playback", label: m.playback_section(), icon: "headphones", admin: false },
       { id: "password", label: m.password_section(), icon: "lock", admin: false },
+      { id: "apps", label: m.apps_section(), icon: "phone", admin: false },
       { id: "library", label: m.library_section(), icon: "disc", admin: true },
       { id: "people", label: m.users_section(), icon: "people", admin: true },
     ].filter((s) => !s.admin || session.isAdmin) as { id: SettingsSection; label: string; icon: IconName }[],
@@ -66,6 +68,55 @@
       passwordMsg = m.password_changed();
     } catch (err) {
       passwordMsg = err instanceof ApiError && err.status === 403 ? m.wrong_current_password() : m[accountError(err)]();
+    }
+  }
+
+
+  // Apps (Subsonic app passwords)
+  let appList = $state<AppPassword[]>([]);
+  let appMax = $state(20);
+  let appName = $state("");
+  let appMsg = $state("");
+  let newSecret = $state<{ name: string; secret: string } | null>(null);
+  let confirmRevoke = $state<number | null>(null);
+  const serverUrl = typeof window === "undefined" ? "" : window.location.origin;
+  const loadApps = () =>
+    api
+      .appPasswords()
+      .then((r) => ((appList = r.items), (appMax = r.max)))
+      .catch(() => (appMsg = m.error_generic()));
+  $effect(() => {
+    if (active === "apps") loadApps();
+    else newSecret = null; // a secret is never kept around after leaving the section
+  });
+  async function createApp(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      const created = await api.createAppPassword(appName.trim());
+      newSecret = { name: created.name, secret: created.secret };
+      appName = "";
+      appMsg = "";
+      await loadApps();
+    } catch (err) {
+      appMsg = err instanceof ApiError && err.status === 400 ? m.apps_name_invalid() : err instanceof ApiError && err.status === 409 ? m.apps_limit({ max: String(appMax) }) : m.error_generic();
+    }
+  }
+  async function revokeApp(a: AppPassword) {
+    try {
+      await api.revokeAppPassword(a.id);
+      confirmRevoke = null;
+      appMsg = "";
+      await loadApps();
+    } catch {
+      appMsg = m.error_generic();
+    }
+  }
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.show(m.apps_copied());
+    } catch {
+      /* no clipboard access (plain HTTP): the text can still be selected */
     }
   }
 
@@ -332,6 +383,77 @@
             <div class="row">
               <button type="submit" class="btn btn-primary">{m.save()}</button>
               {#if passwordMsg}<span class="muted" role="status">{passwordMsg}</span>{/if}
+            </div>
+          </form>
+        </section>
+      {:else if active === "apps" && session.user}
+        <section class="card">
+          <h2>{m.apps_section()}</h2>
+          <p class="muted">{m.apps_intro()}</p>
+          <div class="connect">
+            <div class="copyfield">
+              <span class="label">{m.apps_server_url()}</span>
+              <span class="value num">{serverUrl}</span>
+              <button type="button" class="btn btn-quiet" onclick={() => copy(serverUrl)}><Icon name="copy" />{m.apps_copy()}</button>
+            </div>
+            <div class="copyfield">
+              <span class="label">{m.username()}</span>
+              <span class="value num">{session.user.username}</span>
+              <button type="button" class="btn btn-quiet" onclick={() => copy(session.user!.username)}><Icon name="copy" />{m.apps_copy()}</button>
+            </div>
+          </div>
+        </section>
+        <section class="card">
+          <h2>{m.apps_list_title()}</h2>
+          {#if newSecret}
+            <div class="secret" role="status">
+              <strong>{m.apps_new_title()} · {newSecret.name}</strong>
+              <div class="secret-row">
+                <code class="secret-value" data-testid="app-secret">{newSecret.secret}</code>
+                <button type="button" class="btn btn-primary" onclick={() => copy(newSecret!.secret)}><Icon name="copy" />{m.apps_copy()}</button>
+              </div>
+              <small>{m.apps_new_hint()}</small>
+              <div class="row">
+                <button type="button" class="btn btn-quiet" onclick={() => (newSecret = null)}>{m.apps_done()}</button>
+              </div>
+            </div>
+          {/if}
+          {#if appList.length === 0}
+            <p class="muted">{m.apps_empty()}</p>
+          {:else}
+            <ul class="apps">
+              {#each appList as a (a.id)}
+                <li>
+                  <span class="who">
+                    <strong>{a.name}</strong>
+                    <span class="muted small">
+                      {m.apps_created({ date: dateFmt.format(new Date(a.createdAt)) })} · {a.lastUsedAt ? m.apps_last_used({ date: dateFmt.format(new Date(a.lastUsedAt)) }) : m.apps_never_used()}
+                    </span>
+                  </span>
+                  {#if confirmRevoke !== a.id}
+                    <button type="button" class="btn btn-quiet" aria-label={`${m.apps_revoke()}: ${a.name}`} onclick={() => (confirmRevoke = a.id)}>{m.apps_revoke()}</button>
+                  {:else}
+                    <div class="inline">
+                      <p class="small">{m.apps_revoke_confirm({ name: a.name })}</p>
+                      <div class="row">
+                        <button type="button" class="btn btn-primary" onclick={() => revokeApp(a)}>{m.apps_revoke()}</button>
+                        <button type="button" class="btn btn-quiet" onclick={() => (confirmRevoke = null)}>{m.cancel()}</button>
+                      </div>
+                    </div>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          <form onsubmit={createApp}>
+            <label>
+              <span>{m.apps_name_label()}</span>
+              <input bind:value={appName} maxlength="64" required autocomplete="off" placeholder={m.apps_name_placeholder()} />
+            </label>
+            <div class="row">
+              <button type="submit" class="btn btn-primary" disabled={!appName.trim() || appList.length >= appMax}>{m.apps_create()}</button>
+              {#if appList.length >= appMax}<span class="muted" role="status">{m.apps_limit({ max: String(appMax) })}</span>{/if}
+              {#if appMsg}<span class="muted" role="status">{appMsg}</span>{/if}
             </div>
           </form>
         </section>
@@ -912,6 +1034,70 @@
     gap: 10px;
   }
 
+  .connect {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .copyfield {
+    display: grid;
+    grid-template-columns: minmax(0, 150px) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    background: var(--fj-bg);
+    border-radius: 18px;
+    padding: 6px 6px 6px 18px;
+  }
+  .copyfield .label {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .copyfield .value {
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+  .secret {
+    background: var(--fj-tint);
+    border-radius: 18px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .secret-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .secret-value {
+    flex: 1 1 220px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 20px;
+    letter-spacing: 0.06em;
+    background: var(--fj-surface);
+    border-radius: 14px;
+    padding: 10px 16px;
+    user-select: all;
+    overflow-wrap: anywhere;
+  }
+  .apps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .apps li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 0;
+    border-top: 1px solid var(--fj-line);
+  }
+  .apps .inline {
+    grid-column: auto;
+  }
+
   @media (max-width: 900px) {
     .layout {
       grid-template-columns: 1fr;
@@ -933,6 +1119,13 @@
     }
     .fields {
       grid-template-columns: 1fr;
+    }
+    .copyfield {
+      grid-template-columns: minmax(0, 1fr) auto;
+      padding: 10px 6px 10px 16px;
+    }
+    .copyfield .label {
+      grid-column: 1 / -1;
     }
     .head {
       flex-direction: column;

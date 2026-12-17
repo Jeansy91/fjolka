@@ -397,6 +397,14 @@ export interface AuthStatus {
   transcode: boolean;
 }
 
+/** An app password for the Subsonic API; the secret is only known at creation. */
+export interface AppPassword {
+  id: number;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -517,6 +525,9 @@ export const api = {
   updateMe: (displayName: string) => request<User>("PATCH", "/api/me", { displayName }),
   changePassword: (current: string, next: string) =>
     request<void>("POST", "/api/me/password", { current, new: next }),
+  appPasswords: () => get<{ items: AppPassword[]; max: number }>("/api/me/app-passwords"),
+  createAppPassword: (name: string) => request<AppPassword & { secret: string }>("POST", "/api/me/app-passwords", { name }),
+  revokeAppPassword: (id: number) => request<void>("DELETE", `/api/me/app-passwords/${id}`),
   users: () => get<{ items: User[] }>("/api/users").then((r) => r.items),
   createUser: (u: { username: string; password: string; displayName: string; role: Role }) =>
     request<User>("POST", "/api/users", u),
