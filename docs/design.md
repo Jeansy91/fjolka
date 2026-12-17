@@ -15,6 +15,13 @@ core components. It is the source of truth for the frontend.
 - **Accessible.** Text contrast at least 4.5:1, touch targets at least 44 px, real buttons
   and links, visible focus.
 
+## Logo
+
+A fir tree made of five equalizer bars with a light peak segment above the tallest one. The
+icon sits on a rounded tile in the theme's `block` colour, so it follows the active theme.
+The wordmark is "fjolka" in lowercase, Familjen Grotesk Bold. Files, construction and rules
+are in [`assets/logo`](../assets/logo/README.md).
+
 ## Layout
 
 | Area | Description |

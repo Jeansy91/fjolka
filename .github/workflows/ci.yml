@@ -1,0 +1,273 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+# Pull-request runs are superseded by newer pushes. Runs on main and on tags
+# are never cancelled, so a half-pushed image cannot happen.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Toolchains are pinned exactly. Bump them deliberately, in a commit that
+  # says so. go.mod's `go` line is the minimum; CI uses the latest patch release.
+  GO_VERSION: "1.27.5"
+  GOLANGCI_LINT_VERSION: v2.16.0
+  NODE_VERSION: "26.15.0"
+
+jobs:
+  # Which parts of the repository exist. Jobs for parts that are not there yet
+  # are skipped instead of failing, so this workflow works on any commit.
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.detect.outputs.go }}
+      web: ${{ steps.detect.outputs.web }}
+      image: ${{ steps.detect.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: detect
+        run: |
+          has() { if [ -e "$1" ]; then echo true; else echo false; fi; }
+          {
+            echo "go=$(has go.mod)"
+            echo "web=$(has web/package-lock.json)"
+            echo "image=$(has Dockerfile)"
+          } >> "$GITHUB_OUTPUT"
+
+  backend:
+    needs: detect
+    if: needs.detect.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: fjolka
+          POSTGRES_PASSWORD: ci-test-only
+          POSTGRES_DB: fjolka_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U fjolka -d fjolka_test" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      FJOLKA_TEST_DATABASE_URL: postgres://fjolka:ci-test-only@localhost:5432/fjolka_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      # Scanner and API tests generate their audio fixtures with ffmpeg.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Check formatting
+        run: |
+          unformatted="$(gofmt -l $(git ls-files '*.go'))"
+          if [ -n "$unformatted" ]; then
+            echo "::error::These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: Check go.mod and go.sum are tidy
+        run: go mod tidy -diff
+      - name: Vet
+        run: go vet ./...
+      - name: Lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+      # -p 1: database tests share one Postgres database across packages.
+      - name: Test with coverage
+        run: go test -p 1 -race -timeout 20m -coverpkg=./... -coverprofile=coverage.out -covermode=atomic ./...
+      - name: Coverage summary
+        if: ${{ !cancelled() && hashFiles('coverage.out') != '' }}
+        run: |
+          {
+            echo "### Backend coverage"
+            echo
+            echo '```'
+            go tool cover -func=coverage.out | tail -1
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          go tool cover -html=coverage.out -o coverage.html
+      - name: Upload coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-coverage
+          path: |
+            coverage.out
+            coverage.html
+          if-no-files-found: warn
+          retention-days: 14
+
+  frontend:
+    needs: detect
+    if: needs.detect.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 # zizmor: ignore[cache-poisoning]
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      # lint, format:check and test run as soon as web/package.json defines them.
+      - name: Lint
+        run: npm run --if-present lint
+      - name: Check formatting
+        run: npm run --if-present format:check
+      - name: Type check
+        run: npm run check
+      - name: Test
+        run: npm run --if-present test
+      - name: Build
+        run: npm run build
+      - name: Bundle size summary
+        run: |
+          {
+            echo "### Frontend bundle"
+            echo
+            echo '```'
+            du -ah dist | sort -h | tail -15
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Container image. Pull requests and pushes build an amd64 image and scan it
+  # with Trivy; only pushes to main or a version tag (v1.2.3) publish the
+  # multi-arch image (amd64 + arm64 for the Raspberry Pi) to GHCR, and only
+  # after green tests. Pull requests never push.
+  image:
+    needs: [detect, backend, frontend]
+    if: >-
+      !cancelled() && needs.detect.outputs.image == 'true' &&
+      needs.backend.result != 'failure' && needs.frontend.result != 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: github.event_name != 'pull_request'
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        # Pull BuildKit and Docker Hub base images through Google's Docker Hub
+        # mirror to avoid Docker Hub's anonymous pull rate limit. The Dockerfile
+        # keeps its docker.io references, so Dependabot keeps updating them.
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/jeansy91/fjolka
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=short
+      - name: Build image for scanning
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: fjolka:scan
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: fjolka:scan
+          format: sarif
+          output: trivy.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          limit-severities-for-sarif: true
+          exit-code: "1"
+      # Code scanning needs a public repository (or GitHub Advanced Security),
+      # and fork pull requests get a read-only token. In those cases the result
+      # stays in the log and the job status.
+      - name: Upload scan results to code scanning
+        if: >-
+          always() && !github.event.repository.private &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+          hashFiles('trivy.sarif') != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy.sarif
+          category: trivy
+      - name: Push multi-arch image
+        if: github.event_name != 'pull_request' && needs.backend.result == 'success' && needs.frontend.result == 'success'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+
+  # GitHub release for a version tag, published once the image is on GHCR.
+  # The release notes are the matching section of CHANGELOG.md.
+  release:
+    needs: [image]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check version numbers
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          web="$(jq -r .version web/package.json)"
+          if [ "$web" != "$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match web/package.json ($web)" >&2
+            exit 1
+          fi
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          .github/scripts/release-notes.sh "$version" > notes.md
+          prerelease=""
+          case "$version" in *-*) prerelease="--prerelease" ;; esac
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "Fjolka $version" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --title "Fjolka $version" --notes-file notes.md --verify-tag $prerelease
+          fi

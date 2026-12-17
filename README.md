@@ -1,5 +1,10 @@
 # Fjolka
 
+[![CI](https://github.com/Jeansy91/fjolka/actions/workflows/ci.yml/badge.svg)](https://github.com/Jeansy91/fjolka/actions/workflows/ci.yml)
+[![Security](https://github.com/Jeansy91/fjolka/actions/workflows/security.yml/badge.svg)](https://github.com/Jeansy91/fjolka/actions/workflows/security.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/jeansy91)
+
 Fjolka is a self-hosted, Spotify-like music app for your own music library, similar to Aurral but with much better performance.
 
 ## Vision
@@ -36,3 +41,11 @@ automatically.
 - [Development](docs/development.md)
 
 Documentation is written in English.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Please report security issues privately as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+Fjolka is licensed under the [GNU Affero General Public License v3.0](LICENSE).
