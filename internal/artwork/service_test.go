@@ -520,3 +520,44 @@ func TestOnFinishRunsAfterTheJob(t *testing.T) {
 		t.Fatal("follow-up job not started")
 	}
 }
+
+func TestSweepKeepsRetouchFiles(t *testing.T) {
+	e := newEnv(t, "")
+	ctx := context.Background()
+	id := e.album(t, "Retouched", "", "", "")
+	if err := os.MkdirAll(e.dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	for _, n := range []string{"proposal.jpg", "original.jpg", "retouched.jpg", "orphan.jpg"} {
+		p := filepath.Join(e.dir, n)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An accepted retouch (the original must stay restorable) and a ready one.
+	if _, err := e.pool.Exec(ctx, `UPDATE albums SET art_source = 'retouch', art_path = 'retouched.jpg' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `
+		INSERT INTO cover_retouch (album_id, status, base_source, base_path, base_rev, image_path)
+		VALUES ($1, 'accepted', 'caa', 'original.jpg', 1, 'retouched.jpg')`, id); err != nil {
+		t.Fatal(err)
+	}
+	id2 := e.album(t, "Proposal", "", "", "")
+	if _, err := e.pool.Exec(ctx, `INSERT INTO cover_retouch (album_id, status, base_rev, image_path) VALUES ($1, 'ready', 0, 'proposal.jpg')`, id2); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.sweep(ctx)
+	for _, n := range []string{"proposal.jpg", "original.jpg", "retouched.jpg"} {
+		if _, err := os.Stat(filepath.Join(e.dir, n)); err != nil {
+			t.Errorf("%s was swept: %v", n, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "orphan.jpg")); err == nil {
+		t.Error("orphan survived the sweep")
+	}
+}

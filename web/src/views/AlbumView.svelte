@@ -1,11 +1,15 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
   import { api, type AlbumDetail } from "../lib/api";
+  import { covers } from "../lib/covers.svelte";
+  import { retouch } from "../lib/retouch.svelte";
+  import { toast } from "../lib/toast.svelte";
   import { duration } from "../lib/format";
   import { player } from "../lib/player.svelte";
   import { session } from "../lib/session.svelte";
   import Cover from "../components/Cover.svelte";
   import CoverPicker from "../components/CoverPicker.svelte";
+  import RetouchDialog from "../components/RetouchDialog.svelte";
   import Icon from "../components/Icon.svelte";
   import TrackMenu from "../components/TrackMenu.svelte";
   import LikeButton from "../components/LikeButton.svelte";
@@ -18,6 +22,25 @@
   let album = $state<AlbumDetail | null>(null);
   let status = $state<"loading" | "ok" | "missing" | "error">("loading");
   let picking = $state(false);
+  let retouching = $state(false);
+
+  // Only admins can retouch; ask once whether the optional service is there.
+  $effect(() => {
+    if (session.isAdmin) retouch.load();
+  });
+
+  async function restoreOriginal() {
+    if (!album) return;
+    try {
+      const p = await api.retouchRestore(album.id);
+      covers.set(album.id, p.rev);
+      album.coverRev = p.rev;
+      album.coverRetouched = false;
+      toast.show(m.retouch_restored());
+    } catch {
+      toast.show(m.retouch_restore_failed());
+    }
+  }
 
   $effect(() => {
     const ctrl = new AbortController();
@@ -61,7 +84,13 @@
             <Icon name="play" size={16} />
             {m.play_all()}
           </button>
-          <TrackMenu tracks={album.tracks} label={album.title} onchangecover={session.isAdmin ? () => (picking = true) : undefined} />
+          <TrackMenu
+            tracks={album.tracks}
+            label={album.title}
+            onchangecover={session.isAdmin ? () => (picking = true) : undefined}
+            onremovelogo={session.isAdmin && retouch.ready && album.hasCover && !album.coverRetouched ? () => (retouching = true) : undefined}
+            onrestorecover={session.isAdmin && album.coverRetouched ? restoreOriginal : undefined}
+          />
         </div>
       </div>
     </header>
@@ -110,6 +139,21 @@
       if (album) {
         album.coverRev = c.coverRev;
         album.hasCover = c.hasCover;
+        album.coverRetouched = false; // any pick replaces the retouched image
+      }
+    }}
+  />
+{/if}
+
+{#if retouching && album}
+  <RetouchDialog
+    albumId={album.id}
+    title={album.title}
+    onclose={() => (retouching = false)}
+    onchanged={(c) => {
+      if (album && c.kind === "applied") {
+        album.coverRev = c.coverRev;
+        album.coverRetouched = true;
       }
     }}
   />
