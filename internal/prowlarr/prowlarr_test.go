@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jeansy91/fjolka/internal/safehttp"
 )
 
 func fixture(t *testing.T, name string) []byte {
@@ -185,9 +187,12 @@ func TestFetch(t *testing.T) {
 	if err != nil || !strings.Contains(string(f.Data), "<nzb") {
 		t.Errorf("nzb: %+v %v", f, err)
 	}
-	f, err = c.Fetch(ctx, Release{Protocol: "torrent", MagnetURL: "magnet:?xt=urn:btih:00"})
-	if err != nil || f.Magnet != "magnet:?xt=urn:btih:00" {
+	f, err = c.Fetch(ctx, Release{Protocol: "torrent", MagnetURL: "magnet:?xt=urn:btih:8c212779b4abde7c6bc608063a0d008b7e40ce32"})
+	if err != nil || f.Magnet != "magnet:?xt=urn:btih:8c212779b4abde7c6bc608063a0d008b7e40ce32" {
 		t.Errorf("magnet only: %+v %v", f, err)
+	}
+	if _, err = c.Fetch(ctx, Release{Protocol: "torrent", MagnetURL: "magnet:?xt=urn:btih:00"}); err == nil {
+		t.Error("invalid magnet accepted")
 	}
 	if _, err = c.Fetch(ctx, Release{Protocol: "torrent", DownloadURL: srv.URL + "/html/download"}); !errors.Is(err, ErrBadRelease) {
 		t.Errorf("html instead of torrent: %v", err)
@@ -200,5 +205,94 @@ func TestFetch(t *testing.T) {
 	}
 	if _, err = c.Fetch(ctx, Release{Protocol: "torrent"}); err == nil {
 		t.Error("no link should fail")
+	}
+}
+
+func TestFetchRedirectDoesNotLeakKey(t *testing.T) {
+	safehttp.AllowLoopback = true
+	defer func() { safehttp.AllowLoopback = false }()
+	var leaked atomic.Value
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked.Store(r.Header.Get("X-Api-Key"))
+		_, _ = w.Write([]byte("d4:infod4:name1:aee"))
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/own" {
+			if r.Header.Get("X-Api-Key") != "k3y" {
+				t.Errorf("key missing on same-host hop")
+			}
+			_, _ = w.Write([]byte("d4:infod4:name1:aee"))
+			return
+		}
+		if r.URL.Path == "/same" {
+			http.Redirect(w, r, "/own", http.StatusFound)
+			return
+		}
+		http.Redirect(w, r, other.URL+"/x", http.StatusFound)
+	}))
+	defer srv.Close()
+	c := New(Options{BaseURL: srv.URL, APIKey: "k3y", Interval: -1})
+	if _, err := c.Fetch(context.Background(), Release{DownloadURL: srv.URL + "/same", Protocol: "torrent"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Fetch(context.Background(), Release{DownloadURL: srv.URL + "/dl", Protocol: "torrent"}); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := leaked.Load().(string); v != "" {
+		t.Errorf("key leaked to another host: %q", v)
+	}
+}
+
+func TestFetchRedirectToInternalBlocked(t *testing.T) {
+	var hit atomic.Bool
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit.Store(true) }))
+	defer internal.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, internal.URL, http.StatusFound)
+	}))
+	defer srv.Close()
+	// srv is the configured Prowlarr (loopback, works); internal is another host.
+	c := New(Options{BaseURL: srv.URL, APIKey: "k3y", Interval: -1})
+	_, err := c.Fetch(context.Background(), Release{DownloadURL: srv.URL + "/dl", Protocol: "torrent"})
+	if err == nil || hit.Load() {
+		t.Fatalf("redirect to an internal host must fail, err %v hit %v", err, hit.Load())
+	}
+}
+
+func TestFetchMagnetRedirect(t *testing.T) {
+	good := "magnet:?xt=urn:btih:8c212779b4abde7c6bc608063a0d008b7e40ce32&dn=x"
+	loc := good
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", loc)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer srv.Close()
+	c := New(Options{BaseURL: srv.URL, APIKey: "k", Interval: -1})
+	f, err := c.Fetch(context.Background(), Release{DownloadURL: srv.URL + "/dl"})
+	if err != nil || f.Magnet != good {
+		t.Fatalf("magnet %q err %v", f.Magnet, err)
+	}
+	loc = "magnet:?xt=urn:btih:zz\nurls=http://evil"
+	if _, err := c.Fetch(context.Background(), Release{DownloadURL: srv.URL + "/dl"}); err == nil {
+		t.Fatal("bad magnet accepted")
+	}
+}
+
+func TestValidMagnet(t *testing.T) {
+	h40 := "8c212779b4abde7c6bc608063a0d008b7e40ce32"
+	h32 := "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+	ok := []string{"magnet:?xt=urn:btih:" + h40, "magnet:?dn=a&xt=urn:btih:" + h32 + "&tr=udp%3A%2F%2Fx", "magnet:?xt=urn:btmh:1220" + strings.Repeat("ab", 32)}
+	bad := []string{"", "http://x", "magnet:xt=urn:btih:" + h40, "magnet:?xt=urn:btih:abc", "magnet:?xt=urn:btih:" + h40 + "\nhttp://evil",
+		"magnet:?xt=urn:btih:" + h40 + " x", "magnet:?xt=urn:btih:" + h40 + "\x00", "magnet:?dn=x", "magnet:?xt=urn:btih:" + strings.Repeat("g", 40)}
+	for _, m := range ok {
+		if !ValidMagnet(m) {
+			t.Errorf("should be valid: %q", m)
+		}
+	}
+	for _, m := range bad {
+		if ValidMagnet(m) {
+			t.Errorf("should be invalid: %q", m)
+		}
 	}
 }

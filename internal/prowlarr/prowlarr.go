@@ -14,12 +14,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+
+	"github.com/jeansy91/fjolka/internal/safehttp"
 )
 
 // Newznab categories for music.
@@ -76,12 +80,15 @@ func New(o Options) *Client {
 	if o.Version == "" {
 		o.Version = "dev"
 	}
+	base := strings.TrimRight(strings.TrimSpace(o.BaseURL), "/")
+	bu, _ := url.Parse(base)
 	return &Client{
-		base: strings.TrimRight(strings.TrimSpace(o.BaseURL), "/"),
+		base: base,
 		key:  o.APIKey,
 		ua:   "Fjolka/" + o.Version,
 		http: &http.Client{
-			Timeout: o.Timeout,
+			Timeout:   o.Timeout,
+			Transport: guardedTransport(bu),
 			// A magnet redirect can't be followed; Fetch reads it from the answer.
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
@@ -90,12 +97,111 @@ func New(o Options) *Client {
 				if len(via) >= 5 {
 					return errors.New("too many redirects")
 				}
+				// An indexer can send us anywhere. The key belongs to Prowlarr
+				// only; Go would forward custom headers to other hosts.
+				if !sameOrigin(req.URL, bu) {
+					req.Header.Del("X-Api-Key")
+				}
 				return nil
 			},
 		},
 		interval: o.Interval,
 	}
 }
+
+// originOf returns scheme and host:port with default ports filled in.
+func originOf(u *url.URL) (scheme, hostport string) {
+	if u == nil {
+		return "", ""
+	}
+	port := u.Port()
+	if port == "" {
+		if u.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return strings.ToLower(u.Scheme), net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+}
+
+func sameOrigin(u, base *url.URL) bool {
+	s1, h1 := originOf(u)
+	s2, h2 := originOf(base)
+	return s1 == s2 && h1 == h2
+}
+
+// guardedTransport connects to the configured Prowlarr as usual (it is often
+// on the LAN) but refuses internal addresses for every other host, so a
+// redirect can't be used to reach the local network. The check happens on the
+// resolved address at connection time, which also covers DNS tricks.
+func guardedTransport(base *url.URL) *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	_, own := originOf(base)
+	plain := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	safe := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: safehttp.Control}
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		h, p, err := net.SplitHostPort(addr)
+		if err == nil && own != "" && strings.EqualFold(net.JoinHostPort(h, p), own) {
+			return plain.DialContext(ctx, network, addr)
+		}
+		return safe.DialContext(ctx, network, addr)
+	}
+	return t
+}
+
+// ValidMagnet reports whether m is a magnet link we pass on to a download
+// client: it starts with "magnet:?", has no whitespace or control characters
+// and names a BitTorrent info hash (btih: 40 hex or 32 base32 characters, or
+// btmh:).
+func ValidMagnet(m string) bool {
+	if !strings.HasPrefix(m, "magnet:?") {
+		return false
+	}
+	for _, r := range m {
+		if r <= ' ' || r == 0x7f || (r >= 0x80 && r <= 0x9f) || r == 0x2028 || r == 0x2029 || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	q, err := url.ParseQuery(m[len("magnet:?"):])
+	if err != nil {
+		return false
+	}
+	for _, xt := range q["xt"] {
+		switch {
+		case strings.HasPrefix(strings.ToLower(xt), "urn:btih:"):
+			h := xt[len("urn:btih:"):]
+			if len(h) == 40 && isHex(h) || len(h) == 32 && isBase32(h) {
+				return true
+			}
+		case strings.HasPrefix(strings.ToLower(xt), "urn:btmh:"):
+			if h := xt[len("urn:btmh:"):]; len(h) >= 4 && isHex(h) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isHex(s string) bool {
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+func isBase32(s string) bool {
+	for _, r := range s {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '2' && r <= '7') {
+			return false
+		}
+	}
+	return true
+}
+
+var errBadMagnet = errors.New("prowlarr: the magnet link is not valid")
 
 // Category is a Newznab category of a release.
 type Category struct {
@@ -241,6 +347,9 @@ func (c *Client) Fetch(ctx context.Context, r Release) (File, error) {
 	case r.DownloadURL != "":
 		return c.fetch(ctx, r)
 	case r.MagnetURL != "":
+		if !ValidMagnet(r.MagnetURL) {
+			return File{}, errBadMagnet
+		}
 		return File{Magnet: r.MagnetURL}, nil
 	}
 	return File{}, errors.New("prowlarr: the release has no download link")
@@ -250,6 +359,9 @@ func (c *Client) fetch(ctx context.Context, r Release) (File, error) {
 	u, err := url.Parse(r.DownloadURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		if strings.HasPrefix(r.DownloadURL, "magnet:") {
+			if !ValidMagnet(r.DownloadURL) {
+				return File{}, errBadMagnet
+			}
 			return File{Magnet: r.DownloadURL}, nil
 		}
 		return File{}, errors.New("prowlarr: bad download link")
@@ -272,6 +384,9 @@ func (c *Client) fetch(ctx context.Context, r Release) (File, error) {
 	defer res.Body.Close()
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
 		if loc := res.Header.Get("Location"); strings.HasPrefix(loc, "magnet:") {
+			if !ValidMagnet(loc) {
+				return File{}, errBadMagnet
+			}
 			return File{Magnet: loc}, nil
 		}
 	}
