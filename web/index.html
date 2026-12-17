@@ -7,23 +7,8 @@
     <title>Fjolka</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <script>
-      // Apply theme before first paint to avoid a flash of the wrong colours.
-      (function () {
-        var d = document.documentElement;
-        try {
-          var t = localStorage.getItem("fjolka.theme");
-          var m = localStorage.getItem("fjolka.mode");
-          d.dataset.theme = t === "glut" || t === "fjord" ? t : "nordlicht";
-          d.dataset.mode = m === "dark" ? "dark" : "light";
-          var l = localStorage.getItem("PARAGLIDE_LOCALE");
-          if (l) d.lang = l;
-        } catch (e) {
-          d.dataset.theme = "nordlicht";
-          d.dataset.mode = "light";
-        }
-      })();
-    </script>
+    <!-- Applies the theme before first paint; a file of its own, so the CSP needs no inline scripts. -->
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="app"></div>

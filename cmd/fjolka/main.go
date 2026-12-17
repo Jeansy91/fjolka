@@ -65,6 +65,10 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	proxies, err := api.ParseProxyTrust(cfg.TrustedProxies)
+	if err != nil {
+		return fmt.Errorf("FJOLKA_TRUSTED_PROXIES: %w", err)
+	}
 	accounts := auth.New(pool)
 	if cfg.AdminUser != "" {
 		created, err := accounts.EnsureAdmin(ctx, cfg.AdminUser, cfg.AdminPassword)
@@ -75,7 +79,8 @@ func run(log *slog.Logger) error {
 			log.Info("created admin account", "username", cfg.AdminUser)
 		}
 	} else if setup, err := accounts.SetupRequired(ctx); err == nil && setup {
-		log.Warn("no accounts yet: open the web app to create the admin account")
+		log.Warn("SETUP NOT FINISHED: no account exists yet, so the first visitor to the web app can create the admin account. " +
+			"Open the web app and finish the setup now, or set FJOLKA_ADMIN_USER and FJOLKA_ADMIN_PASSWORD")
 	}
 	go sessionCleanup(ctx, accounts, log)
 	keys, err := auth.LoadKeys(ctx, pool, cfg.SecretKey, log)
@@ -139,6 +144,7 @@ func run(log *slog.Logger) error {
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
 			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
+			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL),
 			Images: imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log),
@@ -148,7 +154,7 @@ func run(log *slog.Logger) error {
 			}),
 		}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
+		IdleTimeout:       120 * time.Second,
 	}
 	errc := make(chan error, 1)
 	go func() {

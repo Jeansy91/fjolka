@@ -1,4 +1,4 @@
-# Fjolka with PostgreSQL. Copy .env.example to .env and adjust the paths.
+# Fjolka with PostgreSQL. Copy .env.example to .env, set POSTGRES_PASSWORD and adjust the paths.
 #   docker compose up -d
 # Then open http://localhost:8090
 
@@ -11,7 +11,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      FJOLKA_DATABASE_URL: postgres://fjolka:${POSTGRES_PASSWORD:-fjolka}@postgres:5432/fjolka
+      FJOLKA_DATABASE_URL: postgres://fjolka:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/fjolka
       FJOLKA_SCAN_INTERVAL: ${FJOLKA_SCAN_INTERVAL:-1h}
       FJOLKA_ADMIN_USER: ${FJOLKA_ADMIN_USER:-}
       FJOLKA_ADMIN_PASSWORD: ${FJOLKA_ADMIN_PASSWORD:-}
@@ -19,7 +19,16 @@ services:
       FJOLKA_SECRET_KEY: ${FJOLKA_SECRET_KEY:-}
       # Optional cover retouch service, e.g. http://retouch:8091 (profile "retouch"); empty = off.
       FJOLKA_RETOUCH_URL: ${FJOLKA_RETOUCH_URL:-}
+      # Behind a reverse proxy, see docs/development.md: FJOLKA_TRUSTED_PROXIES, FJOLKA_SECURE_COOKIES.
+      FJOLKA_TRUSTED_PROXIES: ${FJOLKA_TRUSTED_PROXIES:-}
+      FJOLKA_SECURE_COOKIES: ${FJOLKA_SECURE_COOKIES:-}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     ports:
+      # With a reverse proxy on this host, publish to localhost only:
+      #   - "127.0.0.1:${FJOLKA_PORT:-8090}:8090"
       - "${FJOLKA_PORT:-8090}:8090"
     volumes:
       # Fjolka only reads your music in this milestone.
@@ -33,7 +42,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: fjolka
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fjolka}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: fjolka
     volumes:
       - postgres:/var/lib/postgresql/data

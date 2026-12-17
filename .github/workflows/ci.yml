@@ -190,7 +190,8 @@ jobs:
         with:
           images: ghcr.io/jeansy91/fjolka
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            # latest = newest release (added for version tags by flavor latest=auto); edge = main
+            type=edge,branch=main
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,format=short
@@ -234,6 +235,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: VERSION=${{ steps.meta.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

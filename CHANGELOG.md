@@ -6,30 +6,56 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Changed
+## [0.1.0] - 2026-12-17
 
-- The discovery range slider has a smaller knob and a smaller highlighted stop.
-
-### Fixed
-
-- On phones the artist tiles of the Radio page are three small tiles per row instead of two huge ones.
+First public release. Fjolka is a self-hosted music server for your own library with a focus on discovery: radios, daily mixes and similar artists built from your own listening. This release covers milestones 1 to 5 of the [roadmap](docs/roadmap.md); downloading and requesting music is not part of it yet.
 
 ### Added
 
-- Subsonic API (milestone 5, part 3): discovery in apps. `getSimilarSongs` and `getSimilarSongs2` run Fjolka's radio for a song, album or artist with your discovery range, so "Instant mix" (Symfonium), "Radio" (DSub) and similar buttons behave like the web radio (a song radio starts with the song itself; up to 500 songs). `getTopSongs` lists an artist's most played songs (your plays first, then everybody's, then ListenBrainz listens, then album order). `getArtistInfo(2)` honours `includeNotPresent` for similar artists that are not in your library. Internet radio, podcasts, shares and chat answer with empty lists. `getLyricsBySongId` answers `structuredLyrics: []` instead of `null` when there are no lyrics. Unknown methods are logged at debug level. Milestone 5 is done. See [docs/subsonic.md](docs/subsonic.md).
-- Subsonic API (milestone 5, part 2): `search3`, `search2` and `search` (an empty query lists the whole library page by page, which apps use to sync), `star`, `unstar`, `getStarred(2)` and `setRating` (stars on songs are the likes of the web app; albums and artists get their own stars and all three kinds get ratings), `scrobble` (records a play in your history like the web app, with the time of the app, duplicates within five seconds ignored) and `getNowPlaying`, playlists (`getPlaylists`, `getPlaylist`, `createPlaylist`, `updatePlaylist`, `deletePlaylist`; your daily and discovery mixes are listed as read-only playlists), play queue (`savePlayQueue`, `getPlayQueue` and the index-based versions), bookmarks, `getLyrics` and `getLyricsBySongId`. OpenSubsonic extensions `songLyrics` and `indexBasedQueue`. `getAlbumList` `type=starred` now lists albums you starred (before: albums with a liked song) and `type=highest` lists albums you rated. Database: new tables for album and artist stars, ratings, playlists, play queues and bookmarks (migration 0012). See [docs/subsonic.md](docs/subsonic.md).
-- Subsonic API (milestone 5, part 1): apps such as Symfonium, DSub, Substreamer or Feishin can connect at `/rest` (Subsonic 1.16.1 with OpenSubsonic extensions `formPost`, `apiKeyAuthentication`, `transcodeOffset`; XML, JSON and JSONP). Browsing (`getArtists`, `getIndexes`, `getArtist`, `getAlbum`, `getSong`, `getMusicDirectory`, `getGenres`, `getAlbumList(2)`, `getRandomSongs`, `getSongsByGenre`, artist and album info), `stream` (original with Range, or converted with `format` and `maxBitRate` up to 320), `download` and `getCoverArt` work; search, scrobbling, stars, playlists and lyrics follow. Apps don't use your account password: **Settings → Apps** creates a separate app password per app (shown once, revocable, up to 20), accepted as plain password, token or API key. They are stored hashed and encrypted with the key in the new `FJOLKA_SECRET_KEY` (generated and kept in the database if unset). Endpoints `GET/POST /api/me/app-passwords`, `DELETE /api/me/app-passwords/{id}`. See [docs/subsonic.md](docs/subsonic.md).
-- MusicBrainz matching: a background job (after every scan, or from Settings) fills in MusicBrainz IDs for albums, tracks and artists that the tags lack, using only confident matches. IDs from the tags are never overwritten. Artist and album pages link to MusicBrainz. Settings: `FJOLKA_METADATA_ONLINE`, `FJOLKA_MUSICBRAINZ_URL`, `FJOLKA_MUSICBRAINZ_RATE`; endpoints `GET /api/metadata/status` and `POST /api/metadata/match`.
-- Online cover art: Fjolka looks up covers at the Cover Art Archive (and fanart.tv with `FJOLKA_FANARTTV_KEY`) for albums with a MusicBrainz release group and prefers clean (non-explicit) editions, ranked by the release disambiguation and image comments. Admins set the preference (clean, fill gaps, music folder only) in Settings → Library and can pick any cover per album ("Change cover"); picks are never replaced automatically. Endpoints `GET /api/albums/{id}/cover/candidates`, `PUT /api/albums/{id}/cover`, `GET/PUT /api/settings/artwork`, `POST /api/artwork/run`; `FJOLKA_COVERART_URL`.
-- Artist biographies and photos: for artists with a MusicBrainz ID, a job after the artwork job looks up the Wikipedia summary (German and English, shown in the UI language with the other as fallback) via Wikidata, and a photo (fanart.tv artist thumbnail with `FJOLKA_FANARTTV_KEY`, else the Wikipedia picture). The artist page shows the photo, a short biography with "Show more", the source credit (Wikipedia, CC BY-SA) and the website; artist lists and search use the photo. Settings → Library shows the progress. Endpoints `GET /api/artists/{id}/image`, `POST /api/artistinfo/run`; `FJOLKA_WIKIDATA_URL`, `FJOLKA_WIKIPEDIA_URL`.
-- Similarity graph: a background job collects similar artists from ListenBrainz (no key needed) and optionally Last.fm, similar tracks from Last.fm, ListenBrainz play counts per track, and a local source from what the people on the server listen to in the same session (works offline). Artist pages show "Similar artists" (in-library artists as avatars, others as chips). Settings → Library → Discovery shows the progress, starts the job and stores the Last.fm API key. Endpoints `GET /api/discovery/status`, `POST /api/discovery/sync`, `GET/PUT /api/settings/discovery`; `FJOLKA_LISTENBRAINZ_URL`, `FJOLKA_LISTENBRAINZ_LABS_URL`, `FJOLKA_LISTENBRAINZ_TOKEN`, `FJOLKA_LASTFM_URL`, `FJOLKA_LASTFM_KEY`.
-- Song and artist radio: endless radios from the similarity graph, your plays and likes, with a reason ("Similar to Björk") for every song, shown in the queue. The discovery range sets how far a radio strays from what you know; skips and finished songs in a radio steer its next batches. Start it from the song menu, the artist page, Discover, or the new Radio page, which offers your artists, artists of liked songs and new ones similar to your favourites. Works without similarity data through genre and decade. Endpoints `GET /api/radio` and `GET /api/radio/stations`.
-- Daily mixes: up to six mixes per person, one for each group of artists you listen to (found from your plays of the last 120 days, likes and the similarity graph), numbered "Mix 1", "Mix 2" … with a 2x2 cover collage, the main artists and an accent colour. Each has 36 songs, familiar ones and discoveries mixed by the discovery range (about 10 % at "Favourites" up to 70 % at "Uncharted"), with a reason for every song. A separate "Discovery mix" holds only songs by artists you never played. Mixes are made once a day (prepared at 04:00 for people who listened in the last 14 days) and again when the range changes. They show on Discover and on their own page `/mixes/{id}`; with little listening history there are few or none. Endpoints `GET /api/mixes`, `GET /api/mixes/{id}`, `POST /api/mixes/refresh`.
-- The "fresh find" on Discover is now an album by an artist you never played that is similar to your taste, with the actual reason ("Because you listen to Björk"); endpoint `GET /api/discover/fresh`.
-- The discovery range is stored in your profile and follows you between devices (`discoveryRange` in `GET`/`PATCH /api/me`); the radio uses it when no range is given. A value stored in the browser by an earlier version is moved to the profile once.
-- Optional cover retouch for the "Parental Advisory" logo: when no clean edition of a cover exists, an external retouch service (`FJOLKA_RETOUCH_URL`, Compose profile `retouch`) detects the logo and paints over it. Nothing changes without an admin confirming it per album in a before/after comparison (draggable divider, zoom, adjustable area); the original is always kept and can be restored from the album menu. Settings → Library has a "Parental Advisory logos" card that checks the library for proposals and lists them for review. Endpoints under `/api/retouch/` and `/api/albums/{id}/retouch/`.
-- Logo: app icon in all three themes, logo and wordmark files, favicon and Apple touch icon; the header now shows the logo.
-- Architecture and design documentation.
-- Repository tooling: CI for Go and the web frontend, container image builds with Trivy scans, security checks (govulncheck, npm audit, gitleaks), CodeQL, Dependabot, issue and pull request templates.
+#### Library and playback
 
-[Unreleased]: https://github.com/Jeansy91/fjolka/commits/main
+- Library scanner for large collections: incremental, parallel, reads tags and embedded or folder cover art.
+- Browse and search artists, albums and tracks.
+- Streaming with range requests and on-the-fly transcoding (Opus/AAC, up to 320 kbit/s) for mobile or data-saver use and for formats the browser cannot play.
+- Multi-user accounts with separate profiles, likes, listening history and an editable play queue.
+- Synced lyrics from embedded tags, `.lrc` files next to the audio, or LRCLIB; time-synced lyrics scroll along in the player.
+- German and English interface, three themes in light and dark.
+
+#### Metadata
+
+- MusicBrainz matching in the background; only confident matches are used and IDs from your tags are never overwritten.
+- Cover art lookup at the Cover Art Archive (and optionally fanart.tv) with a preference for clean, non-explicit editions; admins can pick any cover per album.
+- Optional cover retouch service that paints over the "Parental Advisory" logo, applied only after an admin confirms a before/after comparison. See [docs/retouch.md](docs/retouch.md).
+- Artist pages with photo and short biography from Wikipedia, plus links to MusicBrainz.
+
+#### Discovery
+
+- Similarity graph from ListenBrainz, Last.fm (optional key) and local co-listening, which works offline. Artist pages show similar artists.
+- Song and artist radio with a reason for every song ("Similar to ..."); skips and finished songs steer the next batches.
+- Up to six daily mixes per person plus a separate discovery mix made of artists you never played.
+- Discovery range control, stored in your profile, that sets how far mixes and radios stray from what you know.
+- A "fresh find" on Discover: an album by an artist you never played that fits your taste.
+
+#### Subsonic API
+
+- Subsonic 1.16.1 / OpenSubsonic API at `/rest`, so apps such as Symfonium, DSub, Substreamer or Feishin can connect: browsing, search, streaming, covers, stars and ratings, scrobbling, playlists (your mixes included), play queue, bookmarks, lyrics, and Fjolka's radio behind "instant mix" buttons.
+- Separate, revocable app passwords per app under Settings, Apps. See [docs/subsonic.md](docs/subsonic.md).
+
+#### Project
+
+- Container images for amd64 and arm64 (including Raspberry Pi 5) at `ghcr.io/jeansy91/fjolka`.
+- Optional environment-based admin bootstrap, configuration reference in [docs/development.md](docs/development.md), architecture and design documentation.
+- CI for Go and the web frontend, security scanning (govulncheck, npm audit, gitleaks, Trivy, CodeQL) and Dependabot.
+
+### Security
+
+- Browser hardening headers on every response: a strict `Content-Security-Policy` (no inline scripts), `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`.
+- Embedded cover pictures are only served if they are JPEG, PNG, WebP or GIF (also for Subsonic `getCoverArt`).
+- Login, Subsonic and password-change attempts are limited per client address and username, with a looser limit per address, so nobody can lock the admin out from elsewhere. Attempts count before the password is hashed and at most three Argon2 checks run at once.
+- ffmpeg only reads local files and pipes. Authenticated images are cached as `private`.
+- `FJOLKA_TRUSTED_PROXIES` sets which peers may send `X-Forwarded-For`/`X-Forwarded-Proto` (default: loopback and private ranges); `FJOLKA_SECURE_COOKIES=true` forces the Secure cookie flag. See [docs/development.md](docs/development.md).
+- A warning is logged at startup while no account exists, because the first visitor can create the admin account.
+- `compose.yaml` requires `POSTGRES_PASSWORD` and runs Fjolka with `no-new-privileges` and no capabilities. **If you used the repository's compose file before without setting a password, put `POSTGRES_PASSWORD=fjolka` in your `.env`**, since the database was created with that default.
+
+[Unreleased]: https://github.com/Jeansy91/fjolka/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Jeansy91/fjolka/releases/tag/v0.1.0

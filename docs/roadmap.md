@@ -2,14 +2,16 @@
 
 Milestones in planned order. Each one ships as a set of small pull requests.
 
+Release v0.1.0 contains milestones 1 to 5.
+
 1. **Foundation** *(done)*: Go server, PostgreSQL migrations, incremental library
    scanner, browse and search API, streaming with range requests, web app shell
    (header, player, three themes in light and dark, German and English).
 2. **Users and playback** *(done)*: login and per-user profiles, play queue, play history and likes,
    on-demand transcoding (Opus/AAC), pre-scaled cover images, virtualized lists.
-3. **Metadata** *(in progress)*: MusicBrainz matching, covers from the Cover Art Archive and fanart.tv
-   (clean first, done); artist biographies and photos from Wikipedia and fanart.tv (done). Artist and album
-   pages with rich data, lyrics (embedded tags, `.lrc` files next to the audio, and LRCLIB
+3. **Metadata** *(done)*: MusicBrainz matching, covers from the Cover Art Archive and fanart.tv
+   (clean first); artist biographies and photos from Wikipedia and fanart.tv; artist and album
+   pages with rich data; lyrics (embedded tags, `.lrc` files next to the audio, and LRCLIB
    as an online source; time-synced lyrics scroll along in the player).
 4. **Discovery v1** *(done)*: similarity graph from ListenBrainz, Last.fm and local listening, song and artist radios,
    daily mixes and a discovery mix, the discovery range control (stored per profile), "why this?" reasons.

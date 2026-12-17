@@ -75,6 +75,13 @@ type Config struct {
 	// RetouchURL is the optional cover retouch service (see docs/retouch.md);
 	// empty switches the feature off.
 	RetouchURL string
+	// TrustedProxies lists the peers (IPs or CIDRs, comma-separated) whose
+	// X-Forwarded-For and X-Forwarded-Proto are believed; "none" trusts nobody.
+	// Empty: loopback and private ranges.
+	TrustedProxies string
+	// SecureCookies always sets the Secure flag on the session cookie. False
+	// ("auto") sets it when the request came over HTTPS.
+	SecureCookies bool
 }
 
 func Load() (Config, error) {
@@ -116,7 +123,13 @@ func Load() (Config, error) {
 			c.CacheDir = filepath.Join(dir, "fjolka")
 		}
 	}
+	c.TrustedProxies = strings.TrimSpace(os.Getenv("FJOLKA_TRUSTED_PROXIES"))
 	var err error
+	if v := strings.TrimSpace(os.Getenv("FJOLKA_SECURE_COOKIES")); v != "" && !strings.EqualFold(v, "auto") {
+		if c.SecureCookies, err = strconv.ParseBool(v); err != nil {
+			return c, fmt.Errorf("FJOLKA_SECURE_COOKIES: must be auto, true or false")
+		}
+	}
 	if v := os.Getenv("FJOLKA_SCAN_ON_START"); v != "" {
 		if c.ScanOnStart, err = strconv.ParseBool(v); err != nil {
 			return c, fmt.Errorf("FJOLKA_SCAN_ON_START: %w", err)
