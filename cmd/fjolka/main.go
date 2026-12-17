@@ -21,6 +21,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/config"
 	"github.com/jeansy91/fjolka/internal/db"
+	"github.com/jeansy91/fjolka/internal/discovery"
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/lastfm"
 	"github.com/jeansy91/fjolka/internal/library"
@@ -118,7 +119,7 @@ func run(log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Auth: accounts,
+			Library: library.New(pool), Discovery: discovery.New(pool, library.New(pool)), Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Auth: accounts,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL),
 			Images: imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log),
