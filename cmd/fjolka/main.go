@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/acquisition"
 	"github.com/jeansy91/fjolka/internal/api"
 	"github.com/jeansy91/fjolka/internal/artistinfo"
 	"github.com/jeansy91/fjolka/internal/artwork"
@@ -117,6 +118,9 @@ func run(log *slog.Logger) error {
 		Lastfm: lastfm.New(lastfm.Options{BaseURL: cfg.LastfmURL, Version: version, Log: log}),
 	})
 	go similarityLoop(ctx, sim, log)
+	acq := acquisition.New(acquisition.Options{
+		Pool: pool, Settings: settings.New(pool), MB: mb, Online: cfg.MetadataOnline, CoverArtURL: cfg.CoverArtURL, Version: version, Log: log,
+	})
 	disc := discovery.New(pool, library.New(pool))
 	go mixLoop(ctx, disc, log)
 	var rc *retouch.Client
@@ -143,7 +147,7 @@ func run(log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
+			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
 			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL),

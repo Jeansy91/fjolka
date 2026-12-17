@@ -405,10 +405,149 @@ export interface AppPassword {
   lastUsedAt: string | null;
 }
 
+/** What a MusicBrainz release group means for the library. */
+export type AcqStatus = "none" | "library" | "wanted" | "requested";
+
+export interface AcqAlbum {
+  mbid: string;
+  title: string;
+  artist: string;
+  artistMbid: string | null;
+  primaryType: string;
+  secondaryTypes: string[];
+  firstReleaseDate: string;
+  year: number | null;
+  status: AcqStatus;
+  /** The library album, when `status` is `library`. */
+  library?: { id: number; hasCover: boolean; coverRev: number };
+}
+
+export interface AcqArtistHit {
+  mbid: string;
+  name: string;
+  disambiguation: string;
+  type: string;
+  /** Set when the artist has albums in the library. */
+  libraryId: number | null;
+  monitored: boolean;
+  /** A request to monitor the artist waits for approval. */
+  requested: boolean;
+}
+
+export interface AcqSearch {
+  artists: AcqArtistHit[];
+  albums: AcqAlbum[];
+}
+
+export interface AcqArtist {
+  mbid: string;
+  name: string;
+  disambiguation: string;
+  type: string;
+  libraryId: number | null;
+  monitored: boolean;
+  monitorNew: boolean;
+  requested: boolean;
+}
+
+export interface AcqGroups {
+  albums: AcqAlbum[];
+  eps: AcqAlbum[];
+  singles: AcqAlbum[];
+  others: AcqAlbum[];
+}
+
+export interface Discography {
+  artist: AcqArtist;
+  groups: AcqGroups;
+  fetchedAt: string;
+  /** The data is older than a week because MusicBrainz didn't answer. */
+  stale: boolean;
+  online: boolean;
+  /** Release groups left out because they are in the library (missing-albums view only). */
+  owned: number;
+}
+
+export type MissingAlbums = ({ available: true } & Discography) | { available: false; reason: "no_mbid" };
+
+export type RequestStatus = "pending" | "approved" | "rejected" | "cancelled";
+
+export interface Person {
+  id: number;
+  name: string;
+}
+
+export interface AcqRequest {
+  id: number;
+  kind: "album" | "artist";
+  releaseGroupMbid: string | null;
+  artistMbid: string | null;
+  title: string;
+  artist: string;
+  status: RequestStatus;
+  user: Person;
+  decidedBy: Person | null;
+  decidedAt: string | null;
+  note: string;
+  createdAt: string;
+}
+
+export interface RequestsInfo {
+  /** False when MusicBrainz lookups are switched off on the server. */
+  online: boolean;
+  approval: "always" | "never";
+  /** Requests per member and week; 0 = unlimited. */
+  weeklyQuota: number;
+  used: number;
+  /** Requests left this week; -1 = unlimited. */
+  remaining: number;
+  resetsAt: string | null;
+  /** Requests waiting for approval; only counted for admins. */
+  pending: number;
+}
+
+export interface RequestSettings {
+  approval: "always" | "never";
+  weeklyQuota: number;
+}
+
+/** A person's own request rules; null = the server default applies. */
+export interface RequestOverride {
+  approval: "always" | "never" | null;
+  /** 0 = unlimited. */
+  weeklyQuota: number | null;
+}
+
+export interface MonitoredArtist {
+  mbid: string;
+  name: string;
+  monitorNew: boolean;
+  libraryId: number | null;
+  addedBy: Person | null;
+  addedAt: string;
+  lastCheckedAt: string | null;
+}
+
+export interface WantedAlbum {
+  mbid: string;
+  title: string;
+  artist: string;
+  artistMbid: string | null;
+  primaryType: string;
+  year: number | null;
+  status: "wanted" | "searching" | "downloading" | "imported" | "failed";
+  requestedBy: Person | null;
+  addedAt: string;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** Machine-readable reason, e.g. `already_in_library`; only some endpoints send one. */
+    public code?: string,
+    /** The rest of the error body, e.g. the quota. */
+    public data?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -429,13 +568,15 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   });
   if (!res.ok) {
     let message = `${res.status} ${path}`;
+    let data: Record<string, unknown> | undefined;
     try {
-      message = (await res.json()).error ?? message;
+      data = await res.json();
+      message = (data?.error as string | undefined) ?? message;
     } catch {
       /* not JSON */
     }
     if (res.status === 401 && !path.startsWith("/api/auth/")) onUnauthorized();
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, data?.code as string | undefined, data);
   }
   if (res.status === 204 || res.headers.get("Content-Length") === "0") return undefined as T;
   const text = await res.text();
@@ -507,6 +648,29 @@ export const api = {
   retouchRestore: (albumId: number) => request<RetouchProposal>("POST", `/api/albums/${albumId}/retouch/restore`),
   startMatching: (retryUnmatched = false) => request<void>("POST", "/api/metadata/match", { retryUnmatched }),
 
+  requestsInfo: (signal?: AbortSignal) => get<RequestsInfo>("/api/acquisition/info", signal),
+  acqSearch: (q: string, limit = 8, signal?: AbortSignal) => get<AcqSearch>(`/api/acquisition/search${qs({ q, limit })}`, signal),
+  acqArtist: (mbid: string, signal?: AbortSignal) => get<Discography>(`/api/acquisition/artists/${mbid}`, signal),
+  missingAlbums: (artistId: number, signal?: AbortSignal) => get<MissingAlbums>(`/api/artists/${artistId}/missing`, signal),
+  /** `all` lists everybody's requests (admin). */
+  requests: (o: { scope?: "all"; status?: RequestStatus } = {}, signal?: AbortSignal) =>
+    get<{ items: AcqRequest[] }>(`/api/requests${qs(o)}`, signal).then((r) => r.items),
+  createRequest: (kind: "album" | "artist", mbid: string) => request<AcqRequest>("POST", "/api/requests", { kind, mbid }),
+  cancelRequest: (id: number) => request<void>("DELETE", `/api/requests/${id}`),
+  approveRequest: (id: number) => request<AcqRequest>("POST", `/api/requests/${id}/approve`),
+  rejectRequest: (id: number, note: string) => request<AcqRequest>("POST", `/api/requests/${id}/reject`, { note }),
+  monitored: (signal?: AbortSignal) => get<{ items: MonitoredArtist[] }>("/api/monitored", signal).then((r) => r.items),
+  setMonitorNew: (mbid: string, monitorNew: boolean) => request<void>("PATCH", `/api/monitored/${mbid}`, { monitorNew }),
+  removeMonitored: (mbid: string) => request<void>("DELETE", `/api/monitored/${mbid}`),
+  wanted: (signal?: AbortSignal) => get<{ items: WantedAlbum[] }>("/api/wanted", signal).then((r) => r.items),
+  removeWanted: (mbid: string) => request<void>("DELETE", `/api/wanted/${mbid}`),
+  requestSettings: () => get<RequestSettings>("/api/settings/requests"),
+  setRequestSettings: (s: Partial<RequestSettings>) => request<RequestSettings>("PUT", "/api/settings/requests", s),
+  requestOverrides: () =>
+    get<{ items: (RequestOverride & { id: number })[] }>("/api/settings/requests/users").then((r) => r.items),
+  setRequestOverride: (id: number, o: RequestOverride) =>
+    request<RequestOverride>("PUT", `/api/settings/requests/users/${id}`, o),
+
   likes: (cursor?: string, limit = 100, signal?: AbortSignal) =>
     get<Page<Track>>(`/api/likes${qs({ cursor, limit })}`, signal),
   setLike: (trackId: number, liked: boolean) => request<void>(liked ? "PUT" : "DELETE", `/api/likes/${trackId}`),
@@ -566,3 +730,6 @@ export const artistImageUrl = (artistId: number, size?: 64 | 128 | 256 | 512, re
 
 export const artistImageSrcset = (artistId: number, rev?: number) =>
   ([64, 128, 256, 512] as const).map((px) => `${artistImageUrl(artistId, px, rev)} ${px}w`).join(", ");
+
+/** Front cover of a MusicBrainz release group, fetched by the server from the Cover Art Archive. 404 without one. */
+export const releaseCoverUrl = (mbid: string, size: 250 | 500 = 250) => `/api/acquisition/cover/${mbid}?size=${size}`;

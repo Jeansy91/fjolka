@@ -7,6 +7,7 @@
   import AlbumCard from "../components/AlbumCard.svelte";
   import ArtistAvatar from "../components/ArtistAvatar.svelte";
   import Icon from "../components/Icon.svelte";
+  import MissingAlbums from "../components/MissingAlbums.svelte";
   import MusicBrainzLink from "../components/MusicBrainzLink.svelte";
   import TrackRow from "../components/TrackRow.svelte";
   import NotFound from "./NotFound.svelte";
@@ -183,6 +184,10 @@
           {/each}
         </div>
       </section>
+    {/if}
+
+    {#if artist.mbid}
+      <MissingAlbums artistId={artist.id} name={artist.name} />
     {/if}
 
     {#if artist.similar.length}

@@ -1,0 +1,398 @@
+package acquisition
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/jeansy91/fjolka/internal/musicbrainz"
+)
+
+// Request kinds and statuses.
+const (
+	KindAlbum  = "album"
+	KindArtist = "artist"
+
+	RequestPending   = "pending"
+	RequestApproved  = "approved"
+	RequestRejected  = "rejected"
+	RequestCancelled = "cancelled"
+)
+
+// Person is a short reference to an account.
+type Person struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// Request is a wish for an album or an artist.
+type Request struct {
+	ID               int64      `json:"id"`
+	Kind             string     `json:"kind"`
+	ReleaseGroupMBID *string    `json:"releaseGroupMbid"`
+	ArtistMBID       *string    `json:"artistMbid"`
+	Title            string     `json:"title"`
+	Artist           string     `json:"artist"`
+	Status           string     `json:"status"`
+	User             Person     `json:"user"`
+	DecidedBy        *Person    `json:"decidedBy"`
+	DecidedAt        *time.Time `json:"decidedAt"`
+	Note             string     `json:"note"`
+	CreatedAt        time.Time  `json:"createdAt"`
+}
+
+const requestCols = `r.id, r.kind, r.release_group_mbid::text, r.artist_mbid::text, r.title, r.artist_name, r.status,
+	u.id, u.display_name, d.id, d.display_name, r.decided_at, r.note, r.created_at`
+
+const requestFrom = `requests r JOIN users u ON u.id = r.user_id LEFT JOIN users d ON d.id = r.decided_by`
+
+func scanRequest(row pgx.Row) (Request, error) {
+	var r Request
+	var did *int64
+	var dname *string
+	err := row.Scan(&r.ID, &r.Kind, &r.ReleaseGroupMBID, &r.ArtistMBID, &r.Title, &r.Artist, &r.Status,
+		&r.User.ID, &r.User.Name, &did, &dname, &r.DecidedAt, &r.Note, &r.CreatedAt)
+	if did != nil && dname != nil {
+		r.DecidedBy = &Person{ID: *did, Name: *dname}
+	}
+	return r, err
+}
+
+// ListOptions filter Requests.
+type ListOptions struct {
+	// UserID limits the list to one person's requests; 0 lists everybody's.
+	UserID int64
+	// Status limits the list to one status; empty lists all.
+	Status string
+	// Limit defaults to 100 and is at most 200.
+	Limit int
+}
+
+// Requests lists requests, newest first.
+func (s *Service) Requests(ctx context.Context, o ListOptions) ([]Request, error) {
+	limit := o.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+requestCols+` FROM `+requestFrom+`
+		 WHERE ($1 = 0 OR r.user_id = $1) AND ($2 = '' OR r.status = $2)
+		 ORDER BY r.created_at DESC, r.id DESC LIMIT $3`, o.UserID, o.Status, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Request{}
+	for rows.Next() {
+		r, err := scanRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) request(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, id int64) (Request, error) {
+	r, err := scanRequest(q.QueryRow(ctx, `SELECT `+requestCols+` FROM `+requestFrom+` WHERE r.id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r, ErrNotFound
+	}
+	return r, err
+}
+
+// target is what a request is for, as shown to people.
+type target struct {
+	title, artist string
+	artistMBID    *string
+}
+
+// resolveGroup finds title and artist of a release group in the catalog or,
+// failing that, at MusicBrainz.
+func (s *Service) resolveGroup(ctx context.Context, mbid string) (target, error) {
+	var t target
+	err := s.pool.QueryRow(ctx, `
+		SELECT title, artist_name, artist_mbids[1]::text FROM catalog_release_groups WHERE mbid = $1`, mbid).
+		Scan(&t.title, &t.artist, &t.artistMBID)
+	if err == nil {
+		return t, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return t, err
+	}
+	if !s.online {
+		return t, ErrOffline
+	}
+	g, err := s.mb.ReleaseGroupByID(ctx, mbid)
+	if err != nil {
+		return t, s.mbError(ctx, err)
+	}
+	if err := s.cacheGroups(ctx, []musicbrainz.ReleaseGroup{*g}); err != nil {
+		return t, err
+	}
+	a := albumFromGroup(*g)
+	return target{title: a.Title, artist: a.Artist, artistMBID: a.ArtistMBID}, nil
+}
+
+// resolveArtist finds the name of an artist in the catalog or at MusicBrainz.
+func (s *Service) resolveArtist(ctx context.Context, mbid string) (target, error) {
+	var t target
+	err := s.pool.QueryRow(ctx, `SELECT name FROM catalog_artists WHERE mbid = $1`, mbid).Scan(&t.title)
+	if err == nil {
+		t.artist = t.title
+		return t, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return t, err
+	}
+	// Library artists are known without MusicBrainz.
+	err = s.pool.QueryRow(ctx, `SELECT name FROM artists WHERE mbid = $1 LIMIT 1`, mbid).Scan(&t.title)
+	if err == nil {
+		t.artist = t.title
+		return t, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return t, err
+	}
+	if !s.online {
+		return t, ErrOffline
+	}
+	a, err := s.mb.ArtistByID(ctx, mbid)
+	if err != nil {
+		return t, s.mbError(ctx, err)
+	}
+	if err := s.cacheArtists(ctx, []musicbrainz.Artist{*a}); err != nil {
+		return t, err
+	}
+	return target{title: a.Name, artist: a.Name}, nil
+}
+
+// CreateRequest records a wish for an album (release group) or an artist.
+//
+// Requests of admins are approved right away, so are those of members whose
+// effective approval rule is "never" (their own override, else the server
+// default); otherwise they wait for an admin. An approved
+// album request makes the album wanted, an approved artist request makes the
+// artist monitored. Refused with ErrInLibrary, ErrWanted, ErrMonitored or
+// ErrRequested for things that are there or asked for already, and with a
+// *QuotaError (ErrQuota) when a member has used up their weekly quota (own override, else default).
+func (s *Service) CreateRequest(ctx context.Context, who Actor, kind, mbid string) (Request, error) {
+	if kind != KindAlbum && kind != KindArtist {
+		return Request{}, ErrBadKind
+	}
+	mbid, err := NormalizeID(mbid)
+	if err != nil {
+		return Request{}, err
+	}
+	var t target
+	if kind == KindAlbum {
+		t, err = s.resolveGroup(ctx, mbid)
+	} else {
+		t, err = s.resolveArtist(ctx, mbid)
+	}
+	if err != nil {
+		return Request{}, err
+	}
+	rules, err := s.rulesFor(ctx, s.pool, who)
+	if err != nil {
+		return Request{}, err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Request{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	// One request at a time per person, so the quota can't be beaten by
+	// sending several at once.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(13, $1::int)`, who.ID); err != nil {
+		return Request{}, err
+	}
+
+	if err := s.checkDuplicate(ctx, tx, kind, mbid); err != nil {
+		return Request{}, err
+	}
+	if rules.WeeklyQuota > 0 {
+		var used int
+		var oldest *time.Time
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*), min(created_at) FROM requests
+			 WHERE user_id = $1 AND status <> 'cancelled' AND created_at > $2`, who.ID, s.now().Add(-QuotaWindow)).Scan(&used, &oldest); err != nil {
+			return Request{}, err
+		}
+		if used >= rules.WeeklyQuota {
+			qe := &QuotaError{Limit: rules.WeeklyQuota, Used: used}
+			if oldest != nil {
+				qe.ResetsAt = oldest.Add(QuotaWindow)
+			}
+			return Request{}, qe
+		}
+	}
+
+	status := RequestPending
+	if who.Admin || rules.Approval == ApprovalNever {
+		status = RequestApproved
+	}
+	var rg, am *string
+	if kind == KindAlbum {
+		rg, am = &mbid, t.artistMBID
+	} else {
+		am = &mbid
+	}
+	var id int64
+	err = tx.QueryRow(ctx, `
+		INSERT INTO requests (user_id, kind, release_group_mbid, artist_mbid, title, artist_name, status, decided_by, decided_at, created_at)
+		VALUES ($1::bigint, $2, $3::uuid, $4::uuid, $5, $6, $7::text,
+		        CASE WHEN $7::text = 'approved' AND $8::boolean THEN $1::bigint END,
+		        CASE WHEN $7::text = 'approved' THEN $9::timestamptz END, $9::timestamptz)
+		RETURNING id`, who.ID, kind, rg, am, t.title, t.artist, status, who.Admin, s.now()).Scan(&id)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation: somebody asked just now
+		return Request{}, ErrRequested
+	}
+	if err != nil {
+		return Request{}, err
+	}
+	if status == RequestApproved {
+		if err := apply(ctx, tx, id); err != nil {
+			return Request{}, err
+		}
+	}
+	req, err := s.request(ctx, tx, id)
+	if err != nil {
+		return Request{}, err
+	}
+	return req, tx.Commit(ctx)
+}
+
+// checkDuplicate refuses requests for what is in the library, wanted,
+// monitored or already requested.
+func (s *Service) checkDuplicate(ctx context.Context, tx pgx.Tx, kind, mbid string) error {
+	var hit bool
+	if kind == KindAlbum {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM albums WHERE release_group_mbid = $1)`, mbid).Scan(&hit); err != nil {
+			return err
+		}
+		if hit {
+			return ErrInLibrary
+		}
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wanted_albums WHERE release_group_mbid = $1)`, mbid).Scan(&hit); err != nil {
+			return err
+		}
+		if hit {
+			return ErrWanted
+		}
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM requests WHERE kind = 'album' AND status = 'pending' AND release_group_mbid = $1)`, mbid).Scan(&hit); err != nil {
+			return err
+		}
+	} else {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM monitored_artists WHERE artist_mbid = $1)`, mbid).Scan(&hit); err != nil {
+			return err
+		}
+		if hit {
+			return ErrMonitored
+		}
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM requests WHERE kind = 'artist' AND status = 'pending' AND artist_mbid = $1)`, mbid).Scan(&hit); err != nil {
+			return err
+		}
+	}
+	if hit {
+		return ErrRequested
+	}
+	return nil
+}
+
+// apply carries out an approved request: the album becomes wanted (unless it
+// has reached the library meanwhile), the artist is monitored.
+func apply(ctx context.Context, tx pgx.Tx, id int64) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO wanted_albums (release_group_mbid, title, artist_mbid, artist_name, primary_type, first_release_date, requested_by)
+		SELECT r.release_group_mbid, r.title, r.artist_mbid, r.artist_name, coalesce(c.primary_type, ''), coalesce(c.first_release_date, ''), r.user_id
+		  FROM requests r LEFT JOIN catalog_release_groups c ON c.mbid = r.release_group_mbid
+		 WHERE r.id = $1 AND r.kind = 'album'
+		   AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.release_group_mbid = r.release_group_mbid)
+		ON CONFLICT DO NOTHING`, id)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO monitored_artists (artist_mbid, name, added_by)
+		SELECT r.artist_mbid, r.title, r.user_id FROM requests r WHERE r.id = $1 AND r.kind = 'artist'
+		ON CONFLICT DO NOTHING`, id)
+	return err
+}
+
+// Cancel withdraws a person's own pending request. ErrNotFound for requests
+// that don't exist or belong to somebody else, ErrNotPending for those that
+// were decided already.
+func (s *Service) Cancel(ctx context.Context, userID, id int64) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE requests SET status = 'cancelled' WHERE id = $1 AND user_id = $2 AND status = 'pending'`, id, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	var owner int64
+	err = s.pool.QueryRow(ctx, `SELECT user_id FROM requests WHERE id = $1`, id).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && owner != userID) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return ErrNotPending
+}
+
+// Decide approves or rejects a pending request (admins only; the caller
+// checks). Approving makes the album wanted or the artist monitored. The
+// note is shown to the person who asked.
+func (s *Service) Decide(ctx context.Context, adminID, id int64, approve bool, note string) (Request, error) {
+	note = strings.TrimSpace(note)
+	if len([]rune(note)) > 500 {
+		note = string([]rune(note)[:500])
+	}
+	status := RequestRejected
+	if approve {
+		status = RequestApproved
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Request{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	tag, err := tx.Exec(ctx, `
+		UPDATE requests SET status = $2, decided_by = $3, decided_at = $5, note = $4
+		 WHERE id = $1 AND status = 'pending'`, id, status, adminID, note, s.now())
+	if err != nil {
+		return Request{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		var one int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM requests WHERE id = $1`, id).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Request{}, ErrNotFound
+		}
+		if err != nil {
+			return Request{}, err
+		}
+		return Request{}, ErrNotPending
+	}
+	if approve {
+		if err := apply(ctx, tx, id); err != nil {
+			return Request{}, err
+		}
+	}
+	req, err := s.request(ctx, tx, id)
+	if err != nil {
+		return Request{}, err
+	}
+	return req, tx.Commit(ctx)
+}

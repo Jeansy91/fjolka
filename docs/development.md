@@ -17,6 +17,7 @@
 | `internal/lastfm` | Last.fm client: similar artists and tracks (needs an API key) |
 | `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
 | `internal/discovery` | Radio engine: candidates, scoring by discovery range, sequencing, reasons; radio stations; daily mixes; fresh finds |
+| `internal/acquisition` | Wishes: MusicBrainz catalog cache, requests, approval and quota, monitored artists, wanted albums, see [acquisition.md](acquisition.md) |
 | `internal/settings` | Server-wide settings stored in the database |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
@@ -140,6 +141,7 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/discover/fresh?limit=7` | `{items: [{album, reason}]}`: albums by library artists the person never played that are similar to their top artists (`reason` is `similar_artist` with the artist it is similar to); random albums with `reason: null` fill up or stand in without history. `limit` max 20 |
 | `GET /api/radio?seed=track:1\|artist:2&range=0..4&exclude=1,2&limit=20&after=7` | Next batch of a song or artist radio: `{seed, context, items: [{track, reason}]}`. `range` defaults to the profile's discovery range, `limit` to 20 (max 50), `exclude` takes at most 500 IDs (played or queued), `after` is the last queued track. 404 for an unknown seed, 400 for bad parameters. Never cached |
 | `GET /api/radio/stations` | Seeds for the radio page: `top` (most played artists of 90 days), `liked` (artists of recently liked songs), `fresh` (never played, similar to the top artists); each `{kind: "artist", artist, reason}` |
+| `/api/acquisition/*`, `/api/requests`, `/api/monitored`, `/api/wanted`, `/api/settings/requests` | Wishes and approvals, see [acquisition.md](acquisition.md) |
 | `POST /api/metadata/match` | Start matching (admin); body `{"retryUnmatched": true}` also retries recent misses |
 
 Albums, tracks and artists carry `coverRev` (see Cover art). The metadata status has an `artwork` object with the cover job's progress and an `artistInfo` object with the progress of the artist information job.

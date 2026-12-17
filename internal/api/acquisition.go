@@ -1,0 +1,407 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/jeansy91/fjolka/internal/acquisition"
+)
+
+// writeCode sends an error with a machine-readable code next to the message.
+// extra fields are added to the object.
+func writeCode(w http.ResponseWriter, status int, code, msg string, extra map[string]any) {
+	body := map[string]any{"error": msg, "code": code}
+	for k, v := range extra {
+		body[k] = v
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+// acqFail maps errors of the acquisition service to HTTP answers.
+func (s *Server) acqFail(w http.ResponseWriter, r *http.Request, err error) {
+	var qe *acquisition.QuotaError
+	switch {
+	case errors.As(err, &qe):
+		writeCode(w, http.StatusTooManyRequests, "quota_exceeded", err.Error(),
+			map[string]any{"limit": qe.Limit, "used": qe.Used, "resetsAt": qe.ResetsAt})
+	case errors.Is(err, acquisition.ErrOffline):
+		writeCode(w, http.StatusServiceUnavailable, "offline", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrUnavailable):
+		writeCode(w, http.StatusBadGateway, "unavailable", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrNotFound):
+		writeCode(w, http.StatusNotFound, "not_found", "not found", nil)
+	case errors.Is(err, acquisition.ErrBadID), errors.Is(err, acquisition.ErrBadKind), errors.Is(err, acquisition.ErrBadSettings):
+		writeCode(w, http.StatusBadRequest, "bad_request", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrInLibrary):
+		writeCode(w, http.StatusConflict, "already_in_library", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrWanted):
+		writeCode(w, http.StatusConflict, "already_wanted", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrRequested):
+		writeCode(w, http.StatusConflict, "already_requested", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrMonitored):
+		writeCode(w, http.StatusConflict, "already_monitored", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrNotPending):
+		writeCode(w, http.StatusConflict, "not_pending", err.Error(), nil)
+	default:
+		s.fail(w, r, err)
+	}
+}
+
+func actor(r *http.Request) acquisition.Actor {
+	u := currentUser(r)
+	return acquisition.Actor{ID: u.ID, Admin: u.IsAdmin()}
+}
+
+// acqRoute wraps a handler so it answers 404 when there is no acquisition service.
+func (s *Server) acqRoute(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.acq == nil {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		next(w, r)
+	}
+}
+
+// acquisitionInfo tells what request buttons may do for the person.
+//
+//	GET /api/acquisition/info
+func (s *Server) acquisitionInfo(w http.ResponseWriter, r *http.Request) {
+	in, err := s.acq.Info(r.Context(), actor(r))
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, in)
+}
+
+// acquisitionSearch searches MusicBrainz for artists and albums.
+//
+//	GET /api/acquisition/search?q=&limit=
+func (s *Server) acquisitionSearch(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	if len(q) > 200 {
+		writeError(w, http.StatusBadRequest, "query too long")
+		return
+	}
+	limit := queryInt(r, "limit")
+	if limit == 0 {
+		limit = 8
+	}
+	res, err := s.acq.Search(r.Context(), q, limit)
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, res)
+}
+
+// acquisitionArtist is the discography of a MusicBrainz artist. Admins can
+// force a refresh with ?refresh=1.
+//
+//	GET /api/acquisition/artists/{mbid}
+func (s *Server) acquisitionArtist(w http.ResponseWriter, r *http.Request) {
+	d, err := s.acq.Discography(r.Context(), r.PathValue("mbid"), acquisition.DiscographyOptions{
+		Refresh: r.URL.Query().Get("refresh") == "1" && currentUser(r).IsAdmin(),
+	})
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, d)
+}
+
+// missingAlbums lists what a library artist has released that the library
+// lacks. It is a separate request, because MusicBrainz can be slow.
+//
+//	GET /api/artists/{id}/missing → {"available": false} without an MBID, else a discography
+func (s *Server) missingAlbums(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	d, err := s.acq.Missing(r.Context(), id)
+	w.Header().Set("Cache-Control", "no-store")
+	if errors.Is(err, acquisition.ErrNoMBID) {
+		writeJSON(w, r, map[string]any{"available": false, "reason": "no_mbid"})
+		return
+	}
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	writeJSON(w, r, struct {
+		Available bool `json:"available"`
+		acquisition.Discography
+	}{true, d})
+}
+
+// acquisitionCover serves the front cover of a release group from the Cover
+// Art Archive, so browsers never contact it.
+//
+//	GET /api/acquisition/cover/{mbid}?size=250|500
+func (s *Server) acquisitionCover(w http.ResponseWriter, r *http.Request) {
+	if s.acq == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	data, typ, err := s.acq.Cover(r.Context(), r.PathValue("mbid"), queryInt(r, "size"))
+	switch {
+	case errors.Is(err, acquisition.ErrNoCover), errors.Is(err, acquisition.ErrOffline):
+		w.Header().Set("Cache-Control", "private, max-age=600")
+		writeError(w, http.StatusNotFound, "no cover")
+		return
+	case err != nil && errors.Is(err, acquisition.ErrBadID):
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	case err != nil:
+		if r.Context().Err() == nil {
+			s.log.Warn("cover lookup failed", "err", err)
+			writeError(w, http.StatusBadGateway, "cover lookup failed")
+		}
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", typ)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "private, max-age=86400")
+	h.Set("Content-Length", strconv.Itoa(len(data)))
+	_, _ = w.Write(data)
+}
+
+// listRequests lists the person's own requests; admins can list everybody's
+// with scope=all and filter by status.
+//
+//	GET /api/requests?scope=all&status=pending&limit=
+func (s *Server) listRequests(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r)
+	q := r.URL.Query()
+	o := acquisition.ListOptions{UserID: u.ID, Status: q.Get("status"), Limit: queryInt(r, "limit")}
+	if q.Get("scope") == "all" {
+		if !u.IsAdmin() {
+			writeError(w, http.StatusForbidden, "admin only")
+			return
+		}
+		o.UserID = 0
+	}
+	switch o.Status {
+	case "", acquisition.RequestPending, acquisition.RequestApproved, acquisition.RequestRejected, acquisition.RequestCancelled:
+	default:
+		writeError(w, http.StatusBadRequest, "invalid status")
+		return
+	}
+	items, err := s.acq.Requests(r.Context(), o)
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
+
+// createRequest asks for an album or an artist.
+//
+//	POST /api/requests {"kind": "album"|"artist", "mbid": "<release group or artist MBID>"}
+func (s *Server) createRequest(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Kind string `json:"kind"`
+		MBID string `json:"mbid"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	req, err := s.acq.CreateRequest(r.Context(), actor(r), strings.TrimSpace(body.Kind), strings.TrimSpace(body.MBID))
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(req)
+}
+
+// cancelRequest withdraws the person's own pending request.
+//
+//	DELETE /api/requests/{id}
+func (s *Server) cancelRequest(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	if err := s.acq.Cancel(r.Context(), currentUser(r).ID, id); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// decideRequest approves or rejects a pending request (admin).
+//
+//	POST /api/requests/{id}/approve|reject {"note": "..."}
+func (s *Server) decideRequest(approve bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := pathID(r)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid id")
+			return
+		}
+		var body struct {
+			Note string `json:"note"`
+		}
+		if r.ContentLength != 0 {
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid request body")
+				return
+			}
+		}
+		req, err := s.acq.Decide(r.Context(), currentUser(r).ID, id, approve, body.Note)
+		if err != nil {
+			s.acqFail(w, r, err)
+			return
+		}
+		writeJSON(w, r, req)
+	}
+}
+
+// monitoredArtists lists the monitored artists.
+//
+//	GET /api/monitored
+func (s *Server) monitoredArtists(w http.ResponseWriter, r *http.Request) {
+	items, err := s.acq.MonitoredArtists(r.Context())
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
+
+// setMonitored switches the watching for new releases (admin).
+//
+//	PATCH /api/monitored/{mbid} {"monitorNew": bool}
+func (s *Server) setMonitored(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		MonitorNew *bool `json:"monitorNew"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil || body.MonitorNew == nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.acq.SetMonitorNew(r.Context(), r.PathValue("mbid"), *body.MonitorNew); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// removeMonitored stops monitoring an artist (admin).
+//
+//	DELETE /api/monitored/{mbid}
+func (s *Server) removeMonitored(w http.ResponseWriter, r *http.Request) {
+	if err := s.acq.RemoveMonitored(r.Context(), r.PathValue("mbid")); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// wantedAlbums lists the wanted albums.
+//
+//	GET /api/wanted
+func (s *Server) wantedAlbums(w http.ResponseWriter, r *http.Request) {
+	items, err := s.acq.WantedAlbums(r.Context())
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
+
+// removeWanted drops an album from the wanted list (admin).
+//
+//	DELETE /api/wanted/{mbid}
+func (s *Server) removeWanted(w http.ResponseWriter, r *http.Request) {
+	if err := s.acq.RemoveWanted(r.Context(), r.PathValue("mbid")); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// requestSettings are the rules for requests (admin).
+//
+//	GET /api/settings/requests → {"approval": "always"|"never", "weeklyQuota": 0}
+func (s *Server) requestSettings(w http.ResponseWriter, r *http.Request) {
+	st, err := s.acq.Settings(r.Context())
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	writeJSON(w, r, st)
+}
+
+// setRequestSettings changes the rules; fields that are missing stay as they are.
+//
+//	PUT /api/settings/requests {"approval": "never", "weeklyQuota": 5}
+func (s *Server) setRequestSettings(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Approval    *string `json:"approval"`
+		WeeklyQuota *int    `json:"weeklyQuota"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.acq.SetSettings(r.Context(), body.Approval, body.WeeklyQuota); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	s.requestSettings(w, r)
+}
+
+// requestUserOverrides lists the people who have their own request rules (admin).
+//
+//	GET /api/settings/requests/users → {"items": [{"id": 3, "approval": "never"|"always"|null, "weeklyQuota": null|0|N}]}
+func (s *Server) requestUserOverrides(w http.ResponseWriter, r *http.Request) {
+	items, err := s.acq.UserOverrides(r.Context())
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
+
+// setRequestUserOverride sets a person's own request rules (admin); null
+// (or a missing field) means the server default.
+//
+//	PUT /api/settings/requests/users/{id} {"approval": "always", "weeklyQuota": 5}
+func (s *Server) setRequestUserOverride(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var body acquisition.Override
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.acq.SetUserOverride(r.Context(), id, body); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	writeJSON(w, r, acquisition.UserOverride{ID: id, Override: body})
+}

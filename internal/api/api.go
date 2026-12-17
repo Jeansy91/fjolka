@@ -21,6 +21,7 @@ import (
 	"github.com/klauspost/compress/gzhttp"
 	"go.senan.xyz/taglib"
 
+	"github.com/jeansy91/fjolka/internal/acquisition"
 	"github.com/jeansy91/fjolka/internal/artistinfo"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
@@ -45,6 +46,7 @@ type Server struct {
 	sim     *similarity.Service
 	disc    *discovery.Engine
 	retouch *retouch.Service
+	acq     *acquisition.Service
 	auth    *auth.Service
 	tc      *transcode.Service
 	img     *imaging.Service
@@ -83,6 +85,8 @@ type Deps struct {
 	// Retouch is optional; without it (or without a configured service) the
 	// retouch endpoints answer 404 and the status says it is off.
 	Retouch *retouch.Service
+	// Acquisition is optional; without it the request endpoints answer 404.
+	Acquisition *acquisition.Service
 	// Transcoder is optional; without it only original files are served.
 	Transcoder *transcode.Service
 	// Images is optional; without it covers are served at full size.
@@ -110,7 +114,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	srv := &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords,
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies,
 	}
@@ -160,6 +164,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/artists", s.authed(s.artists))
 	api.HandleFunc("GET /api/artists/{id}", s.authed(s.artist))
 	api.HandleFunc("GET /api/artists/{id}/tracks", s.authed(s.artistTracks))
+	api.HandleFunc("GET /api/artists/{id}/missing", s.authed(s.acqRoute(s.missingAlbums)))
 	api.HandleFunc("GET /api/albums", s.authed(s.albums))
 	api.HandleFunc("GET /api/albums/random", s.authed(s.randomAlbums))
 	api.HandleFunc("GET /api/albums/{id}", s.authed(s.album))
@@ -182,7 +187,25 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /api/likes/{id}", s.authed(s.like))
 	api.HandleFunc("DELETE /api/likes/{id}", s.authed(s.unlike))
 
+	api.HandleFunc("GET /api/acquisition/info", s.authed(s.acqRoute(s.acquisitionInfo)))
+	api.HandleFunc("GET /api/acquisition/search", s.authed(s.acqRoute(s.acquisitionSearch)))
+	api.HandleFunc("GET /api/acquisition/artists/{mbid}", s.authed(s.acqRoute(s.acquisitionArtist)))
+	api.HandleFunc("GET /api/requests", s.authed(s.acqRoute(s.listRequests)))
+	api.HandleFunc("POST /api/requests", s.authed(s.acqRoute(s.createRequest)))
+	api.HandleFunc("DELETE /api/requests/{id}", s.authed(s.acqRoute(s.cancelRequest)))
+	api.HandleFunc("GET /api/monitored", s.authed(s.acqRoute(s.monitoredArtists)))
+	api.HandleFunc("GET /api/wanted", s.authed(s.acqRoute(s.wantedAlbums)))
+
 	// Admin only.
+	api.HandleFunc("POST /api/requests/{id}/approve", s.admin(s.acqRoute(s.decideRequest(true))))
+	api.HandleFunc("POST /api/requests/{id}/reject", s.admin(s.acqRoute(s.decideRequest(false))))
+	api.HandleFunc("PATCH /api/monitored/{mbid}", s.admin(s.acqRoute(s.setMonitored)))
+	api.HandleFunc("DELETE /api/monitored/{mbid}", s.admin(s.acqRoute(s.removeMonitored)))
+	api.HandleFunc("DELETE /api/wanted/{mbid}", s.admin(s.acqRoute(s.removeWanted)))
+	api.HandleFunc("GET /api/settings/requests", s.admin(s.acqRoute(s.requestSettings)))
+	api.HandleFunc("PUT /api/settings/requests", s.admin(s.acqRoute(s.setRequestSettings)))
+	api.HandleFunc("GET /api/settings/requests/users", s.admin(s.acqRoute(s.requestUserOverrides)))
+	api.HandleFunc("PUT /api/settings/requests/users/{id}", s.admin(s.acqRoute(s.setRequestUserOverride)))
 	api.HandleFunc("POST /api/scan", s.admin(s.startScan))
 	api.HandleFunc("POST /api/metadata/match", s.admin(s.startMatching))
 	api.HandleFunc("PUT /api/albums/{id}/cover", s.admin(s.setCover))
@@ -217,6 +240,7 @@ func (s *Server) Handler() http.Handler {
 	root.HandleFunc("GET /api/albums/{id}/cover", s.authed(s.cover))
 	root.HandleFunc("GET /api/albums/{id}/retouch/image", s.authed(s.retouchImage))
 	root.HandleFunc("GET /api/artists/{id}/image", s.authed(s.artistImage))
+	root.HandleFunc("GET /api/acquisition/cover/{mbid}", s.authed(s.acquisitionCover))
 	root.HandleFunc("GET /api/albums/{id}/cover/candidates/{candidate}/preview", s.authed(s.coverPreview))
 	root.Handle("/api/", gzhttp.GzipHandler(api))
 	// The Subsonic API sends audio and covers itself and compresses its own
