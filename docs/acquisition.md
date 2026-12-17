@@ -46,7 +46,7 @@ Every wish in "Meine Wünsche" has a "Entfernen" button; "Erledigte entfernen" r
 - Rejected and cancelled: leave the list.
 - Approved album: leaves the list, and the album is dropped from the wanted list too when it is still `wanted`, `searching` or `failed`, was added for that wish (`source = 'request'`, `requested_by` is the person, not an upgrade) and no other approved wish for the same album is left. A running download is not cancelled (admins do that under Downloads), an imported album stays in the library, albums found by artist monitoring or the upgrade search are not touched.
 - Approved artist: leaves the list; the artist stays monitored (admins manage that under "Beobachtet").
-- Quota: approved and rejected wishes are not deleted but hidden (`requests.removed_at`, migration 0020) and still count for the 7 days of the quota window, so removing them does not let anybody ask for more than the quota allows. Hidden rows older than the window are deleted for good the next time somebody removes a wish.
+- Quota: approved and rejected wishes are not deleted but hidden (`requests.removed_at`, migration 0021) and still count for the 7 days of the quota window, so removing them does not let anybody ask for more than the quota allows. Hidden rows older than the window are deleted for good the next time somebody removes a wish.
 
 ## Data
 
