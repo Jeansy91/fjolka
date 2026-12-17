@@ -6,42 +6,53 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-17
+
+This release is about getting music into the library and keeping it in good shape. It completes milestone 6 of the [roadmap](docs/roadmap.md): wishes and requests, downloads through Prowlarr, qBittorrent and SABnzbd, a tagging importer, new releases and quality upgrades, discovery outside the library, library cleanup and a cover check. It also closes several security gaps, one of them with a breaking change for automated setups.
+
+### Upgrade notes
+
+- **First-run setup needs a setup token (breaking for automated setups).** While no account exists, the server prints a one-time token to its log (`docker compose logs fjolka`) or uses `FJOLKA_SETUP_TOKEN` (16+ characters), and the web setup asks for it. Scripts that posted to `/api/auth/setup` must send `setupToken`, or create the admin with `FJOLKA_ADMIN_USER` and `FJOLKA_ADMIN_PASSWORD` instead. Existing installations with an account are not affected.
+- **Importing downloads needs a writable library and a downloads mount.** Listening works as before with the music folder mounted read-only. To import, remove `:ro` from the music mount (the library must be writable for user 1000) and mount the folder your download client saves to (default `/downloads`, set with `FJOLKA_DOWNLOADS_DIR`). Both on the same filesystem allows hard links. See the comments in `compose.yaml` and [docs/acquisition.md](docs/acquisition.md).
+- **Changing a password revokes the account's app passwords.** After a password change or an admin reset, Subsonic apps must be given a new app password (Settings, Apps).
+- **Database migrations 0013 to 0018 run automatically on start** and add the tables for wishes, downloads, import, cover check, release radar and library cleanup. There is no automatic way back, so back up the database before upgrading (`docker compose exec postgres pg_dump -U fjolka fjolka > fjolka.sql`).
+- If you moved to `FJOLKA_SECRET_KEY` and want the key stored in the database deleted, see the last Security entry: it is now kept until all secrets are re-encrypted.
+- The new features are off until configured: Prowlarr and the download clients are set up by an admin under Settings, Downloads; nothing is requested or downloaded before that.
+
 ### Added
 
-- Wishes: search MusicBrainz for artists and albums outside the library and request them per profile, with admin approval (optional) and a weekly quota, both as server defaults that admins can override per person; monitored artists, wanted albums and a "missing from your library" section on artist pages.
+- Wishes: search MusicBrainz for artists and albums outside the library and request them per profile, with optional admin approval and a weekly quota (server defaults that admins can override per person). Monitored artists, wanted albums and a "missing from your library" section on artist pages.
 - Downloads: approved albums are searched through Prowlarr and sent to qBittorrent or SABnzbd, with quality profiles, release scoring, retries with backoff, a blocklist, manual search, live status for members and an activity list. Settings, Downloads is admin only.
-- Import: finished downloads are matched against the MusicBrainz releases of the wished album, tagged from the best one (junk tags and duplicate tag blocks removed), renamed with a template and filed into the library (copy, move or hard link, per-client path mapping for containers), with the cover as `cover.jpg` and/or embedded and lyrics fetched from LRCLIB as `.lrc` files. Doubtful matches wait in "Import prüfen" for an admin; the album then appears in the library and leaves "Missing from your library".
-- New releases: monitored artists are checked at MusicBrainz regularly (interval in Settings, Downloads, spread out within the rate limit); new albums (and, optionally, EPs) are wanted automatically, upcoming releases are listed as "Demnächst" and wanted on release day.
-- Upgrades: quality profiles can look for better copies of albums in the library that are below their cutoff; the import replaces the files after keeping a backup (never deleted on failure) and carries plays, likes, ratings and playlists over. Pre-existing albums only when an admin marks them or with the setting "Upgrades für die ganze Bibliothek".
-- Discover: a per-profile release radar (new releases of artists you listen to, of the library and of monitored artists) and a weekly list of albums outside the library ("Neu für dich", from the similarity graph and your discovery range), both with the request button; wishes that reached the library appear under "Neu in deiner Bibliothek".
-- Cover check: a background job looks at the current cover of every album after each scan and flags covers that are not clean (borders, skew, uneven edges, low resolution, upscaled images, JPEG artifacts, Parental Advisory logo, explicit edition). Admins review the flagged albums and can ignore them; nothing is changed automatically. See [docs/covercheck.md](docs/covercheck.md).
-
-- Library cleanup: Settings, "Bibliothek aufräumen" (admin) scans the library in the background (low priority, pausable, resumable, for 70,000+ tracks) and lists what the import rules would change: file and folder names, tags from the removal list, doubled tag blocks, lyrics only in tags, cover, orphaned `.lrc`/`.txt` files and empty folders. Nothing changes during the scan; apply all, a selection or one category, ignore findings, then undo the last run. Orphans go to `.fjolka-trash` (emptied on request). Plays, likes and playlists survive renames. See [docs/library-cleanup.md](docs/library-cleanup.md).
-- Import settings: editable tag removal list (chips, reset to defaults; defaults include the Picard "Delete Comments" tags, protected tags never removed, "remove unknown tags" as an explicit switch), an editable replacement table for file names with a Windows-compatibility switch and a live preview with several discs and special characters.
+- Import: finished downloads are matched against the MusicBrainz releases of the wished album, tagged from the best one (junk tags and duplicate tag blocks removed), renamed with a template and filed into the library (copy, move or hard link, per-client path mapping for containers). Cover as `cover.jpg` and/or embedded, lyrics from LRCLIB as `.lrc` files. Doubtful matches wait under "Review import" for an admin.
+- New releases: monitored artists are checked at MusicBrainz regularly (interval in Settings, Downloads); new albums (optionally EPs) are wanted automatically, upcoming releases are listed under "Coming soon" and wanted on release day.
+- Upgrades: quality profiles can look for better copies of albums below their cutoff. The import replaces the files after keeping a backup (never deleted on failure) and carries plays, likes, ratings and playlists over. Existing albums only when an admin marks them or with the setting "Upgrades for the whole library".
+- Discover: a per-profile release radar (new releases of artists you listen to, of the library and of monitored artists) and a weekly list of albums outside the library ("New for you", from the similarity graph and your discovery range), both with the request button. Wishes that reached the library appear under "New in your library".
+- Cover check: a background job inspects the current cover of every album after each scan and flags covers that are not clean (borders, skew, uneven edges, low resolution, upscaling, JPEG artifacts, Parental Advisory logo, explicit edition). Admins review and can ignore flagged albums; nothing changes automatically. See [docs/covercheck.md](docs/covercheck.md).
+- Library cleanup: Settings, "Tidy up the library" (admin) scans in the background (low priority, pausable, resumable, built for 70,000+ tracks) and lists what the import rules would change: file and folder names, unwanted tags, doubled tag blocks, lyrics only in tags, covers, orphaned `.lrc`/`.txt` files and empty folders. Apply all, a selection or one category, ignore findings, or undo the last run. Orphans go to `.fjolka-trash`. Plays, likes and playlists survive renames. See [docs/library-cleanup.md](docs/library-cleanup.md).
+- Import settings: editable tag removal list (defaults include the Picard "Delete Comments" tags, protected tags are never removed), an editable replacement table for file names with a Windows-compatibility switch and a live preview.
 
 ### Changed
 
-- Import naming follows Picard: `01 Airbag.flac`, `2-03 Title.flac` for several discs (`02-03` from ten), characters such as `?`, `:`, `*` become look-alikes instead of `_`. The folder uses the artist's current MusicBrainz name (new token `{albumartist_current}`), so renamed artists (Eskimo Callboy, Electric Callboy) stay in one folder while tags keep the credited name. Existing stored templates are not changed.
-- Import tags: embedded lyrics are removed from the audio file after being saved as `.lrc`; `ORGANIZATION` and `PUBLISHER` are kept; new installs embed the cover by default (stored choices stay).
-
-- Artist pages show albums and "Appears on" as one scrollable row with a "Show all" link to a new discography page (newest or oldest first), so similar artists and missing albums stay close to the top. "Appears on" now lists up to 60 albums.
-- The MusicBrainz discography of an artist on the wishes side uses tabs (Albums, EPs, Singles, Live/compilations and more) with counts instead of long stacked sections.
-- Release cards show availability on the cover: a check and a play button for albums in the library, a status badge for wanted or requested ones, and a "+" button to wish the rest. Albums not in the library are slightly dimmed.
+- Import naming follows Picard: `01 Airbag.flac`, `2-03 Title.flac` for several discs (`02-03` from ten), and characters such as `?`, `:`, `*` become look-alikes instead of `_`. The folder uses the artist's current MusicBrainz name (new token `{albumartist_current}`), while tags keep the credited name. Stored templates are not changed.
+- Import tags: embedded lyrics are removed from the audio file after being saved as `.lrc`; `ORGANIZATION` and `PUBLISHER` are kept; new installations embed the cover by default (stored choices stay).
+- Artist pages show albums and "Appears on" as one scrollable row with a "Show all" link to a new discography page (newest or oldest first). "Appears on" lists up to 60 albums.
+- The MusicBrainz discography of an artist in the wishes view uses tabs (Albums, EPs, Singles, Live/compilations and more) with counts.
+- Release cards show availability on the cover: a check and play button for albums in the library, a status badge for wanted or requested ones, and a "+" button to wish the rest.
 - Admins change the cover, remove a logo or restore the original from a button on the album cover instead of the album menu.
-- Box sets with three or more discs and a long track list show each disc as a collapsible row with track count, length and a play button.
+- Box sets with three or more discs and a long track list show each disc as a collapsible row with track count, length and play button.
 
 ### Security
 
-- Import: only regular files are taken over (no links, pipes or devices), `.lrc` files are limited to 1 MiB of UTF-8 text and cover images to 20 MiB; lyrics files next to library tracks are read with the same limits.
-- Import: a move deletes only the files it imported and the folders that are empty afterwards, never a shared downloads folder; covers, tags and lyrics are handled for the imported files only; the album must get a folder (templates need at least one `/`); existing files are never overwritten, a repeated import replaces only files it wrote itself.
+- First-run setup requires a one-time setup token, so the first visitor can no longer become the admin. The token is printed to the log (or set with `FJOLKA_SETUP_TOKEN`), wrong tokens are rate limited per client address, and it stops working after the setup. See the upgrade notes.
+- Login rate limits no longer depend on the client address alone: failures are also counted per username across all addresses (50 in 15 minutes), so a spoofed `X-Forwarded-For` can't give unlimited guesses. IPv6 clients are grouped by /64, the Subsonic API has its own counters, and invalid or overlong usernames are rejected before any limiter or hashing work.
+- Changing a password (your own or an admin reset) revokes all app passwords of that account.
+- Import: only regular files are taken over (no links, pipes or devices); `.lrc` files are limited to 1 MiB of UTF-8 text and cover images to 20 MiB, and lyrics files next to library tracks are read with the same limits.
+- Import: a move deletes only the files it imported and folders that are empty afterwards, never a shared downloads folder. Existing files are never overwritten, and a repeated import replaces only files it wrote itself. Templates need at least one `/`, so every album gets a folder.
 - Settings: the saved key or password of Prowlarr and download clients is used only for the saved address; after changing the address it has to be entered again.
-- First-run setup now requires a one-time setup token. The server prints a random token to its log at start while no account exists (or uses `FJOLKA_SETUP_TOKEN`), and the setup form asks for it. Until now the first visitor to the web app could become the admin. Wrong tokens are rate limited per client address; the token lives in memory only and stops working after the setup. Breaking for automated setups that posted to `/api/auth/setup`: add `setupToken`, or use `FJOLKA_ADMIN_USER` and `FJOLKA_ADMIN_PASSWORD`.
-- Login rate limits no longer depend on the client address alone: failures are also counted per username across all addresses (50 in 15 minutes), so a spoofed `X-Forwarded-For` can't give unlimited guesses. A person under attack can be locked out until the window passes. IPv6 clients are grouped by /64, the Subsonic API has its own counters, and successful logins give their count back. Usernames that are too long or contain invalid characters are rejected before any limiter or password hashing work, and the limiter prunes expired entries instead of clearing all counters when it grows large.
-- Changing a password (your own or an admin reset) now revokes all app passwords of that account.
 - Cover candidates, their previews and retouch images are admin only.
-- Demoting an admin takes the same lock as deleting one, so two concurrent changes can't remove the last admin.
+- Demoting an admin takes the same lock as deleting one, so concurrent changes can't remove the last admin.
 - Added `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy` (not for `/rest/`) and, over HTTPS, `Strict-Transport-Security` headers.
-- The encryption key stored in the database (used when `FJOLKA_SECRET_KEY` is not set) is only deleted after switching to `FJOLKA_SECRET_KEY` once app passwords, download client and Prowlarr secrets are all re-encrypted; before, download client secrets could become unreadable. The startup warning now mentions these secrets.
+- The encryption key stored in the database (used when `FJOLKA_SECRET_KEY` is not set) is only deleted after switching to `FJOLKA_SECRET_KEY` once app passwords, download client and Prowlarr secrets are all re-encrypted; before, download client secrets could become unreadable.
 
 ## [0.1.0] - 2026-12-17
 
@@ -94,5 +105,6 @@ First public release. Fjolka is a self-hosted music server for your own library 
 - A warning is logged at startup while no account exists, because the first visitor can create the admin account.
 - `compose.yaml` requires `POSTGRES_PASSWORD` and runs Fjolka with `no-new-privileges` and no capabilities. **If you used the repository's compose file before without setting a password, put `POSTGRES_PASSWORD=fjolka` in your `.env`**, since the database was created with that default.
 
-[Unreleased]: https://github.com/Jeansy91/fjolka/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Jeansy91/fjolka/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Jeansy91/fjolka/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Jeansy91/fjolka/releases/tag/v0.1.0

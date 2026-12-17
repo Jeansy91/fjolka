@@ -14,4 +14,8 @@ if [ -z "$notes" ]; then
   echo "No CHANGELOG.md entry for version $version" >&2
   exit 1
 fi
+# Relative links (docs/x.md, README.md) don't resolve in a release body:
+# point them at the files as they are at this version's tag.
+base="https://github.com/Jeansy91/fjolka/blob/v${version}/"
+notes="$(printf '%s\n' "$notes" | sed -E "s#\]\(([A-Za-z0-9_./-]+\.md[^)]*)\)#](${base}\1)#g")"
 printf '%s\n' "$notes"
