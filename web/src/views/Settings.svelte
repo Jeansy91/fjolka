@@ -7,6 +7,7 @@
   import { session } from "../lib/session.svelte";
   import { qualities, streaming, type Quality } from "../lib/stream.svelte";
   import Icon, { type IconName } from "../components/Icon.svelte";
+  import RetouchCard from "../components/RetouchCard.svelte";
 
   let { section }: { section: SettingsSection } = $props();
 
@@ -503,6 +504,7 @@
             </form>
           {/if}
         </section>
+        <RetouchCard />
       {:else if active === "people"}
         <section class="card">
           <div class="head">

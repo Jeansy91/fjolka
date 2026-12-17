@@ -1,13 +1,20 @@
 <script lang="ts">
   // "⋯" menu for one or more songs: play next or add to the queue.
-  // With onchangecover (admins, on an album page) it also offers "Change cover".
+  // With onchangecover (admins, on an album page) it also offers "Change cover";
+  // onremovelogo and onrestorecover add "Remove logo" and "Restore original".
   import { m } from "../lib/paraglide/messages.js";
   import type { Track } from "../lib/api";
   import { player } from "../lib/player.svelte";
   import { toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
 
-  let { tracks, label, onchangecover }: { tracks: Track[]; label: string; onchangecover?: () => void } = $props();
+  let {
+    tracks,
+    label,
+    onchangecover,
+    onremovelogo,
+    onrestorecover,
+  }: { tracks: Track[]; label: string; onchangecover?: () => void; onremovelogo?: () => void; onrestorecover?: () => void } = $props();
   let open = $state(false);
   let root: HTMLDivElement;
 
@@ -56,6 +63,26 @@
             open = false;
             onchangecover();
           }}><Icon name="image" />{m.cover_change()}</button
+        >
+      {/if}
+      {#if onremovelogo}
+        <button
+          role="menuitem"
+          type="button"
+          onclick={() => {
+            open = false;
+            onremovelogo();
+          }}><Icon name="wand" />{m.retouch_remove_logo()}</button
+        >
+      {/if}
+      {#if onrestorecover}
+        <button
+          role="menuitem"
+          type="button"
+          onclick={() => {
+            open = false;
+            onrestorecover();
+          }}><Icon name="restore" />{m.retouch_restore()}</button
         >
       {/if}
     </div>

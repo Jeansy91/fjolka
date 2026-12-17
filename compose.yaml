@@ -15,6 +15,8 @@ services:
       FJOLKA_SCAN_INTERVAL: ${FJOLKA_SCAN_INTERVAL:-1h}
       FJOLKA_ADMIN_USER: ${FJOLKA_ADMIN_USER:-}
       FJOLKA_ADMIN_PASSWORD: ${FJOLKA_ADMIN_PASSWORD:-}
+      # Optional cover retouch service, e.g. http://retouch:8091 (profile "retouch"); empty = off.
+      FJOLKA_RETOUCH_URL: ${FJOLKA_RETOUCH_URL:-}
     ports:
       - "${FJOLKA_PORT:-8090}:8090"
     volumes:
@@ -39,6 +41,23 @@ services:
       timeout: 3s
       retries: 20
 
+  # Optional cover retouch (removes the Parental Advisory logo). Not started by
+  # default: enable with `docker compose --profile retouch up -d` and set
+  # FJOLKA_RETOUCH_URL=http://retouch:8091 for the fjolka service (see docs/retouch.md).
+  # Not published to the host and has no auth: keep it on the internal network.
+  retouch:
+    profiles: ["retouch"]
+    build: ./retouch
+    image: fjolka-retouch:dev
+    restart: unless-stopped
+    environment:
+      # FJOLKA_RETOUCH_THREADS: 4
+      FJOLKA_RETOUCH_THREADS: ${FJOLKA_RETOUCH_THREADS:-0}
+    volumes:
+      # The LaMa model (about 200 MB) is downloaded here on first start.
+      - retouch-models:/models
+
 volumes:
   postgres:
   cache:
+  retouch-models:

@@ -38,6 +38,13 @@ func TestMetadataSettings(t *testing.T) {
 		c.WikidataURL != "http://wd:1" || c.WikipediaURL != "http://wp:1/{lang}" {
 		t.Fatalf("custom: %+v, %v", c, err)
 	}
+	if c.RetouchURL != "" {
+		t.Errorf("retouch must be off by default: %q", c.RetouchURL)
+	}
+	t.Setenv("FJOLKA_RETOUCH_URL", " http://retouch:8091/ ")
+	if c, err = Load(); err != nil || c.RetouchURL != "http://retouch:8091" {
+		t.Errorf("retouch url: %q, %v", c.RetouchURL, err)
+	}
 	t.Setenv("FJOLKA_MUSICBRAINZ_RATE", "-1")
 	if _, err := Load(); err == nil {
 		t.Error("negative rate accepted")
