@@ -1,6 +1,9 @@
 // A tiny History API router. Fjolka has few routes, so a dependency
 // would cost more than it saves.
 
+export type SettingsSection = "profile" | "appearance" | "password" | "library" | "people";
+const settingsSections: SettingsSection[] = ["profile", "appearance", "password", "library", "people"];
+
 export type Route =
   | { name: "discover" }
   | { name: "library"; tab: "albums" | "artists"; sort: "title" | "recent" }
@@ -10,7 +13,7 @@ export type Route =
   | { name: "radio" }
   | { name: "playlists" }
   | { name: "requests" }
-  | { name: "settings" }
+  | { name: "settings"; section: SettingsSection }
   | { name: "notfound" };
 
 function parse(url: URL): Route {
@@ -34,8 +37,12 @@ function parse(url: URL): Route {
     case "radio":
     case "playlists":
     case "requests":
-    case "settings":
       return { name: parts[0] };
+    case "settings":
+      return {
+        name: "settings",
+        section: settingsSections.includes(parts[1] as SettingsSection) ? (parts[1] as SettingsSection) : "profile",
+      };
     default:
       return { name: "notfound" };
   }

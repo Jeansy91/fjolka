@@ -56,7 +56,7 @@
     {:else if route.name === "requests"}
       <ComingSoon title={m.requests_soon_title()} body={m.requests_soon_body()} />
     {:else if route.name === "settings"}
-      <Settings />
+      <Settings section={route.section} />
     {:else}
       <NotFound />
     {/if}

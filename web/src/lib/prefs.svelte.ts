@@ -1,5 +1,5 @@
 // Per-device preferences: theme, light/dark mode and UI language.
-import { getLocale, setLocale, locales, type Locale } from "./paraglide/runtime.js";
+import { getLocale, setLocale as setRuntimeLocale, locales, type Locale } from "./paraglide/runtime.js";
 
 export const themes = ["nordlicht", "glut", "fjord"] as const;
 export type Theme = (typeof themes)[number];
@@ -41,16 +41,24 @@ class Prefs {
     write("fjolka.theme", t);
   }
 
+  setMode(mode: Mode) {
+    this.mode = mode;
+    document.documentElement.dataset.mode = mode;
+    write("fjolka.mode", mode);
+  }
+
   toggleMode() {
-    this.mode = this.mode === "light" ? "dark" : "light";
-    document.documentElement.dataset.mode = this.mode;
-    write("fjolka.mode", this.mode);
+    this.setMode(this.mode === "light" ? "dark" : "light");
   }
 
   toggleLocale() {
-    const next = locales[(locales.indexOf(this.locale) + 1) % locales.length];
+    this.setLocale(locales[(locales.indexOf(this.locale) + 1) % locales.length]);
+  }
+
+  setLocale(next: Locale) {
+    if (next === this.locale) return;
     // No reload: the app re-renders and the music keeps playing.
-    setLocale(next, { reload: false });
+    setRuntimeLocale(next, { reload: false });
     this.locale = next;
     document.documentElement.lang = next;
   }

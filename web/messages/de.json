@@ -118,5 +118,18 @@
   "last_login": "Zuletzt angemeldet {date}",
   "never_logged_in": "Noch nie angemeldet",
   "library_section": "Bibliothek",
-  "scan_hint": "Neue und geänderte Dateien werden jede Stunde automatisch erkannt."
+  "scan_hint": "Neue und geänderte Dateien werden jede Stunde automatisch erkannt.",
+  "appearance_section": "Darstellung",
+  "theme_label": "Farbschema",
+  "mode_label": "Helligkeit",
+  "mode_light": "Hell",
+  "mode_dark": "Dunkel",
+  "language_label": "Sprache",
+  "more_actions": "Weitere Aktionen für {name}",
+  "username_fixed": "Der Benutzername lässt sich nicht ändern.",
+  "library_stats_title": "In deiner Bibliothek",
+  "scan_last": "Letzter Scan {date}: {added} neu, {updated} geändert, {removed} entfernt",
+  "scan_never": "Noch kein Scan",
+  "admin_badge": "Admin",
+  "password_section": "Passwort"
 }

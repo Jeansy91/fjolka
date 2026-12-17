@@ -118,5 +118,18 @@
   "last_login": "Last sign-in {date}",
   "never_logged_in": "Never signed in",
   "library_section": "Library",
-  "scan_hint": "New and changed files are picked up automatically every hour."
+  "scan_hint": "New and changed files are picked up automatically every hour.",
+  "appearance_section": "Appearance",
+  "theme_label": "Colour theme",
+  "mode_label": "Brightness",
+  "mode_light": "Light",
+  "mode_dark": "Dark",
+  "language_label": "Language",
+  "more_actions": "More actions for {name}",
+  "username_fixed": "Your username can't be changed.",
+  "library_stats_title": "In your library",
+  "scan_last": "Last scan {date}: {added} new, {updated} changed, {removed} removed",
+  "scan_never": "No scan yet",
+  "admin_badge": "Admin",
+  "password_section": "Password"
 }
