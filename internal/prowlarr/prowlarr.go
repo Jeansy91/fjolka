@@ -81,7 +81,12 @@ func New(o Options) *Client {
 		o.Version = "dev"
 	}
 	base := strings.TrimRight(strings.TrimSpace(o.BaseURL), "/")
-	bu, _ := url.Parse(base)
+	bu, err := url.Parse(base)
+	if err != nil || (bu.Scheme != "http" && bu.Scheme != "https") || bu.Hostname() == "" || bu.User != nil {
+		// Not an http(s) address: the client stays unconfigured and refuses
+		// every request ("no address configured").
+		base, bu = "", nil
+	}
 	return &Client{
 		base: base,
 		key:  o.APIKey,
@@ -368,9 +373,12 @@ func (c *Client) fetch(ctx context.Context, r Release) (File, error) {
 	}
 	// Prowlarr builds the link from the address it was reached at, which may
 	// differ from what is configured here (proxies, container names).
-	if b, err := url.Parse(c.base); err == nil && b.Host != "" {
-		u.Scheme, u.Host = b.Scheme, b.Host
+	// Whatever host the link names, the request goes to the configured one.
+	b, err := url.Parse(c.base)
+	if c.base == "" || err != nil {
+		return File{}, errors.New("prowlarr: no address configured")
 	}
+	u.Scheme, u.Host, u.User = b.Scheme, b.Host, nil
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return File{}, err

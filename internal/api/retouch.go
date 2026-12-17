@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/retouch"
 )
 
@@ -27,13 +28,13 @@ func (s *Server) retouchFail(w http.ResponseWriter, r *http.Request, err error) 
 	case errors.Is(err, context.Canceled), r.Context().Err() != nil:
 		// client went away
 	case errors.Is(err, retouch.ErrUnavailable):
-		s.log.Warn("retouch service unavailable", "path", r.URL.Path, "err", err)
+		s.log.Warn("retouch service unavailable", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
 		writeError(w, http.StatusBadGateway, "the retouch service is unavailable")
 	case errors.Is(err, retouch.ErrNoCache):
-		s.log.Warn("retouch failed", "path", r.URL.Path, "err", err)
+		s.log.Warn("retouch failed", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
 		writeError(w, http.StatusBadGateway, "the retouched cover could not be stored")
 	default:
-		s.log.Warn("retouch failed", "path", r.URL.Path, "err", err)
+		s.log.Warn("retouch failed", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
 		writeError(w, http.StatusBadGateway, "retouching failed")
 	}
 }

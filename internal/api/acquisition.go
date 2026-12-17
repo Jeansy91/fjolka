@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jeansy91/fjolka/internal/acquisition"
+	"github.com/jeansy91/fjolka/internal/logsafe"
 )
 
 // writeCode sends an error with a machine-readable code next to the message.
@@ -109,7 +110,7 @@ func (s *Server) acqFail(w http.ResponseWriter, r *http.Request, err error) {
 			return
 		case errors.As(err, &up):
 			// The message comes from the clients, which keep URLs and keys out of it.
-			s.log.Warn("indexer or download client failed", "err", err)
+			s.log.Warn("indexer or download client failed", "err", logsafe.Err(err))
 			writeCode(w, http.StatusBadGateway, "upstream", up.Error(), nil)
 			return
 		}
