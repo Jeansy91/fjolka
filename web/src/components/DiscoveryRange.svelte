@@ -6,13 +6,61 @@
   let { value = 2, onchange }: { value?: number; onchange: (value: number) => void } = $props();
 
   const labels = $derived([m.range_favourites(), m.range_familiar(), m.range_close(), m.range_new(), m.range_uncharted()]);
+
+  // Dragging: local float position (0..4) while a pointer is down on the rail.
+  let drag: number | null = $state(null);
+  let rail: HTMLDivElement | undefined = $state();
+  const shown = $derived(drag ?? value);
+  const target = $derived(drag === null ? value : Math.round(drag));
+
+  function posFromEvent(e: PointerEvent): number {
+    if (!rail) return value;
+    const r = rail.getBoundingClientRect();
+    if (r.width === 0) return value;
+    const frac = (e.clientX - r.left) / r.width;
+    return Math.min(4, Math.max(0, ((frac - 0.1) / 0.8) * 4));
+  }
+
+  function onpointerdown(e: PointerEvent) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    drag = posFromEvent(e);
+    e.preventDefault();
+  }
+
+  function onpointermove(e: PointerEvent) {
+    if (drag === null) return;
+    drag = posFromEvent(e);
+  }
+
+  function onpointerup(e: PointerEvent) {
+    if (drag === null) return;
+    const next = Math.round(posFromEvent(e));
+    drag = null;
+    if (next !== value) onchange(next);
+  }
+
+  function oncancel() {
+    drag = null;
+  }
 </script>
 
 <div class="range" role="radiogroup" aria-label={m.discover_range()}>
-  <div class="rail" aria-hidden="true">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="rail"
+    class:dragging={drag !== null}
+    aria-hidden="true"
+    bind:this={rail}
+    {onpointerdown}
+    {onpointermove}
+    {onpointerup}
+    onpointercancel={oncancel}
+    onlostpointercapture={oncancel}
+  >
     <div class="track"></div>
-    <div class="fill" style:width={`${value * 20}%`}></div>
-    <div class="marker" style:left={`${10 + value * 20}%`}></div>
+    <div class="fill" style:width={`${shown * 20}%`}></div>
+    <div class="marker" style:left={`${10 + shown * 20}%`}></div>
   </div>
   <div class="stops">
     {#each labels as label, i (i)}
@@ -20,7 +68,7 @@
         type="button"
         role="radio"
         aria-checked={i === value}
-        class:on={i === value}
+        class:on={i === target}
         onclick={() => onchange(i)}
         onkeydown={(e) => {
           let next = value;
@@ -45,12 +93,18 @@
   }
   .rail {
     position: relative;
-    height: 28px;
+    height: 40px;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+  .rail.dragging {
+    cursor: grabbing;
   }
   .track,
   .fill {
     position: absolute;
-    top: 11px;
+    top: 17px;
     height: 6px;
     border-radius: 3px;
     left: 10%;
@@ -65,7 +119,7 @@
   }
   .marker {
     position: absolute;
-    top: 3px;
+    top: 9px;
     width: 22px;
     height: 22px;
     margin-left: -11px;
@@ -73,6 +127,13 @@
     background: var(--fj-block);
     box-shadow: 0 0 0 3px var(--fj-text);
     transition: left 0.2s;
+  }
+  .dragging .marker {
+    transform: scale(1.15);
+  }
+  .dragging .fill,
+  .dragging .marker {
+    transition: none;
   }
   .stops {
     display: grid;
