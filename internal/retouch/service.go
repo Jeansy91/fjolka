@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jeansy91/fjolka/internal/imaging"
 	"io"
 	"log/slog"
 	"net/http"
@@ -226,6 +227,17 @@ func readLimited(path string) ([]byte, error) {
 // loadCover reads the image the cover endpoint serves for the album: the
 // stored cover if there is one, else the folder image or embedded art.
 func (s *Service) loadCover(a albumState) ([]byte, error) {
+	b, err := s.loadCoverRaw(a)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := imaging.SniffType(b); !ok {
+		return nil, errors.New("retouch: cover is not a jpeg, png or webp image")
+	}
+	return b, nil
+}
+
+func (s *Service) loadCoverRaw(a albumState) ([]byte, error) {
 	if p := s.File(a.path); p != "" {
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
 			return readLimited(p)

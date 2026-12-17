@@ -740,11 +740,40 @@ func (s *Server) albumCoverSource(ctx context.Context, id int64) (path string, f
 	if !ok || c.Local == "" {
 		return "", nil, false, errNoCover
 	}
-	fi, err = os.Stat(local) //nolint:gosec // confined to the music folder by libraryPath
-	if err != nil {
+	fi, ok = s.localFile(local)
+	if !ok {
 		return "", nil, false, errNoCover
 	}
 	return local, fi, false, nil
+}
+
+// localFile stats a file inside the music folder (already confined by
+// libraryPath). Only regular files qualify. A symlink is followed only if its
+// final target is still inside the music folder, so a planted
+// "cover.jpg -> /etc/passwd" is never served.
+func (s *Server) localFile(p string) (os.FileInfo, bool) {
+	li, err := os.Lstat(p) //nolint:gosec // confined to the music folder by libraryPath
+	if err != nil {
+		return nil, false
+	}
+	if li.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			return nil, false
+		}
+		base, err := filepath.EvalSymlinks(s.musicDir)
+		if err != nil {
+			return nil, false
+		}
+		if rel, err := filepath.Rel(base, target); err != nil || !filepath.IsLocal(rel) {
+			return nil, false
+		}
+	}
+	fi, err := os.Stat(p) //nolint:gosec // see above
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, false
+	}
+	return fi, true
 }
 
 // artistImage serves the artist's photo, or a thumbnail of it with ?size=. A
@@ -792,8 +821,8 @@ func (s *Server) serveLocalCover(w http.ResponseWriter, r *http.Request, local s
 		writeError(w, http.StatusNotFound, "cover missing")
 		return
 	}
-	fi, err := os.Stat(path) //nolint:gosec // confined to the music folder by libraryPath
-	if err != nil {
+	fi, ok := s.localFile(path)
+	if !ok {
 		writeError(w, http.StatusNotFound, "cover missing")
 		return
 	}
@@ -846,13 +875,26 @@ func (s *Server) serveImageSized(w http.ResponseWriter, r *http.Request, path st
 		}
 	}
 	ext := strings.ToLower(filepath.Ext(path))
-	if ct, ok := imageTypes[ext]; ok {
+	if _, ok := imageTypes[ext]; ok {
 		f, err := os.Open(path) //nolint:gosec // library path or the artwork cache
 		if err != nil {
 			writeError(w, http.StatusNotFound, "cover missing")
 			return
 		}
 		defer f.Close()
+		// The extension is only a hint: sniff the content and send what it
+		// really is, and only if it is a jpeg, png or webp.
+		head := make([]byte, 512)
+		n, _ := io.ReadFull(f, head)
+		ct, ok := imaging.SniffType(head[:n])
+		if !ok {
+			writeError(w, http.StatusNotFound, "cover missing")
+			return
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			writeError(w, http.StatusNotFound, "cover missing")
+			return
+		}
 		w.Header().Set("Content-Type", ct)
 		http.ServeContent(w, r, "", fi.ModTime(), f)
 		return

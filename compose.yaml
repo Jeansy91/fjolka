@@ -80,6 +80,15 @@ services:
     volumes:
       # The LaMa model (about 200 MB) is downloaded here on first start.
       - retouch-models:/models
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    # Decoding large images and the LaMa model need memory; cap it so the host survives.
+    mem_limit: 3g
 
 volumes:
   postgres:

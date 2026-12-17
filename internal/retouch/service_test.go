@@ -512,3 +512,15 @@ func TestRestoreWorksWhenRetouchIsSwitchedOff(t *testing.T) {
 		t.Errorf("restore not exact: %+v vs %+v", before, got)
 	}
 }
+
+func TestLoadCoverRejectsNonImages(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "cover.jpg")
+	if err := os.WriteFile(p, []byte("<html>not an image</html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{musicDir: dir}
+	if _, err := s.loadCover(albumState{local: p}); err == nil {
+		t.Fatal("non-image cover accepted")
+	}
+}

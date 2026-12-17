@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -168,7 +169,7 @@ func run(log *slog.Logger) error {
 	var rc *retouch.Client
 	if cfg.RetouchURL != "" {
 		rc = retouch.NewClient(cfg.RetouchURL, nil)
-		log.Info("cover retouch enabled", "url", cfg.RetouchURL)
+		log.Info("cover retouch enabled", "url", redactURL(cfg.RetouchURL))
 	}
 	retouching := retouch.New(retouch.Options{
 		Pool: pool, Client: rc, Dir: subdir(cfg.CacheDir, "artwork"), MusicDir: cfg.MusicDir, FFmpeg: cfg.FFmpeg, Log: log,
@@ -338,4 +339,13 @@ func subdir(dir, name string) string {
 		return ""
 	}
 	return filepath.Join(dir, name)
+}
+
+// redactURL hides credentials in u before it is logged.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(invalid url)"
+	}
+	return u.Redacted()
 }
