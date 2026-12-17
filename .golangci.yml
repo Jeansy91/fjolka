@@ -1,0 +1,45 @@
+# golangci-lint v2 configuration. CI runs the version pinned in
+# .github/workflows/ci.yml; use the same one locally.
+version: "2"
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - errorlint
+    - gocritic
+    - gosec
+    - misspell
+    - noctx
+    - revive
+    - rowserrcheck
+    - sqlclosecheck
+    - unconvert
+  settings:
+    errcheck:
+      exclude-functions:
+        # Deferred rollback after a commit is a no-op by design.
+        - (github.com/jackc/pgx/v5.Tx).Rollback
+    gosec:
+      excludes:
+        - G104 # unchecked errors are errcheck's job
+        # A music server opens files from the library by path all the time.
+        # Taint-based path traversal (G703) stays enabled.
+        - G304
+        - G301 # library and cache directories are meant to be readable
+  exclusions:
+    presets:
+      - comments
+      - std-error-handling
+    rules:
+      - path: (_test\.go|internal/testaudio/)
+        linters: [gosec, noctx, bodyclose, gocritic]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/jeansy91/fjolka

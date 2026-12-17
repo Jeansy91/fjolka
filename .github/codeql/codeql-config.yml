@@ -1,0 +1,8 @@
+name: Fjolka CodeQL configuration
+
+queries:
+  - uses: security-and-quality
+
+paths-ignore:
+  - web/node_modules
+  - web/dist
