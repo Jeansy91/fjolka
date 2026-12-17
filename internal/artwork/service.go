@@ -540,12 +540,17 @@ func (s *Service) fetch(ctx context.Context, url string, limit int64) ([]byte, s
 }
 
 // sweep deletes downloaded covers no album uses any more. Files younger
-// than an hour are kept, they may be about to be stored.
+// than an hour are kept, they may be about to be stored. Retouched covers
+// (retouch proposals and, for accepted ones, the original to restore) live in
+// the same directory and are kept too.
 func (s *Service) sweep(ctx context.Context) {
 	if s.dir == "" {
 		return
 	}
-	rows, err := s.pool.Query(ctx, `SELECT art_path FROM albums WHERE art_path IS NOT NULL`)
+	rows, err := s.pool.Query(ctx, `
+		SELECT art_path FROM albums WHERE art_path IS NOT NULL
+		UNION SELECT image_path FROM cover_retouch WHERE image_path IS NOT NULL
+		UNION SELECT base_path FROM cover_retouch WHERE status = 'accepted' AND base_path IS NOT NULL`)
 	if err != nil {
 		return
 	}

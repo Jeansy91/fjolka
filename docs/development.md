@@ -388,7 +388,7 @@ score counts with a weight (ListenBrainz 1.0, Last.fm 0.9, local 0.7) and the we
 added up. Artists in the library come first, then the others; items carry `id`, `name`, `mbid`,
 `inLibrary`, the picture fields of an artist list item and `sources`.
 
-**Tables** (migration `0008`). `artist_similarity` (artist, source, similar artist; the similar artist
+**Tables** (migration `0009`). `artist_similarity` (artist, source, similar artist; the similar artist
 is identified by MusicBrainz ID, else folded name; `similar_artist_id` points to the library artist,
 found by ID and then by name, and is filled in again after every job for artists added later;
 `score` 0..1 relative to the artist's best neighbour in that source), `track_similarity` (both tracks

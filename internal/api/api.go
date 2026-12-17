@@ -28,6 +28,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
+	"github.com/jeansy91/fjolka/internal/retouch"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/similarity"
 	"github.com/jeansy91/fjolka/internal/transcode"
@@ -41,6 +42,7 @@ type Server struct {
 	info    *artistinfo.Service
 	sim     *similarity.Service
 	disc    *discovery.Engine
+	retouch *retouch.Service
 	auth    *auth.Service
 	tc      *transcode.Service
 	img     *imaging.Service
@@ -69,6 +71,9 @@ type Deps struct {
 	// Discovery is optional; without it the radio endpoints answer 404.
 	Discovery *discovery.Engine
 	Auth      *auth.Service
+	// Retouch is optional; without it (or without a configured service) the
+	// retouch endpoints answer 404 and the status says it is off.
+	Retouch *retouch.Service
 	// Transcoder is optional; without it only original files are served.
 	Transcoder *transcode.Service
 	// Images is optional; without it covers are served at full size.
@@ -85,7 +90,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	return &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx,
 	}
 }
@@ -148,6 +153,15 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/settings/artwork", s.admin(s.artworkSettings))
 	api.HandleFunc("PUT /api/settings/artwork", s.admin(s.setArtworkSettings))
 	api.HandleFunc("POST /api/artwork/run", s.admin(s.runArtwork))
+	api.HandleFunc("GET /api/retouch/status", s.admin(s.retouchStatus))
+	api.HandleFunc("POST /api/retouch/run", s.admin(s.runRetouch))
+	api.HandleFunc("GET /api/retouch/proposals", s.admin(s.retouchProposals))
+	api.HandleFunc("GET /api/albums/{id}/retouch", s.admin(s.albumRetouch()))
+	api.HandleFunc("POST /api/albums/{id}/retouch/detect", s.admin(s.retouchAction(s.retouch.Detect)))
+	api.HandleFunc("POST /api/albums/{id}/retouch/render", s.admin(s.retouchRender))
+	api.HandleFunc("POST /api/albums/{id}/retouch/accept", s.admin(s.retouchAction(s.retouch.Accept)))
+	api.HandleFunc("POST /api/albums/{id}/retouch/reject", s.admin(s.retouchAction(s.retouch.Reject)))
+	api.HandleFunc("POST /api/albums/{id}/retouch/restore", s.admin(s.retouchActionIf(s.retouch.Restore, func() bool { return s.retouch != nil })))
 	api.HandleFunc("POST /api/artistinfo/run", s.admin(s.runArtistInfo))
 	api.HandleFunc("POST /api/discovery/sync", s.admin(s.syncDiscovery))
 	api.HandleFunc("GET /api/settings/discovery", s.admin(s.discoverySettings))
@@ -165,6 +179,7 @@ func (s *Server) Handler() http.Handler {
 	// so they bypass the gzip wrapper.
 	root.HandleFunc("GET /api/tracks/{id}/stream", s.authed(s.stream))
 	root.HandleFunc("GET /api/albums/{id}/cover", s.authed(s.cover))
+	root.HandleFunc("GET /api/albums/{id}/retouch/image", s.authed(s.retouchImage))
 	root.HandleFunc("GET /api/artists/{id}/image", s.authed(s.artistImage))
 	root.HandleFunc("GET /api/albums/{id}/cover/candidates/{candidate}/preview", s.authed(s.coverPreview))
 	root.Handle("/api/", gzhttp.GzipHandler(api))
@@ -557,7 +572,11 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if p := s.art.File(c.Art); p != "" {
+	p := s.art.File(c.Art)
+	if p == "" {
+		p = s.retouch.File(c.Art) // retouched covers live in the same directory
+	}
+	if p != "" {
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
 			s.serveImage(w, r, p, fi, r.URL.Query().Get("v") != "")
 			return

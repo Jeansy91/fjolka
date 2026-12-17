@@ -36,6 +36,8 @@ export interface Album {
   hasCover: boolean;
   /** Changes whenever the cover image changes; keeps caches from showing an old one. */
   coverRev: number;
+  /** True when the cover is a retouched image (logo removed); the original can be restored. */
+  coverRetouched: boolean;
   /** MusicBrainz release ID and release group ID. */
   mbid: string | null;
   releaseGroupMbid: string | null;
@@ -332,6 +334,50 @@ export interface CoverCandidates {
   candidates: CoverCandidate[];
 }
 
+/** A rectangle in pixels of the full-size cover. */
+export interface RetouchBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Detector confidence 0..1; 0 for boxes drawn by hand. */
+  score?: number;
+}
+
+export type RetouchState = "unchecked" | "none" | "found" | "ready" | "accepted" | "rejected" | "failed";
+
+/** The retouch state of one album, or an entry of the review list. */
+export interface RetouchProposal {
+  albumId: number;
+  title: string;
+  artist: string;
+  status: RetouchState;
+  box?: RetouchBox;
+  /** The album's current cover revision. */
+  rev: number;
+  retouched: boolean;
+  error?: string;
+  /** The retouched preview; absent until rendered. */
+  imageUrl?: string;
+}
+
+export interface RetouchStatus {
+  enabled: boolean;
+  available: boolean;
+  running: boolean;
+  progress: {
+    startedAt?: string;
+    finishedAt?: string;
+    current?: string;
+    processed: number;
+    queued: number;
+    proposed: number;
+    failed: number;
+    error?: string;
+  };
+  counts: { none: number; found: number; ready: number; accepted: number; rejected: number; failed: number; pending: number };
+}
+
 export type Role = "admin" | "user";
 
 export interface User {
@@ -439,6 +485,18 @@ export const api = {
     get<CoverCandidates>(`/api/albums/${albumId}/cover/candidates`, signal),
   setCover: (albumId: number, pick: { candidate: string } | { source: "local" | "auto" }) =>
     request<{ coverRev: number; hasCover: boolean }>("PUT", `/api/albums/${albumId}/cover`, pick),
+  retouchStatus: (signal?: AbortSignal) => get<RetouchStatus>("/api/retouch/status", signal),
+  startRetouch: () => request<void>("POST", "/api/retouch/run"),
+  retouchProposals: (offset: number, limit = 24, signal?: AbortSignal) =>
+    get<{ items: RetouchProposal[]; total: number }>(`/api/retouch/proposals${qs({ status: "ready", offset, limit })}`, signal),
+  albumRetouch: (albumId: number, signal?: AbortSignal) => get<RetouchProposal>(`/api/albums/${albumId}/retouch`, signal),
+  retouchDetect: (albumId: number, signal?: AbortSignal) =>
+    request<RetouchProposal>("POST", `/api/albums/${albumId}/retouch/detect`, undefined, signal),
+  retouchRender: (albumId: number, box: RetouchBox, signal?: AbortSignal) =>
+    request<RetouchProposal>("POST", `/api/albums/${albumId}/retouch/render`, { x: box.x, y: box.y, w: box.w, h: box.h }, signal),
+  retouchAccept: (albumId: number) => request<RetouchProposal>("POST", `/api/albums/${albumId}/retouch/accept`),
+  retouchReject: (albumId: number) => request<RetouchProposal>("POST", `/api/albums/${albumId}/retouch/reject`),
+  retouchRestore: (albumId: number) => request<RetouchProposal>("POST", `/api/albums/${albumId}/retouch/restore`),
   startMatching: (retryUnmatched = false) => request<void>("POST", "/api/metadata/match", { retryUnmatched }),
 
   likes: (cursor?: string, limit = 100, signal?: AbortSignal) =>
