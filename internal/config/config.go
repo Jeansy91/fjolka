@@ -18,6 +18,10 @@ type Config struct {
 	DatabaseURL string
 	// MusicDir is the root of the music library (read-only is fine).
 	MusicDir string
+	// DownloadsDir is where finished downloads are read from, as Fjolka sees
+	// them. Several folders are separated like PATH (":"). Path mappings of
+	// download clients must lie inside. Empty switches importing off.
+	DownloadsDir string
 	// WebDir holds the built frontend. Empty disables static file serving.
 	WebDir string
 	// ScanOnStart runs an incremental scan when the server starts.
@@ -30,6 +34,9 @@ type Config struct {
 	// when no account exists yet. Optional; otherwise the web app asks.
 	AdminUser     string
 	AdminPassword string
+	// SetupToken is the one-time token first-run setup in the web app
+	// requires. Optional; without it a random one is printed to the log.
+	SetupToken string
 	// FFmpeg is the ffmpeg binary used for transcoding.
 	FFmpeg string
 	// CacheDir holds transcoded files and other derived data.
@@ -89,12 +96,14 @@ func Load() (Config, error) {
 		Listen:        env("FJOLKA_LISTEN", ":8090"),
 		DatabaseURL:   env("FJOLKA_DATABASE_URL", "postgres://fjolka:fjolka@localhost:5432/fjolka"),
 		MusicDir:      env("FJOLKA_MUSIC_DIR", "/music"),
+		DownloadsDir:  env("FJOLKA_DOWNLOADS_DIR", "/downloads"),
 		WebDir:        env("FJOLKA_WEB_DIR", "web/dist"),
 		ScanOnStart:   true,
 		ScanInterval:  time.Hour,
 		ScanWorkers:   min(runtime.NumCPU(), 8),
 		AdminUser:     os.Getenv("FJOLKA_ADMIN_USER"),
 		AdminPassword: os.Getenv("FJOLKA_ADMIN_PASSWORD"),
+		SetupToken:    os.Getenv("FJOLKA_SETUP_TOKEN"),
 		FFmpeg:        env("FJOLKA_FFMPEG", "ffmpeg"),
 		CacheDir:      os.Getenv("FJOLKA_CACHE_DIR"),
 		// 2 GiB hold roughly 300 hours of Opus at 128 kbit/s.

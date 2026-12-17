@@ -38,8 +38,8 @@ class Session {
     this.state = "ready";
   }
 
-  async setup(username: string, password: string, displayName: string) {
-    this.user = await api.setup(username, password, displayName);
+  async setup(username: string, password: string, displayName: string, setupToken: string) {
+    this.user = await api.setup(username, password, displayName, setupToken);
     discoveryRange.adopt(this.user.discoveryRange);
     this.state = "ready";
   }

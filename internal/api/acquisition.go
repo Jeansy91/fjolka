@@ -55,19 +55,29 @@ func (s *Server) acqFail(w http.ResponseWriter, r *http.Request, err error) {
 		writeCode(w, http.StatusConflict, "expired", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrActiveDownload):
 		writeCode(w, http.StatusConflict, "download_active", err.Error(), nil)
+	case errors.Is(err, acquisition.ErrNotBlocked):
+		writeCode(w, http.StatusConflict, "not_blocked", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrNotCancellable):
 		writeCode(w, http.StatusConflict, "not_cancellable", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrDuplicateName):
 		writeCode(w, http.StatusConflict, "name_taken", err.Error(), nil)
 	case errors.Is(err, acquisition.ErrDefaultProfile):
 		writeCode(w, http.StatusConflict, "default_profile", err.Error(), nil)
+	case errors.As(err, new(acquisition.ErrOutsideDownloads)):
+		var od acquisition.ErrOutsideDownloads
+		errors.As(err, &od)
+		writeCode(w, http.StatusBadRequest, "outside_downloads", err.Error(), map[string]any{"dirs": od.Dirs})
 	case errors.Is(err, acquisition.ErrNoKey):
 		writeCode(w, http.StatusServiceUnavailable, "no_secret_key", err.Error(), nil)
 	default:
+		var bi acquisition.ErrBadImportSettings
 		var bp acquisition.ErrBadProfile
 		var bc acquisition.ErrBadConfig
 		var up *acquisition.UpstreamError
 		switch {
+		case errors.As(err, &bi):
+			writeCode(w, http.StatusBadRequest, "bad_request", bi.Error(), nil)
+			return
 		case errors.As(err, &bp):
 			writeCode(w, http.StatusBadRequest, "bad_request", bp.Error(), nil)
 			return

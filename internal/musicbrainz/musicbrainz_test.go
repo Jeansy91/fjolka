@@ -323,3 +323,18 @@ func TestReleaseGroups(t *testing.T) {
 		t.Error("empty date should have no year")
 	}
 }
+
+func TestReleasesOfGroupWithMedia(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.RawQuery, "inc=media+artist-credits") || r.URL.Query().Get("release-group") != "rg1" {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		_, _ = w.Write([]byte(`{"release-count":1,"releases":[{"id":"r1","title":"OK Computer","status":"Official",
+			"media":[{"position":1,"format":"CD","track-count":12},{"position":2,"format":"CD","track-count":3}]}]}`))
+	}))
+	defer srv.Close()
+	rels, err := New(Options{BaseURL: srv.URL}).ReleasesOfGroupWithMedia(context.Background(), "rg1")
+	if err != nil || len(rels) != 1 || rels[0].Tracks() != 15 || len(rels[0].Media) != 2 || rels[0].Media[1].Format != "CD" {
+		t.Errorf("releases: %+v %v", rels, err)
+	}
+}

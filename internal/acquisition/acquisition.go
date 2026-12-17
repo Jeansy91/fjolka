@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/importer"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/prowlarr"
 	"github.com/jeansy91/fjolka/internal/settings"
@@ -109,6 +111,14 @@ type Service struct {
 
 	keys           Sealer
 	version        string
+	libraryDir     string
+	downloadsDirs  []string
+	scan           func(ctx context.Context, dir string, reread bool) error
+	coverPick      CoverPicker
+	images         importer.Encoder
+	lyr            LyricsFetcher
+	lyrInterval    time.Duration
+	tagPolicy      importer.TagPolicy
 	searchInterval time.Duration
 	clientTimeout  time.Duration
 	wake           chan struct{}
@@ -138,6 +148,29 @@ type Options struct {
 	// Keys encrypt the secrets of download clients and Prowlarr. Without
 	// them secrets can't be stored.
 	Keys Sealer
+	// MusicDir is the library folder finished downloads are imported into. Empty
+	// switches the importer off; a read-only library is fine until something is imported.
+	MusicDir string
+	// DownloadsDirs are the folders finished downloads are read from, as Fjolka
+	// sees them. Path mappings and imports stay inside them. None switches the importer off.
+	DownloadsDirs []string
+	// Scan reads one folder of the library into the database after an import;
+	// reread also reads files that haven't changed (a cover file appeared).
+	Scan func(ctx context.Context, dir string, reread bool) error
+	// Covers picks the cover of an album the way the artwork system would.
+	// Without it only the cover of the download is used.
+	Covers CoverPicker
+	// Images converts covers to JPEG for the folder and the files; nil leaves
+	// JPEG and small PNG covers as they are and skips the others.
+	Images importer.Encoder
+	// Lyrics saves lyrics next to imported files; nil switches that off.
+	Lyrics LyricsFetcher
+	// LyricsInterval is the pause between two lyrics lookups (default 1
+	// second; negative disables it, for tests).
+	LyricsInterval time.Duration
+	// TagPolicy says which tags imported files keep besides MusicBrainz's
+	// own; zero means importer.DefaultTagPolicy.
+	TagPolicy *importer.TagPolicy
 	// SearchInterval is the minimum time between two Prowlarr searches
 	// (default 1 second; negative disables the limit, for tests).
 	SearchInterval time.Duration
@@ -157,9 +190,46 @@ func New(o Options) *Service {
 	return &Service{
 		pool: o.Pool, settings: o.Settings, mb: o.MB, online: o.Online, log: o.Log, now: o.Now,
 		covers: newCoverFetcher(o.CoverArtURL, o.Version),
-		keys:   o.Keys, version: o.Version, searchInterval: o.SearchInterval, clientTimeout: o.ClientTimeout,
+		keys:   o.Keys, version: o.Version, libraryDir: cleanDir(o.MusicDir), downloadsDirs: cleanDirs(o.DownloadsDirs), scan: o.Scan, coverPick: o.Covers, images: o.Images, lyr: o.Lyrics, lyrInterval: lyricsInterval(o.LyricsInterval), tagPolicy: tagPolicy(o.TagPolicy), searchInterval: o.SearchInterval, clientTimeout: o.ClientTimeout,
 		wake: make(chan struct{}, 1),
 	}
+}
+
+func lyricsInterval(d time.Duration) time.Duration {
+	switch {
+	case d == 0:
+		return time.Second
+	case d < 0:
+		return 0
+	}
+	return d
+}
+
+func tagPolicy(p *importer.TagPolicy) importer.TagPolicy {
+	if p == nil {
+		return importer.DefaultTagPolicy()
+	}
+	return *p
+}
+
+func cleanDirs(ps []string) []string {
+	var out []string
+	for _, p := range ps {
+		if d := cleanDir(strings.TrimSpace(p)); d != "" {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func cleanDir(p string) string {
+	if p == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return filepath.Clean(p)
 }
 
 // Online reports whether MusicBrainz lookups are switched on.
@@ -262,7 +332,7 @@ func resolve(def Settings, o Override, admin bool) Rules {
 	if admin {
 		return Rules{Approval: ApprovalNever}
 	}
-	r := Rules{Approval: def.Approval, WeeklyQuota: def.WeeklyQuota}
+	r := Rules(def)
 	if o.Approval != nil {
 		r.Approval = *o.Approval
 	}

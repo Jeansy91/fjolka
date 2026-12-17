@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -20,14 +19,13 @@ import (
 )
 
 const (
-	dlProwlarrKey = "prowlarr-secret-key-123"
+	dlProwlarrKey = "prowlarr-secret-key-123" // gitleaks:allow (fake test credential)
 	dlClientPass  = "qbit-secret-password-456"
 )
 
 // dlStubs are a Prowlarr and a qBittorrent that answer just enough.
 type dlStubs struct {
 	prowlarr, qbit *httptest.Server
-	mu             sync.Mutex
 	torrents       map[string]bool
 }
 
@@ -96,10 +94,11 @@ func setupDownloads(t *testing.T) (*httptest.Server, *pgxpool.Pool, *http.Client
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, pool := setupWith(t, func(d *Deps, pool *pgxpool.Pool, log *slog.Logger) {
+	dd := t.TempDir()
+	srv, pool := setupWith(t, func(d *Deps, pool *pgxpool.Pool, _ *slog.Logger) {
 		d.Acquisition = acquisition.New(acquisition.Options{
 			Pool: pool, Settings: settings.New(pool), MB: musicbrainz.New(musicbrainz.Options{BaseURL: mb.URL, Retries: 1}),
-			Online: true, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Keys: keys, SearchInterval: -1,
+			Online: true, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Keys: keys, SearchInterval: -1, MusicDir: t.TempDir(), DownloadsDirs: []string{dd},
 		})
 	})
 	loginAdmin(t, srv)
@@ -126,6 +125,8 @@ func TestDownloadsAccess(t *testing.T) {
 		{"DELETE", "/api/quality-profiles/1"}, {"POST", "/api/quality-profiles/1/default"},
 		{"DELETE", "/api/downloads/1"}, {"POST", "/api/wanted/" + mbid + "/search"}, {"POST", "/api/wanted/" + mbid + "/grab"},
 		{"POST", "/api/wanted/" + mbid + "/retry"}, {"PUT", "/api/wanted/" + mbid + "/profile"},
+		{"GET", "/api/settings/import"}, {"PUT", "/api/settings/import"}, {"POST", "/api/settings/import/preview"}, {"GET", "/api/imports"},
+		{"POST", "/api/downloads/1/import"}, {"POST", "/api/downloads/1/recheck"}, {"POST", "/api/downloads/1/discard"},
 	}
 	for _, c := range admin {
 		if res := send(t, anon, c.method, srv.URL+c.path, map[string]any{}); res.StatusCode != http.StatusUnauthorized {
@@ -375,3 +376,113 @@ func TestSearchGrabAndStatusFlow(t *testing.T) {
 }
 
 func items2(m map[string]any, key string) []any { v, _ := m[key].([]any); return v }
+
+func TestImportAPI(t *testing.T) {
+	srv, pool, admin, anna, _ := setupDownloads(t)
+
+	status, cfg := call(t, admin, "GET", srv.URL+"/api/settings/import", nil)
+	lib, _ := cfg["library"].(map[string]any)
+	if status != 200 || cfg["modeTorrent"] != "copy" || cfg["modeUsenet"] != "move" || cfg["removeFromClient"] != false || cfg["cover"] != "folder" ||
+		cfg["template"] != cfg["defaultTemplate"] || lib["status"] != "ok" || lib["path"] == "" {
+		t.Fatalf("defaults: %d %v", status, cfg)
+	}
+	if dl, _ := cfg["downloads"].(map[string]any); dl["status"] != "ok" || len(dl["paths"].([]any)) != 1 {
+		t.Errorf("downloads folders: %v", cfg["downloads"])
+	}
+	status, cfg = call(t, admin, "PUT", srv.URL+"/api/settings/import", map[string]any{"modeTorrent": "hardlink", "template": "{albumartist}/{album}/{track:02} {title}", "removeFromClient": true, "cover": "both"})
+	if status != 200 || cfg["cover"] != "both" || cfg["modeTorrent"] != "hardlink" || cfg["removeFromClient"] != true || cfg["template"] != "{albumartist}/{album}/{track:02} {title}" {
+		t.Fatalf("saved: %d %v", status, cfg)
+	}
+	for _, body := range []map[string]any{{"modeTorrent": "rm"}, {"template": "{bogus}/{title}"}, {"template": "/etc/{title}"}, {"cover": "sideways"}} {
+		if status, e := call(t, admin, "PUT", srv.URL+"/api/settings/import", body); status != 400 || e["error"] == nil {
+			t.Errorf("%v: %d %v", body, status, e)
+		}
+	}
+	status, pv := call(t, admin, "POST", srv.URL+"/api/settings/import/preview", map[string]any{"template": "{albumartist}/{album} ({year})/{disc:?}{track:02} - {title}.{ext}"})
+	if status != 200 || pv["ok"] != true || pv["single"] != "Radiohead/OK Computer (1997)/02 - Paranoid Android.flac" || !strings.HasPrefix(pv["multi"].(string), "Radiohead/OK Computer OKNOTOK (2017)/2-03") {
+		t.Errorf("preview: %d %v", status, pv)
+	}
+	if status, pv := call(t, admin, "POST", srv.URL+"/api/settings/import/preview", map[string]any{"template": "{x}"}); status != 200 || pv["ok"] != false || pv["error"] == nil {
+		t.Errorf("bad preview: %d %v", status, pv)
+	}
+
+	// A blocked import, as the importer leaves it.
+	if status, _ := call(t, admin, "PUT", srv.URL+"/api/settings/requests", map[string]any{"approval": "never"}); status != 200 {
+		t.Fatal(status)
+	}
+	if status, r := call(t, anna, "POST", srv.URL+"/api/requests", map[string]any{"kind": "album", "mbid": acqOKC}); status != 201 {
+		t.Fatalf("request: %d %v", status, r)
+	}
+	var id int64
+	err := pool.QueryRow(t.Context(), `
+		INSERT INTO downloads (release_group_mbid, title, guid, protocol, status, progress, client_path, import_report)
+		VALUES ($1, 'Radiohead - OK Computer [FLAC]', 'g', 'torrent', 'import_blocked', 1, '/secret/path',
+		        '{"reasons":[{"code":"missing_tracks","n":1}],"files":11,"candidates":[{"mbid":"11111111-1111-4111-8111-111111111111","title":"OK Computer","artist":"Radiohead","tracks":12,"discs":1,"confidence":0.7,"missing":1,"extra":0,"best":true,"rows":[]}]}') RETURNING id`, acqOKC).Scan(&id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, list := call(t, admin, "GET", srv.URL+"/api/imports", nil)
+	if status != 200 || len(items(list)) != 1 {
+		t.Fatalf("imports: %d %v", status, list)
+	}
+	it := items(list)[0].(map[string]any)
+	rep, _ := it["report"].(map[string]any)
+	if it["album"] != "OK Computer" || it["status"] != "import_blocked" || rep["files"] != float64(11) || len(rep["candidates"].([]any)) != 1 {
+		t.Errorf("import item: %v", it)
+	}
+	// Members see that the album is being imported; the details stay with the admin.
+	_, mine := call(t, anna, "GET", srv.URL+"/api/downloads", nil)
+	md := items(mine)[0].(map[string]any)
+	if md["status"] != "import_blocked" || md["path"] != nil || md["report"] != nil || md["error"] != nil {
+		t.Errorf("member view: %v", md)
+	}
+	_, wanted := call(t, anna, "GET", srv.URL+"/api/wanted", nil)
+	if w := items(wanted)[0].(map[string]any); w["download"].(map[string]any)["status"] != "import_blocked" {
+		t.Errorf("wanted: %v", w)
+	}
+	url := fmt.Sprintf("%s/api/downloads/%d", srv.URL, id)
+	if status, e := call(t, admin, "POST", url+"/import", map[string]any{"releaseMbid": "nonsense"}); status != 400 {
+		t.Errorf("bad release: %d %v", status, e)
+	}
+	if status, _ := call(t, admin, "POST", srv.URL+"/api/downloads/99999/recheck", nil); status != 404 {
+		t.Errorf("unknown: %d", status)
+	}
+	if status, _ := call(t, admin, "POST", url+"/import", map[string]any{"releaseMbid": "11111111-1111-4111-8111-111111111111"}); status != 204 {
+		t.Errorf("import with release: %d", status)
+	}
+	if status, e := call(t, admin, "POST", url+"/recheck", nil); status != 409 || e["code"] != "not_blocked" {
+		t.Errorf("recheck of a queued import: %d %v", status, e)
+	}
+	if status, e := call(t, admin, "POST", url+"/discard", nil); status != 409 || e["code"] != "not_blocked" {
+		t.Errorf("discard of a queued import: %d %v", status, e)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE downloads SET status = 'import_blocked' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := call(t, admin, "POST", url+"/recheck", nil); status != 204 {
+		t.Errorf("recheck: %d", status)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE downloads SET status = 'import_blocked' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := call(t, admin, "POST", url+"/discard", nil); status != 204 {
+		t.Errorf("discard: %d", status)
+	}
+	_, wanted = call(t, admin, "GET", srv.URL+"/api/wanted", nil)
+	if w := items(wanted)[0].(map[string]any); w["status"] != "wanted" {
+		t.Errorf("album after discard: %v", w)
+	}
+	// A client can have a path mapping; both halves are needed.
+	_, info := call(t, admin, "GET", srv.URL+"/api/settings/import", nil)
+	dd := info["downloads"].(map[string]any)["paths"].([]any)[0].(string)
+	if status, e := call(t, admin, "POST", srv.URL+"/api/download-clients", map[string]any{"kind": "qbittorrent", "name": "qb", "url": "http://qb:8080", "remotePath": "/downloads"}); status != 400 {
+		t.Errorf("half a mapping: %d %v", status, e)
+	}
+	if status, e := call(t, admin, "POST", srv.URL+"/api/download-clients", map[string]any{"kind": "qbittorrent", "name": "qb", "url": "http://qb:8080", "remotePath": "/downloads", "localPath": "/data/downloads"}); status != 400 || e["code"] != "outside_downloads" {
+		t.Errorf("outside the downloads folder: %d %v", status, e)
+	}
+	status, c := call(t, admin, "POST", srv.URL+"/api/download-clients", map[string]any{"kind": "qbittorrent", "name": "qb", "url": "http://qb:8080", "remotePath": "/downloads", "localPath": dd + "/torrents"})
+	if status != 201 || c["remotePath"] != "/downloads" || c["localPath"] != dd+"/torrents" {
+		t.Errorf("mapping: %d %v", status, c)
+	}
+}

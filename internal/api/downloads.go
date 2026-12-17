@@ -340,3 +340,115 @@ func (s *Server) setWantedProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// importSettings returns how finished downloads are imported and whether the
+// library can be written to (admin).
+//
+//	GET /api/settings/import → {"modeTorrent", "modeUsenet", "template", "removeFromClient", "library": {"path", "status"}, "placeholders", "defaultTemplate"}
+func (s *Server) importSettings(w http.ResponseWriter, r *http.Request) {
+	info, err := s.acq.ImportInfo(r.Context())
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, info)
+}
+
+// setImportSettings changes them; fields that are missing stay as they are.
+//
+//	PUT /api/settings/import {"modeTorrent", "modeUsenet", "template", "removeFromClient"}
+func (s *Server) setImportSettings(w http.ResponseWriter, r *http.Request) {
+	var in acquisition.ImportInput
+	if !decode(w, r, &in) {
+		return
+	}
+	info, err := s.acq.SetImportSettings(r.Context(), in)
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	writeJSON(w, r, info)
+}
+
+// previewImportTemplate shows what a template makes of two example albums. It answers 200 with "ok": false for a bad template.
+//
+//	POST /api/settings/import/preview {"template"}
+func (s *Server) previewImportTemplate(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Template string `json:"template"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, acquisition.PreviewTemplate(in.Template))
+}
+
+// importReview lists downloads whose import waits for a decision, with what was compared (admin).
+//
+//	GET /api/imports
+func (s *Server) importReview(w http.ResponseWriter, r *http.Request) {
+	items, err := s.acq.ImportReview(r.Context())
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
+
+// importWith imports a blocked download with the release an admin picked (admin).
+//
+//	POST /api/downloads/{id}/import {"releaseMbid"}
+func (s *Server) importWith(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var in struct {
+		ReleaseMBID string `json:"releaseMbid"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if err := s.acq.ImportWith(r.Context(), id, in.ReleaseMBID); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// recheckImport lets the importer look at a blocked download again (admin).
+//
+//	POST /api/downloads/{id}/recheck
+func (s *Server) recheckImport(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	if err := s.acq.RecheckImport(r.Context(), id); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// discardImport drops a blocked download: the release is blocklisted and removed
+// from its client with its files, and the album is searched again (admin).
+//
+//	POST /api/downloads/{id}/discard
+func (s *Server) discardImport(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	if err := s.acq.DiscardImport(r.Context(), id); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

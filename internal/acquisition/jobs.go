@@ -43,6 +43,7 @@ func (s *Service) Run(ctx context.Context) {
 	if _, err := s.pool.Exec(ctx, `UPDATE wanted_albums SET status = 'wanted' WHERE status = 'searching'`); err != nil && ctx.Err() == nil {
 		s.log.Warn("reset searches", "err", err)
 	}
+	s.resetImports(ctx)
 	for {
 		wait := s.RunOnce(ctx)
 		select {
@@ -51,6 +52,14 @@ func (s *Service) Run(ctx context.Context) {
 		case <-s.wake:
 		case <-time.After(wait):
 		}
+	}
+}
+
+// resetImports queues imports again that were running when the server stopped;
+// they are written to survive that (see importer.Place).
+func (s *Service) resetImports(ctx context.Context) {
+	if _, err := s.pool.Exec(ctx, `UPDATE downloads SET status = 'completed' WHERE status = 'importing'`); err != nil && ctx.Err() == nil {
+		s.log.Warn("reset imports", "err", err)
 	}
 }
 
@@ -66,6 +75,15 @@ func (s *Service) RunOnce(ctx context.Context) time.Duration {
 	}
 	if _, err := s.pool.Exec(ctx, `UPDATE wanted_albums SET status = 'wanted' WHERE status = 'searching' AND status_changed_at < $1`, s.now().Add(-stuckSearch)); err != nil && ctx.Err() == nil {
 		s.log.Warn("reset stuck searches", "err", err)
+	}
+	imported, err := s.importNext(ctx)
+	if err != nil && ctx.Err() == nil {
+		s.log.Warn("import finished downloads", "err", err)
+	}
+	if imported {
+		wait = min(wait, searchPause) // there may be more
+	} else if next := s.nextImportIn(ctx); next > 0 {
+		wait = min(wait, next)
 	}
 	did, err := s.searchNext(ctx)
 	if err != nil && ctx.Err() == nil {

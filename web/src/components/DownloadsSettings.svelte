@@ -5,6 +5,7 @@
   import { testMessage } from "../lib/downloads";
   import { toast } from "../lib/toast.svelte";
   import ClientDialog from "./ClientDialog.svelte";
+  import ImportSettings from "./ImportSettings.svelte";
   import ProfileDialog from "./ProfileDialog.svelte";
   import StatusChip from "./StatusChip.svelte";
 
@@ -244,6 +245,8 @@
     </ul>
   {/if}
 </section>
+
+<ImportSettings />
 
 {#if editing}
   <ClientDialog client={editing === "new" ? null : editing} onclose={() => (editing = null)} onsaved={savedClient} />

@@ -182,7 +182,7 @@ func TestSizeBoundsKinds(t *testing.T) {
 	}
 	slo, shi := sizeBounds(FLAC, Wanted{Kind: "single"})
 	elo, ehi := sizeBounds(FLAC, Wanted{Kind: "ep"})
-	if !(slo < elo && elo < lo && shi < ehi && ehi < hi) {
+	if slo >= elo || elo >= lo || shi >= ehi || ehi >= hi {
 		t.Errorf("bounds don't grow with kind: single %d..%d, ep %d..%d, album %d..%d", slo, shi, elo, ehi, lo, hi)
 	}
 	// A known playing time narrows the range.
@@ -204,7 +204,7 @@ func TestScoring(t *testing.T) {
 		flac := score("Radiohead - OK Computer (1997) FLAC", 300*mb, 10, lossless)
 		mp3 := score("Radiohead - OK Computer (1997) MP3 320", 100*mb, 500, lossless)
 		v0 := score("Radiohead - OK Computer (1997) MP3 V0", 80*mb, 500, lossless)
-		if !(flac > mp3 && mp3 > v0) {
+		if flac <= mp3 || mp3 <= v0 {
 			t.Errorf("flac %d, mp3 320 %d, v0 %d", flac, mp3, v0)
 		}
 	})

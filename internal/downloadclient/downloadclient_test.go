@@ -301,7 +301,7 @@ func TestQBittorrentRemove(t *testing.T) {
 }
 
 func TestQBittorrentNotAClient(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("<html>hello</html>")) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html>hello</html>")) }))
 	defer srv.Close()
 	c, _ := New(Config{Kind: KindQBittorrent, URL: srv.URL})
 	if _, err := c.Test(context.Background()); err == nil {
@@ -409,7 +409,7 @@ func TestSABnzbdTest(t *testing.T) {
 	if _, err := f.client(t, "nope", "").Test(ctx); !errors.Is(err, ErrAuth) {
 		t.Errorf("wrong key: %v", err)
 	}
-	html := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("<html>")) }))
+	html := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html>")) }))
 	defer html.Close()
 	c, _ := New(Config{Kind: KindSABnzbd, URL: html.URL})
 	if _, err := c.Test(ctx); !errors.Is(err, ErrNotClient) {
@@ -494,5 +494,33 @@ func TestParseClock(t *testing.T) {
 		if got := parseClock(in); got != want {
 			t.Errorf("parseClock(%q) = %d, want %d", in, got, want)
 		}
+	}
+}
+
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	var hits int
+	target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.Referer() != "" {
+			t.Errorf("referer leaked: %q", r.Referer())
+		}
+	}))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer srv.Close()
+	for _, cfg := range []Config{{Kind: KindSABnzbd, URL: srv.URL, Secret: "sabkey"}, {Kind: KindQBittorrent, URL: srv.URL, Username: "a", Secret: "b"}} {
+		c, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Test(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "redirects are not followed") {
+			t.Errorf("%s: want a clear redirect error, got %v", cfg.Kind, err)
+		}
+	}
+	if hits != 0 {
+		t.Errorf("redirect target was contacted %d times", hits)
 	}
 }

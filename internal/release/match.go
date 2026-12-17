@@ -162,10 +162,10 @@ func score(w Wanted, c Candidate, p Profile, in Info, rank int, m titleMatch, to
 		for _, y := range in.Years {
 			d = min(d, abs(y-w.Year))
 		}
-		switch {
-		case d == 0:
+		switch d {
+		case 0:
 			s += 50
-		case d == 1:
+		case 1:
 			s += 20
 		default:
 			s -= 100
@@ -253,7 +253,7 @@ func words(s string) []string {
 	s = textnorm.Fold(s)
 	s = strings.NewReplacer("&", " and ", "'", "", "’", "", "`", "", "´", "").Replace(s)
 	return strings.FieldsFunc(s, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r > 0x7f)
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r <= 0x7f
 	})
 }
 

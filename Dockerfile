@@ -36,6 +36,7 @@ COPY --from=web /src/web/dist /app/web
 ENV FJOLKA_LISTEN=:8090 \
     FJOLKA_WEB_DIR=/app/web \
     FJOLKA_MUSIC_DIR=/music \
+    FJOLKA_DOWNLOADS_DIR=/downloads \
     FJOLKA_CACHE_DIR=/cache
 USER fjolka
 EXPOSE 8090

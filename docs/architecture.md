@@ -87,7 +87,7 @@ Without the analyzer (e.g. on a Pi), discovery keeps working through tags and th
 1. Users monitor artists or albums, or request them from discovery. Admins can require approval or set per-user quotas (implemented, see [acquisition.md](acquisition.md)).
 2. Fjolka searches via the **Prowlarr** API (Torznab/Newznab) and optionally **slskd** (Soulseek, off by default).
 3. The best result according to the **quality profile** (e.g. FLAC preferred, MP3 320 fallback) goes to **qBittorrent** or **SABnzbd**.
-4. The **importer** matches the release against MusicBrainz, tags, renames and moves it into the library.
+4. The **importer** matches the release against MusicBrainz, tags, renames and files it into the library (implemented, see [acquisition.md](acquisition.md#import)).
 5. Fjolka keeps checking for **new releases** and **quality upgrades** of monitored artists.
 
 ## Data model (sketch)

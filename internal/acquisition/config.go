@@ -3,7 +3,11 @@ package acquisition
 import (
 	"context"
 	"errors"
+	"io"
 	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -205,17 +209,20 @@ func (s *Service) TestProwlarr(ctx context.Context, rawURL, apiKey string) (Test
 
 // DownloadClient is a configured download client. The secret is never returned.
 type DownloadClient struct {
-	ID        int64     `json:"id"`
-	Kind      string    `json:"kind"`
-	Name      string    `json:"name"`
-	URL       string    `json:"url"`
-	Username  string    `json:"username"`
-	SecretSet bool      `json:"secretSet"`
-	Category  string    `json:"category"`
-	SavePath  string    `json:"savePath"`
-	Enabled   bool      `json:"enabled"`
-	Priority  int       `json:"priority"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID        int64  `json:"id"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	Username  string `json:"username"`
+	SecretSet bool   `json:"secretSet"`
+	Category  string `json:"category"`
+	SavePath  string `json:"savePath"`
+	// RemotePath and LocalPath map the folder the client reports to the one Fjolka sees; both empty = none.
+	RemotePath string    `json:"remotePath"`
+	LocalPath  string    `json:"localPath"`
+	Enabled    bool      `json:"enabled"`
+	Priority   int       `json:"priority"`
+	CreatedAt  time.Time `json:"createdAt"`
 	// Active is the number of downloads in progress at this client.
 	Active int `json:"active"`
 }
@@ -226,12 +233,12 @@ type clientRow struct {
 	keyID string
 }
 
-const clientCols = `c.id, c.kind, c.name, c.url, c.username, c.secret_enc, c.key_id, c.category, c.save_path, c.enabled, c.priority, c.created_at,
+const clientCols = `c.id, c.kind, c.name, c.url, c.username, c.secret_enc, c.key_id, c.category, c.save_path, c.remote_path, c.local_path, c.enabled, c.priority, c.created_at,
 	(SELECT count(*) FROM downloads d WHERE d.client_id = c.id AND d.status IN ('queued', 'downloading'))`
 
 func scanClient(row pgx.Row) (clientRow, error) {
 	var c clientRow
-	err := row.Scan(&c.ID, &c.Kind, &c.Name, &c.URL, &c.Username, &c.enc, &c.keyID, &c.Category, &c.SavePath, &c.Enabled, &c.Priority, &c.CreatedAt, &c.Active)
+	err := row.Scan(&c.ID, &c.Kind, &c.Name, &c.URL, &c.Username, &c.enc, &c.keyID, &c.Category, &c.SavePath, &c.RemotePath, &c.LocalPath, &c.Enabled, &c.Priority, &c.CreatedAt, &c.Active)
 	c.SecretSet = len(c.enc) > 0
 	return c, err
 }
@@ -285,6 +292,8 @@ type ClientInput struct {
 	ClearSecret bool    `json:"clearSecret"`
 	Category    *string `json:"category"`
 	SavePath    *string `json:"savePath"`
+	RemotePath  *string `json:"remotePath"`
+	LocalPath   *string `json:"localPath"`
 	Enabled     *bool   `json:"enabled"`
 	Priority    *int    `json:"priority"`
 }
@@ -309,6 +318,12 @@ func (s *Service) mergeClient(in ClientInput, c clientRow) (clientRow, error) {
 	if in.SavePath != nil {
 		c.SavePath = strings.TrimSpace(*in.SavePath)
 	}
+	if in.RemotePath != nil {
+		c.RemotePath = cleanMapPath(*in.RemotePath)
+	}
+	if in.LocalPath != nil {
+		c.LocalPath = cleanMapPath(*in.LocalPath)
+	}
 	if in.Enabled != nil {
 		c.Enabled = *in.Enabled
 	}
@@ -324,6 +339,17 @@ func (s *Service) mergeClient(in ClientInput, c clientRow) (clientRow, error) {
 		return c, ErrBadConfig("a value is too long")
 	case c.Priority < 1 || c.Priority > 99:
 		return c, ErrBadConfig("priority must be between 1 and 99")
+	case (c.RemotePath == "") != (c.LocalPath == ""):
+		return c, ErrBadConfig("enter both paths of the path mapping, or none")
+	case len(c.RemotePath) > 300 || len(c.LocalPath) > 300:
+		return c, ErrBadConfig("a value is too long")
+	case c.LocalPath != "" && !filepath.IsAbs(c.LocalPath):
+		return c, ErrBadConfig("the path in Fjolka must start with /")
+	}
+	if c.LocalPath != "" {
+		if _, err = within(s.downloadsDirs, c.LocalPath); err != nil {
+			return c, s.outside(err)
+		}
 	}
 	if c.URL, err = checkURL(c.URL); err != nil {
 		return c, err
@@ -351,9 +377,9 @@ func (s *Service) CreateDownloadClient(ctx context.Context, in ClientInput) (Dow
 	}
 	var id int64
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO download_clients (kind, name, url, username, secret_enc, key_id, category, save_path, enabled, priority)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-		c.Kind, c.Name, c.URL, c.Username, c.enc, c.keyID, c.Category, c.SavePath, c.Enabled, c.Priority).Scan(&id)
+		INSERT INTO download_clients (kind, name, url, username, secret_enc, key_id, category, save_path, remote_path, local_path, enabled, priority)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+		c.Kind, c.Name, c.URL, c.Username, c.enc, c.keyID, c.Category, c.SavePath, c.RemotePath, c.LocalPath, c.Enabled, c.Priority).Scan(&id)
 	if isUnique(err) {
 		return DownloadClient{}, ErrDuplicateName
 	}
@@ -380,8 +406,8 @@ func (s *Service) UpdateDownloadClient(ctx context.Context, id int64, in ClientI
 	}
 	_, err = s.pool.Exec(ctx, `
 		UPDATE download_clients SET name = $2, url = $3, username = $4, secret_enc = $5, key_id = $6, category = $7,
-		       save_path = $8, enabled = $9, priority = $10 WHERE id = $1`,
-		id, c.Name, c.URL, c.Username, c.enc, c.keyID, c.Category, c.SavePath, c.Enabled, c.Priority)
+		       save_path = $8, remote_path = $9, local_path = $10, enabled = $11, priority = $12 WHERE id = $1`,
+		id, c.Name, c.URL, c.Username, c.enc, c.keyID, c.Category, c.SavePath, c.RemotePath, c.LocalPath, c.Enabled, c.Priority)
 	if isUnique(err) {
 		return DownloadClient{}, ErrDuplicateName
 	}
@@ -405,6 +431,67 @@ func (s *Service) DeleteDownloadClient(ctx context.Context, id int64) error {
 	}
 	return nil
 }
+
+// outside turns a refused path into the error the API reports.
+func (s *Service) outside(err error) error {
+	if errors.Is(err, ErrNoDownloadsDir) {
+		return ErrOutsideDownloads{}
+	}
+	return err
+}
+
+// cleanMapPath trims a path of the path mapping: no spaces around it, no
+// trailing slash (except for the root).
+func cleanMapPath(p string) string {
+	p = strings.TrimSpace(p)
+	if len(p) > 1 {
+		p = strings.TrimRight(p, "/\\")
+		if p == "" {
+			p = "/"
+		}
+	}
+	return p
+}
+
+// mappedPathNotes checks the folder of a path mapping as Fjolka sees it: it
+// has to exist and be readable, or the importer will not find finished downloads.
+func (s *Service) mappedPathNotes(local string) []string {
+	if local == "" {
+		return nil
+	}
+	if !filepath.IsAbs(local) {
+		return []string{NoteLocalPathMissing}
+	}
+	root, rel, err := withinRoot(s.downloadsDirs, local)
+	if err != nil {
+		return []string{NoteOutsideDownloads}
+	}
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return []string{NoteLocalPathMissing}
+	}
+	defer r.Close()
+	fi, err := r.Stat(rel)
+	if err != nil || !fi.IsDir() {
+		return []string{NoteLocalPathMissing}
+	}
+	d, err := r.Open(rel)
+	if err != nil {
+		return []string{NoteLocalPathUnreadable}
+	}
+	defer d.Close()
+	if _, err := d.ReadDir(1); err != nil && !errors.Is(err, io.EOF) {
+		return []string{NoteLocalPathUnreadable}
+	}
+	return nil
+}
+
+// Findings of a connection test about the path mapping.
+const (
+	NoteLocalPathMissing    = "local_path_missing"
+	NoteLocalPathUnreadable = "local_path_unreadable"
+	NoteOutsideDownloads    = "outside_downloads"
+)
 
 // connect builds the API client for a stored client.
 func (s *Service) connect(c clientRow) (downloadclient.Client, error) {
@@ -436,6 +523,10 @@ func (s *Service) TestDownloadClient(ctx context.Context, id int64, in ClientInp
 		in.Name = &n
 	}
 	c, err := s.mergeClient(in, cur)
+	var od ErrOutsideDownloads
+	if errors.As(err, &od) {
+		return TestResult{Code: "outside_downloads", Message: strings.Join(s.downloadsDirs, ", ")}, nil
+	}
 	if err != nil {
 		var bc ErrBadConfig
 		if errors.As(err, &bc) {
@@ -453,7 +544,14 @@ func (s *Service) TestDownloadClient(ctx context.Context, id int64, in ClientInp
 	if err != nil {
 		return failed(err), nil
 	}
-	return TestResult{OK: true, Version: info.Version, Notes: info.Notes}, nil
+	notes := append(slices.Clone(info.Notes), s.mappedPathNotes(c.LocalPath)...)
+	if c.RemotePath == "" && c.SavePath != "" {
+		// No mapping: the importer reads the path of the client as it is.
+		if _, err := within(s.downloadsDirs, c.SavePath); err != nil {
+			notes = append(notes, NoteOutsideDownloads)
+		}
+	}
+	return TestResult{OK: true, Version: info.Version, Notes: notes}, nil
 }
 
 // enabledClients lists the enabled clients for a protocol by priority.

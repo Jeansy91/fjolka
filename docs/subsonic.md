@@ -18,7 +18,9 @@ requests are allowed (CORS), because every request carries its own credentials a
    the key and need no username.
 
 Revoking an app password in Settings signs that app out immediately. Deleting a user removes their app
-passwords. Everybody manages only their own; admins can't see the app passwords of others.
+passwords. Changing an account's password (your own, or an admin setting a new one) revokes all of that
+person's app passwords too, so a leaked app password doesn't survive the password change; create new ones
+afterwards. Everybody manages only their own; admins can't see the app passwords of others.
 
 ## Why app passwords
 
@@ -35,7 +37,12 @@ Accepted logins (the secret is an app password of the user):
 | `u` + `t` + `s` | `t = md5(secret + s)` |
 | `apiKey` | the secret itself; no `u`. Combining `apiKey` with `u`, `p`, `t` or `s` is error 43. |
 
-Failed attempts are rate limited per client address and per username (10 in 15 minutes, as for the web login).
+Failed attempts are rate limited per client address and username (10 in 15 minutes), per address overall (30)
+and per username across all addresses (50), as for the web login, but with counters of their own: a busy
+Subsonic client can't lock the web login of the same address and the other way round. Successful logins give
+their count back, so a client that sends a fresh salt with every request doesn't use up its budget. The
+per-username limit holds even when somebody spoofs their address; the price is that someone who keeps failing
+for a name can lock that user out of the Subsonic API (and the web login) for up to 15 minutes after the last failure.
 Successful logins are cached for a minute, because every stream and cover request authenticates; revoking an
 app password, changing a role or password and deleting a user drop the cache at once. `last_used_at` is written
 at most every five minutes.
@@ -56,7 +63,8 @@ without it, a restored database can still check plain passwords and API keys but
 If `FJOLKA_SECRET_KEY` is not set, Fjolka generates a key on first start and stores it in the database (the
 `settings` table) and logs a warning once. That works, but anyone who has the database has the key too, so
 setting the variable is recommended. When you set it later, existing app passwords are re-encrypted on the next
-start and the key in the database is removed. If you change or remove the variable afterwards, app passwords
+start. The key in the database is removed afterwards, but only once no app password and no stored download
+client or Prowlarr secret is sealed with it any more. If you change or remove the variable afterwards, app passwords
 sealed with the old key can no longer be used for token logins (plain password and API key keep working); create
 new ones or put the old key back.
 

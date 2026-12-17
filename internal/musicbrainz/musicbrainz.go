@@ -361,10 +361,24 @@ const maxGroupPages = 5
 // formats), with their status, date, country, disambiguation and whether the
 // Cover Art Archive has a front image. It pages through at most 500 releases.
 func (c *Client) ReleasesOfGroup(ctx context.Context, groupMBID string) ([]Release, error) {
+	return c.releasesOfGroup(ctx, groupMBID, "")
+}
+
+// ReleasesOfGroupWithMedia is ReleasesOfGroup with the media of each release
+// (format and number of tracks per disc, without the tracks themselves) and
+// the artist credit. The importer uses it to tell editions apart.
+func (c *Client) ReleasesOfGroupWithMedia(ctx context.Context, groupMBID string) ([]Release, error) {
+	return c.releasesOfGroup(ctx, groupMBID, "media+artist-credits")
+}
+
+func (c *Client) releasesOfGroup(ctx context.Context, groupMBID, inc string) ([]Release, error) {
 	const limit = 100
 	var all []Release
 	for page := 0; page < maxGroupPages; page++ {
 		q := url.Values{"release-group": {groupMBID}, "limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(page * limit)}}
+		if inc != "" {
+			q.Set("inc", inc)
+		}
 		var out struct {
 			Count    int       `json:"release-count"`
 			Releases []Release `json:"releases"`

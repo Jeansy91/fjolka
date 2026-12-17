@@ -21,6 +21,7 @@
 | `internal/prowlarr` | Prowlarr client: search, indexer list, release fetch (rate limit) |
 | `internal/downloadclient` | qBittorrent WebUI v2 and SABnzbd clients behind one interface |
 | `internal/release` | Release title parsing, quality profiles, scoring and rejection reasons |
+| `internal/importer` | Import of finished downloads: reading the files, matching them to a MusicBrainz release, tags and tag policy, one tag block per file, file name template, cover files, copy, move or hard link, path mapping (files only, no database) |
 | `internal/settings` | Server-wide settings stored in the database |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
@@ -54,13 +55,15 @@ cd web && npm install && npm run dev
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `FJOLKA_DATABASE_URL` | `postgres://fjolka:fjolka@localhost:5432/fjolka` | PostgreSQL connection |
-| `FJOLKA_MUSIC_DIR` | `/music` | Library root, read-only is fine |
+| `FJOLKA_MUSIC_DIR` | `/music` | Library root. Read-only is fine as long as nothing is downloaded; the importer needs write access, see [acquisition.md](acquisition.md#import) |
+| `FJOLKA_DOWNLOADS_DIR` | `/downloads` | Where the importer reads finished downloads, as Fjolka sees them. Several folders separated by `:`. Path mappings of download clients must lie inside; empty switches importing off, see [acquisition.md](acquisition.md#folders-containers-and-permissions) |
 | `FJOLKA_LISTEN` | `:8090` | HTTP address |
 | `FJOLKA_WEB_DIR` | `web/dist` | Built web app; empty disables it |
 | `FJOLKA_SCAN_ON_START` | `true` | Scan when the server starts |
 | `FJOLKA_SCAN_INTERVAL` | `1h` | Periodic scan, `0` disables |
 | `FJOLKA_SCAN_WORKERS` | CPU count, max 8 | Files read in parallel |
-| `FJOLKA_ADMIN_USER`, `FJOLKA_ADMIN_PASSWORD` | unset | Create this admin on start if no account exists. Otherwise the web app asks for the first account. |
+| `FJOLKA_ADMIN_USER`, `FJOLKA_ADMIN_PASSWORD` | unset | Create this admin on start if no account exists. Otherwise the web app asks for the first account, which needs the setup token. |
+| `FJOLKA_SETUP_TOKEN` | random | One-time token for the first-run setup in the web app (at least 16 characters; dashes, spaces and case are ignored). Without it a random token is generated on each start and printed to the log (`docker compose logs fjolka`). Held in memory only, invalid after the setup, ignored when an account exists or `FJOLKA_ADMIN_USER` is set. A configured token is not printed. |
 | `FJOLKA_TRUSTED_PROXIES` | loopback and private ranges | Comma-separated IPs/CIDRs whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed (login rate limit, Secure cookie). `none` trusts nobody |
 | `FJOLKA_SECURE_COOKIES` | `auto` | `auto` sets the Secure flag on the session cookie when the request came over HTTPS (also via a trusted proxy); `true` always sets it, `false` never forces it |
 | `FJOLKA_SECRET_KEY` | generated, kept in the database | Base64 32-byte key for the Subsonic app passwords and the Prowlarr and download client secrets, see [subsonic.md](subsonic.md) |
@@ -68,7 +71,7 @@ cd web && npm install && npm run dev
 | `FJOLKA_CACHE_DIR` | user cache dir + `/fjolka` (`/cache` in Docker) | Transcodes and cover thumbnails |
 | `FJOLKA_TRANSCODE_CACHE_SIZE` | `2G` | Limit for cached transcodes (`K`, `M`, `G`, `T`) |
 | `FJOLKA_TRANSCODE_WORKERS` | half the CPU count | Concurrent ffmpeg processes |
-| `FJOLKA_LYRICS_ONLINE` | `true` | Look up lyrics on LRCLIB when there are no local ones (sends title, artist, album and length) |
+| `FJOLKA_LYRICS_ONLINE` | `true` | Look up lyrics on LRCLIB when there are no local ones (sends title, artist, album and length); the importer also saves them as `.lrc` files |
 | `FJOLKA_LRCLIB_URL` | `https://lrclib.net` | LRCLIB instance, can be self-hosted |
 | `FJOLKA_METADATA_ONLINE` | `true` | Look up MusicBrainz IDs for music without them (sends album titles and artist names) |
 | `FJOLKA_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz server, a local mirror works too |
@@ -480,7 +483,7 @@ After 10 failed logins within 15 minutes per IP or per username, logins are refu
 | Endpoint | |
 |----------|-|
 | `GET /api/auth/status` | `{setupRequired, user}` |
-| `POST /api/auth/setup` | Create the first (admin) account; only while none exists |
+| `POST /api/auth/setup` | Create the first (admin) account; only while none exists. Body `{username, password, displayName?, setupToken}`; a missing or wrong `setupToken` answers 403 `invalid setup token`, too many wrong ones 429 |
 | `POST /api/auth/login`, `POST /api/auth/logout` | |
 | `GET /api/me`, `PATCH /api/me`, `POST /api/me/password` | Own profile and password; `PATCH` takes `displayName` and `discoveryRange` (0..4, stored per profile, default 2) |
 | `GET/POST /api/users`, `PATCH/DELETE /api/users/{id}` | Admin: manage accounts |
