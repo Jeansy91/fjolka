@@ -28,3 +28,20 @@ func TestParse(t *testing.T) {
 		t.Fatal("Plain")
 	}
 }
+
+func TestEmbeddedLRC(t *testing.T) {
+	if got, ok := EmbeddedLRC(map[string][]string{"lyrics": {"[00:01.50]hello\n[00:03.00]world"}}); !ok || got != "[00:01.50]hello\n[00:03.00]world\n" {
+		t.Errorf("synced: %q %v", got, ok)
+	}
+	if got, ok := EmbeddedLRC(map[string][]string{"UNSYNCEDLYRICS:eng": {" plain text \r\nline two"}}); !ok || got != "plain text \nline two\n" {
+		t.Errorf("plain: %q %v", got, ok)
+	}
+	// Synced lyrics win over plain ones.
+	got, _ := EmbeddedLRC(map[string][]string{"LYRICS": {"plain"}, "SYNCEDLYRICS": {"[00:01.00]synced"}})
+	if got != "[00:01.00]synced\n" {
+		t.Errorf("order: %q", got)
+	}
+	if _, ok := EmbeddedLRC(map[string][]string{"TITLE": {"x"}, "LYRICS": {"  "}}); ok {
+		t.Error("blank lyrics found")
+	}
+}

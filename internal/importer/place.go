@@ -274,3 +274,14 @@ func HasAudio(dir string) bool {
 	})
 	return found
 }
+
+// HasAudioIn reports whether dir itself (not its subfolders) holds an audio file.
+func HasAudioIn(dir string) bool {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.Type().IsRegular() && !strings.HasPrefix(e.Name(), ".") && IsAudio(e.Name()) {
+			return true
+		}
+	}
+	return false
+}

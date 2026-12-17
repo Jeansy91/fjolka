@@ -16,9 +16,24 @@ func TrackData(rel *musicbrainz.Release, t Track, ext string) Data {
 		year = rel.ReleaseGroup.Year()
 	}
 	return Data{
-		AlbumArtist: musicbrainz.CreditName(rel.ArtistCredit), Artist: musicbrainz.CreditName(t.Credit), Album: rel.Title,
+		AlbumArtist: musicbrainz.CreditName(rel.ArtistCredit), AlbumArtistCurrent: CurrentCreditName(rel.ArtistCredit), Artist: musicbrainz.CreditName(t.Credit), Album: rel.Title,
 		Year: year, Title: t.Title, Track: t.Pos, Disc: t.Disc, Discs: len(rel.Media), Ext: strings.TrimPrefix(ext, "."),
 	}
+}
+
+// CurrentCreditName joins the present names of the artists of a credit
+// (the artist entities, not the names credited on the release).
+func CurrentCreditName(cs []musicbrainz.Credit) string {
+	var b strings.Builder
+	for _, c := range cs {
+		name := c.Artist.Name
+		if name == "" {
+			name = c.Name
+		}
+		b.WriteString(name)
+		b.WriteString(c.JoinPhrase)
+	}
+	return b.String()
 }
 
 // RenamePlan is where a file belongs according to a template.

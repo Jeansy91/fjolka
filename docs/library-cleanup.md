@@ -1,0 +1,54 @@
+# Library cleanup ("Bibliothek aufräumen")
+
+Settings, **Bibliothek aufräumen** (admin only) applies the rules of the importer to files that are in the library already: names, tags, lyrics, cover, stray files.
+The principle is **preview first**: a scan only reads and writes a plan into the database; files change only when an admin clicks "Anwenden", and the last run can be undone.
+Code: `internal/cleanup`, API `internal/api/cleanup.go`, UI `web/src/components/CleanupSection.svelte`, tables from migration `0018_library_cleanup.sql`.
+The rules come from the import settings (template, replacement table, tag removal list, cover mode, see [acquisition.md](acquisition.md)), so the importer and the cleanup always agree.
+
+## Categories
+
+| Category | Finding | Apply |
+|----------|---------|-------|
+| Dateinamen (`rename`) | File or folder differs from the template (`NN Title`, folder with the artist's *current* MusicBrainz name, see below) | Moves the file; `.lrc`, cover and other files of the folder follow when all audio left it; plays, likes, playlists stay (the path in the database is updated); empty old folders go |
+| Tags entfernen (`tags`) | Tags from the removal list (or unknown ones when enabled) | Rewrites the tags; lyrics are written to `.lrc` first |
+| Doppelte Tags (`containers`) | More than one tag container (ID3v1, APE, two ID3v2, ...) | Leaves exactly one (ID3v2.4 for MP3) |
+| Songtexte (`lyrics`) | Lyrics only in the tag, no `.lrc` | Writes `<name>.lrc`; the tag text is removed by "Tags entfernen" |
+| Cover (`cover`) | Cover per the cover mode missing or different (only with "Auch Cover prüfen") | Writes `cover.jpg` and/or embeds it |
+| Verwaiste Dateien (`orphans`) | `.lrc` (and `.txt` starting with a track number) without a matching audio file in the folder | Moves to the trash |
+| Leere Ordner (`folders`) | Folders without any audio or other file below | Removes them |
+
+Deleted data is not possible: orphans go to `.fjolka-trash/<run>` inside the library (ignored by the scanner); **Papierkorb leeren** deletes it for good, after a confirmation.
+Lyrics rows in the database cannot become orphans: they cascade with their track.
+
+## Renamed artists
+
+A band can change its name and keep its MusicBrainz ID (Eskimo Callboy, now Electric Callboy). Folder names use the **current** MusicBrainz name (`{albumartist_current}`), the tags keep the name credited on each release.
+For the cleanup the current name is read from the cached `catalog_artists` table (30 days; a missing or old entry is looked up at MusicBrainz in a time-boxed first phase of at most 10 minutes; offline the credited name is used).
+Old albums under `Eskimo Callboy/...` therefore get a rename finding into `Electric Callboy/...`; it is applied on click and undoable. Two releases of one MBID with different credits end up in one folder.
+
+## Scan
+
+`POST /api/cleanup/scan` starts a background scan at low priority. It works in phases (names, tracks, folders), reads tracks in keyset batches of 200 ordered by id and stores the position in the same transaction as the findings.
+Memory stays flat, so 70,000 tracks on a Raspberry Pi 5 are fine: the scan can be **paused**, and after a restart a running scan is marked paused and **resumed** where it stopped, without duplicate findings.
+Progress (phase, done of total, skipped) is shown in the UI. Files outside the library, missing or unreadable ones are skipped and counted. The scan never changes a file.
+A finding is a snapshot: after changing the import settings, scan again.
+
+## Apply and undo
+
+- "Alle anwenden", "Auswahl anwenden" or per category; single findings can be ignored (and restored) under "Ignoriert".
+- Before applying, the library scanner is held back (`Scanner.Hold`) so it cannot see half-moved files and drop tracks; an apply waits for a running scan and vice versa.
+- Safety is the importer's: regular files only (no links), the real parent folder must be inside the library, nothing is overwritten (link then remove, no rename over an existing file), tags are written to a temporary copy that is verified, then renamed.
+  A failure marks that finding `failed` with a reason and the run goes on.
+- Every step is logged in `cleanup_undo`. **Rückgängig machen** reverts the last finished run: renames, written lyrics files, trashed files, removed folders and removed tags (written back from the log).
+  Not undoable: embedded cover changes and the removal of duplicate containers.
+- After "Tags entfernen" the lyrics findings of the same track are settled (`with_tags`), because the `.lrc` was written by that step.
+
+## Limits
+
+The empty-folder count can be stale after renames until the next scan (apply reports such findings as skipped). Leftover files of a folder (cover, `.lrc`) only follow when every audio file of it moved to the same target folder.
+The `.txt` rule is a heuristic (track number at the start of the name, audio present). Apply needs a writable library (`library_not_writable` otherwise).
+
+## API (admin)
+
+`GET /api/cleanup` (status, counts, last run, trash), `POST /scan {checkCover}`, `/scan/pause`, `/scan/resume`, `GET /items?category&status&offset&limit`, `POST /ignore {ids, ignore}`,
+`POST /apply {category, ids}` (no ids: all pending), `POST /undo`, `POST /trash/empty`. Errors: `busy`, `scan_running`, `library_not_found`, `library_not_writable`, `nothing_to_do`.

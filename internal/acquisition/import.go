@@ -346,6 +346,8 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 	if err != nil {
 		return blocked(Reason{Code: ReasonBadTemplate, Detail: err.Error()})
 	}
+	tpl = tpl.With(cfg.Replacements)
+	policy := s.policyFor(cfg)
 	mode := s.modeFor(cfg, j.Protocol)
 	local, mappedRoot := s.localSource(ctx, j)
 	if j.ClientPath != "" {
@@ -504,7 +506,7 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 	items := make([]importer.Item, len(plan))
 	sum := &ImportSummary{Files: len(plan)}
 	for i, p := range plan {
-		change := importer.BuildTags(p.file.Tags, rel, p.trk, s.tagPolicy)
+		change := importer.BuildTags(p.file.Tags, rel, p.trk, policy)
 		report, err := importer.InspectTags(p.file.Path)
 		clean := err == nil && report.Clean()
 		if len(change.Removed) > 0 || !clean {
@@ -553,11 +555,17 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 		rep.Reasons = append(rep.Reasons, Reason{Code: code, Detail: scrubLibrary(detail, s.libraryDir)})
 		return importOutcome{blocked: rep}
 	}
+	lyricsSaved := true
 	for _, p := range plan {
 		if p.file.Lyrics != "" {
 			if err := importer.CopyLyrics(p.file.Lyrics, p.dst, j.ID); err != nil {
 				s.log.Warn("could not copy the lyrics of the download", "file", filepath.Base(p.dst), "err", err)
 			}
+		}
+		// Lyrics in the tags are removed from the file: they go to a .lrc file first.
+		if _, err := importer.ExtractLyrics(p.file.Tags, p.dst, j.ID); err != nil {
+			s.log.Warn("could not save the embedded lyrics as a file", "file", filepath.Base(p.dst), "err", err)
+			lyricsSaved = false
 		}
 	}
 	placed := make([]string, len(plan))
@@ -569,7 +577,7 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 	} else {
 		s.finishAlbum(ctx, j.ID, albumDir, placed, cfg, src.Cover, sum)
 	}
-	if mode == importer.ModeMove {
+	if mode == importer.ModeMove && lyricsSaved { // embedded lyrics that couldn't be saved stay in the source
 		var used []string
 		for _, p := range plan {
 			used = append(used, p.file.Path)

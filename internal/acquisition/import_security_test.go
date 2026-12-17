@@ -47,7 +47,7 @@ func TestImportMoveKeepsSharedFolder(t *testing.T) {
 	if exists(filepath.Join(e.dl, "01 airbag.flac")) {
 		t.Error("imported file is still in the download folder")
 	}
-	if !exists(filepath.Join(e.lib, "Radiohead", "OK Computer (1997)", "01 - Airbag.flac")) {
+	if !exists(filepath.Join(e.lib, "Radiohead", "OK Computer (1997)", "01 Airbag.flac")) {
 		t.Error("not in the library")
 	}
 }
@@ -85,7 +85,7 @@ func TestImportNeedsAFolderInTheTemplate(t *testing.T) {
 			t.Errorf("%q accepted: %v", tpl, err)
 		}
 	}
-	if p := PreviewTemplate("{title}"); p.OK || p.Error == "" {
+	if p := PreviewTemplate("{title}", nil); p.OK || p.Error == "" {
 		t.Errorf("preview: %+v", p)
 	}
 }
@@ -127,7 +127,7 @@ func TestImportRepeatReplacesOnlyItsOwnFiles(t *testing.T) {
 	dir := e.rip(t, "release", okcFiles)
 	id := e.completed(t, "torrent", dir)
 	album := filepath.Join(e.lib, "Radiohead", "OK Computer (1997)")
-	foreign := filepath.Join(album, "02 - Paranoid Android.flac")
+	foreign := filepath.Join(album, "02 Paranoid Android.flac")
 	if err := os.MkdirAll(album, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestImportRepeatReplacesOnlyItsOwnFiles(t *testing.T) {
 	}
 	// The folder is recorded for this download, but the file is not among the ones it wrote.
 	e.exec(t, `UPDATE downloads SET status = 'importing', import_dir = $2, import_summary = $3::jsonb WHERE id = $1`, id, album,
-		`{"files":1,"placed":["Radiohead/OK Computer (1997)/01 - Airbag.flac"]}`)
+		`{"files":1,"placed":["Radiohead/OK Computer (1997)/01 Airbag.flac"]}`)
 	e.svc.resetImports(ctx)
 	e.run(t)
 	if st, _ := e.status(t, id); st != "import_blocked" {

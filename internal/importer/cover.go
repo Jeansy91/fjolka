@@ -76,17 +76,23 @@ func PlanCover(source, dir string, audio []string, mode string, overwrite bool) 
 	return p
 }
 
-func hasCoverFile(dir string) bool {
+// HasCoverFile reports whether dir holds a cover image (cover.jpg, folder.png, ...).
+func HasCoverFile(dir string) bool { return CoverFile(dir) != "" }
+
+// CoverFile returns the cover image of a folder (cover.jpg, folder.png, ...), or "".
+func CoverFile(dir string) string {
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		ext := strings.ToLower(filepath.Ext(e.Name()))
 		stem := strings.ToLower(strings.TrimSuffix(e.Name(), filepath.Ext(e.Name())))
-		if (ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".webp") && slices.Contains(coverStems, stem) {
-			return true
+		if e.Type().IsRegular() && (ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".webp") && slices.Contains(coverStems, stem) {
+			return filepath.Join(dir, e.Name())
 		}
 	}
-	return false
+	return ""
 }
+
+func hasCoverFile(dir string) bool { return HasCoverFile(dir) }
 
 // CoverResult is what ApplyCover did.
 type CoverResult struct {

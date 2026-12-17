@@ -18,9 +18,14 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// DefaultTemplate names files like "Radiohead/OK Computer (1997)/01 - Airbag.flac";
-// of several discs "2-03 - Title.flac".
-const DefaultTemplate = "{albumartist}/{album} ({year})/{disc:?}{track:02} - {title}.{ext}"
+// DefaultTemplate names files like "Radiohead/OK Computer (1997)/01 Airbag.flac";
+// of several discs "2-03 Title.flac" (and "02-03 Title.flac" of more than nine),
+// the way the owner's Picard script "Komplette Alben" does.
+//
+// The artist folder uses {albumartist_current}: the artist's present name at
+// MusicBrainz (an artist that was renamed keeps one folder), while the tags keep
+// the name credited on the release. {albumartist} is the credited name.
+const DefaultTemplate = "{albumartist_current}/{album} ({year})/{disc-}{track:02} {title}.{ext}"
 
 // Limits of names, in bytes. File systems allow 255 bytes per name;
 // the shorter limits leave room for the folder of the library and keep the whole
@@ -34,8 +39,11 @@ const (
 // Data is what a template can use.
 type Data struct {
 	AlbumArtist string
-	Artist      string
-	Album       string
+	// AlbumArtistCurrent is the present name of the album artist; empty means
+	// the credited name.
+	AlbumArtistCurrent string
+	Artist             string
+	Album              string
 	// Year is 0 when unknown.
 	Year  int
 	Title string
@@ -58,10 +66,14 @@ type part struct {
 type Template struct {
 	src   string
 	parts []part
+	repl  Replacements
 }
 
 // Placeholders lists the names a template may use.
-var Placeholders = []string{"albumartist", "artist", "album", "year", "title", "track", "disc", "ext"}
+//
+// {disc-} is the disc number and a dash for a release of several discs and
+// nothing for one disc (two digits when the release has more than nine discs).
+var Placeholders = []string{"albumartist_current", "albumartist", "artist", "album", "year", "title", "track", "disc", "disc-", "ext"}
 
 func validName(n string) bool {
 	for _, p := range Placeholders {
@@ -93,7 +105,7 @@ func ParseTemplate(src string) (*Template, error) {
 	if strings.ContainsAny(src, "\\\x00") || strings.HasPrefix(src, "/") {
 		return nil, ErrTemplate("use / between folders and no leading /")
 	}
-	t := &Template{src: src}
+	t := &Template{src: src, repl: DefaultReplacements()}
 	rest := src
 	pos := 0
 	for rest != "" {
@@ -118,6 +130,12 @@ func ParseTemplate(src string) (*Template, error) {
 		name = strings.ToLower(strings.TrimSpace(name))
 		if !validName(name) {
 			return nil, ErrTemplate(fmt.Sprintf("unknown placeholder {%s}", name))
+		}
+		if name == "disc-" {
+			if spec != "" {
+				return nil, ErrTemplate("{disc-} takes no options")
+			}
+			name, spec = "disc", "?"
 		}
 		if err := checkSpec(name, spec); err != nil {
 			return nil, err
@@ -175,6 +193,13 @@ func checkSpec(name, spec string) error {
 // String returns the template as written.
 func (t *Template) String() string { return t.src }
 
+// With returns the template with another table of replacement characters.
+func (t *Template) With(r Replacements) *Template {
+	c := *t
+	c.repl = r
+	return &c
+}
+
 // Render returns the path below the library folder (with "/" separators).
 // Every part is cleaned of characters that file systems don't allow and
 // cut to a sane length, so the result is safe to join to the library folder.
@@ -187,15 +212,21 @@ func (t *Template) Render(d Data) (string, error) {
 		}
 		switch p.name {
 		case "albumartist":
-			b.WriteString(cleanValue(d.AlbumArtist))
+			b.WriteString(t.repl.apply(d.AlbumArtist, false))
+		case "albumartist_current":
+			cur := d.AlbumArtistCurrent
+			if cur == "" {
+				cur = d.AlbumArtist
+			}
+			b.WriteString(t.repl.apply(cur, false))
 		case "artist":
-			b.WriteString(cleanValue(d.Artist))
+			b.WriteString(t.repl.apply(d.Artist, false))
 		case "album":
-			b.WriteString(cleanValue(d.Album))
+			b.WriteString(t.repl.apply(d.Album, false))
 		case "title":
-			b.WriteString(cleanValue(d.Title))
+			b.WriteString(t.repl.apply(d.Title, true))
 		case "ext":
-			b.WriteString(cleanValue(strings.TrimPrefix(d.Ext, ".")))
+			b.WriteString(t.repl.apply(strings.TrimPrefix(d.Ext, "."), false))
 		case "year":
 			if d.Year > 0 {
 				b.WriteString(pad(d.Year, p.spec))
@@ -208,7 +239,11 @@ func (t *Template) Render(d Data) (string, error) {
 			switch {
 			case p.spec == "?":
 				if d.Discs > 1 && d.Disc > 0 {
-					b.WriteString(strconv.Itoa(d.Disc) + "-")
+					w := ""
+					if d.Discs > 9 {
+						w = "02"
+					}
+					b.WriteString(pad(d.Disc, w) + "-")
 				}
 			case d.Disc > 0:
 				b.WriteString(pad(d.Disc, p.spec))
@@ -221,9 +256,9 @@ func (t *Template) Render(d Data) (string, error) {
 		last := i == len(segs)-1
 		s = tidy(s)
 		if last {
-			s = fitFileName(s)
+			s = fitFileName(s, t.repl.Windows)
 		} else {
-			s = SanitizeName(s, maxDirName)
+			s = sanitize(s, maxDirName, t.repl.Windows)
 		}
 		if s == "" {
 			return "", ErrTemplate("a folder or file name came out empty")
@@ -241,7 +276,7 @@ func (t *Template) Render(d Data) (string, error) {
 		if len(rel) > maxRelPath && len(out) > 1 {
 			room := (maxRelPath - len(out[len(out)-1]) - len(out)) / (len(out) - 1)
 			for i := 0; i < len(out)-1; i++ {
-				out[i] = SanitizeName(truncateBytes(out[i], max(room, 8)), room)
+				out[i] = sanitize(truncateBytes(out[i], max(room, 8)), room, t.repl.Windows)
 			}
 			rel = strings.Join(out, "/")
 		}
@@ -258,12 +293,6 @@ func pad(n int, spec string) string {
 	}
 	w, _ := strconv.Atoi(spec)
 	return fmt.Sprintf("%0*d", w, n)
-}
-
-// cleanValue makes a value usable inside a name: the separators of a path
-// can't be part of it.
-func cleanValue(s string) string {
-	return strings.NewReplacer("/", "_", "\\", "_").Replace(s)
 }
 
 // tidy removes what an unknown value leaves behind: empty brackets and doubled spaces.
@@ -294,14 +323,23 @@ var reservedNames = map[string]bool{
 // Windows or Linux forbid become "_" (a colon becomes " -"), control
 // characters go, trailing dots and spaces go, reserved Windows names get a
 // prefix, and the name is cut to limit bytes (on a character boundary).
-func SanitizeName(s string, limit int) string {
+func SanitizeName(s string, limit int) string { return sanitize(s, limit, true) }
+
+// sanitize is SanitizeName; without windows only what Linux requires is
+// done: "/" and control characters go, a name doesn't start with a dot or end
+// with a space, and it is cut to the limit.
+func sanitize(s string, limit int, windows bool) string {
 	s = norm.NFC.String(s)
 	var b strings.Builder
 	for _, r := range s {
 		switch {
+		case r == '/':
+			b.WriteByte('_')
+		case !windows && r != '\uFFFD' && !unicode.IsControl(r):
+			b.WriteRune(r)
 		case r == ':':
 			b.WriteString(" -")
-		case strings.ContainsRune(`<>"/\|?*`, r):
+		case strings.ContainsRune(`<>"\|?*`, r):
 			b.WriteByte('_')
 		case unicode.IsControl(r) || r == '\uFFFD':
 		default:
@@ -314,25 +352,29 @@ func SanitizeName(s string, limit int) string {
 	}
 	s = strings.TrimLeft(strings.TrimSpace(s), " ")
 	s = truncateBytes(s, limit)
-	s = strings.TrimRight(s, " .")
+	if windows {
+		s = strings.TrimRight(s, " .")
+	} else {
+		s = strings.TrimRight(s, " ")
+	}
 	// A name made of dots only, or starting with one, would be hidden or special.
 	s = strings.TrimLeft(s, ".")
 	s = strings.TrimSpace(s)
 	stem, _, _ := strings.Cut(s, ".")
-	if reservedNames[strings.ToLower(strings.TrimSpace(stem))] {
+	if windows && reservedNames[strings.ToLower(strings.TrimSpace(stem))] {
 		s = "_" + s
 	}
 	return s
 }
 
 // fitFileName sanitizes a file name but keeps its extension intact.
-func fitFileName(s string) string {
+func fitFileName(s string, windows bool) string {
 	ext := path.Ext(s)
 	if len(ext) > 8 || strings.ContainsAny(ext, " <>:\"/\\|?*") {
 		ext = ""
 	}
 	stem := strings.TrimSuffix(s, ext)
-	stem = SanitizeName(stem, maxFileName-len(ext))
+	stem = sanitize(stem, maxFileName-len(ext), windows)
 	if stem == "" {
 		return ""
 	}

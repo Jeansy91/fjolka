@@ -19,6 +19,7 @@ import (
 
 	"go.senan.xyz/taglib"
 
+	"github.com/jeansy91/fjolka/internal/importer"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/testaudio"
@@ -135,6 +136,11 @@ func newImportEnv(t *testing.T, rels ...*musicbrainz.Release) *importEnv {
 		return e.sc.RunPath(ctx, dir)
 	}
 	e.svc.log = log
+	// Most tests look at the cover file; the default of a new installation is
+	// "embedded" and has a test of its own.
+	if err := d.svc.settings.Set(context.Background(), SettingImportCover, importer.CoverFolder); err != nil {
+		t.Fatal(err)
+	}
 	return e
 }
 
@@ -214,7 +220,7 @@ func TestImportCopiesTagsAndScans(t *testing.T) {
 		t.Errorf("wanted: %+v %+v", w, w.Download)
 	}
 	album := filepath.Join(e.lib, "Radiohead", "OK Computer (1997)")
-	for i, name := range []string{"01 - Airbag.flac", "02 - Paranoid Android.flac", "03 - Karma Police.flac"} {
+	for i, name := range []string{"01 Airbag.flac", "02 Paranoid Android.flac", "03 Karma Police.flac"} {
 		p := filepath.Join(album, name)
 		if !exists(p) {
 			t.Fatalf("%s missing; library holds %v", name, listing(e.lib))
@@ -226,7 +232,7 @@ func TestImportCopiesTagsAndScans(t *testing.T) {
 			t.Errorf("%s tags: %v", name, got)
 		}
 		// Copy mode: the download stays where it is, with its own tags (it keeps seeding).
-		if old := tags(t, filepath.Join(dir, strings.ToLower(fmt.Sprintf("0%d %s", i+1, strings.TrimSuffix(strings.SplitN(name, " - ", 2)[1], ".flac")))+".flac")); old["ALBUM"][0] != "ok computer (download)" {
+		if old := tags(t, filepath.Join(dir, strings.ToLower(fmt.Sprintf("0%d %s", i+1, strings.TrimSuffix(strings.SplitN(name, " ", 2)[1], ".flac")))+".flac")); old["ALBUM"][0] != "ok computer (download)" {
 			t.Errorf("source changed: %v", old)
 		}
 	}
@@ -290,7 +296,7 @@ func TestImportMoveRemovesSourceAndClientEntry(t *testing.T) {
 	if exists(dir) {
 		t.Errorf("moved download is still there: %v", listing(dir))
 	}
-	if !exists(filepath.Join(e.lib, "Radiohead", "OK Computer (1997)", "01 - Airbag.flac")) {
+	if !exists(filepath.Join(e.lib, "Radiohead", "OK Computer (1997)", "01 Airbag.flac")) {
 		t.Error("not in the library")
 	}
 	if got := strings.Join(e.qb.deleted, ","); got != "abc123:true" {
@@ -336,7 +342,7 @@ func TestImportHardlinkFallsBackToCopyWhenTagsChange(t *testing.T) {
 		t.Fatalf("status %s", st)
 	}
 	src, _ := os.Stat(filepath.Join(dir, "01 airbag.flac"))
-	dst, _ := os.Stat(filepath.Join(e.lib, "Radiohead", "OK Computer (1997)", "01 - Airbag.flac"))
+	dst, _ := os.Stat(filepath.Join(e.lib, "Radiohead", "OK Computer (1997)", "01 Airbag.flac"))
 	if os.SameFile(src, dst) {
 		t.Error("hard link although the tags had to change: the seeding file would be modified")
 	}
@@ -490,10 +496,10 @@ func TestImportMultiDisc(t *testing.T) {
 		t.Fatalf("status %s %q", st, code)
 	}
 	album := filepath.Join(e.lib, "Radiohead", "OK Computer (1997)")
-	if got := listing(album); !slices.Equal(got, []string{"1-01 - Airbag.flac", "1-02 - Paranoid Android.flac", "2-01 - Karma Police.flac"}) {
+	if got := listing(album); !slices.Equal(got, []string{"1-01 Airbag.flac", "1-02 Paranoid Android.flac", "2-01 Karma Police.flac"}) {
 		t.Errorf("files: %v", got)
 	}
-	if got := tags(t, filepath.Join(album, "2-01 - Karma Police.flac")); got["DISCNUMBER"][0] != "2" || got["DISCTOTAL"][0] != "2" || got["TRACKNUMBER"][0] != "1" || got["TRACKTOTAL"][0] != "1" {
+	if got := tags(t, filepath.Join(album, "2-01 Karma Police.flac")); got["DISCNUMBER"][0] != "2" || got["DISCTOTAL"][0] != "2" || got["TRACKNUMBER"][0] != "1" || got["TRACKTOTAL"][0] != "1" {
 		t.Errorf("tags: %v", got)
 	}
 }
@@ -520,7 +526,7 @@ func TestImportNeverOverwritesFiles(t *testing.T) {
 	e := newImportEnv(t)
 	dir := e.rip(t, "release", okcFiles)
 	id := e.completed(t, "torrent", dir)
-	mine := filepath.Join(e.lib, "Radiohead", "OK Computer (1997)", "02 - Paranoid Android.flac")
+	mine := filepath.Join(e.lib, "Radiohead", "OK Computer (1997)", "02 Paranoid Android.flac")
 	if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -619,13 +625,13 @@ func TestImportAfterACrash(t *testing.T) {
 	if err := os.MkdirAll(album, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(album, "01 - Airbag.flac"), []byte("half"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(album, "01 Airbag.flac"), []byte("half"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(album, fmt.Sprintf(".fjolka-%d-02 - Paranoid Android.flac", id)), []byte("half"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(album, fmt.Sprintf(".fjolka-%d-02 Paranoid Android.flac", id)), []byte("half"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	placed := `{"files":3,"tagsCleaned":0,"placed":["Radiohead/OK Computer (1997)/01 - Airbag.flac","Radiohead/OK Computer (1997)/02 - Paranoid Android.flac","Radiohead/OK Computer (1997)/03 - Karma Police.flac"]}`
+	placed := `{"files":3,"tagsCleaned":0,"placed":["Radiohead/OK Computer (1997)/01 Airbag.flac","Radiohead/OK Computer (1997)/02 Paranoid Android.flac","Radiohead/OK Computer (1997)/03 Karma Police.flac"]}`
 	e.exec(t, `UPDATE downloads SET status = 'importing', import_dir = $2, import_summary = $3::jsonb WHERE id = $1`, id, album, placed)
 	e.svc.resetImports(ctx) // what Run does at start
 	e.run(t)
@@ -635,7 +641,7 @@ func TestImportAfterACrash(t *testing.T) {
 	if got := listing(album); len(got) != 3 || len(hidden(album)) != 0 {
 		t.Errorf("files: %v", got)
 	}
-	if got := tags(t, filepath.Join(album, "01 - Airbag.flac")); got["TITLE"][0] != "Airbag" {
+	if got := tags(t, filepath.Join(album, "01 Airbag.flac")); got["TITLE"][0] != "Airbag" {
 		t.Errorf("half written file was kept: %v", got)
 	}
 
@@ -647,12 +653,12 @@ func TestImportAfterACrash(t *testing.T) {
 	if err := os.MkdirAll(album2, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	testaudio.Write(t, filepath.Join(album2, "01 - Airbag.flac"), map[string]string{"title": "Airbag"})
+	testaudio.Write(t, filepath.Join(album2, "01 Airbag.flac"), map[string]string{"title": "Airbag"})
 	if err := os.RemoveAll(dir2); err != nil {
 		t.Fatal(err)
 	}
 	e2.exec(t, `UPDATE downloads SET status = 'importing', import_dir = $2, import_summary = $3::jsonb WHERE id = $1`, id2, album2,
-		`{"files":3,"placed":["Radiohead/OK Computer (1997)/01 - Airbag.flac","Radiohead/OK Computer (1997)/02 - Paranoid Android.flac"]}`)
+		`{"files":3,"placed":["Radiohead/OK Computer (1997)/01 Airbag.flac","Radiohead/OK Computer (1997)/02 Paranoid Android.flac"]}`)
 	e2.svc.resetImports(ctx)
 	e2.run(t)
 	if st, code := e2.status(t, id2); st != "imported" {
@@ -730,11 +736,11 @@ func TestImportSettings(t *testing.T) {
 	if got, _ := e.svc.ImportSettings(ctx); got.ModeTorrent != "hardlink" {
 		t.Errorf("a refused change altered the settings: %+v", got)
 	}
-	p := PreviewTemplate("{albumartist}/{album} ({year})/{disc:?}{track:02} - {title}.{ext}")
+	p := PreviewTemplate("{albumartist}/{album} ({year})/{disc:?}{track:02} - {title}.{ext}", nil)
 	if !p.OK || p.Single != "Radiohead/OK Computer (1997)/02 - Paranoid Android.flac" || p.Multi != "Radiohead/OK Computer OKNOTOK (2017)/2-03 - The Tourist.flac" {
 		t.Errorf("preview: %+v", p)
 	}
-	if p := PreviewTemplate("{foo}"); p.OK || p.Error == "" {
+	if p := PreviewTemplate("{foo}", nil); p.OK || p.Error == "" {
 		t.Errorf("bad preview: %+v", p)
 	}
 	// The library is read-only as far as Fjolka can tell when the folder is missing.
