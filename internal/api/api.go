@@ -181,7 +181,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/mixes/refresh", s.authed(s.refreshMixes))
 	api.HandleFunc("GET /api/mixes/{id}", s.authed(s.mix))
 	api.HandleFunc("GET /api/discover/fresh", s.authed(s.freshAlbums))
-	api.HandleFunc("GET /api/albums/{id}/cover/candidates", s.authed(s.coverCandidates))
+	api.HandleFunc("GET /api/albums/{id}/cover/candidates", s.admin(s.coverCandidates))
 	api.HandleFunc("GET /api/tracks/{id}/lyrics", s.authed(s.trackLyrics))
 	api.HandleFunc("POST /api/plays", s.authed(s.recordPlay))
 	api.HandleFunc("GET /api/plays", s.authed(s.history))
@@ -267,10 +267,10 @@ func (s *Server) Handler() http.Handler {
 	// so they bypass the gzip wrapper.
 	root.HandleFunc("GET /api/tracks/{id}/stream", s.authed(s.stream))
 	root.HandleFunc("GET /api/albums/{id}/cover", s.authed(s.cover))
-	root.HandleFunc("GET /api/albums/{id}/retouch/image", s.authed(s.retouchImage))
+	root.HandleFunc("GET /api/albums/{id}/retouch/image", s.admin(s.retouchImage))
 	root.HandleFunc("GET /api/artists/{id}/image", s.authed(s.artistImage))
 	root.HandleFunc("GET /api/acquisition/cover/{mbid}", s.authed(s.acquisitionCover))
-	root.HandleFunc("GET /api/albums/{id}/cover/candidates/{candidate}/preview", s.authed(s.coverPreview))
+	root.HandleFunc("GET /api/albums/{id}/cover/candidates/{candidate}/preview", s.admin(s.coverPreview))
 	root.Handle("/api/", gzhttp.GzipHandler(api))
 	// The Subsonic API sends audio and covers itself and compresses its own
 	// answers, so it stays outside the gzip wrapper.
@@ -285,7 +285,7 @@ func (s *Server) Handler() http.Handler {
 	// its own credentials, and web clients on other origins use it.
 	csrf := http.NewCrossOriginProtection()
 	csrf.AddInsecureBypassPattern("/rest/")
-	return securityHeaders(s.timing(csrf.Handler(root)))
+	return s.securityHeaders(s.timing(csrf.Handler(root)))
 }
 
 // contentSecurityPolicy fits the built web app: everything comes from the
@@ -295,15 +295,28 @@ const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 
 	"img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; " +
 	"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
+// permissionsPolicy switches off browser features the app never uses.
+// Autoplay, fullscreen and media stay allowed.
+const permissionsPolicy = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+
 // securityHeaders adds browser hardening headers to every response. Handlers
 // further down may still override them.
-func securityHeaders(next http.Handler) http.Handler {
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		h.Set("Permissions-Policy", permissionsPolicy)
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		// Subsonic web clients on other origins load covers and streams.
+		if !strings.HasPrefix(r.URL.Path, "/rest/") {
+			h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		}
+		if s.isHTTPS(r) {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

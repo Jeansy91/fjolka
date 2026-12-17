@@ -298,9 +298,12 @@ func TestArtworkPermissions(t *testing.T) {
 			t.Errorf("%s %s as user: %d", c.method, c.path, res.StatusCode)
 		}
 	}
-	// Users may look at candidates (offline: only the local cover, here none).
-	if res := send(t, anna, "GET", srv.URL+"/api/albums/1/cover/candidates", nil); res.StatusCode != 200 && res.StatusCode != http.StatusNotFound {
-		t.Errorf("candidates as user: %d", res.StatusCode)
+	// Candidates, their previews and retouch images are for admins (they can
+	// trigger outbound fetches and show unaccepted proposals).
+	for _, path := range []string{"/api/albums/1/cover/candidates", "/api/albums/1/cover/candidates/x/preview", "/api/albums/1/retouch/image"} {
+		if res := send(t, anna, "GET", srv.URL+path, nil); res.StatusCode != http.StatusForbidden {
+			t.Errorf("%s as user: %d", path, res.StatusCode)
+		}
 	}
 	// Online lookups are off: the job can't be started.
 	if res := send(t, admin, "POST", srv.URL+"/api/artwork/run", nil); res.StatusCode != http.StatusConflict {

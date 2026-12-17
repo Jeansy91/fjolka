@@ -135,7 +135,9 @@ func (s *Server) trustedProxy(r *http.Request) bool {
 }
 
 // clientIP is used to rate-limit logins. X-Forwarded-For is only trusted
-// when the request comes from a trusted proxy.
+// when the request comes from a trusted proxy. IPv6 addresses are grouped by
+// their /64 network, because one subscriber usually holds a whole /64 and
+// could otherwise pick a fresh address for every guess.
 func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -145,11 +147,25 @@ func (s *Server) clientIP(r *http.Request) string {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 			parts := strings.Split(xff, ",")
 			if ip, err := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1])); err == nil {
-				return ip.String()
+				return limiterAddr(ip)
 			}
 		}
 	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return limiterAddr(ip)
+	}
 	return host
+}
+
+// limiterAddr is the limiter key of an address: IPv4 as is, IPv6 as its /64.
+func limiterAddr(ip netip.Addr) string {
+	ip = ip.Unmap()
+	if ip.Is6() {
+		if p, err := ip.Prefix(64); err == nil {
+			return p.String()
+		}
+	}
+	return ip.String()
 }
 
 // secure decides the Secure flag of the session cookie: set whenever the
@@ -265,7 +281,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setupToken.Invalidate()
-	s.log.Info("created first admin account", "username", c.Username)
+	s.log.Info("created first admin account", "username", auth.TruncateForLog(c.Username))
 	s.login(w, r.WithContext(context.WithValue(r.Context(), credentialsKey{}, c)))
 }
 
@@ -279,7 +295,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	token, u, err := s.auth.Login(r.Context(), c.Username, c.Password, s.clientIP(r), r.UserAgent())
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalidCredentials) || errors.Is(err, auth.ErrTooManyAttempts) {
-			s.log.Warn("failed login", "username", c.Username, "ip", s.clientIP(r))
+			s.log.Warn("failed login", "username", auth.TruncateForLog(c.Username), "ip", s.clientIP(r))
 		}
 		s.authError(w, r, err)
 		return
