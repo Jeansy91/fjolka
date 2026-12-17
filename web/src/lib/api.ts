@@ -281,6 +281,7 @@ export interface RadioStation {
 export interface RadioStations {
   top: RadioStation[];
   liked: RadioStation[];
+  likedMore: boolean;
   fresh: RadioStation[];
 }
 
@@ -1144,6 +1145,8 @@ export const api = {
       signal,
     ),
   radioStations: (signal?: AbortSignal) => get<RadioStations>("/api/radio/stations", signal),
+  radioLikedStations: (offset: number, limit: number, signal?: AbortSignal) =>
+    get<{ items: RadioStation[]; more: boolean }>(`/api/radio/stations/liked${qs({ offset, limit })}`, signal),
   mixes: (signal?: AbortSignal) => get<{ items: Mix[] }>("/api/mixes", signal).then((r) => r.items),
   mix: (id: number, signal?: AbortSignal) => get<MixDetail>(`/api/mixes/${id}`, signal),
   freshAlbums: (limit: number, signal?: AbortSignal) =>

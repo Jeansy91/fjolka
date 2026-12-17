@@ -47,16 +47,16 @@ type Stations struct {
 	Top []Station `json:"top"`
 	// Liked are artists of recently liked songs.
 	Liked []Station `json:"liked"`
+	// LikedMore says whether more liked artists follow the ones in Liked.
+	LikedMore bool `json:"likedMore"`
 	// Fresh are library artists the person never played that are similar to
 	// the ones they play most.
 	Fresh []Station `json:"fresh"`
 }
 
-// Stations lists the radio seeds for a user.
-func (e *Engine) Stations(ctx context.Context, userID int64) (Stations, error) {
-	out := Stations{Top: []Station{}, Liked: []Station{}, Fresh: []Station{}}
-
-	// Top artists.
+// topArtists returns the most played artists of the last 90 days, with their
+// play counts. Various and unknown artists are skipped.
+func (e *Engine) topArtists(ctx context.Context, userID int64) ([]int64, map[int64]int, error) {
 	rows, err := e.pool.Query(ctx, `
 		SELECT t.artist_id, count(*)::int, ar.name
 		  FROM plays p JOIN tracks t ON t.id = p.track_id JOIN artists ar ON ar.id = t.artist_id
@@ -65,17 +65,17 @@ func (e *Engine) Stations(ctx context.Context, userID int64) (Stations, error) {
 		 ORDER BY count(*) DESC, t.artist_id
 		 LIMIT $3`, userID, "90 days", maxStations*2)
 	if err != nil {
-		return out, err
+		return nil, nil, err
 	}
-	var topIDs []int64
+	defer rows.Close()
+	topIDs := []int64{}
 	topCount := map[int64]int{}
 	for rows.Next() {
 		var id int64
 		var n int
 		var name string
 		if err := rows.Scan(&id, &n, &name); err != nil {
-			rows.Close()
-			return out, err
+			return nil, nil, err
 		}
 		if metadata.IsVarious(name) || metadata.IsUnknown(name) || len(topIDs) >= maxStations {
 			continue
@@ -83,8 +83,101 @@ func (e *Engine) Stations(ctx context.Context, userID int64) (Stations, error) {
 		topIDs = append(topIDs, id)
 		topCount[id] = n
 	}
-	rows.Close()
+	return topIDs, topCount, rows.Err()
+}
+
+// LikedStations lists artists of liked songs, newest like first (by day, so
+// likes synced one by one still count as one batch), then by the number of
+// liked songs, then in a stable per-user shuffled order (so a bulk
+// import with one timestamp does not come out alphabetical). Artists of the
+// top section are left out. more says whether items follow after this page.
+func (e *Engine) LikedStations(ctx context.Context, userID int64, offset, limit int) ([]Station, bool, error) {
+	topIDs, _, err := e.topArtists(ctx, userID)
+	if err != nil {
+		return nil, false, err
+	}
+	return e.likedStations(ctx, userID, topIDs, offset, limit)
+}
+
+// likedStations is LikedStations with the top artists already known. Various
+// and unknown artists are dropped while reading, so offset and limit count
+// only artists that are offered.
+func (e *Engine) likedStations(ctx context.Context, userID int64, topIDs []int64, offset, limit int) ([]Station, bool, error) {
+	if offset < 0 {
+		offset = 0
+	}
+	if limit < 1 {
+		return []Station{}, false, nil
+	}
+	if topIDs == nil {
+		topIDs = []int64{}
+	}
+	rows, err := e.pool.Query(ctx, `
+		SELECT t.artist_id, ar.name,
+		       (array_agg(t.title ORDER BY l.created_at DESC, t.id))[1],
+		       max(l.created_at) AS last_liked, count(*) AS n
+		  FROM likes l JOIN tracks t ON t.id = l.track_id JOIN artists ar ON ar.id = t.artist_id
+		 WHERE l.user_id = $1 AND t.artist_id <> ALL($2)
+		 GROUP BY t.artist_id, ar.name
+		 ORDER BY date_trunc('day', max(l.created_at)) DESC, n DESC, md5(t.artist_id::text || ':' || $1::bigint::text), t.artist_id`,
+		userID, topIDs)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var ids []int64
+	title := map[int64]string{}
+	more := false
+	skipped := 0
+	for rows.Next() {
+		var id int64
+		var name, t string
+		var last time.Time
+		var n int
+		if err := rows.Scan(&id, &name, &t, &last, &n); err != nil {
+			return nil, false, err
+		}
+		if metadata.IsVarious(name) || metadata.IsUnknown(name) {
+			continue
+		}
+		if skipped < offset {
+			skipped++
+			continue
+		}
+		if len(ids) >= limit {
+			more = true
+			break
+		}
+		ids = append(ids, id)
+		title[id] = t
+	}
 	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	rows.Close()
+	artists, err := e.lib.ArtistsByIDs(ctx, ids)
+	if err != nil {
+		return nil, false, err
+	}
+	byID := make(map[int64]library.Artist, len(artists))
+	for _, a := range artists {
+		byID[a.ID] = a
+	}
+	out := make([]Station, 0, len(ids))
+	for _, id := range ids {
+		if a, ok := byID[id]; ok {
+			out = append(out, Station{Kind: KindArtist, Artist: a, Reason: StationReason{Code: StationLikedSong, TrackTitle: title[id]}})
+		}
+	}
+	return out, more, nil
+}
+
+// Stations lists the radio seeds for a user.
+func (e *Engine) Stations(ctx context.Context, userID int64) (Stations, error) {
+	out := Stations{Top: []Station{}, Liked: []Station{}, Fresh: []Station{}}
+
+	topIDs, topCount, err := e.topArtists(ctx, userID)
+	if err != nil {
 		return out, err
 	}
 	seen := map[int64]bool{}
@@ -92,40 +185,16 @@ func (e *Engine) Stations(ctx context.Context, userID int64) (Stations, error) {
 		seen[id] = true
 	}
 
-	// Artists of liked songs.
-	rows, err = e.pool.Query(ctx, `
-		SELECT artist_id, title, name FROM (
-		  SELECT DISTINCT ON (t.artist_id) t.artist_id, t.title, ar.name, l.created_at
-		    FROM likes l JOIN tracks t ON t.id = l.track_id JOIN artists ar ON ar.id = t.artist_id
-		   WHERE l.user_id = $1
-		   ORDER BY t.artist_id, l.created_at DESC) x
-		 ORDER BY created_at DESC
-		 LIMIT $2`, userID, maxStations*3)
+	// Artists of liked songs: the first page.
+	liked, more, err := e.likedStations(ctx, userID, topIDs, 0, maxStations)
 	if err != nil {
 		return out, err
 	}
-	var likedIDs []int64
-	likedTitle := map[int64]string{}
-	for rows.Next() {
-		var id int64
-		var title, name string
-		if err := rows.Scan(&id, &title, &name); err != nil {
-			rows.Close()
-			return out, err
-		}
-		if metadata.IsVarious(name) || metadata.IsUnknown(name) {
-			continue
-		}
-		likedTitle[id] = title
-		if seen[id] || len(likedIDs) >= maxStations {
-			continue
-		}
-		likedIDs = append(likedIDs, id)
-		seen[id] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return out, err
+	out.Liked, out.LikedMore = liked, more
+	likedIDs := make([]int64, 0, len(liked))
+	for _, st := range liked {
+		likedIDs = append(likedIDs, st.Artist.ID)
+		seen[st.Artist.ID] = true
 	}
 
 	// New for you: similar to the favourite artists, never played.
@@ -146,7 +215,7 @@ func (e *Engine) Stations(ctx context.Context, userID int64) (Stations, error) {
 		for id := range seen {
 			seenList = append(seenList, id)
 		}
-		rows, err = e.pool.Query(ctx, `
+		rows, err := e.pool.Query(ctx, `
 			SELECT other, (array_agg(via ORDER BY w DESC))[1], (array_agg(via_name ORDER BY w DESC))[1], max(oname)
 			  FROM (SELECT s.similar_artist_id AS other, s.artist_id AS via, vn.name AS via_name, o.name AS oname,
 			               (CASE s.source WHEN 'listenbrainz' THEN 1.0 WHEN 'lastfm' THEN 0.9 ELSE 0.7 END * s.score) AS w
@@ -186,9 +255,8 @@ func (e *Engine) Stations(ctx context.Context, userID int64) (Stations, error) {
 		}
 	}
 
-	all := make([]int64, 0, len(topIDs)+len(likedIDs)+len(freshList))
+	all := make([]int64, 0, len(topIDs)+len(freshList))
 	all = append(all, topIDs...)
-	all = append(all, likedIDs...)
 	for _, f := range freshList {
 		all = append(all, f.id)
 	}
@@ -203,11 +271,6 @@ func (e *Engine) Stations(ctx context.Context, userID int64) (Stations, error) {
 	for _, id := range topIDs {
 		if a, ok := byID[id]; ok {
 			out.Top = append(out.Top, Station{Kind: KindArtist, Artist: a, Reason: StationReason{Code: StationTopArtist, PlayCount: topCount[id]}})
-		}
-	}
-	for _, id := range likedIDs {
-		if a, ok := byID[id]; ok {
-			out.Liked = append(out.Liked, Station{Kind: KindArtist, Artist: a, Reason: StationReason{Code: StationLikedSong, TrackTitle: likedTitle[id]}})
 		}
 	}
 	for _, f := range freshList {

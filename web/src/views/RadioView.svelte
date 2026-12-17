@@ -9,11 +9,19 @@
   import ArtistAvatar from "../components/ArtistAvatar.svelte";
   import DiscoveryRange from "../components/DiscoveryRange.svelte";
   import Icon from "../components/Icon.svelte";
+  import LoadMore from "../components/LoadMore.svelte";
 
   let stations = $state<RadioStations | null>(null);
   let failed = $state(false);
   let reload = $state(0);
   let starting = $state<number | null>(null);
+
+  // Further liked artists, loaded while scrolling.
+  const PAGE = 24;
+  let likedExtra = $state<RadioStation[]>([]);
+  let likedMore = $state(false);
+  let likedLoading = false;
+  let likedFailed = $state(false);
 
   $effect(() => {
     reload;
@@ -22,6 +30,9 @@
       .radioStations(ctrl.signal)
       .then((s) => {
         stations = s;
+        likedExtra = [];
+        likedMore = s.likedMore;
+        likedFailed = false;
         failed = false;
       })
       .catch((e) => {
@@ -30,12 +41,29 @@
     return () => ctrl.abort();
   });
 
+  async function loadMoreLiked() {
+    if (!stations || !likedMore || likedLoading || likedFailed) return;
+    likedLoading = true;
+    const base = stations;
+    try {
+      const r = await api.radioLikedStations(base.liked.length + likedExtra.length, PAGE);
+      if (stations !== base) return;
+      const have = new Set([...base.liked, ...likedExtra].map((s) => s.artist.id));
+      likedExtra = [...likedExtra, ...r.items.filter((s) => !have.has(s.artist.id))];
+      likedMore = r.more && r.items.length > 0;
+    } catch {
+      likedFailed = true;
+    } finally {
+      likedLoading = false;
+    }
+  }
+
   const sections = $derived(
     stations
       ? [
           { key: "top", title: m.radio_section_top(), items: stations.top },
-          { key: "liked", title: m.radio_section_liked(), items: stations.liked },
           { key: "fresh", title: m.radio_section_fresh(), items: stations.fresh },
+          { key: "liked", title: m.radio_section_liked(), items: [...stations.liked, ...likedExtra] },
         ].filter((s) => s.items.length > 0)
       : [],
   );
@@ -116,6 +144,22 @@
             </li>
           {/each}
         </ul>
+        {#if section.key === "liked" && likedMore}
+          {#if likedFailed}
+            <div class="more">
+              <button
+                type="button"
+                class="btn btn-secondary"
+                onclick={() => {
+                  likedFailed = false;
+                  loadMoreLiked();
+                }}>{m.retry()}</button
+              >
+            </div>
+          {:else}
+            <LoadMore onvisible={loadMoreLiked} />
+          {/if}
+        {/if}
       </section>
     {/each}
   {/if}
@@ -157,6 +201,11 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
     gap: 28px 20px;
+  }
+  .more {
+    display: flex;
+    justify-content: center;
+    margin-top: 20px;
   }
   .tile {
     display: flex;

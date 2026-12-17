@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"sort"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -642,6 +643,92 @@ func TestStations(t *testing.T) {
 	st, err = f.eng.Stations(context.Background(), other)
 	if err != nil || len(st.Top)+len(st.Liked)+len(st.Fresh) != 0 || st.Top == nil || st.Fresh == nil {
 		t.Errorf("empty stations: %+v %v", st, err)
+	}
+}
+
+func TestLikedStationsOrderAndPaging(t *testing.T) {
+	f := newFx(t)
+	ctx := context.Background()
+	top := f.artist("Top", "", 0)
+	f.plays(f.tracks(top, "Top", 1)[0], 2)
+	f.like(f.tracks(top, "TopLiked", 1)[0]) // in the top section: not repeated
+
+	// 30 artists liked in one bulk with the same timestamp; the last has 3 liked songs.
+	var all []int64
+	for i := range 30 {
+		a := f.artist(fmt.Sprintf("A%02d", i), "", 0)
+		n := 1
+		if i == 29 {
+			n = 3
+		}
+		for _, tr := range f.tracks(a, fmt.Sprintf("S%02d", i), n) {
+			f.like(tr)
+		}
+		all = append(all, a)
+	}
+	f.exec(`UPDATE likes SET created_at = '2024-01-01'`)
+	// One artist liked later wins over the tie, one various artist is skipped.
+	late := f.artist("Late", "", 0)
+	f.like(f.tracks(late, "Late", 1)[0])
+	va := f.artist("Various Artists", "", 0)
+	f.like(f.tracks(va, "Comp", 1)[0])
+	f.exec(`UPDATE likes SET created_at = '2025-01-01' WHERE track_id IN (SELECT id FROM tracks WHERE artist_id IN ($1, $2))`, late, va)
+
+	st, err := f.eng.Stations(ctx, f.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Liked) != 12 || !st.LikedMore {
+		t.Fatalf("first page: %d more=%v", len(st.Liked), st.LikedMore)
+	}
+	if st.Liked[0].Artist.ID != late || st.Liked[1].Artist.ID != all[29] {
+		t.Errorf("order: %s, %s", st.Liked[0].Artist.Name, st.Liked[1].Artist.Name)
+	}
+
+	seen := map[int64]bool{}
+	var names []string
+	offset := 0
+	for {
+		items, more, err := f.eng.LikedStations(ctx, f.user, offset, 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range items {
+			if seen[it.Artist.ID] || it.Artist.ID == top || it.Artist.ID == va {
+				t.Errorf("repeated or excluded artist %s", it.Artist.Name)
+			}
+			seen[it.Artist.ID] = true
+			names = append(names, it.Artist.Name)
+		}
+		offset += len(items)
+		if !more {
+			break
+		}
+		if len(items) != 7 {
+			t.Fatalf("short page with more: %d", len(items))
+		}
+	}
+	if len(seen) != 31 {
+		t.Errorf("paged %d artists, want 31", len(seen))
+	}
+	if sort.StringsAreSorted(names[2:]) {
+		t.Errorf("tied artists come out alphabetical: %v", names)
+	}
+	// Same order on a second run.
+	again, _, _ := f.eng.LikedStations(ctx, f.user, 0, 5)
+	for i, it := range again {
+		if it.Artist.Name != names[i] {
+			t.Errorf("unstable order at %d", i)
+		}
+	}
+	// Exact end of the list: no more.
+	items, more, err := f.eng.LikedStations(ctx, f.user, 29, 2)
+	if err != nil || len(items) != 2 || more {
+		t.Errorf("last page: %d %v %v", len(items), more, err)
+	}
+	items, more, _ = f.eng.LikedStations(ctx, f.user, 40, 5)
+	if len(items) != 0 || more {
+		t.Errorf("beyond the end: %d %v", len(items), more)
 	}
 }
 

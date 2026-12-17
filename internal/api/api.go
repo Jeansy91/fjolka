@@ -193,6 +193,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/discovery/status", s.authed(s.discoveryStatus))
 	api.HandleFunc("GET /api/radio", s.authed(s.radio))
 	api.HandleFunc("GET /api/radio/stations", s.authed(s.radioStations))
+	api.HandleFunc("GET /api/radio/stations/liked", s.authed(s.radioLikedStations))
 	api.HandleFunc("GET /api/mixes", s.authed(s.listMixes))
 	api.HandleFunc("POST /api/mixes/refresh", s.authed(s.refreshMixes))
 	api.HandleFunc("GET /api/mixes/{id}", s.authed(s.mix))
