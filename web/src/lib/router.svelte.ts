@@ -11,16 +11,23 @@ export type RequestsTab = "wishes" | "wanted" | "downloads" | "releases" | "moni
 export const requestsTabs: RequestsTab[] = ["wishes", "wanted", "downloads", "releases", "monitored"];
 export const requestsTabPath = (tab: RequestsTab) => (tab === "wishes" ? "/requests" : `/requests/${tab}`);
 
+/** The chips of the search page: /search?q=…&type=artists|albums|songs; no type means all. */
+export type SearchType = "all" | "artists" | "albums" | "songs";
+export const searchTypes: SearchType[] = ["all", "artists", "albums", "songs"];
+export const searchPath = (q: string, type: SearchType = "all") =>
+  `/search?q=${encodeURIComponent(q)}${type === "all" ? "" : `&type=${type}`}`;
+
 export type Route =
   | { name: "discover" }
   | { name: "library"; tab: LibraryTab; sort: "title" | "recent" }
   | { name: "album"; id: number }
   | { name: "artist"; id: number }
   | { name: "artistAlbums"; id: number }
-  | { name: "search"; q: string }
+  | { name: "search"; q: string; type: SearchType }
   | { name: "mix"; id: number }
   | { name: "radio" }
   | { name: "playlists" }
+  | { name: "playlist"; id: number }
   | { name: "requests"; q: string; tab: RequestsTab }
   | { name: "requestArtist"; mbid: string }
   | { name: "settings"; section: SettingsSection }
@@ -47,7 +54,10 @@ function parse(url: URL): Route {
     case "mixes":
       return Number.isInteger(id) && id > 0 ? { name: "mix", id } : { name: "notfound" };
     case "search":
-      return { name: "search", q: url.searchParams.get("q") ?? "" };
+      {
+        const type = url.searchParams.get("type") as SearchType;
+        return { name: "search", q: url.searchParams.get("q") ?? "", type: searchTypes.includes(type) ? type : "all" };
+      }
     case "requests":
       if (parts[1] === "artist" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parts[2] ?? "")) {
         return { name: "requestArtist", mbid: parts[2].toLowerCase() };
@@ -59,8 +69,10 @@ function parse(url: URL): Route {
         return { name: "requests", q: url.searchParams.get("q") ?? "", tab: name as RequestsTab };
       }
     case "radio":
-    case "playlists":
       return { name: parts[0] };
+    case "playlists":
+      if (parts.length === 1) return { name: "playlists" };
+      return Number.isInteger(id) && id > 0 && parts.length === 2 ? { name: "playlist", id } : { name: "notfound" };
     case "settings":
       return {
         name: "settings",

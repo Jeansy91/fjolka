@@ -155,6 +155,9 @@ type SearchResult struct {
 	Artists []Artist `json:"artists"`
 	Albums  []Album  `json:"albums"`
 	Tracks  []Track  `json:"tracks"`
+	// Total is the number of matches of the one kind that was asked for
+	// (SearchPage with a kind); 0 and left out otherwise.
+	Total int `json:"total,omitempty"`
 }
 
 // cursor is the position after the last item of a page.
@@ -519,6 +522,20 @@ func (l *Library) Album(ctx context.Context, id, userID int64) (AlbumDetail, err
 // Search matches every word of q against artists, albums and tracks,
 // ignoring case and accents.
 func (l *Library) Search(ctx context.Context, q string, limit int, userID int64) (SearchResult, error) {
+	return l.SearchPage(ctx, q, "", limit, 0, userID)
+}
+
+// Search kinds for SearchPage.
+const (
+	SearchArtists = "artists"
+	SearchAlbums  = "albums"
+	SearchTracks  = "tracks"
+)
+
+// SearchPage is Search for one kind ("artists", "albums" or "tracks"; empty
+// means all three) with an offset, to page through the matches. With a kind,
+// the result's Total is the number of matches.
+func (l *Library) SearchPage(ctx context.Context, q, kind string, limit, offset int, userID int64) (SearchResult, error) {
 	res := SearchResult{Artists: []Artist{}, Albums: []Album{}, Tracks: []Track{}}
 	tokens := textnorm.Tokens(q)
 	if len(tokens) == 0 {
@@ -528,6 +545,7 @@ func (l *Library) Search(ctx context.Context, q string, limit int, userID int64)
 		tokens = tokens[:8]
 	}
 	limit = min(max(limit, 1), 50)
+	offset = max(offset, 0)
 	folded := strings.Join(tokens, " ")
 	patterns := make([]string, len(tokens))
 	for i, t := range tokens {
@@ -540,51 +558,68 @@ func (l *Library) Search(ctx context.Context, q string, limit int, userID int64)
 	}
 	prefix := escapeLike(folded) + "%"
 
-	rows, err := l.pool.Query(ctx, `
+	if kind == "" || kind == SearchArtists {
+		rows, err := l.pool.Query(ctx, `
 		SELECT `+artistCols+`
 		  FROM artists ar
 		 WHERE ar.search_key LIKE ALL ($1)
 		 ORDER BY `+order("ar.search_key")+`, ar.sort_key
-		 LIMIT $4`, patterns, folded, prefix, limit)
-	if err != nil {
-		return res, err
-	}
-	for rows.Next() {
-		var a Artist
-		if err := scanArtist(rows, &a); err != nil {
-			rows.Close()
+		 LIMIT $4 OFFSET $5`, patterns, folded, prefix, limit, offset)
+		if err != nil {
 			return res, err
 		}
-		res.Artists = append(res.Artists, a)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return res, err
+		for rows.Next() {
+			var a Artist
+			if err := scanArtist(rows, &a); err != nil {
+				rows.Close()
+				return res, err
+			}
+			res.Artists = append(res.Artists, a)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return res, err
+		}
+		if kind != "" {
+			err = l.pool.QueryRow(ctx, `SELECT count(*) FROM artists ar WHERE ar.search_key LIKE ALL ($1)`, patterns).Scan(&res.Total)
+			return res, err
+		}
 	}
 
-	rows, err = l.pool.Query(ctx, `
+	if kind == "" || kind == SearchAlbums {
+		rows, err := l.pool.Query(ctx, `
 		SELECT `+albumCols+`
 		  FROM albums al JOIN artists ar ON ar.id = al.artist_id
 		 WHERE al.search_key LIKE ALL ($1)
 		 ORDER BY `+order("al.search_key")+`, al.sort_key
-		 LIMIT $4`, patterns, folded, prefix, limit)
-	if err != nil {
-		return res, err
-	}
-	if res.Albums, err = collectAlbums(rows); err != nil {
-		return res, err
+		 LIMIT $4 OFFSET $5`, patterns, folded, prefix, limit, offset)
+		if err != nil {
+			return res, err
+		}
+		if res.Albums, err = collectAlbums(rows); err != nil {
+			return res, err
+		}
+		if kind != "" {
+			err = l.pool.QueryRow(ctx, `SELECT count(*) FROM albums al WHERE al.search_key LIKE ALL ($1)`, patterns).Scan(&res.Total)
+			return res, err
+		}
 	}
 
-	rows, err = l.pool.Query(ctx, `
+	rows, err := l.pool.Query(ctx, `
 		SELECT `+trackCols("$5")+`
 		  FROM tracks t`+trackJoins+`
 		 WHERE t.search_key LIKE ALL ($1)
 		 ORDER BY `+order("t.search_key")+`, t.id
-		 LIMIT $4`, patterns, folded, prefix, limit, userID)
+		 LIMIT $4 OFFSET $6`, patterns, folded, prefix, limit, userID, offset)
 	if err != nil {
 		return res, err
 	}
-	res.Tracks, err = collectTracks(rows)
+	if res.Tracks, err = collectTracks(rows); err != nil {
+		return res, err
+	}
+	if kind != "" {
+		err = l.pool.QueryRow(ctx, `SELECT count(*) FROM tracks t WHERE t.search_key LIKE ALL ($1)`, patterns).Scan(&res.Total)
+	}
 	return res, err
 }
 

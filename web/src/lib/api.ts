@@ -157,6 +157,8 @@ export interface SearchResult {
   artists: Artist[];
   albums: Album[];
   tracks: Track[];
+  /** The number of matches of the one kind asked for with `type`. */
+  total?: number;
 }
 
 export interface Stats {
@@ -299,6 +301,34 @@ export interface Mix {
 
 export interface MixDetail extends Mix {
   tracks: { track: Track; reason: RadioReason }[];
+}
+
+/** A playlist without its songs. */
+export interface Playlist {
+  id: number;
+  name: string;
+  comment: string;
+  public: boolean;
+  /** The switch for suggestions in this playlist. */
+  blend: boolean;
+  owner: string;
+  own: boolean;
+  songCount: number;
+  durationMs: number;
+  /** Up to four albums for the cover collage. */
+  albums: { id: number; hasCover: boolean; coverRev: number }[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PlaylistDetail extends Playlist {
+  tracks: Track[];
+}
+
+/** A song that fits a playlist but isn't in it. */
+export interface Suggestion {
+  track: Track;
+  reason: RadioReason;
 }
 
 export interface FreshAlbum {
@@ -477,6 +507,8 @@ export interface User {
   lastLoginAt: string | null;
   /** How far radios and mixes go from your taste, 0 (favourites) to 4 (uncharted). */
   discoveryRange: number;
+  /** Suggestions mixed into playlists: 0 off, 1 few, 2 some, 3 many. */
+  playlistBlend: number;
   /** Load new music for the mixes automatically; only has an effect where RequestsInfo.autoFetch is true. */
   discoveryFetch: boolean;
 }
@@ -524,9 +556,25 @@ export interface AcqArtistHit {
   requested: boolean;
 }
 
+/** A recording found at MusicBrainz. */
+export interface AcqSongHit {
+  mbid: string;
+  title: string;
+  artist: string;
+  artistMbid: string | null;
+  lengthMs: number;
+  score: number;
+  /** The album the song is best known from; null when MusicBrainz lists no release. */
+  album: AcqAlbum | null;
+  /** Set when a track of the library is this recording. */
+  libraryTrackId: number | null;
+}
+
 export interface AcqSearch {
   artists: AcqArtistHit[];
   albums: AcqAlbum[];
+  /** Only filled when the search asked for songs. */
+  songs: AcqSongHit[];
 }
 
 export interface AcqArtist {
@@ -1075,6 +1123,9 @@ export const api = {
   album: (id: number, signal?: AbortSignal) => get<AlbumDetail>(`/api/albums/${id}`, signal),
   search: (q: string, limit = 10, signal?: AbortSignal) =>
     get<SearchResult>(`/api/search${qs({ q, limit })}`, signal),
+  /** One kind of the search ("artists", "albums", "tracks"), `offset` matches skipped. */
+  searchPage: (q: string, type: "artists" | "albums" | "tracks", limit: number, offset: number, signal?: AbortSignal) =>
+    get<SearchResult>(`/api/search${qs({ q, type, limit, offset: offset || undefined })}`, signal),
   scanStatus: () => get<ScanStatus>("/api/scan"),
   startScan: () => request<void>("POST", "/api/scan"),
   metadataStatus: () => get<MetadataStatus>("/api/metadata/status"),
@@ -1098,6 +1149,23 @@ export const api = {
   freshAlbums: (limit: number, signal?: AbortSignal) =>
     get<{ items: FreshAlbum[] }>(`/api/discover/fresh${qs({ limit })}`, signal).then((r) => r.items),
   setDiscoveryRange: (discoveryRange: number) => request<User>("PATCH", "/api/me", { discoveryRange }),
+  setPlaylistBlend: (playlistBlend: number) => request<User>("PATCH", "/api/me", { playlistBlend }),
+  playlists: (signal?: AbortSignal) => get<{ items: Playlist[] }>("/api/playlists", signal).then((r) => r.items),
+  playlist: (id: number, signal?: AbortSignal) => get<PlaylistDetail>(`/api/playlists/${id}`, signal),
+  createPlaylist: (name: string, trackIds?: number[]) => request<Playlist>("POST", "/api/playlists", { name, trackIds }),
+  updatePlaylist: (id: number, changes: { name?: string; comment?: string; public?: boolean; blend?: boolean }) =>
+    request<Playlist>("PATCH", `/api/playlists/${id}`, changes),
+  deletePlaylist: (id: number) => request<void>("DELETE", `/api/playlists/${id}`),
+  /** Adds songs at the end, or in front of the song at `position` (0-based). */
+  addToPlaylist: (id: number, trackIds: number[], position?: number) =>
+    request<Playlist>("POST", `/api/playlists/${id}/tracks`, { trackIds, position }),
+  /** Removes the entry at `position`; `trackId` guards against a list that changed meanwhile. */
+  removeFromPlaylist: (id: number, position: number, trackId: number) =>
+    request<void>("DELETE", `/api/playlists/${id}/tracks/${position}${qs({ trackId })}`),
+  playlistSuggestions: (id: number, count: number, exclude: number[], signal?: AbortSignal) =>
+    get<{ items: Suggestion[] }>(`/api/playlists/${id}/suggestions${qs({ count, exclude: exclude.join(",") || undefined })}`, signal).then(
+      (r) => r.items,
+    ),
   setDiscoveryFetch: (discoveryFetch: boolean) => request<User>("PATCH", "/api/me", { discoveryFetch }),
   coverCandidates: (albumId: number, signal?: AbortSignal) =>
     get<CoverCandidates>(`/api/albums/${albumId}/cover/candidates`, signal),
@@ -1127,7 +1195,8 @@ export const api = {
   startMatching: (retryUnmatched = false) => request<void>("POST", "/api/metadata/match", { retryUnmatched }),
 
   requestsInfo: (signal?: AbortSignal) => get<RequestsInfo>("/api/acquisition/info", signal),
-  acqSearch: (q: string, limit = 8, signal?: AbortSignal) => get<AcqSearch>(`/api/acquisition/search${qs({ q, limit })}`, signal),
+  acqSearch: (q: string, limit = 8, opts: { songs?: boolean; signal?: AbortSignal } = {}) =>
+    get<AcqSearch>(`/api/acquisition/search${qs({ q, limit, songs: opts.songs ? 1 : undefined })}`, opts.signal),
   acqArtist: (mbid: string, signal?: AbortSignal) => get<Discography>(`/api/acquisition/artists/${mbid}`, signal),
   missingAlbums: (artistId: number, signal?: AbortSignal) => get<MissingAlbums>(`/api/artists/${artistId}/missing`, signal),
   /** `all` lists everybody's requests (admin). */

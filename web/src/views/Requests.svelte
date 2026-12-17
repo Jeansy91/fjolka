@@ -38,7 +38,7 @@
     const ctrl = new AbortController();
     searchState = "loading";
     api
-      .acqSearch(text, 8, ctrl.signal)
+      .acqSearch(text, 8, { signal: ctrl.signal })
       .then((r) => {
         result = r;
         searchState = "ok";

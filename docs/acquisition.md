@@ -63,7 +63,7 @@ Covers of albums outside the library come from the Cover Art Archive through
 | Endpoint | |
 |----------|-|
 | `GET /api/acquisition/info` | The person's effective rules (override or default), quota usage, `online`, and (admin) `pending` |
-| `GET /api/acquisition/search?q=&limit=` | `{artists, albums}` from MusicBrainz with library/wanted/requested/monitored marks |
+| `GET /api/acquisition/search?q=&limit=&songs=1` | `{artists, albums, songs}` from MusicBrainz with library/wanted/requested/monitored marks. `songs` (recordings) is only searched with `songs=1`, as it costs another MusicBrainz request; each song has the `album` it is best known from (an official studio album if there is one) and `libraryTrackId` when the library has the recording |
 | `GET /api/acquisition/artists/{mbid}` | Cached discography `{artist, groups: {albums, eps, singles, others}, fetchedAt, stale, online}`; admins can add `?refresh=1` |
 | `GET /api/artists/{id}/missing` | Same for a library artist, without what the library has; `{available: false}` without an MBID |
 | `GET /api/acquisition/cover/{mbid}?size=250\|500` | Front cover of a release group |

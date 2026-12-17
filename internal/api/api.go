@@ -33,6 +33,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
+	"github.com/jeansy91/fjolka/internal/playlists"
 	"github.com/jeansy91/fjolka/internal/retouch"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/similarity"
@@ -50,6 +51,8 @@ type Server struct {
 	disc    *discovery.Engine
 	retouch *retouch.Service
 	acq     *acquisition.Service
+	// playlists is nil without a store; the playlist endpoints answer 404.
+	playlists *playlists.Store
 	// covercheck is nil when there is no cover check; its endpoints answer 404.
 	covercheck *covercheck.Service
 	// cleanup is nil when the library cleanup is off; its endpoints answer 404.
@@ -99,6 +102,8 @@ type Deps struct {
 	Cleanup *cleanup.Service
 	// Acquisition is optional; without it the request endpoints answer 404.
 	Acquisition *acquisition.Service
+	// Playlists is optional; without it the playlist endpoints answer 404.
+	Playlists *playlists.Store
 	// Transcoder is optional; without it only original files are served.
 	Transcoder *transcode.Service
 	// Images is optional; without it covers are served at full size.
@@ -128,7 +133,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	srv := &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, cleanup: d.Cleanup, disc: d.Discovery, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, cleanup: d.Cleanup, disc: d.Discovery, playlists: d.Playlists, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords,
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
@@ -192,6 +197,14 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/mixes/refresh", s.authed(s.refreshMixes))
 	api.HandleFunc("GET /api/mixes/{id}", s.authed(s.mix))
 	api.HandleFunc("GET /api/discover/fresh", s.authed(s.freshAlbums))
+	api.HandleFunc("GET /api/playlists", s.authed(s.playlistRoute(s.listPlaylists)))
+	api.HandleFunc("POST /api/playlists", s.authed(s.playlistRoute(s.createPlaylist)))
+	api.HandleFunc("GET /api/playlists/{id}", s.authed(s.playlistRoute(s.playlist)))
+	api.HandleFunc("PATCH /api/playlists/{id}", s.authed(s.playlistRoute(s.updatePlaylist)))
+	api.HandleFunc("DELETE /api/playlists/{id}", s.authed(s.playlistRoute(s.deletePlaylist)))
+	api.HandleFunc("POST /api/playlists/{id}/tracks", s.authed(s.playlistRoute(s.addPlaylistTracks)))
+	api.HandleFunc("DELETE /api/playlists/{id}/tracks/{position}", s.authed(s.playlistRoute(s.removePlaylistTrack)))
+	api.HandleFunc("GET /api/playlists/{id}/suggestions", s.authed(s.playlistRoute(s.playlistSuggestions)))
 	api.HandleFunc("GET /api/albums/{id}/cover/candidates", s.admin(s.coverCandidates))
 	api.HandleFunc("GET /api/tracks/{id}/lyrics", s.authed(s.trackLyrics))
 	api.HandleFunc("POST /api/plays", s.authed(s.recordPlay))
@@ -523,7 +536,16 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	if limit == 0 {
 		limit = 10
 	}
-	res, err := s.lib.Search(r.Context(), q, limit, currentUser(r).ID)
+	// Without "type" all three kinds are searched (the search box); with
+	// "type" (artists, albums, tracks) one kind is paged with "offset".
+	kind := r.URL.Query().Get("type")
+	switch kind {
+	case "", library.SearchArtists, library.SearchAlbums, library.SearchTracks:
+	default:
+		writeError(w, http.StatusBadRequest, "unknown type")
+		return
+	}
+	res, err := s.lib.SearchPage(r.Context(), q, kind, limit, queryInt(r, "offset"), currentUser(r).ID)
 	if err != nil {
 		s.fail(w, r, err)
 		return

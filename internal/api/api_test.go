@@ -25,6 +25,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
+	"github.com/jeansy91/fjolka/internal/playlists"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/testaudio"
 	"github.com/jeansy91/fjolka/internal/testdb"
@@ -74,7 +75,7 @@ func setupWith(t *testing.T, tweak func(d *Deps, pool *pgxpool.Pool, log *slog.L
 	}
 	deps := Deps{
 		SetupToken: setupToken,
-		Library:    library.New(pool), Discovery: discovery.New(pool, library.New(pool)), Scanner: sc, Auth: auth.New(pool),
+		Library:    library.New(pool), Playlists: playlists.New(pool, library.New(pool)), Discovery: discovery.New(pool, library.New(pool)), Scanner: sc, Auth: auth.New(pool),
 		Metadata: metadata.New(pool, musicbrainz.New(musicbrainz.Options{}), false, log),
 		MusicDir: root, WebDir: web, Log: log,
 		Images:     imaging.New("ffmpeg", t.TempDir(), 2, log),
@@ -197,6 +198,21 @@ func TestBrowseSearchStream(t *testing.T) {
 	getJSON(t, srv.URL+"/api/search?q=SIGUR", &res)
 	if len(res.Artists) != 1 || !res.Albums[0].HasCover {
 		t.Fatalf("search = %+v", res)
+	}
+
+	// One kind, paged: the total counts all matches, offset skips.
+	var one library.SearchResult
+	getJSON(t, srv.URL+"/api/search?q=artist&type=artists&limit=2", &one)
+	if one.Total < 3 || len(one.Artists) != 2 || len(one.Albums) != 0 {
+		t.Fatalf("typed search = %+v", one)
+	}
+	var more library.SearchResult
+	getJSON(t, srv.URL+"/api/search?q=artist&type=artists&limit=2&offset=2", &more)
+	if len(more.Artists) == 0 || more.Artists[0].ID == one.Artists[0].ID || more.Total != one.Total {
+		t.Fatalf("typed search, offset = %+v", more)
+	}
+	if r := get(t, srv.URL+"/api/search?q=artist&type=nope", nil); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown type: %d", r.StatusCode)
 	}
 
 	var album library.AlbumDetail
