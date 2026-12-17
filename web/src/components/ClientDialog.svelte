@@ -25,6 +25,8 @@
   let url = $state(start?.url ?? "");
   let username = $state(start?.username ?? "");
   let secret = $state("");
+  // The address changed, so the saved secret is not reused: the field is marked.
+  let secretNeeded = $state(false);
   let category = $state(start?.category ?? "fjolka");
   let savePath = $state(start?.savePath ?? "");
   let remotePath = $state(start?.remotePath ?? "");
@@ -77,6 +79,7 @@
     try {
       const f = form();
       test = await api.testDownloadClient({ id: client?.id, kind: f.kind, url: f.url, username: f.username, secret: f.secret, category: f.category, remotePath: f.remotePath, localPath: f.localPath });
+      secretNeeded = test.code === "secret_required";
     } catch {
       test = null;
       error = m.error_generic();
@@ -98,7 +101,8 @@
       else await api.createDownloadClient(form());
       onsaved();
     } catch (err) {
-      error = err instanceof ApiError && err.code === "name_taken" ? m.dl_err_name_taken() : err instanceof ApiError && err.code === "outside_downloads" ? m.dl_err_outside_downloads({ dirs: (((err.data?.dirs as string[] | undefined) ?? allowed).join(", ")) }) : err instanceof ApiError && err.status === 400 ? m.dl_err_invalid({ message: err.message }) : err instanceof ApiError && err.code === "no_secret_key" ? m.dl_err_no_key() : m.error_generic();
+      secretNeeded = err instanceof ApiError && err.code === "secret_required";
+      error = secretNeeded ? m.dl_secret_required() : err instanceof ApiError && err.code === "name_taken" ? m.dl_err_name_taken() : err instanceof ApiError && err.code === "outside_downloads" ? m.dl_err_outside_downloads({ dirs: (((err.data?.dirs as string[] | undefined) ?? allowed).join(", ")) }) : err instanceof ApiError && err.status === 400 ? m.dl_err_invalid({ message: err.message }) : err instanceof ApiError && err.code === "no_secret_key" ? m.dl_err_no_key() : m.error_generic();
       busy = null;
     }
   }
@@ -130,7 +134,7 @@
     {/if}
     <label>
       <span>{isSab ? m.dl_client_apikey() : m.dl_client_password()}</span>
-      <input bind:value={secret} type="password" autocomplete="new-password" placeholder={secretSaved ? m.dl_secret_saved() : ""} />
+      <input bind:value={secret} oninput={() => (secretNeeded = false)} aria-invalid={secretNeeded} type="password" autocomplete="new-password" placeholder={secretSaved ? m.dl_secret_saved() : ""} />
     </label>
     <label>
       <span>{m.dl_client_category()}</span>
@@ -182,6 +186,10 @@
 </Modal>
 
 <style>
+  input[aria-invalid="true"] {
+    border-color: var(--fj-alt);
+    outline: 2px solid var(--fj-alt);
+  }
   form {
     display: flex;
     flex-direction: column;

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -49,6 +50,9 @@ type Item struct {
 	// Link says the file may be hard linked when tags need no change and
 	// source and target share a file system; otherwise it is copied.
 	Link bool
+	// Replace allows an existing regular file at Dst to be replaced. It is set
+	// only for files an earlier, interrupted run of the same import wrote.
+	Replace bool
 }
 
 // TempName is the hidden name an item is written under until all items are
@@ -68,24 +72,29 @@ func CleanTemp(dir string, id int64) {
 
 // Place writes all items below their folders. Each file is written under a
 // temporary name next to its destination, tagged, and only when all of them
-// are complete renamed to the final names, so a crash or an error never
-// leaves a half written file under a real name. With replace set, files that
-// exist at a destination are replaced (the repeated run of an interrupted
-// import); otherwise an existing file is an error and nothing is written.
+// are complete moved to the final names, so a crash or an error never leaves
+// a half written file under a real name. An existing file at a destination is
+// an error and nothing is written, unless the item has Replace set (the file
+// was written by an earlier run of the same import). A file that shows up at a
+// destination while the items are written is never overwritten.
 // It returns the number of files that were hard linked.
-func Place(id int64, items []Item, replace bool) (linked int, err error) {
+func Place(id int64, items []Item) (linked int, err error) {
 	for _, it := range items {
-		if !replace {
-			if _, err := os.Lstat(it.Dst); err == nil {
-				return 0, fmt.Errorf("%w: %s", os.ErrExist, it.Dst)
-			}
+		fi, err := os.Lstat(it.Dst)
+		switch {
+		case err != nil:
+		case it.Replace && fi.Mode().IsRegular():
+		default:
+			return 0, fmt.Errorf("%w: %s", os.ErrExist, it.Dst)
 		}
 	}
 	var temps []string
 	defer func() {
 		if err != nil {
 			for _, t := range temps {
-				_ = os.Remove(t)
+				if t != "" {
+					_ = os.Remove(t)
+				}
 			}
 		}
 	}()
@@ -104,9 +113,11 @@ func Place(id int64, items []Item, replace bool) (linked int, err error) {
 		tmp := TempName(it.Dst, id)
 		temps = append(temps, tmp)
 		if it.Link && it.Tags == nil {
-			if err := os.Link(it.Src, tmp); err == nil {
-				linked++
-				continue
+			if fi, err := os.Lstat(it.Src); err == nil && fi.Mode().IsRegular() {
+				if err := os.Link(it.Src, tmp); err == nil {
+					linked++
+					continue
+				}
 			}
 			// Another file system, or links aren't allowed: copy.
 		}
@@ -120,7 +131,7 @@ func Place(id int64, items []Item, replace bool) (linked int, err error) {
 		}
 	}
 	for i, it := range items {
-		if err := os.Rename(temps[i], it.Dst); err != nil {
+		if err := moveInto(temps[i], it.Dst, it.Replace); err != nil {
 			return 0, err
 		}
 		temps[i] = "" // placed, nothing to clean up
@@ -129,8 +140,32 @@ func Place(id int64, items []Item, replace bool) (linked int, err error) {
 	return linked, nil
 }
 
+// moveInto makes tmp the file dst. Without replace it fails when dst exists,
+// also when it was created a moment ago: a hard link is made, which refuses to
+// overwrite, and the temporary name is removed. Where links are not possible
+// it falls back to a check followed by a rename.
+func moveInto(tmp, dst string, replace bool) error {
+	if replace {
+		if fi, err := os.Lstat(dst); err == nil && !fi.Mode().IsRegular() {
+			return fmt.Errorf("%w: %s", os.ErrExist, dst)
+		}
+		return os.Rename(tmp, dst)
+	}
+	err := os.Link(tmp, dst)
+	switch {
+	case err == nil:
+		return os.Remove(tmp)
+	case errors.Is(err, os.ErrExist):
+		return fmt.Errorf("%w: %s", os.ErrExist, dst)
+	}
+	if _, serr := os.Lstat(dst); serr == nil {
+		return fmt.Errorf("%w: %s", os.ErrExist, dst)
+	}
+	return os.Rename(tmp, dst)
+}
+
 func copyFile(src, dst string) error {
-	in, err := os.Open(src)
+	in, _, err := OpenRegular(src)
 	if err != nil {
 		return err
 	}
@@ -154,45 +189,63 @@ func copyFile(src, dst string) error {
 }
 
 // CopyLyrics copies the .lrc file that came with a download next to the
-// placed audio file, unless a lyrics file is there already.
+// placed audio file, unless a lyrics file is there already. Only a regular
+// UTF-8 file of at most MaxLyricsBytes is taken over.
 func CopyLyrics(src, dstAudio string, id int64) error {
 	dst := strings.TrimSuffix(dstAudio, filepath.Ext(dstAudio)) + ".lrc"
 	if _, err := os.Lstat(dst); err == nil {
 		return nil
 	}
+	b, err := readLyrics(src)
+	if err != nil {
+		return err
+	}
 	tmp := filepath.Join(filepath.Dir(dst), fmt.Sprintf(".fjolka-%d-%s", id, filepath.Base(dst)))
-	if err := copyFile(src, tmp); err != nil {
+	if err := os.WriteFile(tmp, b, 0o644); err != nil { //nolint:gosec // library files must stay readable by players, Samba and the scanner
 		_ = os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := moveInto(tmp, dst, false); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
 	return nil
 }
 
-// RemoveSource deletes imported source files and, for a download folder
-// without audio left, the folder with whatever else it holds. It never
-// deletes root itself when keepRoot is set (the folder all downloads are in).
-func RemoveSource(root string, files []string, keepRoot bool) {
+// RemoveSource deletes the files a move took over and then the folders that
+// are empty because of it, from the inside out. It stops at top: top itself is
+// removed only when keepTop is false and it is empty, nothing above it is
+// touched, and a folder with anything else in it stays. Files outside top are
+// left alone.
+func RemoveSource(top string, files []string, keepTop bool) {
+	top = filepath.Clean(top)
+	dirs := map[string]bool{}
 	for _, f := range files {
-		_ = os.Remove(f)
-	}
-	fi, err := os.Stat(root)
-	if err != nil || !fi.IsDir() || keepRoot {
-		return
-	}
-	left := false
-	_ = filepath.WalkDir(root, func(_ string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && IsAudio(d.Name()) {
-			left = true
-			return filepath.SkipAll
+		f = filepath.Clean(f)
+		if f == top || !Under(top, f) {
+			continue
 		}
-		return nil
-	})
-	if !left {
-		_ = os.RemoveAll(root)
+		if fi, err := os.Lstat(f); err != nil || fi.IsDir() {
+			continue
+		}
+		_ = os.Remove(f)
+		for d := filepath.Dir(f); Under(top, d); d = filepath.Dir(d) {
+			dirs[d] = true
+			if d == top {
+				break
+			}
+		}
+	}
+	list := make([]string, 0, len(dirs))
+	for d := range dirs {
+		if d == top && keepTop {
+			continue
+		}
+		list = append(list, d)
+	}
+	sort.Slice(list, func(i, j int) bool { return len(list[i]) > len(list[j]) })
+	for _, d := range list {
+		_ = os.Remove(d) // fails while something is left in it
 	}
 }
 

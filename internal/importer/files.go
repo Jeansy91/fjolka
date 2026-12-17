@@ -91,11 +91,15 @@ func Scan(root string) (Source, error) {
 	if err != nil {
 		return src, fmt.Errorf("%w: %w", ErrNotFound, errors.Unwrap(err))
 	}
+	if !fi.IsDir() && !fi.Mode().IsRegular() {
+		src.Ignored++
+		return src, nil
+	}
 	base := root
 	var paths []string
 	if !fi.IsDir() {
 		base = filepath.Dir(root)
-		if IsAudio(root) {
+		if IsAudio(root) && fi.Mode().IsRegular() {
 			paths = append(paths, root)
 		} else {
 			src.Ignored++
@@ -119,11 +123,20 @@ func Scan(root string) (Source, error) {
 			if strings.HasPrefix(name, ".") {
 				return nil
 			}
+			// Only plain files: no links, pipes or devices.
+			if !d.Type().IsRegular() {
+				src.Ignored++
+				return nil
+			}
 			switch ext := strings.ToLower(filepath.Ext(name)); {
 			case audioExts[ext]:
 				paths = append(paths, p)
 			case ext == ".jpg" || ext == ".jpeg" || ext == ".png":
-				covers = append(covers, p)
+				if info, err := d.Info(); err == nil && info.Size() <= maxImageBytes {
+					covers = append(covers, p)
+				} else {
+					src.Ignored++
+				}
 			default:
 				src.Ignored++
 			}
@@ -184,9 +197,12 @@ func pickCover(root string, images []string) string {
 }
 
 func readFile(base, p string) (File, error) {
-	st, err := os.Stat(p)
+	st, err := os.Lstat(p)
 	if err != nil {
 		return File{}, err
+	}
+	if !st.Mode().IsRegular() {
+		return File{}, ErrNotRegular
 	}
 	tags, err := taglib.ReadTags(p)
 	if err != nil {
@@ -212,10 +228,15 @@ func readFile(base, p string) (File, error) {
 		Disc: leadingInt(first(taglib.DiscNumber)), Track: leadingInt(first(taglib.TrackNumber)),
 	}
 	for _, e := range []string{".lrc", ".LRC"} {
-		if _, err := os.Stat(strings.TrimSuffix(p, filepath.Ext(p)) + e); err == nil {
-			f.Lyrics = strings.TrimSuffix(p, filepath.Ext(p)) + e
-			break
+		lrc := strings.TrimSuffix(p, filepath.Ext(p)) + e
+		if _, err := os.Lstat(lrc); err != nil {
+			continue
 		}
+		// A link, a pipe, a huge or non-text file is not taken over.
+		if _, err := readLyrics(lrc); err == nil {
+			f.Lyrics = lrc
+		}
+		break
 	}
 	name := strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
 	if f.Track == 0 {

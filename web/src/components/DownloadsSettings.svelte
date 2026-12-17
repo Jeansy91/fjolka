@@ -13,6 +13,8 @@
   let cfg = $state<ProwlarrConfig | null>(null);
   let url = $state("");
   let apiKey = $state("");
+  // The address changed, so the saved key is not reused: the field is marked.
+  let keyNeeded = $state(false);
   let enabled = $state(true);
   let busy = $state<"save" | "test" | null>(null);
   let test = $state<ConnectionTest | null>(null);
@@ -32,9 +34,11 @@
     msg = "";
     try {
       applyConfig(await api.setProwlarr({ url: url.trim(), apiKey: apiKey.trim() || undefined, enabled }));
+      keyNeeded = false;
       msg = m.saved();
     } catch (err) {
-      msg = err instanceof ApiError && err.status === 400 ? m.dl_err_invalid({ message: err.message }) : err instanceof ApiError && err.code === "no_secret_key" ? m.dl_err_no_key() : m.error_generic();
+      keyNeeded = err instanceof ApiError && err.code === "secret_required";
+      msg = keyNeeded ? m.dl_secret_required() : err instanceof ApiError && err.status === 400 ? m.dl_err_invalid({ message: err.message }) : err instanceof ApiError && err.code === "no_secret_key" ? m.dl_err_no_key() : m.error_generic();
     } finally {
       busy = null;
     }
@@ -44,6 +48,7 @@
     msg = "";
     try {
       test = await api.testProwlarr({ url: url.trim(), apiKey: apiKey.trim() });
+      keyNeeded = test.code === "secret_required";
     } catch {
       test = null;
       msg = m.error_generic();
@@ -143,7 +148,7 @@
     </label>
     <label>
       <span>{m.dl_api_key()}</span>
-      <input bind:value={apiKey} type="password" autocomplete="new-password" placeholder={cfg?.apiKeySet ? m.dl_secret_saved() : ""} />
+      <input bind:value={apiKey} oninput={() => (keyNeeded = false)} aria-invalid={keyNeeded} type="password" autocomplete="new-password" placeholder={cfg?.apiKeySet ? m.dl_secret_saved() : ""} />
     </label>
     <label class="check">
       <input type="checkbox" bind:checked={enabled} />
@@ -256,6 +261,10 @@
 {/if}
 
 <style>
+  input[aria-invalid="true"] {
+    border-color: var(--fj-alt);
+    outline: 2px solid var(--fj-alt);
+  }
   section {
     padding: 28px 32px;
     display: flex;

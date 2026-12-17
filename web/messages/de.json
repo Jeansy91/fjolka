@@ -625,6 +625,7 @@
   "dl_search_queries": "gesucht nach {queries}",
   "dl_search_summary": "{good} von {total} Ergebnissen passen",
   "dl_search_title": "Releases suchen",
+  "dl_secret_required": "Die Adresse hat sich geändert. Gib zur Sicherheit den Schlüssel bzw. das Passwort erneut ein.",
   "dl_secret_saved": "Gespeichert. Leer lassen, um es zu behalten.",
   "dl_seeders": "{n} Seeder",
   "dl_seeders_unknown": "Seeder unbekannt",

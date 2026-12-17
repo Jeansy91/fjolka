@@ -96,7 +96,7 @@ func writeRelease(t *testing.T, src, dst string) {
 		t.Fatal(err)
 	}
 	c := BuildTags(f.Files[0].Tags, rel, Tracks(rel)[0], DefaultTagPolicy())
-	if _, err := Place(1, []Item{{Src: src, Dst: dst, Tags: c.Result}}, false); err != nil {
+	if _, err := Place(1, []Item{{Src: src, Dst: dst, Tags: c.Result}}); err != nil {
 		t.Fatal(err)
 	}
 }

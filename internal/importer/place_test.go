@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"go.senan.xyz/taglib"
 
@@ -103,7 +105,7 @@ func TestPlaceCopyTagsAndKeepsSource(t *testing.T) {
 		}
 		tags := BuildTags(f.Files[0].Tags, rel, tr, DefaultTagPolicy()).Result
 		dst := filepath.Join(lib, "Radiohead", "OK Computer", "02 - Paranoid Android."+ext)
-		if _, err := Place(7, []Item{{Src: in, Dst: dst, Tags: tags}}, false); err != nil {
+		if _, err := Place(7, []Item{{Src: in, Dst: dst, Tags: tags}}); err != nil {
 			t.Fatalf("%s: %v", ext, err)
 		}
 		got := tagged(t, dst)
@@ -157,7 +159,7 @@ func TestPlaceNeverOverwritesAndIsSafeOnErrors(t *testing.T) {
 
 	// A file in the way: an error, and nothing is written.
 	write(t, d2)
-	_, err := Place(1, []Item{{Src: a, Dst: d1}, {Src: b, Dst: d2}}, false)
+	_, err := Place(1, []Item{{Src: a, Dst: d1}, {Src: b, Dst: d2}})
 	if !errors.Is(err, os.ErrExist) {
 		t.Fatalf("existing file: %v", err)
 	}
@@ -170,7 +172,7 @@ func TestPlaceNeverOverwritesAndIsSafeOnErrors(t *testing.T) {
 	_ = os.Remove(d2)
 
 	// The second source is missing: the first is not left behind, neither as final nor as temporary file.
-	_, err = Place(2, []Item{{Src: a, Dst: d1}, {Src: filepath.Join(src, "missing.flac"), Dst: d2}}, false)
+	_, err = Place(2, []Item{{Src: a, Dst: d1}, {Src: filepath.Join(src, "missing.flac"), Dst: d2}})
 	if err == nil {
 		t.Fatal("missing source accepted")
 	}
@@ -182,7 +184,7 @@ func TestPlaceNeverOverwritesAndIsSafeOnErrors(t *testing.T) {
 	// A broken file cannot be tagged: an error again, nothing left.
 	broken := filepath.Join(src, "broken.flac")
 	write(t, broken)
-	_, err = Place(3, []Item{{Src: a, Dst: d1, Tags: map[string][]string{"TITLE": {"x"}}}, {Src: broken, Dst: d2, Tags: map[string][]string{"TITLE": {"x"}}}}, false)
+	_, err = Place(3, []Item{{Src: a, Dst: d1, Tags: map[string][]string{"TITLE": {"x"}}}, {Src: broken, Dst: d2, Tags: map[string][]string{"TITLE": {"x"}}}})
 	if err == nil || !strings.Contains(err.Error(), "tag") {
 		t.Fatalf("broken file: %v", err)
 	}
@@ -193,7 +195,7 @@ func TestPlaceNeverOverwritesAndIsSafeOnErrors(t *testing.T) {
 	// A repeated run with replace set takes over files of the interrupted one, and removes its temporary files.
 	write(t, d1)
 	write(t, TempName(d2, 4))
-	if _, err := Place(4, []Item{{Src: a, Dst: d1}, {Src: b, Dst: d2}}, true); err != nil {
+	if _, err := Place(4, []Item{{Src: a, Dst: d1, Replace: true}, {Src: b, Dst: d2, Replace: true}}); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := os.Stat(d1); st.Size() < 100 {
@@ -209,7 +211,7 @@ func TestPlaceHardlink(t *testing.T) {
 	in := filepath.Join(src, "a.flac")
 	testaudio.Write(t, in, nil)
 	dst := filepath.Join(lib, "x", "01.flac")
-	linked, err := Place(1, []Item{{Src: in, Dst: dst, Link: true}}, false)
+	linked, err := Place(1, []Item{{Src: in, Dst: dst, Link: true}})
 	if err != nil || linked != 1 {
 		t.Fatalf("link: %d %v", linked, err)
 	}
@@ -219,7 +221,7 @@ func TestPlaceHardlink(t *testing.T) {
 		t.Error("not the same file")
 	}
 	// A link to a missing source falls back to copying, which then fails with a clear error.
-	if _, err := Place(2, []Item{{Src: filepath.Join(src, "nope.flac"), Dst: filepath.Join(lib, "x", "02.flac"), Link: true}}, false); err == nil {
+	if _, err := Place(2, []Item{{Src: filepath.Join(src, "nope.flac"), Dst: filepath.Join(lib, "x", "02.flac"), Link: true}}); err == nil {
 		t.Error("missing source accepted")
 	}
 }
@@ -240,23 +242,188 @@ func TestSameTags(t *testing.T) {
 func TestRemoveSource(t *testing.T) {
 	root := t.TempDir()
 	dl := filepath.Join(root, "Release")
-	a, b := filepath.Join(dl, "01.flac"), filepath.Join(dl, "02.flac")
+	a, b := filepath.Join(dl, "CD1", "01.flac"), filepath.Join(dl, "CD1", "02.flac")
 	write(t, a)
 	write(t, b)
 	write(t, filepath.Join(dl, "x.nfo"))
+	other := filepath.Join(root, "Other", "01.flac")
+	write(t, other)
 	RemoveSource(dl, []string{a}, false)
-	if _, err := os.Stat(dl); err != nil {
-		t.Error("folder removed although audio is left")
+	if _, err := os.Stat(filepath.Join(dl, "CD1")); err != nil {
+		t.Error("folder removed although a file is left")
 	}
 	RemoveSource(dl, []string{b}, false)
-	if _, err := os.Stat(dl); err == nil {
-		t.Error("folder with nothing but junk left stays")
+	if _, err := os.Stat(filepath.Join(dl, "CD1")); err == nil {
+		t.Error("empty disc folder stays")
 	}
-	// The shared folder is never removed.
-	write(t, filepath.Join(root, "k.nfo"))
-	RemoveSource(root, nil, true)
+	// Other files in the download folder keep it alive; nothing else is deleted.
+	if _, err := os.Stat(filepath.Join(dl, "x.nfo")); err != nil {
+		t.Error("a file that was not imported was deleted")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Error("a neighbour download was touched")
+	}
+}
+
+func TestRemoveSourceKeepsTop(t *testing.T) {
+	// The torrent has no folder of its own: the files lie directly in the folder all downloads share.
+	root := t.TempDir()
+	a, keep := filepath.Join(root, "01.flac"), filepath.Join(root, "other", "02.flac")
+	write(t, a)
+	write(t, keep)
+	RemoveSource(root, []string{a}, true)
 	if _, err := os.Stat(root); err != nil {
 		t.Error("shared folder removed")
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Error("other files removed")
+	}
+	if _, err := os.Stat(a); err == nil {
+		t.Error("imported file stays")
+	}
+	// An own folder goes when it is empty afterwards, but never anything above it.
+	own := filepath.Join(root, "own", "01.flac")
+	write(t, own)
+	RemoveSource(filepath.Join(root, "own"), []string{own}, false)
+	if _, err := os.Stat(filepath.Join(root, "own")); err == nil {
+		t.Error("empty own folder stays")
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Error("parent removed")
+	}
+	// Files outside top are not deleted.
+	out := filepath.Join(root, "other", "02.flac")
+	RemoveSource(filepath.Join(root, "own"), []string{out}, false)
+	if _, err := os.Stat(out); err != nil {
+		t.Error("file outside the folder deleted")
+	}
+}
+
+func TestPlaceDoesNotOverwriteLateFile(t *testing.T) {
+	src, lib := t.TempDir(), t.TempDir()
+	a := filepath.Join(src, "a.flac")
+	testaudio.Write(t, a, nil)
+	dst := filepath.Join(lib, "A", "01.flac")
+	tmp := TempName(dst, 1)
+	write(t, tmp)
+	// The destination appears after the checks: the move must not replace it.
+	write(t, dst)
+	if err := moveInto(tmp, dst, false); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("late file: %v", err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != "x" {
+		t.Error("existing file replaced")
+	}
+	// Without Replace an existing file is refused, and a link in the way is not replaced even with it.
+	if _, err := Place(1, []Item{{Src: a, Dst: dst}}); !errors.Is(err, os.ErrExist) {
+		t.Errorf("existing file: %v", err)
+	}
+	link := filepath.Join(lib, "A", "02.flac")
+	if err := os.Symlink(dst, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Place(2, []Item{{Src: a, Dst: link, Replace: true}}); !errors.Is(err, os.ErrExist) {
+		t.Errorf("link in the way: %v", err)
+	}
+	// Replace works for a regular file.
+	if _, err := Place(3, []Item{{Src: a, Dst: dst, Replace: true}}); err != nil {
+		t.Errorf("replace: %v", err)
+	}
+}
+
+func TestSpecialFilesAreIgnored(t *testing.T) {
+	root := t.TempDir()
+	testaudio.Write(t, filepath.Join(root, "01 - A.flac"), map[string]string{"title": "A"})
+	testaudio.Write(t, filepath.Join(root, "02 - B.flac"), map[string]string{"title": "B"})
+	secret := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(secret, []byte("not lyrics"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A linked .lrc and a linked cover are not taken over.
+	if err := os.Symlink(secret, filepath.Join(root, "01 - A.lrc")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(root, "cover.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	// A pipe with an audio name neither hangs nor is read.
+	if err := syscall.Mkfifo(filepath.Join(root, "03 - C.flac"), 0o644); err != nil {
+		t.Skip("no fifos here:", err)
+	}
+	// A real .lrc that is too large, one that is no UTF-8 and a good one.
+	big := make([]byte, MaxLyricsBytes+1)
+	for i := range big {
+		big[i] = 'a'
+	}
+	if err := os.WriteFile(filepath.Join(root, "02 - B.lrc"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan Source, 1)
+	go func() {
+		src, _ := Scan(root)
+		done <- src
+	}()
+	var src Source
+	select {
+	case src = <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("scan hangs on a pipe")
+	}
+	if len(src.Files) != 2 || len(src.Unreadable) != 0 {
+		t.Fatalf("files %d, unreadable %v", len(src.Files), src.Unreadable)
+	}
+	for _, f := range src.Files {
+		if f.Lyrics != "" {
+			t.Errorf("%s: lyrics %q taken over", f.Rel, f.Lyrics)
+		}
+	}
+	if src.Cover != "" {
+		t.Errorf("linked cover taken: %s", src.Cover)
+	}
+	if src.Ignored < 3 {
+		t.Errorf("ignored %d", src.Ignored)
+	}
+	// Scanning the pipe itself or a link to a file is no import either.
+	if s, err := Scan(filepath.Join(root, "03 - C.flac")); err != nil || len(s.Files) != 0 {
+		t.Errorf("pipe as root: %v %v", s.Files, err)
+	}
+	// A good .lrc is found, a bad encoding is not.
+	_ = os.Remove(filepath.Join(root, "01 - A.lrc"))
+	if err := os.WriteFile(filepath.Join(root, "01 - A.lrc"), []byte("[00:01.00]hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src, _ = Scan(root)
+	if src.Files[0].Lyrics == "" {
+		t.Error("good lyrics file not found")
+	}
+	if err := os.WriteFile(filepath.Join(root, "01 - A.lrc"), []byte{0xff, 0xfe, 'x'}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src, _ = Scan(root)
+	if src.Files[0].Lyrics != "" {
+		t.Error("lyrics that are no UTF-8 taken over")
+	}
+	// CopyLyrics refuses a link and a big file as well.
+	lib := t.TempDir()
+	if err := CopyLyrics(secret, filepath.Join(lib, "x.flac"), 1); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link.lrc")
+	if err := os.Symlink(secret, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := CopyLyrics(link, filepath.Join(lib, "y.flac"), 1); err == nil {
+		t.Error("linked lyrics copied")
+	}
+	if err := CopyLyrics(filepath.Join(root, "02 - B.lrc"), filepath.Join(lib, "z.flac"), 1); err == nil {
+		t.Error("oversized lyrics copied")
+	}
+	if _, err := os.Stat(filepath.Join(lib, "y.lrc")); err == nil {
+		t.Error("lyrics file written")
+	}
+	// A pipe is no source for a copy.
+	if err := copyFile(filepath.Join(root, "03 - C.flac"), filepath.Join(lib, "c.flac")); err == nil {
+		t.Error("pipe copied")
 	}
 }
 

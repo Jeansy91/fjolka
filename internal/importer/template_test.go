@@ -62,7 +62,7 @@ func TestTemplateLimits(t *testing.T) {
 func TestParseTemplate(t *testing.T) {
 	good := []string{
 		DefaultTemplate,
-		"{artist} - {title}",
+		"{artist}/{artist} - {title}",
 		"{albumartist}/{album}/{track:02}. {title}.{ext}",
 		"{albumartist}/{year} - {album}/CD{disc}/{track:003} {title}",
 	}
@@ -73,7 +73,7 @@ func TestParseTemplate(t *testing.T) {
 	}
 	bad := []string{
 		"", "   ", "/abs/{title}", "{album}/{foo}", "{album}/{title", "{album}}/{title}", "../{title}", "{album}//{title}",
-		"{albumartist}/{album}/cover", "{track:x}", "{title:02}", "{track:2}", "a\\b/{title}", "{album}/./{title}",
+		"{albumartist}/{album}/cover", "{artist} - {title}", "{title}", "{track:x}", "{title:02}", "{track:2}", "a\\b/{title}", "{album}/./{title}",
 	}
 	for _, s := range bad {
 		if _, err := ParseTemplate(s); err == nil {
@@ -81,8 +81,8 @@ func TestParseTemplate(t *testing.T) {
 		}
 	}
 	// The extension is added when the template does not end with it.
-	tpl, _ := ParseTemplate("{artist} - {title}")
-	if got, _ := tpl.Render(Data{Artist: "A", Title: "B", Ext: "ogg"}); got != "A - B.ogg" {
+	tpl, _ := ParseTemplate("{artist}/{artist} - {title}")
+	if got, _ := tpl.Render(Data{Artist: "A", Title: "B", Ext: "ogg"}); got != "A/A - B.ogg" {
 		t.Errorf("got %q", got)
 	}
 }
