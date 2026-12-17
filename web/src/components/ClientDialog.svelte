@@ -49,11 +49,15 @@
 
   const isSab = $derived(kind === "sabnzbd");
   const secretSaved = $derived(client?.secretSet ?? false);
+  // The completed folder matters with SABnzbd's NZB key, which can't ask about finished downloads.
+  const nzbKey = $derived(isSab && (test?.notes ?? []).includes("nzb_key_only"));
+  const showComplete = $derived(isSab && (nzbKey || savePath.trim() !== ""));
 
   // Suggest the usual port and name when the kind changes in a fresh form.
   function pickKind(k: ClientKind) {
     kind = k;
     test = null;
+    if (!client) savePath = "";
     if (client) return;
     if (!name || name === "qBittorrent" || name === "SABnzbd") name = k === "sabnzbd" ? "SABnzbd" : "qBittorrent";
     if (!url || url === "http://qbittorrent:8080" || url === "http://sabnzbd:8080") url = k === "sabnzbd" ? "http://sabnzbd:8080" : "http://qbittorrent:8080";
@@ -66,7 +70,7 @@
     username: isSab ? "" : username.trim(),
     secret,
     category: category.trim(),
-    savePath: isSab ? "" : savePath.trim(),
+    savePath: savePath.trim(),
     remotePath: remotePath.trim(),
     localPath: localPath.trim(),
     enabled,
@@ -78,7 +82,7 @@
     error = "";
     try {
       const f = form();
-      test = await api.testDownloadClient({ id: client?.id, kind: f.kind, url: f.url, username: f.username, secret: f.secret, category: f.category, remotePath: f.remotePath, localPath: f.localPath });
+      test = await api.testDownloadClient({ id: client?.id, kind: f.kind, url: f.url, username: f.username, secret: f.secret, category: f.category, savePath: f.savePath, remotePath: f.remotePath, localPath: f.localPath });
       secretNeeded = test.code === "secret_required";
     } catch {
       test = null;
@@ -135,6 +139,7 @@
     <label>
       <span>{isSab ? m.dl_client_apikey() : m.dl_client_password()}</span>
       <input bind:value={secret} oninput={() => (secretNeeded = false)} aria-invalid={secretNeeded} type="password" autocomplete="new-password" placeholder={secretSaved ? m.dl_secret_saved() : ""} />
+      {#if isSab}<small class="muted">{m.dl_client_apikey_hint()}</small>{/if}
     </label>
     <label>
       <span>{m.dl_client_category()}</span>
@@ -146,6 +151,13 @@
         <span>{m.dl_client_savepath()}</span>
         <input bind:value={savePath} maxlength="300" autocomplete="off" spellcheck="false" placeholder="/downloads/music" />
         <small class="muted">{m.dl_client_savepath_hint()}</small>
+      </label>
+    {/if}
+    {#if showComplete}
+      <label>
+        <span>{m.dl_client_complete()}</span>
+        <input bind:value={savePath} maxlength="300" autocomplete="off" spellcheck="false" placeholder={allowed[0] ? `${allowed[0]}/complete/${category.trim() || "fjolka"}` : "/downloads/complete/fjolka"} />
+        <small class="muted">{m.dl_client_complete_hint()}</small>
       </label>
     {/if}
     <fieldset class="mapping">

@@ -183,7 +183,7 @@ type TestResult struct {
 	// Indexers and Enabled count Prowlarr's indexers.
 	Indexers int `json:"indexers"`
 	Enabled  int `json:"enabled"`
-	// Notes are findings: category_missing.
+	// Notes are findings: category_missing, nzb_key_only, complete_folder_missing.
 	Notes []string `json:"notes,omitempty"`
 }
 
@@ -392,7 +392,16 @@ func (s *Service) mergeClient(in ClientInput, c clientRow) (clientRow, error) {
 		return c, err
 	}
 	if c.Kind == downloadclient.KindSABnzbd {
-		c.Username, c.SavePath = "", ""
+		// SavePath is the completed folder as Fjolka sees it; only an NZB key needs it.
+		c.Username = ""
+		if c.SavePath != "" {
+			if !filepath.IsAbs(c.SavePath) {
+				return c, ErrBadConfig("the completed folder must start with /")
+			}
+			if _, err = within(s.downloadsDirs, c.SavePath); err != nil {
+				return c, s.outside(err)
+			}
+		}
 	}
 	// The stored secret goes only to the address it was saved for.
 	if hadSecret && !in.ClearSecret && (in.Secret == nil || *in.Secret == "") && !sameOrigin(oldURL, c.URL) {
@@ -527,6 +536,30 @@ func (s *Service) mappedPathNotes(local string) []string {
 	return nil
 }
 
+// completeFolderNotes checks the completed folder of a SABnzbd with an NZB key.
+func (s *Service) completeFolderNotes(dir string) []string {
+	if dir == "" {
+		return []string{NoteCompleteFolderMissing}
+	}
+	var out []string
+	for _, n := range s.mappedPathNotes(dir) {
+		switch n {
+		case NoteLocalPathMissing:
+			n = NoteCompleteFolderMissing
+		case NoteLocalPathUnreadable:
+			n = NoteCompleteFolderUnreadable
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// Findings of a connection test about the completed folder (NZB key).
+const (
+	NoteCompleteFolderMissing    = "complete_folder_missing"
+	NoteCompleteFolderUnreadable = "complete_folder_unreadable"
+)
+
 // Findings of a connection test about the path mapping.
 const (
 	NoteLocalPathMissing    = "local_path_missing"
@@ -589,7 +622,10 @@ func (s *Service) TestDownloadClient(ctx context.Context, id int64, in ClientInp
 		return failed(err), nil
 	}
 	notes := append(slices.Clone(info.Notes), s.mappedPathNotes(c.LocalPath)...)
-	if c.RemotePath == "" && c.SavePath != "" {
+	if slices.Contains(info.Notes, downloadclient.NoteNZBKeyOnly) {
+		// Finished downloads are found in the completed folder.
+		notes = append(notes, s.completeFolderNotes(c.SavePath)...)
+	} else if c.Kind == downloadclient.KindQBittorrent && c.RemotePath == "" && c.SavePath != "" {
 		// No mapping: the importer reads the path of the client as it is.
 		if _, err := within(s.downloadsDirs, c.SavePath); err != nil {
 			notes = append(notes, NoteOutsideDownloads)
