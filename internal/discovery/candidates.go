@@ -47,6 +47,10 @@ type seedCtx struct {
 	// most played tracks of the seed artist.
 	trackIDs    []int64
 	trackTitles map[int64]string
+	// members are the artists of a mix (KindCluster), with their weight.
+	members []tasteArtist
+	// discovery marks the discovery mix: reasons are relations only.
+	discovery bool
 	// thin is set when the similarity graph has little to offer for this seed.
 	thin bool
 }
@@ -64,6 +68,7 @@ type cand struct {
 	artSum, artExt, artLocal float64 // first-degree artist similarity (sum of weighted scores / split)
 	second                   float64 // second-degree similarity, damped
 	secVia                   int64
+	via                      int64   // mixes: the cluster artist the relation comes from
 	trackExt, trackLocal     float64 // track_similarity by source group
 	trackVia                 int64
 	genreMatch               bool
@@ -384,28 +389,10 @@ func (e *Engine) candidates(ctx context.Context, userID int64, sc *seedCtx, o Op
 		}
 		second = keep
 	}
-	rows, err := e.pool.Query(ctx, `
-		SELECT id, artist_id FROM (
-		  SELECT t.id, t.artist_id,
-		         row_number() OVER (PARTITION BY t.artist_id
-		           ORDER BY (lk.track_id IS NOT NULL) DESC, random()) AS rn
-		    FROM tracks t
-		    LEFT JOIN likes lk ON lk.user_id = $1 AND lk.track_id = t.id
-		   WHERE t.artist_id = ANY($2) AND t.id <> ALL($4)) x
-		  JOIN unnest($2::bigint[], $3::int[]) AS w(artist_id, cap) USING (artist_id)
-		 WHERE rn <= cap`, userID, artistIDs, caps, exclList)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var id, aid int64
-		if err := rows.Scan(&id, &aid); err != nil {
-			rows.Close()
-			return nil, err
-		}
+	err = e.sampleTracks(ctx, userID, artistIDs, caps, exclList, func(id, aid int64) {
 		c := g.get(id)
 		if c == nil {
-			continue
+			return
 		}
 		switch {
 		case aid == sc.artistID:
@@ -416,55 +403,14 @@ func (e *Engine) candidates(ctx context.Context, userID int64, sc *seedCtx, o Op
 			ed := first[sc.artistID][aid]
 			c.artSum, c.artExt, c.artLocal = edgeNorm(ed.sum), ed.ext, ed.local
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
 
 	// 2. Neighbours of the seed track(s) in track_similarity.
-	if len(sc.trackIDs) > 0 {
-		rows, err := e.pool.Query(ctx, `
-			SELECT id, via, source, max(score)::float8
-			  FROM (SELECT similar_track_id AS id, track_id AS via, source, score
-			          FROM track_similarity WHERE track_id = ANY($1)
-			        UNION ALL
-			        SELECT track_id, similar_track_id, source, score
-			          FROM track_similarity WHERE similar_track_id = ANY($1)) n
-			 WHERE id <> ALL($1)
-			 GROUP BY id, via, source
-			 ORDER BY max(score) DESC
-			 LIMIT $2`, sc.trackIDs, neighborRows)
-		if err != nil {
-			return nil, err
-		}
-		best := map[int64]float64{}
-		for rows.Next() {
-			var id, via int64
-			var src string
-			var score float64
-			if err := rows.Scan(&id, &via, &src, &score); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			c := g.get(id)
-			if c == nil {
-				continue
-			}
-			w := trackWeight[src] * score
-			if src == "local" {
-				c.trackLocal += w
-			} else {
-				c.trackExt += w
-			}
-			if w > best[id] {
-				best[id], c.trackVia = w, via
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
+	if err := e.neighbours(ctx, g, sc.trackIDs); err != nil {
+		return nil, err
 	}
 
 	related := 0
@@ -543,6 +489,79 @@ func (e *Engine) addIDs(ctx context.Context, g *gatherer, sql string, args ...an
 			return err
 		}
 		g.get(id)
+	}
+	return rows.Err()
+}
+
+// sampleTracks calls fn for up to caps[i] tracks of artistIDs[i]: liked ones
+// first, then a random sample. Tracks in excl are left out.
+func (e *Engine) sampleTracks(ctx context.Context, userID int64, artistIDs []int64, caps []int32, excl []int64, fn func(id, artistID int64)) error {
+	rows, err := e.pool.Query(ctx, `
+		SELECT id, artist_id FROM (
+		  SELECT t.id, t.artist_id,
+		         row_number() OVER (PARTITION BY t.artist_id
+		           ORDER BY (lk.track_id IS NOT NULL) DESC, random()) AS rn
+		    FROM tracks t
+		    LEFT JOIN likes lk ON lk.user_id = $1 AND lk.track_id = t.id
+		   WHERE t.artist_id = ANY($2) AND t.id <> ALL($4)) x
+		  JOIN unnest($2::bigint[], $3::int[]) AS w(artist_id, cap) USING (artist_id)
+		 WHERE rn <= cap`, userID, artistIDs, caps, excl)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, aid int64
+		if err := rows.Scan(&id, &aid); err != nil {
+			return err
+		}
+		fn(id, aid)
+	}
+	return rows.Err()
+}
+
+// neighbours adds the neighbours of the given tracks in track_similarity
+// (both directions) as candidates, with the strength of the relation.
+func (e *Engine) neighbours(ctx context.Context, g *gatherer, trackIDs []int64) error {
+	if len(trackIDs) == 0 {
+		return nil
+	}
+	rows, err := e.pool.Query(ctx, `
+		SELECT id, via, source, max(score)::float8
+		  FROM (SELECT similar_track_id AS id, track_id AS via, source, score
+		          FROM track_similarity WHERE track_id = ANY($1)
+		        UNION ALL
+		        SELECT track_id, similar_track_id, source, score
+		          FROM track_similarity WHERE similar_track_id = ANY($1)) n
+		 WHERE id <> ALL($1)
+		 GROUP BY id, via, source
+		 ORDER BY max(score) DESC
+		 LIMIT $2`, trackIDs, neighborRows)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	best := map[int64]float64{}
+	for rows.Next() {
+		var id, via int64
+		var src string
+		var score float64
+		if err := rows.Scan(&id, &via, &src, &score); err != nil {
+			return err
+		}
+		c := g.get(id)
+		if c == nil {
+			continue
+		}
+		w := trackWeight[src] * score
+		if src == "local" {
+			c.trackLocal += w
+		} else {
+			c.trackExt += w
+		}
+		if w > best[id] {
+			best[id], c.trackVia = w, via
+		}
 	}
 	return rows.Err()
 }

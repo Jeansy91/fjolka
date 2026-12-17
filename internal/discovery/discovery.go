@@ -11,6 +11,8 @@ import (
 	"context"
 	"math/rand/v2"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -21,6 +23,8 @@ import (
 const (
 	KindTrack  = "track"
 	KindArtist = "artist"
+	// KindCluster is the internal seed of a mix: several artists at once.
+	KindCluster = "cluster"
 )
 
 // Reason codes: why a track is in the radio.
@@ -101,14 +105,22 @@ type Engine struct {
 	lib  *library.Library
 	// jitter returns a random number in [0, 1); tests replace it.
 	jitter func() float64
+	// now is the clock of the mixes (tests move it to the next day).
+	now func() time.Time
+	// mixLocks serialise the generation of mixes per person.
+	mixMu    sync.Mutex
+	mixLocks map[int64]*sync.Mutex
 }
 
 func New(pool *pgxpool.Pool, lib *library.Library) *Engine {
-	return &Engine{pool: pool, lib: lib, jitter: rand.Float64}
+	return &Engine{pool: pool, lib: lib, jitter: rand.Float64, now: time.Now, mixLocks: map[int64]*sync.Mutex{}}
 }
 
 // SetJitter replaces the source of randomness (tests use a constant).
 func (e *Engine) SetJitter(f func() float64) { e.jitter = f }
+
+// SetClock replaces the clock of the mixes (tests move it to the next day).
+func (e *Engine) SetClock(f func() time.Time) { e.now = f }
 
 // Describe looks up a seed; unknown seeds give library.ErrNotFound.
 func (e *Engine) Describe(ctx context.Context, seed Seed) (SeedInfo, error) {
@@ -188,6 +200,11 @@ func (e *Engine) names(ctx context.Context, order []*cand, sc *seedCtx) (lookups
 	}
 	var aids, tids []int64
 	for _, c := range order {
+		if c.via != 0 {
+			if _, ok := l.artists[c.via]; !ok {
+				aids = append(aids, c.via)
+			}
+		}
 		if c.secVia != 0 {
 			if _, ok := l.artists[c.secVia]; !ok {
 				aids = append(aids, c.secVia)
@@ -244,6 +261,9 @@ func (e *Engine) names(ctx context.Context, order []*cand, sc *seedCtx) (lookups
 // (the range) decides whether their own history or the relation to the seed
 // comes first.
 func reasonFor(c *cand, sc *seedCtx, rng int, n lookups) Reason {
+	if sc.kind == KindCluster {
+		return clusterReason(c, sc, rng, n)
+	}
 	if c.isSeed {
 		return Reason{Code: ReasonSeed}
 	}

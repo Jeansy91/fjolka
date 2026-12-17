@@ -103,6 +103,8 @@ func run(log *slog.Logger) error {
 		Lastfm: lastfm.New(lastfm.Options{BaseURL: cfg.LastfmURL, Version: version, Log: log}),
 	})
 	go similarityLoop(ctx, sim, log)
+	disc := discovery.New(pool, library.New(pool))
+	go mixLoop(ctx, disc, log)
 	// One chain: scan, then matching, then artwork, then artist information.
 	art.OnFinish(func(ctx context.Context) {
 		if err := info.Start(ctx); err != nil && !errors.Is(err, artistinfo.ErrRunning) && !errors.Is(err, artistinfo.ErrOffline) {
@@ -119,7 +121,7 @@ func run(log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Discovery: discovery.New(pool, library.New(pool)), Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Auth: accounts,
+			Library: library.New(pool), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Auth: accounts,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL),
 			Images: imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log),
@@ -218,6 +220,31 @@ func similarityLoop(ctx context.Context, sim *similarity.Service, log *slog.Logg
 			log.Error("similarity job failed to start", "err", err)
 		}
 		wait = 6 * time.Hour
+	}
+}
+
+// mixLoop prepares the daily mixes of everybody who listened lately at about
+// 04:00 local time, so the first visit of the day finds them ready. Mixes
+// are also made on demand, so a missed night costs nothing.
+func mixLoop(ctx context.Context, disc *discovery.Engine, log *slog.Logger) {
+	for {
+		now := time.Now()
+		next := time.Date(now.Year(), now.Month(), now.Day(), 4, 0, 0, 0, now.Location())
+		if !next.After(now) {
+			next = next.AddDate(0, 0, 1)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Until(next)):
+		}
+		start := time.Now()
+		n, err := disc.PregenerateMixes(ctx)
+		if err != nil && ctx.Err() == nil {
+			log.Warn("generate daily mixes", "err", err)
+			continue
+		}
+		log.Info("daily mixes ready", "people", n, "took", time.Since(start).Round(time.Millisecond))
 	}
 }
 
