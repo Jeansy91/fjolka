@@ -223,6 +223,10 @@
     grid-column: 2;
     justify-content: flex-start;
   }
+  /* Status left, action right, so the buttons line up whatever the status. */
+  .req .side > :last-child:not(:first-child) {
+    margin-left: auto;
+  }
   .req .row.act {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -231,7 +235,8 @@
   }
 }
 .req .bulk {
-  margin-top: 8px;
+  display: flex;
+  margin: 8px 12px 0 auto;
 }
 .req .panel > section > .confirm {
   margin-top: 12px;
