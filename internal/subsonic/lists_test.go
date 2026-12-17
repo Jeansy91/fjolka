@@ -72,24 +72,28 @@ func TestAlbumLists(t *testing.T) {
 	play(e.user.ID, e.ids["Crying"], "3 hours", false)
 	play(e.user.ID, e.ids["Hunter"], "4 hours", true) // skipped only
 	play(e.anna.ID, e.ids["Zed Song"], "1 minute", false)
-	e.exec(`INSERT INTO likes (user_id, track_id) VALUES ($1, $2)`, e.user.ID, e.ids["Zed Song"])
+	// Only stars on the album itself count; a liked song doesn't make its album starred.
+	e.exec(`INSERT INTO likes (user_id, track_id) VALUES ($1, $2)`, e.user.ID, e.ids["Come Together"])
+	e.exec(`INSERT INTO album_likes (user_id, album_id, created_at) VALUES ($1, $2, now() - interval '1 hour'), ($1, $3, now())`, e.user.ID, e.ids["Hits"], e.ids["Homogenic"])
+	e.exec(`INSERT INTO album_ratings (user_id, album_id, rating) VALUES ($1, $2, 3), ($1, $3, 5)`, e.user.ID, e.ids["Hits"], e.ids["Debut"])
 	if got := albumTitles(e.ok("getAlbumList2", "type", "recent"), "albumList2"); got != "Abbey Road,Debut,Homogenic" {
 		t.Errorf("recent = %s", got) // newest play first; skipped plays count as listened; anna's plays aren't mine
 	}
-	for _, typ := range []string{"frequent", "highest"} {
-		if got := albumTitles(e.ok("getAlbumList2", "type", typ), "albumList2"); got != "Abbey Road,Debut" {
-			t.Errorf("%s = %s", typ, got) // 2 plays, 1 play; skipped ones don't count
-		}
+	if got := albumTitles(e.ok("getAlbumList2", "type", "frequent"), "albumList2"); got != "Abbey Road,Debut" {
+		t.Errorf("frequent = %s", got) // 2 plays, 1 play; skipped ones don't count
 	}
-	if got := albumTitles(e.ok("getAlbumList2", "type", "starred"), "albumList2"); got != "Hits" {
-		t.Errorf("starred = %s", got)
+	if got := albumTitles(e.ok("getAlbumList2", "type", "highest"), "albumList2"); got != "Debut,Hits" {
+		t.Errorf("highest = %s", got) // by the person's rating, best first
+	}
+	if got := albumTitles(e.ok("getAlbumList2", "type", "starred"), "albumList2"); got != "Homogenic,Hits" {
+		t.Errorf("starred = %s", got) // most recently starred first
 	}
 	// Anna sees her own history.
 	anna := e.tokenAuth("anna", e.annaPW)
 	if got := albumTitles(e.jsonAs(anna, "getAlbumList2", "type", "recent"), "albumList2"); got != "Hits" {
 		t.Errorf("anna recent = %s", got)
 	}
-	if got := albumTitles(e.jsonAs(anna, "getAlbumList2", "type", "starred"), "albumList2"); got != "" {
+	if got := albumTitles(e.jsonAs(anna, "getAlbumList2", "type", "starred"), "albumList2"); got != "" || albumTitles(e.jsonAs(anna, "getAlbumList2", "type", "highest"), "albumList2") != "" {
 		t.Errorf("anna starred = %s", got)
 	}
 	// Starred albums carry the date, play counts are the person's own.

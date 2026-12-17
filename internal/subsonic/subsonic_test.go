@@ -172,7 +172,7 @@ func TestAuthentication(t *testing.T) {
 	for _, x := range r.list("openSubsonicExtensions") {
 		names[x.str("name")] = true
 	}
-	if !names["formPost"] || !names["apiKeyAuthentication"] || !names["transcodeOffset"] {
+	if !names["formPost"] || !names["apiKeyAuthentication"] || !names["transcodeOffset"] || !names["songLyrics"] || !names["indexBasedQueue"] {
 		t.Errorf("extensions = %v", names)
 	}
 	if r := e.jsonAs(url.Values{}, "getLicense"); r.str("status") != "failed" {

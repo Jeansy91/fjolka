@@ -17,11 +17,14 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/library"
+	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/transcode"
 )
 
@@ -47,6 +50,10 @@ type Deps struct {
 	// Transcoder is optional; without it streams are always the originals.
 	Transcoder *transcode.Service
 	Media      Media
+	// Lyrics is optional; without it there are no lyrics.
+	Lyrics *lyrics.Service
+	// Mixer is optional; without it mixes are not offered as playlists.
+	Mixer Mixer
 	// Version is the server version reported to clients.
 	Version string
 	// ClientIP returns the address failed logins are counted against.
@@ -61,11 +68,20 @@ type Server struct {
 	apps     *auth.AppPasswords
 	tc       *transcode.Service
 	media    Media
+	mixer    Mixer
+	lyrics   *lyrics.Service
 	version  string
 	clientIP func(*http.Request) string
 	log      *slog.Logger
 
 	methods map[string]method
+
+	// now is the clock (tests replace it).
+	now func() time.Time
+	// playing is who listens to what right now; scrobbleMu keeps the
+	// duplicate check of scrobble and the insert together.
+	playing    nowPlaying
+	scrobbleMu sync.Mutex
 }
 
 // call is one request in progress.
@@ -98,8 +114,8 @@ type method struct {
 
 func New(d Deps) *Server {
 	s := &Server{
-		db: d.Pool, lib: d.Library, apps: d.Auth, tc: d.Transcoder, media: d.Media, version: d.Version,
-		clientIP: d.ClientIP, log: d.Log, methods: map[string]method{},
+		db: d.Pool, lib: d.Library, apps: d.Auth, tc: d.Transcoder, media: d.Media, mixer: d.Mixer, lyrics: d.Lyrics, version: d.Version,
+		clientIP: d.ClientIP, log: d.Log, methods: map[string]method{}, now: time.Now,
 	}
 	if s.clientIP == nil {
 		s.clientIP = func(r *http.Request) string { return r.RemoteAddr }
@@ -108,6 +124,13 @@ func New(d Deps) *Server {
 	s.registerBrowse()
 	s.registerLists()
 	s.registerMedia()
+	s.registerSearch()
+	s.registerAnnotation()
+	s.registerScrobble()
+	s.registerPlaylists()
+	s.registerPlayQueue()
+	s.registerLyrics()
+	s.registerBookmarks()
 	return s
 }
 

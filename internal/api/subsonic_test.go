@@ -266,3 +266,51 @@ func mergeQ(q url.Values, kv ...string) url.Values {
 	}
 	return out
 }
+
+// TestSubsonicSharesStateWithWebApp checks that what a Subsonic app does shows
+// in the web app (likes, history) and that the mixes and lyrics are wired up.
+func TestSubsonicSharesStateWithWebApp(t *testing.T) {
+	srv, _ := setupWith(t, withSubsonic)
+	loginAdmin(t, srv)
+	p := createAppPassword(t, client, srv, "Symfonium")
+	q := url.Values{"apiKey": {p.Secret}, "v": {"1.16.1"}, "c": {"test"}, "f": {"json"}}
+
+	var songs struct {
+		R struct {
+			S struct {
+				Song []struct{ ID, Title string } `json:"song"`
+			} `json:"searchResult3"`
+		} `json:"subsonic-response"`
+	}
+	_, body := rest(t, srv, "search3", mergeQ(q, "query", "", "songCount", "1", "albumCount", "0", "artistCount", "0"))
+	if err := json.Unmarshal([]byte(body), &songs); err != nil || len(songs.R.S.Song) != 1 {
+		t.Fatalf("search3: %v %s", err, body)
+	}
+	id, title := songs.R.S.Song[0].ID, songs.R.S.Song[0].Title
+
+	for _, call := range []string{"star", "scrobble"} {
+		if _, body := rest(t, srv, call, mergeQ(q, "id", id)); !strings.Contains(body, `"status":"ok"`) {
+			t.Fatalf("%s: %s", call, body)
+		}
+	}
+	var liked, plays struct {
+		Items []struct {
+			Title string `json:"title"`
+			Track struct {
+				Title string `json:"title"`
+			} `json:"track"`
+		} `json:"items"`
+	}
+	getJSON(t, srv.URL+"/api/likes", &liked)
+	getJSON(t, srv.URL+"/api/plays", &plays)
+	if len(liked.Items) != 1 || liked.Items[0].Title != title || len(plays.Items) != 1 || plays.Items[0].Track.Title != title {
+		t.Errorf("web app sees likes %+v and plays %+v for %q", liked, plays, title)
+	}
+
+	// The mixes of the discovery engine are playlists (maybe none yet), and lyrics answer.
+	for _, call := range []string{"getPlaylists", "getLyricsBySongId", "getNowPlaying", "getStarred2", "getPlayQueue", "getBookmarks"} {
+		if _, body := rest(t, srv, call, mergeQ(q, "id", id)); !strings.Contains(body, `"status":"ok"`) {
+			t.Errorf("%s: %s", call, body)
+		}
+	}
+}

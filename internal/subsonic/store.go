@@ -41,6 +41,7 @@ type songRow struct {
 	HasCover      bool
 	CoverRev      int
 	Starred       *time.Time
+	Rating        int
 	Played        *time.Time
 	PlayCount     int64
 }
@@ -50,22 +51,25 @@ type songRow struct {
 const songCols = `t.id, t.title, al.id, al.title, ar.id, ar.name, aa.id, aa.name, t.track_no, t.disc_no,
 	coalesce(t.year, al.year), coalesce(nullif(t.genre, ''), nullif(al.genre, '')),
 	t.duration_ms, t.format, t.bitrate, t.sample_rate, t.bit_depth, t.channels, t.size, t.path, t.created_at, t.mbid::text,
-	` + hasCover + `, al.art_rev, lk.created_at, pl.last, coalesce(pl.n, 0)`
+	` + hasCover + `, al.art_rev, lk.created_at, coalesce(rt.rating, 0), pl.last, coalesce(pl.n, 0)`
 
-const songFrom = `
-	  FROM tracks t
+const songJoins = `
 	  JOIN albums al ON al.id = t.album_id
 	  JOIN artists ar ON ar.id = t.artist_id
 	  JOIN artists aa ON aa.id = al.artist_id
 	  LEFT JOIN likes lk ON lk.user_id = $1 AND lk.track_id = t.id
+	  LEFT JOIN track_ratings rt ON rt.user_id = $1 AND rt.track_id = t.id
 	  LEFT JOIN LATERAL (SELECT max(p.started_at) AS last, count(*) AS n FROM plays p
 	                      WHERE p.user_id = $1 AND p.track_id = t.id AND NOT p.skipped) pl ON true`
+
+const songFrom = `
+	  FROM tracks t` + songJoins
 
 func scanSong(row pgx.Row) (songRow, error) {
 	var s songRow
 	err := row.Scan(&s.ID, &s.Title, &s.AlbumID, &s.Album, &s.ArtistID, &s.Artist, &s.AlbumArtistID, &s.AlbumArtist,
 		&s.TrackNo, &s.DiscNo, &s.Year, &s.Genre, &s.DurationMS, &s.Format, &s.Bitrate, &s.SampleRate, &s.BitDepth, &s.Channels,
-		&s.Size, &s.Path, &s.Created, &s.MBID, &s.HasCover, &s.CoverRev, &s.Starred, &s.Played, &s.PlayCount)
+		&s.Size, &s.Path, &s.Created, &s.MBID, &s.HasCover, &s.CoverRev, &s.Starred, &s.Rating, &s.Played, &s.PlayCount)
 	return s, err
 }
 
@@ -98,13 +102,7 @@ func (s *Server) songsByIDs(ctx context.Context, userID int64, ids []int64) ([]s
 	rows, err := s.db.Query(ctx, `
 		SELECT `+songCols+`
 		  FROM unnest($2::bigint[]) WITH ORDINALITY AS want(id, pos)
-		  JOIN tracks t ON t.id = want.id
-		  JOIN albums al ON al.id = t.album_id
-		  JOIN artists ar ON ar.id = t.artist_id
-		  JOIN artists aa ON aa.id = al.artist_id
-		  LEFT JOIN likes lk ON lk.user_id = $1 AND lk.track_id = t.id
-		  LEFT JOIN LATERAL (SELECT max(p.started_at) AS last, count(*) AS n FROM plays p
-		                      WHERE p.user_id = $1 AND p.track_id = t.id AND NOT p.skipped) pl ON true
+		  JOIN tracks t ON t.id = want.id`+songJoins+`
 		 ORDER BY want.pos`, userID, ids)
 	if err != nil {
 		return nil, err
@@ -140,26 +138,27 @@ type albumRow struct {
 	HasCover    bool
 	CoverRev    int
 	Starred     *time.Time
+	Rating      int
 	Played      *time.Time
 	PlayCount   int64
 }
 
-// An album counts as starred when the person likes at least one of its
-// songs (there are no likes on albums themselves).
+// Albums are starred and rated through their own tables (album_likes,
+// album_ratings); $1 is the user id.
 const albumCols = `al.id, al.title, ar.id, ar.name, al.sort_key, al.year, al.genre, al.track_count, al.duration_ms, al.created_at,
-	al.mbid::text, al.compilation, ` + hasCover + `, al.art_rev, st.last, pl.last, coalesce(pl.n, 0)`
+	al.mbid::text, al.compilation, ` + hasCover + `, al.art_rev, lk.created_at, coalesce(rt.rating, 0), pl.last, coalesce(pl.n, 0)`
 
 const albumJoins = `
 	  JOIN artists ar ON ar.id = al.artist_id
-	  LEFT JOIN LATERAL (SELECT max(lk.created_at) AS last FROM tracks t JOIN likes lk ON lk.track_id = t.id
-	                      WHERE t.album_id = al.id AND lk.user_id = $1) st ON true
+	  LEFT JOIN album_likes lk ON lk.user_id = $1 AND lk.album_id = al.id
+	  LEFT JOIN album_ratings rt ON rt.user_id = $1 AND rt.album_id = al.id
 	  LEFT JOIN LATERAL (SELECT max(p.started_at) AS last, count(*) AS n FROM tracks t JOIN plays p ON p.track_id = t.id
 	                      WHERE t.album_id = al.id AND p.user_id = $1 AND NOT p.skipped) pl ON true`
 
 func scanAlbum(row pgx.Row) (albumRow, error) {
 	var a albumRow
 	err := row.Scan(&a.ID, &a.Title, &a.ArtistID, &a.Artist, &a.SortKey, &a.Year, &a.Genre, &a.TrackCount, &a.DurationMS, &a.Created,
-		&a.MBID, &a.Compilation, &a.HasCover, &a.CoverRev, &a.Starred, &a.Played, &a.PlayCount)
+		&a.MBID, &a.Compilation, &a.HasCover, &a.CoverRev, &a.Starred, &a.Rating, &a.Played, &a.PlayCount)
 	return a, err
 }
 
@@ -227,25 +226,30 @@ type artistRow struct {
 	HasPhoto   bool
 	PhotoRev   int
 	HasCover   bool
+	Starred    *time.Time
+	Rating     int
 }
 
-// artistsSelect lists album artists with their album count and whether an
-// image exists (a photo, else the cover of one of their albums).
+// artistsSelect lists album artists with their album count, whether an
+// image exists (a photo, else the cover of one of their albums) and the
+// person's star and rating; $1 is the user id.
 const artistsSelect = `
 	SELECT ar.id, ar.name, ar.sort_key, ar.mbid::text, count(al.id), i.artist_id IS NOT NULL, coalesce(i.image_rev, 0),
-	       bool_or(` + hasCover + `)
+	       bool_or(` + hasCover + `), lk.created_at, coalesce(rt.rating, 0)
 	  FROM artists ar
 	  JOIN albums al ON al.artist_id = ar.id
-	  LEFT JOIN artist_info i ON i.artist_id = ar.id AND i.image_path IS NOT NULL`
+	  LEFT JOIN artist_info i ON i.artist_id = ar.id AND i.image_path IS NOT NULL
+	  LEFT JOIN artist_likes lk ON lk.user_id = $1 AND lk.artist_id = ar.id
+	  LEFT JOIN artist_ratings rt ON rt.user_id = $1 AND rt.artist_id = ar.id`
 
-const artistsGroup = ` GROUP BY ar.id, i.artist_id, i.image_rev`
+const artistsGroup = ` GROUP BY ar.id, i.artist_id, i.image_rev, lk.created_at, rt.rating`
 
 func collectArtists(rows pgx.Rows) ([]artistRow, error) {
 	defer rows.Close()
 	var out []artistRow
 	for rows.Next() {
 		var a artistRow
-		if err := rows.Scan(&a.ID, &a.Name, &a.SortKey, &a.MBID, &a.AlbumCount, &a.HasPhoto, &a.PhotoRev, &a.HasCover); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.SortKey, &a.MBID, &a.AlbumCount, &a.HasPhoto, &a.PhotoRev, &a.HasCover, &a.Starred, &a.Rating); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -254,16 +258,16 @@ func collectArtists(rows pgx.Rows) ([]artistRow, error) {
 }
 
 // allArtists returns every album artist in sort order.
-func (s *Server) allArtists(ctx context.Context) ([]artistRow, error) {
-	rows, err := s.db.Query(ctx, artistsSelect+artistsGroup+` ORDER BY ar.sort_key, ar.id`)
+func (s *Server) allArtists(ctx context.Context, userID int64) ([]artistRow, error) {
+	rows, err := s.db.Query(ctx, artistsSelect+artistsGroup+` ORDER BY ar.sort_key, ar.id`, userID)
 	if err != nil {
 		return nil, err
 	}
 	return collectArtists(rows)
 }
 
-func (s *Server) artist(ctx context.Context, id int64) (artistRow, error) {
-	rows, err := s.db.Query(ctx, artistsSelect+` WHERE ar.id = $1`+artistsGroup, id)
+func (s *Server) artist(ctx context.Context, userID, id int64) (artistRow, error) {
+	rows, err := s.db.Query(ctx, artistsSelect+` WHERE ar.id = $2`+artistsGroup, userID, id)
 	if err != nil {
 		return artistRow{}, err
 	}
@@ -279,12 +283,12 @@ func (s *Server) artist(ctx context.Context, id int64) (artistRow, error) {
 
 // artistsByIDs returns album artists in the order of ids. Artists without
 // albums (only appearing on others' albums) are left out.
-func (s *Server) artistsByIDs(ctx context.Context, ids []int64) ([]artistRow, error) {
+func (s *Server) artistsByIDs(ctx context.Context, userID int64, ids []int64) ([]artistRow, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := s.db.Query(ctx, artistsSelect+` WHERE ar.id = ANY($1::bigint[])`+artistsGroup+`
-		ORDER BY array_position($1::bigint[], ar.id)`, ids)
+	rows, err := s.db.Query(ctx, artistsSelect+` WHERE ar.id = ANY($2::bigint[])`+artistsGroup+`
+		ORDER BY array_position($2::bigint[], ar.id)`, userID, ids)
 	if err != nil {
 		return nil, err
 	}

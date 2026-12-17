@@ -36,6 +36,8 @@ var openSubsonicExtensions = []OpenSubsonicExtension{
 	{Name: "formPost", Versions: []int{1}},
 	{Name: "apiKeyAuthentication", Versions: []int{1}},
 	{Name: "transcodeOffset", Versions: []int{1}},
+	{Name: "songLyrics", Versions: []int{1}},
+	{Name: "indexBasedQueue", Versions: []int{1}},
 }
 
 func userFor(username string, role auth.Role) User {

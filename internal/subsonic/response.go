@@ -74,6 +74,19 @@ type Response struct {
 	SongsByGenre           *Songs                  `xml:"songsByGenre,omitempty" json:"songsByGenre,omitempty"`
 	ArtistInfo             *ArtistInfo             `xml:"artistInfo,omitempty" json:"artistInfo,omitempty"`
 	ArtistInfo2            *ArtistInfo2            `xml:"artistInfo2,omitempty" json:"artistInfo2,omitempty"`
+	Lyrics                 *LyricsText             `xml:"lyrics,omitempty" json:"lyrics,omitempty"`
+	LyricsList             *LyricsList             `xml:"lyricsList,omitempty" json:"lyricsList,omitempty"`
+	PlayQueue              *PlayQueue              `xml:"playQueue,omitempty" json:"playQueue,omitempty"`
+	PlayQueueByIndex       *PlayQueueByIndex       `xml:"playQueueByIndex,omitempty" json:"playQueueByIndex,omitempty"`
+	Bookmarks              *Bookmarks              `xml:"bookmarks,omitempty" json:"bookmarks,omitempty"`
+	Playlists              *Playlists              `xml:"playlists,omitempty" json:"playlists,omitempty"`
+	Playlist               *PlaylistWithSongs      `xml:"playlist,omitempty" json:"playlist,omitempty"`
+	NowPlaying             *NowPlaying             `xml:"nowPlaying,omitempty" json:"nowPlaying,omitempty"`
+	Starred                *Starred                `xml:"starred,omitempty" json:"starred,omitempty"`
+	Starred2               *Starred2               `xml:"starred2,omitempty" json:"starred2,omitempty"`
+	SearchResult           *SearchResult           `xml:"searchResult,omitempty" json:"searchResult,omitempty"`
+	SearchResult2          *SearchResult2          `xml:"searchResult2,omitempty" json:"searchResult2,omitempty"`
+	SearchResult3          *SearchResult3          `xml:"searchResult3,omitempty" json:"searchResult3,omitempty"`
 	AlbumInfo              *AlbumInfo              `xml:"albumInfo,omitempty" json:"albumInfo,omitempty"`
 	OpenSubsonicExtensions []OpenSubsonicExtension `xml:"openSubsonicExtensions,omitempty" json:"openSubsonicExtensions,omitempty"`
 }
@@ -93,9 +106,10 @@ type MusicFolder struct {
 
 // Artist is the folder-style artist of getIndexes and directory listings.
 type Artist struct {
-	ID      string `xml:"id,attr" json:"id"`
-	Name    string `xml:"name,attr" json:"name"`
-	Starred string `xml:"starred,attr,omitempty" json:"starred,omitempty"`
+	ID         string `xml:"id,attr" json:"id"`
+	Name       string `xml:"name,attr" json:"name"`
+	Starred    string `xml:"starred,attr,omitempty" json:"starred,omitempty"`
+	UserRating int    `xml:"userRating,attr,omitempty" json:"userRating,omitempty"`
 }
 
 type Index struct {
@@ -110,12 +124,13 @@ type Indexes struct {
 }
 
 type Directory struct {
-	ID        string  `xml:"id,attr" json:"id"`
-	Parent    string  `xml:"parent,attr,omitempty" json:"parent,omitempty"`
-	Name      string  `xml:"name,attr" json:"name"`
-	Starred   string  `xml:"starred,attr,omitempty" json:"starred,omitempty"`
-	PlayCount int64   `xml:"playCount,attr,omitempty" json:"playCount,omitempty"`
-	Child     []Child `xml:"child" json:"child,omitempty"`
+	ID         string  `xml:"id,attr" json:"id"`
+	Parent     string  `xml:"parent,attr,omitempty" json:"parent,omitempty"`
+	Name       string  `xml:"name,attr" json:"name"`
+	Starred    string  `xml:"starred,attr,omitempty" json:"starred,omitempty"`
+	UserRating int     `xml:"userRating,attr,omitempty" json:"userRating,omitempty"`
+	PlayCount  int64   `xml:"playCount,attr,omitempty" json:"playCount,omitempty"`
+	Child      []Child `xml:"child" json:"child,omitempty"`
 }
 
 type Genre struct {
@@ -135,6 +150,7 @@ type ArtistID3 struct {
 	CoverArt   string `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
 	AlbumCount int    `xml:"albumCount,attr" json:"albumCount"`
 	Starred    string `xml:"starred,attr,omitempty" json:"starred,omitempty"`
+	UserRating int    `xml:"userRating,attr,omitempty" json:"userRating,omitempty"`
 	// OpenSubsonic.
 	MusicBrainzID  string `xml:"musicBrainzId,attr,omitempty" json:"musicBrainzId,omitempty"`
 	SortName       string `xml:"sortName,attr,omitempty" json:"sortName,omitempty"`
@@ -167,18 +183,19 @@ type ItemArtist struct {
 
 // AlbumID3 is an album of the tag-based browsing endpoints.
 type AlbumID3 struct {
-	ID        string `xml:"id,attr" json:"id"`
-	Name      string `xml:"name,attr" json:"name"`
-	Artist    string `xml:"artist,attr,omitempty" json:"artist,omitempty"`
-	ArtistID  string `xml:"artistId,attr,omitempty" json:"artistId,omitempty"`
-	CoverArt  string `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
-	SongCount int    `xml:"songCount,attr" json:"songCount"`
-	Duration  int    `xml:"duration,attr" json:"duration"`
-	PlayCount int64  `xml:"playCount,attr,omitempty" json:"playCount,omitempty"`
-	Created   string `xml:"created,attr" json:"created"`
-	Starred   string `xml:"starred,attr,omitempty" json:"starred,omitempty"`
-	Year      int    `xml:"year,attr,omitempty" json:"year,omitempty"`
-	Genre     string `xml:"genre,attr,omitempty" json:"genre,omitempty"`
+	ID         string `xml:"id,attr" json:"id"`
+	Name       string `xml:"name,attr" json:"name"`
+	Artist     string `xml:"artist,attr,omitempty" json:"artist,omitempty"`
+	ArtistID   string `xml:"artistId,attr,omitempty" json:"artistId,omitempty"`
+	CoverArt   string `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
+	SongCount  int    `xml:"songCount,attr" json:"songCount"`
+	Duration   int    `xml:"duration,attr" json:"duration"`
+	PlayCount  int64  `xml:"playCount,attr,omitempty" json:"playCount,omitempty"`
+	Created    string `xml:"created,attr" json:"created"`
+	Starred    string `xml:"starred,attr,omitempty" json:"starred,omitempty"`
+	UserRating int    `xml:"userRating,attr,omitempty" json:"userRating,omitempty"`
+	Year       int    `xml:"year,attr,omitempty" json:"year,omitempty"`
+	Genre      string `xml:"genre,attr,omitempty" json:"genre,omitempty"`
 	// OpenSubsonic.
 	Played        string       `xml:"played,attr,omitempty" json:"played,omitempty"`
 	MusicBrainzID string       `xml:"musicBrainzId,attr,omitempty" json:"musicBrainzId,omitempty"`
@@ -217,6 +234,7 @@ type Child struct {
 	DiscNumber  int    `xml:"discNumber,attr,omitempty" json:"discNumber,omitempty"`
 	Created     string `xml:"created,attr,omitempty" json:"created,omitempty"`
 	Starred     string `xml:"starred,attr,omitempty" json:"starred,omitempty"`
+	UserRating  int    `xml:"userRating,attr,omitempty" json:"userRating,omitempty"`
 	AlbumID     string `xml:"albumId,attr,omitempty" json:"albumId,omitempty"`
 	ArtistID    string `xml:"artistId,attr,omitempty" json:"artistId,omitempty"`
 	Type        string `xml:"type,attr,omitempty" json:"type,omitempty"`
@@ -246,6 +264,141 @@ type AlbumList2 struct {
 
 type Songs struct {
 	Song []Child `xml:"song" json:"song,omitempty"`
+}
+
+// LyricsText is the answer of getLyrics: plain text.
+type LyricsText struct {
+	Artist string `xml:"artist,attr,omitempty" json:"artist,omitempty"`
+	Title  string `xml:"title,attr,omitempty" json:"title,omitempty"`
+	Value  string `xml:",chardata" json:"value"`
+}
+
+// LyricsList is the answer of getLyricsBySongId (OpenSubsonic).
+type LyricsList struct {
+	StructuredLyrics []StructuredLyrics `xml:"structuredLyrics" json:"structuredLyrics"`
+}
+
+type StructuredLyrics struct {
+	Lang          string      `xml:"lang,attr" json:"lang"`
+	Synced        bool        `xml:"synced,attr" json:"synced"`
+	DisplayArtist string      `xml:"displayArtist,attr,omitempty" json:"displayArtist,omitempty"`
+	DisplayTitle  string      `xml:"displayTitle,attr,omitempty" json:"displayTitle,omitempty"`
+	Offset        int64       `xml:"offset,attr,omitempty" json:"offset,omitempty"`
+	Line          []LyricLine `xml:"line" json:"line"`
+}
+
+// LyricLine is one line; Start (milliseconds) is only there for synced lyrics.
+type LyricLine struct {
+	Start *int64 `xml:"start,attr,omitempty" json:"start,omitempty"`
+	Value string `xml:",chardata" json:"value"`
+}
+
+// PlayQueue is the saved play queue. Current is the id of the current song.
+type PlayQueue struct {
+	Current   string  `xml:"current,attr,omitempty" json:"current,omitempty"`
+	Position  int64   `xml:"position,attr,omitempty" json:"position,omitempty"`
+	Username  string  `xml:"username,attr" json:"username"`
+	Changed   string  `xml:"changed,attr" json:"changed"`
+	ChangedBy string  `xml:"changedBy,attr" json:"changedBy"`
+	Entry     []Child `xml:"entry" json:"entry,omitempty"`
+}
+
+// PlayQueueByIndex is the same with the current song given by its place in the queue.
+type PlayQueueByIndex struct {
+	CurrentIndex *int    `xml:"currentIndex,attr,omitempty" json:"currentIndex,omitempty"`
+	Position     int64   `xml:"position,attr,omitempty" json:"position,omitempty"`
+	Username     string  `xml:"username,attr" json:"username"`
+	Changed      string  `xml:"changed,attr" json:"changed"`
+	ChangedBy    string  `xml:"changedBy,attr" json:"changedBy"`
+	Entry        []Child `xml:"entry" json:"entry,omitempty"`
+}
+
+type Bookmarks struct {
+	Bookmark []Bookmark `xml:"bookmark" json:"bookmark,omitempty"`
+}
+
+type Bookmark struct {
+	Position int64  `xml:"position,attr" json:"position"`
+	Username string `xml:"username,attr" json:"username"`
+	Comment  string `xml:"comment,attr,omitempty" json:"comment,omitempty"`
+	Created  string `xml:"created,attr" json:"created"`
+	Changed  string `xml:"changed,attr" json:"changed"`
+	Entry    Child  `xml:"entry" json:"entry"`
+}
+
+// Playlist is a playlist without its songs.
+type Playlist struct {
+	ID        string `xml:"id,attr" json:"id"`
+	Name      string `xml:"name,attr" json:"name"`
+	Comment   string `xml:"comment,attr,omitempty" json:"comment,omitempty"`
+	Owner     string `xml:"owner,attr,omitempty" json:"owner,omitempty"`
+	Public    bool   `xml:"public,attr" json:"public"`
+	SongCount int    `xml:"songCount,attr" json:"songCount"`
+	Duration  int    `xml:"duration,attr" json:"duration"`
+	Created   string `xml:"created,attr" json:"created"`
+	Changed   string `xml:"changed,attr" json:"changed"`
+	CoverArt  string `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
+	// OpenSubsonic: true if the person can't change the playlist (mixes,
+	// playlists of others).
+	Readonly bool `xml:"readonly,attr,omitempty" json:"readonly,omitempty"`
+}
+
+type Playlists struct {
+	Playlist []Playlist `xml:"playlist" json:"playlist,omitempty"`
+}
+
+type PlaylistWithSongs struct {
+	Playlist
+	Entry []Child `xml:"entry" json:"entry,omitempty"`
+}
+
+// NowPlaying is the answer of getNowPlaying.
+type NowPlaying struct {
+	Entry []NowPlayingEntry `xml:"entry" json:"entry,omitempty"`
+}
+
+// NowPlayingEntry is a song somebody is listening to.
+type NowPlayingEntry struct {
+	Child
+	Username   string `xml:"username,attr" json:"username"`
+	MinutesAgo int    `xml:"minutesAgo,attr" json:"minutesAgo"`
+	PlayerID   int    `xml:"playerId,attr" json:"playerId"`
+	PlayerName string `xml:"playerName,attr,omitempty" json:"playerName,omitempty"`
+}
+
+// Starred is the folder-style answer of getStarred.
+type Starred struct {
+	Artist []Artist `xml:"artist" json:"artist,omitempty"`
+	Album  []Child  `xml:"album" json:"album,omitempty"`
+	Song   []Child  `xml:"song" json:"song,omitempty"`
+}
+
+// Starred2 is the tag-based answer of getStarred2.
+type Starred2 struct {
+	Artist []ArtistID3 `xml:"artist" json:"artist,omitempty"`
+	Album  []AlbumID3  `xml:"album" json:"album,omitempty"`
+	Song   []Child     `xml:"song" json:"song,omitempty"`
+}
+
+// SearchResult is the answer of the deprecated search.
+type SearchResult struct {
+	Offset    int     `xml:"offset,attr" json:"offset"`
+	TotalHits int     `xml:"totalHits,attr" json:"totalHits"`
+	Match     []Child `xml:"match" json:"match,omitempty"`
+}
+
+// SearchResult2 is the folder-style answer of search2.
+type SearchResult2 struct {
+	Artist []Artist `xml:"artist" json:"artist,omitempty"`
+	Album  []Child  `xml:"album" json:"album,omitempty"`
+	Song   []Child  `xml:"song" json:"song,omitempty"`
+}
+
+// SearchResult3 is the tag-based answer of search3.
+type SearchResult3 struct {
+	Artist []ArtistID3 `xml:"artist" json:"artist,omitempty"`
+	Album  []AlbumID3  `xml:"album" json:"album,omitempty"`
+	Song   []Child     `xml:"song" json:"song,omitempty"`
 }
 
 type ArtistInfoBase struct {

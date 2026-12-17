@@ -20,7 +20,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/discovery"
 	"github.com/jeansy91/fjolka/internal/library"
+	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/testaudio"
 	"github.com/jeansy91/fjolka/internal/testdb"
@@ -78,6 +80,20 @@ func (m *fakeMedia) lastSize() int {
 	return m.sizes[len(m.sizes)-1]
 }
 
+// fakeMixer returns the mixes a test sets (the tests of the discovery
+// package cover making them).
+type fakeMixer struct {
+	mu    sync.Mutex
+	mixes map[int64][]discovery.Mix // by user id
+	err   error
+}
+
+func (m *fakeMixer) Mixes(_ context.Context, userID int64, _ int) ([]discovery.Mix, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mixes[userID], m.err
+}
+
 type env struct {
 	t      *testing.T
 	srv    *httptest.Server
@@ -92,6 +108,7 @@ type env struct {
 	annaPW string
 	ids    map[string]int64 // artist/album/track ids by name
 	inner  *Server
+	mixer  *fakeMixer
 }
 
 // newEnv generates a small library, scans it and starts the API:
@@ -161,8 +178,10 @@ func newEnv(t *testing.T) *env {
 	}
 
 	media := &fakeMedia{root: root, pool: pool, photos: map[int64]string{}}
+	mixer := &fakeMixer{mixes: map[int64][]discovery.Mix{}}
 	s := New(Deps{
 		Pool: pool, Library: library.New(pool), Auth: apps, Media: media, Version: "test-1.2.3", Log: log,
+		Mixer: mixer, Lyrics: lyrics.New(pool, false, ""),
 		Transcoder: transcode.New(transcode.Options{FFmpeg: "ffmpeg", CacheDir: t.TempDir(), CacheSize: 1 << 30, Workers: 2, Log: log}),
 	})
 	mux := http.NewServeMux()
@@ -170,7 +189,7 @@ func newEnv(t *testing.T) *env {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	e := &env{t: t, srv: srv, pool: pool, media: media, apps: apps, svc: svc, root: root, user: jens, secret: secret, anna: anna, annaPW: annaPW, ids: map[string]int64{}, inner: s}
+	e := &env{t: t, srv: srv, pool: pool, media: media, apps: apps, svc: svc, root: root, user: jens, secret: secret, anna: anna, annaPW: annaPW, ids: map[string]int64{}, inner: s, mixer: mixer}
 	for _, q := range []struct{ key, sql string }{
 		{"Björk", `SELECT id FROM artists WHERE name = 'Björk'`},
 		{"The Beatles", `SELECT id FROM artists WHERE name = 'The Beatles'`},
@@ -183,6 +202,9 @@ func newEnv(t *testing.T) *env {
 		{"Crying", `SELECT id FROM tracks WHERE title = 'Crying'`},
 		{"Hunter", `SELECT id FROM tracks WHERE title = 'Hunter'`},
 		{"Come Together", `SELECT id FROM tracks WHERE title = 'Come Together'`},
+		{"Something", `SELECT id FROM tracks WHERE title = 'Something'`},
+		{"Joga", `SELECT id FROM tracks WHERE title = 'Joga'`},
+		{"Human Behaviour", `SELECT id FROM tracks WHERE title = 'Human Behaviour'`},
 		{"Zed Song", `SELECT id FROM tracks WHERE title = 'Zed Song'`},
 	} {
 		var id int64
@@ -324,4 +346,45 @@ func (e *env) srvForTest() *Server { return e.inner }
 
 func makeImage(path string) ([]byte, error) {
 	return exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=300x300", "-frames:v", "1", path).CombinedOutput()
+}
+
+// okQ calls a method as jens with parameters that can repeat (id=1&id=2)
+// and requires status "ok"; failQ requires an error with the given code.
+func (e *env) jsonQ(method string, extra url.Values) obj {
+	e.t.Helper()
+	q := e.authParams()
+	q.Set("f", "json")
+	for k, v := range extra {
+		q[k] = v
+	}
+	res, err := http.Get(e.url(method, q))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	var out struct {
+		R obj `json:"subsonic-response"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		e.t.Fatalf("%s: %v\n%s", method, err, body)
+	}
+	return out.R
+}
+
+func (e *env) okQ(method string, extra url.Values) obj {
+	e.t.Helper()
+	r := e.jsonQ(method, extra)
+	if r.str("status") != "ok" {
+		e.t.Fatalf("%s: %v", method, r)
+	}
+	return r
+}
+
+func (e *env) failQ(code int, method string, extra url.Values) {
+	e.t.Helper()
+	r := e.jsonQ(method, extra)
+	if r.str("status") != "failed" || r.obj("error").num("code") != code {
+		e.t.Fatalf("%s: want error %d, got %v", method, code, r)
+	}
 }

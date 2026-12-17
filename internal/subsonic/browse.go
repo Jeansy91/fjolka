@@ -33,7 +33,7 @@ func (s *Server) getArtists(c *call) error {
 	if !folderOK(c) {
 		return nil
 	}
-	rows, err := s.allArtists(c.ctx())
+	rows, err := s.allArtists(c.ctx(), c.user.ID)
 	if err != nil {
 		return err
 	}
@@ -55,11 +55,11 @@ func (s *Server) getIndexes(c *call) error {
 	if since := int64(c.p.int("ifModifiedSince", 0)); since > 0 && changed <= since || !folderOK(c) {
 		return nil
 	}
-	rows, err := s.allArtists(c.ctx())
+	rows, err := s.allArtists(c.ctx(), c.user.ID)
 	if err != nil {
 		return err
 	}
-	names, groups := groupArtists(rows, func(a artistRow) Artist { return Artist{ID: artistID(a.ID), Name: a.Name} })
+	names, groups := groupArtists(rows, artistRow.folder)
 	for _, n := range names {
 		out.Index = append(out.Index, Index{Name: n, Artist: groups[n]})
 	}
@@ -83,7 +83,7 @@ func (s *Server) getArtist(c *call) error {
 	if err != nil {
 		return err
 	}
-	a, err := s.artist(c.ctx(), id)
+	a, err := s.artist(c.ctx(), c.user.ID, id)
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func (s *Server) getMusicDirectory(c *call) error {
 		return errMissing("id")
 	}
 	if raw == "1" || raw == "root" {
-		rows, err := s.allArtists(c.ctx())
+		rows, err := s.allArtists(c.ctx(), c.user.ID)
 		if err != nil {
 			return err
 		}
@@ -159,7 +159,7 @@ func (s *Server) getMusicDirectory(c *call) error {
 	}
 	switch prefix {
 	case prefixArtist:
-		a, err := s.artist(c.ctx(), id)
+		a, err := s.artist(c.ctx(), c.user.ID, id)
 		if err != nil {
 			return err
 		}
@@ -183,7 +183,7 @@ func (s *Server) getMusicDirectory(c *call) error {
 		}
 		c.resp.Directory = &Directory{
 			ID: albumID(a.ID), Parent: artistID(a.ArtistID), Name: a.Title, Starred: formatTimePtr(a.Starred),
-			PlayCount: a.PlayCount, Child: songChildren(songs),
+			UserRating: a.Rating, PlayCount: a.PlayCount, Child: songChildren(songs),
 		}
 	default:
 		return errNotFound("Directory")
@@ -229,7 +229,7 @@ func (s *Server) getArtistInfo(id3 bool) handler {
 		if err != nil {
 			return err
 		}
-		a, err := s.artist(c.ctx(), id)
+		a, err := s.artist(c.ctx(), c.user.ID, id)
 		if err != nil {
 			return err
 		}
@@ -258,7 +258,7 @@ func (s *Server) getArtistInfo(id3 bool) handler {
 					ids = append(ids, *sa.ID)
 				}
 			}
-			if similar, err = s.artistsByIDs(c.ctx(), ids); err != nil {
+			if similar, err = s.artistsByIDs(c.ctx(), c.user.ID, ids); err != nil {
 				return err
 			}
 		}
@@ -271,7 +271,7 @@ func (s *Server) getArtistInfo(id3 bool) handler {
 		} else {
 			out := &ArtistInfo{ArtistInfoBase: base}
 			for _, r := range similar {
-				out.SimilarArtist = append(out.SimilarArtist, Artist{ID: artistID(r.ID), Name: r.Name})
+				out.SimilarArtist = append(out.SimilarArtist, r.folder())
 			}
 			c.resp.ArtistInfo = out
 		}

@@ -105,10 +105,14 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords,
 	}
 	if d.Pool != nil && d.AppPasswords != nil {
-		srv.subsonic = subsonic.New(subsonic.Deps{
-			Pool: d.Pool, Library: d.Library, Auth: d.AppPasswords, Transcoder: d.Transcoder,
+		deps := subsonic.Deps{
+			Pool: d.Pool, Library: d.Library, Auth: d.AppPasswords, Transcoder: d.Transcoder, Lyrics: d.Lyrics,
 			Media: subsonicMedia{srv}, Version: d.Version, ClientIP: clientIP, Log: d.Log,
-		})
+		}
+		if d.Discovery != nil { // a nil engine in the interface would not be nil
+			deps.Mixer = d.Discovery
+		}
+		srv.subsonic = subsonic.New(deps)
 	}
 	return srv
 }
