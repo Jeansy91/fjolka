@@ -29,7 +29,7 @@
         <div class="album-grid">
           {#each result.artists as a (a.id)}
             <a class="artist" href={`/artists/${a.id}`}>
-              <Cover albumId={a.coverAlbumId ?? a.id} hasCover={a.coverAlbumId !== null} radius="50%" />
+              <Cover albumId={a.coverAlbumId ?? a.id} hasCover={a.coverAlbumId !== null} rev={a.coverRev} radius="50%" />
               <span class="name">{a.name}</span>
             </a>
           {/each}
@@ -53,7 +53,7 @@
           {#each result.tracks as t, i (t.id)}
             <li>
               <button type="button" onclick={() => player.playTracks(result!.tracks, i, "search")}>
-                <Cover albumId={t.album.id} hasCover={t.hasCover} size="44px" radius="10px" />
+                <Cover albumId={t.album.id} hasCover={t.hasCover} rev={t.coverRev} size="44px" radius="10px" />
                 <span class="t">
                   <span class="name">{t.title}</span>
                   <span class="muted small">{t.artist.name} · {t.album.name}</span>

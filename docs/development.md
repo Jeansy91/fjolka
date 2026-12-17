@@ -11,6 +11,8 @@
 | `internal/auth` | Accounts, password hashing, sessions |
 | `internal/musicbrainz` | MusicBrainz web service client (rate limit, retries) |
 | `internal/metadata` | Matching job that fills in MusicBrainz IDs |
+| `internal/artwork` | Online cover art: Cover Art Archive, fanart.tv, clean-first ranking, cover job |
+| `internal/settings` | Server-wide settings stored in the database |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
 | `internal/textnorm` | Accent-folding and sort keys |
@@ -59,6 +61,8 @@ cd web && npm install && npm run dev
 | `FJOLKA_METADATA_ONLINE` | `true` | Look up MusicBrainz IDs for music without them (sends album titles and artist names) |
 | `FJOLKA_MUSICBRAINZ_URL` | `https://musicbrainz.org` | MusicBrainz server, a local mirror works too |
 | `FJOLKA_MUSICBRAINZ_RATE` | `1` | Requests per second to that server, `0` for no limit (mirror) |
+| `FJOLKA_COVERART_URL` | `https://coverartarchive.org` | Cover Art Archive (also used when `FJOLKA_METADATA_ONLINE` is on) |
+| `FJOLKA_FANARTTV_KEY` | unset | fanart.tv API key; without it fanart.tv is skipped |
 
 ## Tests
 
@@ -99,7 +103,11 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/albums?sort=title\|recent&cursor=&limit=` | Albums |
 | `GET /api/albums/random?limit=` | Random albums |
 | `GET /api/albums/{id}` | Album with tracks and more albums by the same artist |
-| `GET /api/albums/{id}/cover?size=` | Cover image; with `size` 64, 128, 256 or 512 a square WebP thumbnail |
+| `GET /api/albums/{id}/cover?size=&v=` | Cover image (a chosen online cover, else the local one); with `size` 64, 128, 256 or 512 a square WebP thumbnail. `v` is the album's `coverRev`: a new value busts caches, and with online art the answer is cached as immutable |
+| `GET /api/albums/{id}/cover/candidates` | Covers the album could have, live: the local one and online ones, see below |
+| `PUT /api/albums/{id}/cover` | Admin: `{"candidate": "<id>"}`, `{"source": "local"}` or `{"source": "auto"}` |
+| `GET/PUT /api/settings/artwork` | Admin: `{"preference": "clean"\|"fill"\|"local"}`, plus `fanart` (key set) and `online` |
+| `POST /api/artwork/run` | Admin: run the artwork job now |
 | `GET /api/tracks/{id}/stream` | Original audio file, supports `Range` |
 | `GET /api/tracks/{id}/stream?format=opus\|aac\|mp3&bitrate=&start=` | Transcoded audio, see below |
 | `GET /api/tracks/{id}/lyrics` | Lyrics, see below |
@@ -107,6 +115,8 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan (admin) |
 | `GET /api/metadata/status` | MusicBrainz matching: counts of matched, unmatched and pending albums and artists, running state, current item |
 | `POST /api/metadata/match` | Start matching (admin); body `{"retryUnmatched": true}` also retries recent misses |
+
+Albums, tracks and artists carry `coverRev` (see Cover art). The metadata status has an `artwork` object with the cover job's progress.
 
 Artists and albums in the JSON carry `mbid` (MusicBrainz artist and release ID, `null` if unknown);
 albums also `releaseGroupMbid`.
@@ -152,6 +162,67 @@ The public server allows one request per second and Fjolka keeps to that (it als
 backs off on 503/429 and honours `Retry-After`), so a library of 6,000 albums and a few
 thousand artists takes hours on the first run. Point `FJOLKA_MUSICBRAINZ_URL` at a local
 mirror and set `FJOLKA_MUSICBRAINZ_RATE=0` to avoid that.
+
+### Cover art
+
+Covers from the music folder (see Scanner) can be replaced by online art. This sends
+MusicBrainz IDs to MusicBrainz, the Cover Art Archive (which redirects images to
+`*.archive.org`) and, with a key, fanart.tv, so it follows `FJOLKA_METADATA_ONLINE`.
+Behind a restrictive proxy these hosts must be reachable.
+
+**Preference** (Settings → Library, admin, stored in the `settings` table):
+
+- `clean` (default): use an online cover when one is marked clean; otherwise keep the local
+  cover; otherwise take the best online cover.
+- `fill`: local covers win; online covers only for albums without one.
+- `local`: never go online.
+
+Changing it drops earlier automatic decisions and runs the job again. Covers picked by an
+admin ("Change cover" in the album menu) are never replaced automatically until the admin
+chooses "Automatic" again.
+
+**Job.** After matching (scan, then match, then artwork; also `POST /api/artwork/run`) the job
+handles albums with a release group that were never checked, and, under `clean`, albums
+without a clean cover that were checked more than 30 days ago. For each it lists the
+releases of the release group at MusicBrainz (shared rate limit), asks the Cover Art Archive
+for the front images of the best-ranked 12 releases one after another, adds fanart.tv
+covers (`/v3/music/albums/<release-group>`, only with a key), ranks them and decides by the
+preference. The 1200 px image (else 500 px, else the original) is downloaded to
+`$FJOLKA_CACHE_DIR/artwork/<content hash>.<ext>`; unused files are removed after a run.
+A failed lookup leaves the album due; five failures in a row end the run.
+
+**Clean ranking** (`artwork.Rank`, a pure function). Candidates are ordered by, in this order:
+
+1. clean edition, then unknown, then explicit edition. Clean means the release
+   disambiguation or the image comment contains a whole word or phrase such as "clean",
+   "edited", "censored", "no content warning", "without parental advisory", "non-explicit"
+   (and German, French, Spanish, Italian, Dutch equivalents). Explicit means "explicit",
+   "with content warning", "parental advisory", or an upper-case "PA" in an image comment. Negated
+   phrases count as clean; contradicting text counts as unknown. An image comment overrides
+   the release's disambiguation.
+2. an image of the release the album is already matched to
+3. official releases
+4. approved images
+5. larger images (1000 px and more count the same)
+6. fanart.tv: more likes
+7. earlier release date
+8. Cover Art Archive before fanart.tv, then by ID
+
+fanart.tv covers have no release information, so they are neutral (clean unknown) and rank
+after Cover Art Archive images of the same tier. Releases are pre-ranked the same way to
+choose the 12 to ask about, so clean editions are always among them.
+
+**Storage.** `albums.art_source` (`local`, `caa`, `fanart`, null = undecided), `art_manual`,
+`art_path` (file in the artwork cache), `art_url`, `art_release_mbid`, `art_clean`
+(true, false, null = unknown), `art_checked_at` and `art_rev`. `art_rev` grows whenever the
+stored image changes; the web app puts it in the cover URL (`?v=`).
+
+**Candidates.** `GET /api/albums/{id}/cover/candidates` returns `{mode, online, fanart,
+candidates}`; `mode` is `manual` after an admin pick. Each candidate has `id`, `source`
+(`local`, `caa`, `fanart`), `previewUrl` (served by this server, so browsers never contact
+the services), `width`/`height` when known, release `country`, `date`, `disambiguation`,
+`status`, the image `comment`, `clean` (true, false, null), `current`. The list is cached for
+ten minutes per album and ordered: clean ones, the local cover, unknown, explicit.
 
 ### Lyrics
 

@@ -31,7 +31,7 @@
 <footer aria-label={m.player()} style:--progress={`${progress}%`}>
   <div class="now">
     {#if track}
-      <Cover albumId={track.album.id} hasCover={track.hasCover} size="44px" radius="10px" />
+      <Cover albumId={track.album.id} hasCover={track.hasCover} rev={track.coverRev} size="44px" radius="10px" />
       <div class="meta">
         <a class="title" href={`/albums/${track.album.id}`}>{track.title}</a>
         <a class="artist" href={`/artists/${track.artist.id}`}>{track.artist.name}</a>

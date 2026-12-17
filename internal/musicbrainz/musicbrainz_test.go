@@ -181,3 +181,43 @@ func TestRateLimit(t *testing.T) {
 		t.Errorf("4 requests took %v, limit not applied", d)
 	}
 }
+
+func TestReleasesOfGroup(t *testing.T) {
+	var offsets []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/ws/2/release" || q.Get("release-group") != "rg1" || q.Get("limit") != "100" {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		offsets = append(offsets, q.Get("offset"))
+		// 150 releases in two pages.
+		var b strings.Builder
+		n := 100
+		if q.Get("offset") == "100" {
+			n = 50
+		}
+		b.WriteString(`{"release-count":150,"release-group-offset":0,"releases":[`)
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(`{"id":"r` + q.Get("offset") + `-` + strings.Repeat("x", i%3) + `","status":"Official","country":"US","date":"2017-04-14",` +
+				`"disambiguation":"clean","packaging":"Jewel Case","cover-art-archive":{"artwork":true,"front":true,"back":false,"count":2}}`)
+		}
+		b.WriteString(`]}`)
+		_, _ = w.Write([]byte(b.String()))
+	}))
+	defer srv.Close()
+	c := New(Options{BaseURL: srv.URL})
+	rels, err := c.ReleasesOfGroup(context.Background(), "rg1")
+	if err != nil || len(rels) != 150 {
+		t.Fatalf("releases: %d %v", len(rels), err)
+	}
+	if strings.Join(offsets, ",") != "0,100" {
+		t.Errorf("offsets %v", offsets)
+	}
+	r := rels[0]
+	if r.Disambiguation != "clean" || r.Country != "US" || !r.CoverArt.Front || r.CoverArt.Count != 2 || r.Packaging != "Jewel Case" {
+		t.Errorf("release: %+v", r)
+	}
+}

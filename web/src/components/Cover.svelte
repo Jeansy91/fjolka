@@ -1,16 +1,18 @@
 <script lang="ts">
   import { coverSrcset, coverUrl } from "../lib/api";
+  import { covers } from "../lib/covers.svelte";
 
   // Shows album art, with a geometric placeholder in theme colours until
   // (or instead of, if missing) the real image is loaded.
   let {
     albumId,
     hasCover,
+    rev,
     size = "100%",
     radius = "var(--fj-radius-cover)",
     alt = "",
     sizes,
-  }: { albumId: number; hasCover: boolean; size?: string; radius?: string; alt?: string; sizes?: string } = $props();
+  }: { albumId: number; hasCover: boolean; rev?: number; size?: string; radius?: string; alt?: string; sizes?: string } = $props();
 
   // How wide the image is shown, so the browser can pick a thumbnail.
   // Fixed pixel sizes speak for themselves; grids pass a hint.
@@ -25,11 +27,14 @@
   ];
   const v = $derived(variants[albumId % variants.length]);
 
+  const version = $derived(covers.rev(albumId, rev));
+
   let loaded = $state(false);
   let failed = $state(false);
   // Reset when the component is reused for another album.
   $effect(() => {
     albumId;
+    version;
     loaded = false;
     failed = false;
   });
@@ -41,8 +46,8 @@
   {/if}
   {#if hasCover && !failed}
     <img
-      src={coverUrl(albumId, 256)}
-      srcset={coverSrcset(albumId)}
+      src={coverUrl(albumId, 256, version)}
+      srcset={coverSrcset(albumId, version)}
       sizes={shownSizes}
       {alt}
       loading="lazy"

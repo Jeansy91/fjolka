@@ -64,6 +64,7 @@
       <Cover
         albumId={artist.coverAlbumId ?? artist.id}
         hasCover={artist.coverAlbumId !== null}
+        rev={artist.coverRev}
         size="clamp(140px, 18vw, 220px)"
         sizes="220px"
         radius="50%"

@@ -151,16 +151,29 @@ type Medium struct {
 }
 
 type Release struct {
-	ID           string       `json:"id"`
-	Title        string       `json:"title"`
-	Status       string       `json:"status"`
-	Date         string       `json:"date"`
-	Country      string       `json:"country"`
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Status  string `json:"status"`
+	Date    string `json:"date"`
+	Country string `json:"country"`
+	// Disambiguation tells editions apart, e.g. "clean" or "explicit".
+	Disambiguation string `json:"disambiguation"`
+	Packaging      string `json:"packaging"`
+	// CoverArt says whether the Cover Art Archive has images for the release.
+	CoverArt     CoverArt     `json:"cover-art-archive"`
 	Score        int          `json:"score"` // search results only
 	TrackCount   int          `json:"track-count"`
 	ArtistCredit []Credit     `json:"artist-credit"`
 	ReleaseGroup ReleaseGroup `json:"release-group"`
 	Media        []Medium     `json:"media"`
+}
+
+// CoverArt is the "cover-art-archive" summary of a release.
+type CoverArt struct {
+	Artwork bool `json:"artwork"`
+	Front   bool `json:"front"`
+	Back    bool `json:"back"`
+	Count   int  `json:"count"`
 }
 
 // Year returns the release year, or 0 if the date is missing.
@@ -234,6 +247,32 @@ func (c *Client) Release(ctx context.Context, mbid string) (*Release, error) {
 		return nil, err
 	}
 	return &r, nil
+}
+
+// maxGroupPages limits paging through the releases of one release group.
+const maxGroupPages = 5
+
+// ReleasesOfGroup lists the releases of a release group (editions, countries,
+// formats), with their status, date, country, disambiguation and whether the
+// Cover Art Archive has a front image. It pages through at most 500 releases.
+func (c *Client) ReleasesOfGroup(ctx context.Context, groupMBID string) ([]Release, error) {
+	const limit = 100
+	var all []Release
+	for page := 0; page < maxGroupPages; page++ {
+		q := url.Values{"release-group": {groupMBID}, "limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(page * limit)}}
+		var out struct {
+			Count    int       `json:"release-count"`
+			Releases []Release `json:"releases"`
+		}
+		if err := c.get(ctx, "/ws/2/release", q, &out); err != nil {
+			return nil, err
+		}
+		all = append(all, out.Releases...)
+		if len(out.Releases) < limit || len(all) >= out.Count {
+			break
+		}
+	}
+	return all, nil
 }
 
 func search(query string, limit int) url.Values {

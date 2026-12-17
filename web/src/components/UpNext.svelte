@@ -98,7 +98,7 @@
             <Icon name="grip" />
           </button>
           <button type="button" class="song" onclick={() => player.playAt(index)}>
-            <Cover albumId={t.album.id} hasCover={t.hasCover} size="44px" radius="10px" />
+            <Cover albumId={t.album.id} hasCover={t.hasCover} rev={t.coverRev} size="44px" radius="10px" />
             <span class="meta">
               <span class="title">{t.title}</span>
               <span class="muted small">{t.artist.name}</span>

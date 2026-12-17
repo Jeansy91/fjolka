@@ -20,6 +20,7 @@ import (
 	"github.com/klauspost/compress/gzhttp"
 	"go.senan.xyz/taglib"
 
+	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
@@ -33,6 +34,7 @@ type Server struct {
 	lib     *library.Library
 	scanner *scanner.Scanner
 	meta    *metadata.Matcher
+	art     *artwork.Service
 	auth    *auth.Service
 	tc      *transcode.Service
 	img     *imaging.Service
@@ -51,7 +53,10 @@ type Deps struct {
 	Scanner *scanner.Scanner
 	// Metadata is optional; without it the metadata endpoints answer 404.
 	Metadata *metadata.Matcher
-	Auth     *auth.Service
+	// Artwork is optional; without it only covers from the music folder are
+	// served and the artwork endpoints answer 404.
+	Artwork *artwork.Service
+	Auth    *auth.Service
 	// Transcoder is optional; without it only original files are served.
 	Transcoder *transcode.Service
 	// Images is optional; without it covers are served at full size.
@@ -68,7 +73,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	return &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx,
 	}
 }
@@ -108,6 +113,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/search", s.authed(s.search))
 	api.HandleFunc("GET /api/scan", s.authed(s.scanStatus))
 	api.HandleFunc("GET /api/metadata/status", s.authed(s.metadataStatus))
+	api.HandleFunc("GET /api/albums/{id}/cover/candidates", s.authed(s.coverCandidates))
 	api.HandleFunc("GET /api/tracks/{id}/lyrics", s.authed(s.trackLyrics))
 	api.HandleFunc("POST /api/plays", s.authed(s.recordPlay))
 	api.HandleFunc("GET /api/plays", s.authed(s.history))
@@ -119,6 +125,10 @@ func (s *Server) Handler() http.Handler {
 	// Admin only.
 	api.HandleFunc("POST /api/scan", s.admin(s.startScan))
 	api.HandleFunc("POST /api/metadata/match", s.admin(s.startMatching))
+	api.HandleFunc("PUT /api/albums/{id}/cover", s.admin(s.setCover))
+	api.HandleFunc("GET /api/settings/artwork", s.admin(s.artworkSettings))
+	api.HandleFunc("PUT /api/settings/artwork", s.admin(s.setArtworkSettings))
+	api.HandleFunc("POST /api/artwork/run", s.admin(s.runArtwork))
 	api.HandleFunc("GET /api/users", s.admin(s.listUsers))
 	api.HandleFunc("POST /api/users", s.admin(s.createUser))
 	api.HandleFunc("PATCH /api/users/{id}", s.admin(s.updateUser))
@@ -132,6 +142,7 @@ func (s *Server) Handler() http.Handler {
 	// so they bypass the gzip wrapper.
 	root.HandleFunc("GET /api/tracks/{id}/stream", s.authed(s.stream))
 	root.HandleFunc("GET /api/albums/{id}/cover", s.authed(s.cover))
+	root.HandleFunc("GET /api/albums/{id}/cover/candidates/{candidate}/preview", s.authed(s.coverPreview))
 	root.Handle("/api/", gzhttp.GzipHandler(api))
 	if s.webDir != "" {
 		root.Handle("/", gzhttp.GzipHandler(s.static()))
@@ -324,7 +335,20 @@ func (s *Server) metadataStatus(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, r, st)
+	out := struct {
+		metadata.Status
+		// Artwork is the cover art job, which runs after matching.
+		Artwork *artwork.Status `json:"artwork,omitempty"`
+	}{Status: st}
+	if s.art != nil {
+		as, err := s.art.Status(r.Context())
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		out.Artwork = &as
+	}
+	writeJSON(w, r, out)
 }
 
 // startMatching starts a MusicBrainz matching run. The optional JSON body
@@ -482,21 +506,34 @@ func (s *Server) trackLyrics(w http.ResponseWriter, r *http.Request) {
 
 var imageTypes = map[string]string{".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 
-// cover serves a folder image, or the art embedded in an audio file.
-// With ?size=64|128|256|512 it sends a square WebP thumbnail instead.
+// cover serves the album's cover: a downloaded image if one was chosen,
+// else a folder image or the art embedded in an audio file.
+// With ?size=64|128|256|512 it sends a square WebP thumbnail instead. A
+// "v" parameter (the cover revision) only busts caches.
 func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	path, err := s.lib.AlbumCover(r.Context(), id)
+	c, err := s.lib.AlbumCover(r.Context(), id)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	path, ok = s.libraryPath(path)
-	if !ok {
+	if p := s.art.File(c.Art); p != "" {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			s.serveImage(w, r, p, fi, r.URL.Query().Get("v") != "")
+			return
+		}
+	}
+	s.serveLocalCover(w, r, c.Local)
+}
+
+// serveLocalCover serves a cover from the music folder.
+func (s *Server) serveLocalCover(w http.ResponseWriter, r *http.Request, local string) {
+	path, ok := s.libraryPath(local)
+	if !ok || local == "" {
 		writeError(w, http.StatusNotFound, "cover missing")
 		return
 	}
@@ -505,6 +542,13 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "cover missing")
 		return
 	}
+	s.serveImage(w, r, path, fi, false)
+}
+
+// serveImage sends the image at path, or a thumbnail of it. immutable
+// tells browsers the URL never changes its content (downloaded covers are
+// named after their content and the URL carries the revision).
+func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, path string, fi os.FileInfo, immutable bool) {
 	px, _ := strconv.Atoi(r.URL.Query().Get("size"))
 	if px != 0 && !imaging.ValidSize(px) {
 		writeError(w, http.StatusBadRequest, "size must be one of 64, 128, 256, 512")
@@ -518,7 +562,11 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 			scaled = p
 		}
 	}
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if immutable {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	}
 	etag := strconv.FormatInt(fi.ModTime().UnixMicro(), 36) + "-" + strconv.FormatInt(fi.Size(), 36)
 	if scaled != "" {
 		etag += "-" + strconv.Itoa(px)
@@ -539,7 +587,7 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 	}
 	ext := strings.ToLower(filepath.Ext(path))
 	if ct, ok := imageTypes[ext]; ok {
-		f, err := os.Open(path) //nolint:gosec // confined to the music folder by libraryPath
+		f, err := os.Open(path) //nolint:gosec // library path or the artwork cache
 		if err != nil {
 			writeError(w, http.StatusNotFound, "cover missing")
 			return

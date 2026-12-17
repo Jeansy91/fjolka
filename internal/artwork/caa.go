@@ -1,0 +1,99 @@
+package artwork
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// DefaultCoverArtURL is the Cover Art Archive.
+const DefaultCoverArtURL = "https://coverartarchive.org"
+
+// CAA is a client for the Cover Art Archive. It needs no key and has no
+// strict rate limit; callers fetch releases one after another.
+type CAA struct {
+	base string
+	ua   string
+	http *http.Client
+}
+
+// NewCAA creates the client; baseURL empty means the public service.
+func NewCAA(baseURL, version string) *CAA {
+	if baseURL == "" {
+		baseURL = DefaultCoverArtURL
+	}
+	return &CAA{base: strings.TrimRight(baseURL, "/"), ua: userAgent(version), http: newHTTP(20 * time.Second)}
+}
+
+// Image is a front cover of a release.
+type Image struct {
+	ID       string
+	Comment  string
+	Approved bool
+	// URL is the version to download: 1200 px, else 500 px, else the original.
+	URL string
+	// Width is the size of URL if it is a thumbnail (1200 or 500), else 0.
+	Width int
+	// Preview is a small version for lists (500 px, else 250 px, else URL).
+	Preview string
+}
+
+type caaRelease struct {
+	Images []struct {
+		ID         string            `json:"id"`
+		Image      string            `json:"image"`
+		Comment    string            `json:"comment"`
+		Approved   bool              `json:"approved"`
+		Front      bool              `json:"front"`
+		Back       bool              `json:"back"`
+		Types      []string          `json:"types"`
+		Thumbnails map[string]string `json:"thumbnails"`
+	} `json:"images"`
+}
+
+// Fronts returns the front images of a release, in the Cover Art Archive's
+// order. A release without artwork gives ErrNotFound.
+func (c *CAA) Fronts(ctx context.Context, releaseMBID string) ([]Image, error) {
+	var r caaRelease
+	if err := getJSON(ctx, c.http, c.ua, c.base+"/release/"+url.PathEscape(releaseMBID), &r); err != nil {
+		return nil, err
+	}
+	var out []Image
+	for _, im := range r.Images {
+		front := im.Front
+		for _, t := range im.Types {
+			front = front || strings.EqualFold(t, "front")
+		}
+		if !front || im.Back && !im.Front {
+			continue
+		}
+		img := Image{ID: im.ID, Comment: im.Comment, Approved: im.Approved}
+		for _, size := range []int{1200, 500} {
+			if u := im.Thumbnails[strconv.Itoa(size)]; u != "" {
+				img.URL, img.Width = u, size
+				break
+			}
+		}
+		if img.URL == "" {
+			img.URL = im.Image
+		}
+		if img.URL == "" {
+			continue
+		}
+		for _, k := range []string{"500", "250", "large", "small"} {
+			if u := im.Thumbnails[k]; u != "" {
+				img.Preview = u
+				break
+			}
+		}
+		if img.Preview == "" {
+			img.Preview = img.URL
+		}
+		img.URL, img.Preview = upgrade(c.base, img.URL), upgrade(c.base, img.Preview)
+		out = append(out, img)
+	}
+	return out, nil
+}

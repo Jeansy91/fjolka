@@ -1,12 +1,13 @@
 <script lang="ts">
   // "⋯" menu for one or more songs: play next or add to the queue.
+  // With onchangecover (admins, on an album page) it also offers "Change cover".
   import { m } from "../lib/paraglide/messages.js";
   import type { Track } from "../lib/api";
   import { player } from "../lib/player.svelte";
   import { toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
 
-  let { tracks, label }: { tracks: Track[]; label: string } = $props();
+  let { tracks, label, onchangecover }: { tracks: Track[]; label: string; onchangecover?: () => void } = $props();
   let open = $state(false);
   let root: HTMLDivElement;
 
@@ -47,6 +48,16 @@
     <div class="menu card" role="menu">
       <button role="menuitem" type="button" onclick={() => act(true)}><Icon name="playnext" />{m.play_next()}</button>
       <button role="menuitem" type="button" onclick={() => act(false)}><Icon name="queue" />{m.add_to_queue()}</button>
+      {#if onchangecover}
+        <button
+          role="menuitem"
+          type="button"
+          onclick={() => {
+            open = false;
+            onchangecover();
+          }}><Icon name="image" />{m.cover_change()}</button
+        >
+      {/if}
     </div>
   {/if}
 </div>

@@ -88,7 +88,7 @@
           </div>
           {#if find}
             <div class="fresh-album">
-              <Cover albumId={find.id} hasCover={find.hasCover} size="112px" />
+              <Cover albumId={find.id} hasCover={find.hasCover} rev={find.coverRev} size="112px" />
               <div class="fresh-meta">
                 <h2 id="fresh-title"><a href={`/albums/${find.id}`}>{find.title}</a></h2>
                 <div>
