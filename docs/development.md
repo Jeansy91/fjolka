@@ -139,8 +139,9 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/albums/{id}/cover?size=&v=` | Cover image (a chosen online cover, else the local one); with `size` 64, 128, 256 or 512 a square WebP thumbnail. `v` is the album's `coverRev`: a new value busts caches, and with online art the answer is cached as immutable |
 | `GET /api/albums/{id}/cover/candidates` | Covers the album could have, live: the local one and online ones, see below |
 | `PUT /api/albums/{id}/cover` | Admin: `{"candidate": "<id>"}`, `{"source": "local"}` or `{"source": "auto"}` |
-| `GET/PUT /api/settings/artwork` | Admin: `{"preference": "clean"\|"fill"\|"local"}`, plus `fanart` (key set) and `online` |
+| `GET/PUT /api/settings/artwork` | Admin: `{"preference": "clean"\|"fill"\|"local", "maxSize": 0\|500\|600\|800\|1000\|1200\|1400}` (PUT takes either or both), plus `fanart` (key set) and `online`. `maxSize` is the longest edge in px that downloaded covers are scaled to (0 = no limit) |
 | `POST /api/artwork/run` | Admin: run the artwork job now |
+| `POST /api/artwork/shrink` | Admin: downscale stored downloaded covers to `maxSize` in the background (progress in `artwork.shrink` of the metadata status) |
 | `GET /api/tracks/{id}/stream` | Original audio file, supports `Range` |
 | `GET /api/tracks/{id}/stream?format=opus\|aac\|mp3&bitrate=&start=` | Transcoded audio, see below |
 | `GET /api/tracks/{id}/lyrics` | Lyrics, see below |

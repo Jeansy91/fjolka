@@ -37,6 +37,8 @@ type Image struct {
 	URL string
 	// Width is the size of URL if it is a thumbnail (1200 or 500), else 0.
 	Width int
+	// Small is the 500 px thumbnail, "" if there is none.
+	Small string
 	// Preview is a small version for lists (500 px, else 250 px, else URL).
 	Preview string
 }
@@ -83,6 +85,7 @@ func (c *CAA) fronts(ctx context.Context, path string) ([]Image, error) {
 			continue
 		}
 		img := Image{ID: string(im.ID), Comment: im.Comment, Approved: im.Approved}
+		img.Small = im.Thumbnails["500"]
 		for _, size := range []int{1200, 500} {
 			if u := im.Thumbnails[strconv.Itoa(size)]; u != "" {
 				img.URL, img.Width = u, size
@@ -104,7 +107,7 @@ func (c *CAA) fronts(ctx context.Context, path string) ([]Image, error) {
 		if img.Preview == "" {
 			img.Preview = img.URL
 		}
-		img.URL, img.Preview = upgrade(c.base, img.URL), upgrade(c.base, img.Preview)
+		img.URL, img.Preview, img.Small = upgrade(c.base, img.URL), upgrade(c.base, img.Preview), upgrade(c.base, img.Small)
 		out = append(out, img)
 	}
 	return out, nil

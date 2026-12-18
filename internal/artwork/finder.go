@@ -169,13 +169,13 @@ func (f *Finder) caaTimeout() time.Duration {
 // without asking the JSON endpoint; the size is unknown.
 func (c *CAA) redirectCandidate(rel musicbrainz.Release, q Query) Candidate {
 	id := url.PathEscape(rel.ID)
-	return caaCandidate(Image{URL: c.base + "/release/" + id + "/front-1200", Preview: c.base + "/release/" + id + "/front-500"}, rel, q)
+	return caaCandidate(Image{URL: c.base + "/release/" + id + "/front-1200", Preview: c.base + "/release/" + id + "/front-500", Small: c.base + "/release/" + id + "/front-500"}, rel, q)
 }
 
 func caaCandidate(im Image, rel musicbrainz.Release, q Query) Candidate {
 	return Candidate{
 		ID: MakeID(SourceCAA, im.URL), Source: SourceCAA, URL: im.URL, PreviewURL: im.Preview,
-		Width: im.Width, Height: im.Width,
+		Width: im.Width, Height: im.Width, smallURL: im.Small,
 		ReleaseMBID: rel.ID, Country: rel.Country, Date: rel.Date, Disambiguation: rel.Disambiguation, Status: rel.Status,
 		Comment: im.Comment, Approved: im.Approved,
 		Clean: CleanOf(rel.Disambiguation, im.Comment), Mine: rel.ID != "" && strings.EqualFold(rel.ID, q.Release),

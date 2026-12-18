@@ -151,6 +151,13 @@ func (s *Service) onlineSource(ctx context.Context, a albumRow, source string) (
 	if err != nil {
 		return nil, err
 	}
+	if source == SourceApple || source == SourceFanart {
+		// The size of these images isn't in the answer; it is cached with them.
+		s.probeSizes(ctx, cands)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
 	s.mu.Lock()
 	if len(s.cache) >= maxCached {
 		var oldest cacheKey
@@ -332,7 +339,11 @@ func (s *Service) Choose(ctx context.Context, albumID int64, id string) error {
 	if err != nil {
 		return err
 	}
-	name, err := s.download(ctx, c.URL)
+	limit, err := s.MaxSize(ctx)
+	if err != nil {
+		return err
+	}
+	name, err := s.download(ctx, downloadURL(c, limit), limit)
 	if err != nil {
 		return err
 	}

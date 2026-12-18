@@ -476,10 +476,10 @@ func TestCandidatesOffline(t *testing.T) {
 func TestDownloadRejectsNonImages(t *testing.T) {
 	e := newEnv(t, "")
 	// The fake answers unknown paths with 404; a JSON document is no image either.
-	if _, err := e.svc.download(context.Background(), e.URL+"/ws/2/release?release-group="+rgNothing); !errors.Is(err, ErrNotImage) {
+	if _, err := e.svc.download(context.Background(), e.URL+"/ws/2/release?release-group="+rgNothing, 0); !errors.Is(err, ErrNotImage) {
 		t.Errorf("json as image: %v", err)
 	}
-	if _, err := e.svc.download(context.Background(), e.URL+"/missing.png"); err == nil {
+	if _, err := e.svc.download(context.Background(), e.URL+"/missing.png", 0); err == nil {
 		t.Error("404 accepted")
 	}
 	if files(t, e.dir) != 0 {

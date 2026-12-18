@@ -1,6 +1,6 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, accountError, ApiError, type AppPassword, type ArtworkSettings, type CoverPreference, type DiscoverySettings, type DiscoveryStatus, type MetadataStatus, type RequestOverride, type RequestSettings, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
+  import { api, accountError, ApiError, type AppPassword, COVER_MAX_SIZES, type ArtworkSettings, type CoverPreference, type DiscoverySettings, type DiscoveryStatus, type MetadataStatus, type RequestOverride, type RequestSettings, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
   import { number } from "../lib/format";
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
@@ -186,7 +186,7 @@
       } catch {
         /* ignore */
       }
-      if (!stopped) timer = setTimeout(poll, scan?.running || meta?.running || meta?.artwork?.running || meta?.artistInfo?.running || disc?.running ? 1000 : 10000);
+      if (!stopped) timer = setTimeout(poll, scan?.running || meta?.running || meta?.artwork?.running || meta?.artwork?.shrink?.running || meta?.artistInfo?.running || disc?.running ? 1000 : 10000);
     };
     poll();
     return () => {
@@ -206,6 +206,40 @@
   let artSettings = $state<ArtworkSettings | null>(null);
   $effect(() => {
     if (active === "library") api.artworkSettings().then((a) => (artSettings = a)).catch(() => {});
+  });
+  // The cover check's minimum resolution, to warn when the size limit is below it.
+  let coverCheckMin = $state(0);
+  $effect(() => {
+    if (active === "library") api.coverCheckStatus().then((c) => (coverCheckMin = c.settings.minSize)).catch(() => {});
+  });
+  async function setMaxSize(e: Event) {
+    const v = Number((e.currentTarget as HTMLSelectElement).value);
+    try {
+      artSettings = await api.setArtworkMaxSize(v);
+      toast.show(m.saved());
+    } catch {
+      toast.show(m.error_generic());
+    }
+  }
+  async function shrinkCovers() {
+    try {
+      await api.shrinkArtwork();
+      shrinkWasRunning = true;
+    } catch {
+      toast.show(m.cover_shrink_failed());
+    }
+    meta = await api.metadataStatus().catch(() => meta);
+  }
+  // Tell the admin when a shrink pass that was running has finished.
+  let shrinkWasRunning = false;
+  $effect(() => {
+    const sh = meta?.artwork?.shrink;
+    if (!sh) return;
+    if (sh.running) shrinkWasRunning = true;
+    else if (shrinkWasRunning) {
+      shrinkWasRunning = false;
+      toast.show(sh.error ? m.cover_shrink_failed() : sh.shrunk > 0 ? m.cover_shrink_done({ count: number(sh.albums, prefs.locale) }) : m.cover_shrink_none());
+    }
   });
   const coverPrefs: CoverPreference[] = ["clean", "fill", "local"];
   const coverPrefText: Record<CoverPreference, () => [string, string]> = {
@@ -702,6 +736,26 @@
               </div>
               <small class="muted">{coverPrefText[artSettings.preference]()[1]}</small>
             </fieldset>
+            <label class="maxsize">
+              <span>{m.cover_max_size_label()}</span>
+              <select value={String(artSettings.maxSize)} onchange={setMaxSize}>
+                {#each COVER_MAX_SIZES as px (px)}
+                  <option value={String(px)}>{px === 0 ? m.cover_max_size_original() : m.cover_max_size_px({ px: number(px, prefs.locale) })}</option>
+                {/each}
+              </select>
+              <small class="muted">{m.cover_max_size_hint()}</small>
+            </label>
+            {#if artSettings.maxSize > 0 && coverCheckMin > artSettings.maxSize}
+              <p class="muted">{m.cover_max_size_warn({ min: number(coverCheckMin, prefs.locale) })}</p>
+            {/if}
+            {#if meta?.artwork?.shrink?.running}
+              <p class="muted num" role="status">{m.cover_shrink_running({ done: number(meta.artwork.shrink.processed, prefs.locale), total: number(meta.artwork.shrink.total, prefs.locale) })}</p>
+            {/if}
+            <div class="row">
+              <button type="button" class="btn btn-quiet shrinkbtn" disabled={artSettings.maxSize === 0 || meta?.artwork?.shrink?.running} onclick={shrinkCovers}>
+                {m.cover_shrink_run()}
+              </button>
+            </div>
             <p class="muted">{artSettings.fanart ? m.cover_fanart_on() : m.cover_fanart_off()}</p>
             {#if meta?.artwork}
               {@const art = meta.artwork}
@@ -1066,6 +1120,20 @@
     font-size: 14px;
     padding: 0;
     margin-bottom: 10px;
+  }
+  .maxsize {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-weight: 600;
+    font-size: 14px;
+    align-items: flex-start;
+  }
+  .btn.shrinkbtn {
+    background: var(--fj-bg);
+  }
+  .maxsize select {
+    width: 160px;
   }
   .choices {
     display: flex;

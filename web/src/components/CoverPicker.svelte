@@ -55,9 +55,11 @@
       });
   }
 
+  let maxSize = $state(0);
   onMount(() => {
     dialog.showModal();
     for (const s of SOURCES) load(s);
+    api.artworkSettings().then((a) => (maxSize = a.maxSize)).catch(() => {});
     return () => {
       for (const c of Object.values(controllers)) c?.abort();
     };
@@ -142,7 +144,10 @@
   </header>
 
   <div class="body">
-    <p class="muted hint">{m.cover_picker_hint()}</p>
+    <p class="muted hint">
+      {m.cover_picker_hint()}
+      {#if maxSize > 0}{m.cover_picker_max({ px: String(maxSize) })}{/if}
+    </p>
 
     <div class="progress muted" class:on={searching.length > 0} role="status" aria-live="polite">
       {#if searching.length}
