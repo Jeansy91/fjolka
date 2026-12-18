@@ -371,3 +371,36 @@ func TestSearchRecordings(t *testing.T) {
 		t.Errorf("releases: %+v", r.Releases)
 	}
 }
+
+func TestArtistGenres(t *testing.T) {
+	const withGenres = "a74b1b7f-71a5-4011-9441-d0b5e4122711"
+	const onlyTags = "b74b1b7f-71a5-4011-9441-d0b5e4122711"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.RawQuery, "inc=genres+tags") {
+			t.Errorf("inc not sent as plus-separated list: %s", r.URL.RawQuery)
+		}
+		switch r.URL.Path {
+		case "/ws/2/artist/" + withGenres:
+			_, _ = w.Write([]byte(`{"id":"x","genres":[{"name":"art rock","count":3},{"name":"alternative rock","count":11}],
+			 "tags":[{"name":"seen live","count":50}]}`))
+		case "/ws/2/artist/" + onlyTags:
+			_, _ = w.Write([]byte(`{"id":"x","genres":[],"tags":[{"name":"british","count":0},{"name":"metal","count":4}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := New(Options{BaseURL: srv.URL})
+
+	got, err := c.ArtistGenres(context.Background(), withGenres)
+	if err != nil || len(got) != 2 || got[0].Name != "alternative rock" || got[0].Count != 11 {
+		t.Errorf("genres: %+v %v", got, err)
+	}
+	got, err = c.ArtistGenres(context.Background(), onlyTags)
+	if err != nil || len(got) != 1 || got[0].Name != "metal" {
+		t.Errorf("tags as fallback: %+v %v", got, err)
+	}
+	if _, err := c.ArtistGenres(context.Background(), "00000000-0000-0000-0000-000000000000"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown id: %v", err)
+	}
+}

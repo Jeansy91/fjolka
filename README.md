@@ -34,6 +34,7 @@ The screenshots show a made-up demo library.
 - Artist biographies and photos from Wikipedia
 - Similarity graph from ListenBrainz, Last.fm and your own listening
 - Song and artist radio, daily mixes and a discovery mix, with a reason for every song
+- Theme playlists: name a theme ("Metal", "Kinderlieder") and get a dynamic playlist shaped by your likes and plays, plus ready-made genre playlists
 - Discovery range control: from favourites to uncharted
 - Wishes and requests per profile, with optional admin approval and a quota
 - Downloads: Prowlarr search, qBittorrent and SABnzbd, quality profiles and upgrades

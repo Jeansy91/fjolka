@@ -1,5 +1,7 @@
 // Typed client for the Fjolka JSON API.
 
+import { getLocale } from "./paraglide/runtime.js";
+
 export interface Ref {
   id: number;
   name: string;
@@ -302,6 +304,41 @@ export interface Mix {
 
 export interface MixDetail extends Mix {
   tracks: { track: Track; reason: RadioReason }[];
+}
+
+/** A theme playlist: "custom" ones the person named, "genre" ones are made for them ("For you"). */
+export interface Theme {
+  id: number;
+  kind: "custom" | "genre";
+  name: string;
+  query: string;
+  /** Genres it matched, readable, max about 6. */
+  terms: string[];
+  albums: Mix["albums"];
+  trackCount: number;
+  durationMs: number;
+  /** Accent colour 0..5. */
+  palette: number;
+  rangeUsed: number;
+  refreshedAt: string;
+}
+
+export interface ThemeDetail extends Theme {
+  tracks: { track: Track; reason: RadioReason }[];
+}
+
+export interface ThemePreview {
+  query: string;
+  name: string;
+  themeKey: string | null;
+  terms: { label: string; tracks: number }[];
+  trackCount: number;
+  artistCount: number;
+}
+
+export interface ThemeSuggestion {
+  key: string;
+  name: string;
 }
 
 /** A playlist without its songs. */
@@ -1170,6 +1207,20 @@ export const api = {
     get<{ items: RadioStation[]; more: boolean }>(`/api/radio/stations/liked${qs({ offset, limit })}`, signal),
   mixes: (signal?: AbortSignal) => get<{ items: Mix[] }>("/api/mixes", signal).then((r) => r.items),
   mix: (id: number, signal?: AbortSignal) => get<MixDetail>(`/api/mixes/${id}`, signal),
+  themes: (signal?: AbortSignal) =>
+    get<{ forYou: Theme[]; mine: Theme[]; suggestions: ThemeSuggestion[] }>(`/api/themes${qs({ lang: getLocale() })}`, signal),
+  themePreview: (q: string, signal?: AbortSignal) =>
+    get<ThemePreview>(`/api/themes/preview${qs({ q, lang: getLocale() })}`, signal),
+  createTheme: (query: string, name?: string) =>
+    request<ThemeDetail>("POST", `/api/themes${qs({ lang: getLocale() })}`, { query, name }),
+  theme: (id: number, signal?: AbortSignal) => get<ThemeDetail>(`/api/themes/${id}${qs({ lang: getLocale() })}`, signal),
+  refreshTheme: (id: number) => request<ThemeDetail>("POST", `/api/themes/${id}/refresh${qs({ lang: getLocale() })}`),
+  renameTheme: (id: number, name: string) =>
+    request<Theme>("PATCH", `/api/themes/${id}${qs({ lang: getLocale() })}`, { name }),
+  deleteTheme: (id: number) => request<void>("DELETE", `/api/themes/${id}`),
+  keepTheme: (id: number) => request<Theme>("POST", `/api/themes/${id}/keep${qs({ lang: getLocale() })}`),
+  themeToPlaylist: (id: number, name?: string) =>
+    request<{ playlistId: number }>("POST", `/api/themes/${id}/playlist${qs({ lang: getLocale() })}`, { name }),
   freshAlbums: (limit: number, signal?: AbortSignal) =>
     get<{ items: FreshAlbum[] }>(`/api/discover/fresh${qs({ limit })}`, signal).then((r) => r.items),
   setDiscoveryRange: (discoveryRange: number) => request<User>("PATCH", "/api/me", { discoveryRange }),

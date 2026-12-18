@@ -49,6 +49,12 @@ type fakes struct {
 	lfTracks map[string]string
 	// keys collects the api_key values seen.
 	keys map[string]bool
+	// mbGenres is the MusicBrainz artist answer by MBID; missing means 404.
+	mbGenres map[string]string
+	// mbFail makes MusicBrainz answer 500 for this MBID.
+	mbFail map[string]bool
+	// lfTags is the Last.fm artist.getTopTags answer by artist name (or MBID).
+	lfTags map[string]string
 }
 
 func (f *fakes) count(k string) int {
@@ -69,7 +75,8 @@ func (f *fakes) total() int {
 
 func newFakes(t *testing.T) *fakes {
 	f := &fakes{hits: map[string]int{}, similar: map[string]string{}, top: map[string]string{}, lbFail: map[string]bool{},
-		lfArtists: map[string]string{}, lfTracks: map[string]string{}, keys: map[string]bool{}}
+		lfArtists: map[string]string{}, lfTracks: map[string]string{}, keys: map[string]bool{},
+		mbGenres: map[string]string{}, mbFail: map[string]bool{}, lfTags: map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/labs/similar-artists/json", func(w http.ResponseWriter, r *http.Request) {
 		seed := r.URL.Query().Get("artist_mbids")
@@ -98,6 +105,22 @@ func newFakes(t *testing.T) *fakes {
 		}
 		_, _ = io.WriteString(w, body)
 	})
+	mux.HandleFunc("/mb/ws/2/artist/", func(w http.ResponseWriter, r *http.Request) {
+		mbid := strings.TrimPrefix(r.URL.Path, "/mb/ws/2/artist/")
+		f.mu.Lock()
+		f.hits["mb-genres"]++
+		body, ok := f.mbGenres[mbid]
+		fail := f.mbFail[mbid]
+		f.mu.Unlock()
+		switch {
+		case fail:
+			w.WriteHeader(http.StatusInternalServerError)
+		case !ok:
+			http.NotFound(w, r)
+		default:
+			_, _ = io.WriteString(w, body)
+		}
+	})
 	mux.HandleFunc("/lf/", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		f.mu.Lock()
@@ -112,6 +135,13 @@ func newFakes(t *testing.T) *fakes {
 				ref = m
 			}
 			body, ok = f.lfArtists[ref]
+		case "artist.gettoptags":
+			f.hits["lf-tags"]++
+			ref := q.Get("artist")
+			if m := q.Get("mbid"); m != "" {
+				ref = m
+			}
+			body, ok = f.lfTags[ref]
 		case "track.getsimilar":
 			f.hits["lf-track"]++
 			body, ok = f.lfTracks[q.Get("artist")+"|"+q.Get("track")]

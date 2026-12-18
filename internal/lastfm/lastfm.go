@@ -185,6 +185,52 @@ func (c *Client) SimilarTracks(ctx context.Context, key, artist, track string, l
 	return list, nil
 }
 
+// Tag is a tag of an artist; Count is its weight from 0 to 100, relative to
+// the artist's most used tag.
+type Tag struct {
+	Name  string
+	Count int
+}
+
+// TopTags returns the most used tags of the artist with this MusicBrainz ID,
+// or of the one with this name when the ID is empty or unknown to Last.fm.
+// Unknown artists give an empty list.
+func (c *Client) TopTags(ctx context.Context, key, mbid, name string) ([]Tag, error) {
+	try := func(q url.Values) ([]Tag, bool, error) {
+		var out struct {
+			Top struct {
+				Tag []struct {
+					Name  string          `json:"name"`
+					Count json.RawMessage `json:"count"`
+				} `json:"tag"`
+			} `json:"toptags"`
+		}
+		found, err := c.call(ctx, key, "artist.gettoptags", q, &out)
+		if err != nil || !found {
+			return nil, found, err
+		}
+		list := make([]Tag, 0, len(out.Top.Tag))
+		for _, t := range out.Top.Tag {
+			n, _ := strconv.Atoi(strings.Trim(strings.TrimSpace(string(t.Count)), `"`))
+			if strings.TrimSpace(t.Name) != "" {
+				list = append(list, Tag{Name: t.Name, Count: min(max(n, 0), 100)})
+			}
+		}
+		return list, true, nil
+	}
+	if mbid != "" {
+		list, found, err := try(url.Values{"mbid": {mbid}, "autocorrect": {"1"}})
+		if err != nil || found || name == "" {
+			return list, err
+		}
+	}
+	if name == "" {
+		return nil, nil
+	}
+	list, _, err := try(url.Values{"artist": {name}, "autocorrect": {"1"}})
+	return list, err
+}
+
 // match reads a number or numeric string and limits it to 0..1.
 func match(raw json.RawMessage) float64 {
 	f, err := strconv.ParseFloat(strings.Trim(strings.TrimSpace(string(raw)), `"`), 64)
