@@ -459,7 +459,7 @@ scored by the share of the person's listening in the genre plus the size of the 
 and the first eight with at least 15 songs are kept. A genre that stays keeps its playlist ID. The person can't
 delete them, but keep one (a custom copy).
 
-**Storage and timing.** Migration `0023`: `theme_playlists` (kind `custom` or `genre`, name, query, catalogue
+**Storage and timing.** Migration `0024`: `theme_playlists` (kind `custom` or `genre`, name, query, catalogue
 key, matched genres, collage albums, range used, refreshed at) and `theme_tracks`. A person can have 30 custom
 themes. A theme is made anew when it is not from today (server time) or was made with another range, when
 opened or listed, on request, and at about 04:00 for people who played something in the last 14 days (the

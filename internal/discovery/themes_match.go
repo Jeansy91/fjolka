@@ -17,7 +17,7 @@ import (
 // memory; that gives the list of strings that belong to the theme. Then one
 // SQL query selects the tracks that carry one of them (or whose artist does,
 // or whose title or year fits an occasion or decade theme). The expression
-// indexes of migration 0023 serve the second step.
+// indexes of migration 0024 serve the second step.
 
 const (
 	// minGenreWeight: an artist genre counts for a track from this weight on
