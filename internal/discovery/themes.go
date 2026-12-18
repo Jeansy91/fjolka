@@ -733,7 +733,7 @@ func (e *Engine) buildTheme(ctx context.Context, userID int64, th theme, gm *gen
 	byID := map[int64]*tcand{}
 	for _, pool := range [][]*tcand{chosen.known, chosen.disc} {
 		for i, c := range pool {
-			c.cand.score = 1 - (float64(i)+0.5)/float64(len(pool)) + 0.04*e.jitter()
+			c.score = 1 - (float64(i)+0.5)/float64(len(pool)) + 0.04*e.jitter()
 			sel[c.id] = c.cand
 			byID[c.id] = c
 		}
@@ -755,7 +755,7 @@ func (e *Engine) buildTheme(ctx context.Context, userID int64, th theme, gm *gen
 	via := map[int64]string{}
 	var viaIDs []int64
 	for _, c := range order {
-		if v := byID[c.id].cand.via; v != 0 {
+		if v := byID[c.id].via; v != 0 {
 			viaIDs = append(viaIDs, v)
 		}
 	}

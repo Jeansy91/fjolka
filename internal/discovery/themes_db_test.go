@@ -232,7 +232,7 @@ func TestCreateThemeFollowsTheDiscoveryRange(t *testing.T) {
 			t.Errorf("range %d: %d tracks never played, want about %d", rng, share[rng], want)
 		}
 	}
-	if !(share[0] < share[1] && share[1] < share[2] && share[2] < share[3] && share[3] < share[4]) {
+	if share[0] >= share[1] || share[1] >= share[2] || share[2] >= share[3] || share[3] >= share[4] {
 		t.Errorf("the share of unplayed tracks should grow with the range: %v", share)
 	}
 }
