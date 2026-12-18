@@ -3,9 +3,12 @@ package artwork
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
@@ -99,9 +102,57 @@ func TestFindNothing(t *testing.T) {
 func TestFindReportsOutage(t *testing.T) {
 	f := newFakes(t)
 	f.failCAA = true
-	_, err := f.finder("").Find(context.Background(), Query{ReleaseGroup: rgDamn})
-	if err == nil {
-		t.Error("a failing Cover Art Archive must not look like 'no art'")
+	cands, err := f.finder("").Find(context.Background(), Query{ReleaseGroup: rgDamn})
+	if err != nil || len(cands) != 3 {
+		t.Errorf("releases with a front image must be offered by their redirect URLs: %v %v", cands, err)
+	}
+	// A failing release group lookup after a failing release list is still an error.
+	f.failMB = true
+	if _, err := f.finder("").Find(context.Background(), Query{ReleaseGroup: rgDamn}); err == nil {
+		t.Error("everything failing must not look like 'no art'")
+	}
+}
+
+func TestFindCAARedirectFallback(t *testing.T) {
+	f := newFakes(t)
+	f.failRelease = true
+	fd := f.finder("")
+	check := func(cands []Candidate) {
+		t.Helper()
+		if len(cands) != 3 {
+			t.Fatalf("want one candidate per release with a front image, got %+v", cands)
+		}
+		for _, c := range cands {
+			if c.Source != SourceCAA || c.ReleaseMBID == "" || c.Width != 0 || c.Height != 0 ||
+				c.URL != f.URL+"/release/"+c.ReleaseMBID+"/front-1200" || c.PreviewURL != f.URL+"/release/"+c.ReleaseMBID+"/front-500" {
+				t.Errorf("fallback candidate: %+v", c)
+			}
+		}
+	}
+	cands, err := fd.FindCAA(context.Background(), Query{ReleaseGroup: rgDamn, Release: relExplicit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(cands)
+	cands, err = fd.Find(context.Background(), Query{ReleaseGroup: rgDamn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(cands)
+
+	// A lookup cap that is already used up asks no release at all.
+	f2 := newFakes(t)
+	fd = f2.finder("")
+	fd.CAATimeout = time.Nanosecond
+	cands, err = fd.FindCAA(context.Background(), Query{ReleaseGroup: rgDamn})
+	if err != nil || len(cands) != 3 || f2.count("/release/") != 0 {
+		t.Errorf("timeout: %v %v, %d requests", cands, err, f2.count("/release/"))
+	}
+	// A cancelled caller is not a fallback case.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := f.finder("").FindCAA(ctx, Query{ReleaseGroup: rgDamn}); err == nil {
+		t.Error("cancelled context must be an error")
 	}
 }
 
@@ -141,7 +192,7 @@ func TestCAAClient(t *testing.T) {
 	f := newFakes(t)
 	c := NewCAA(f.URL, "test")
 	imgs, err := c.Fronts(context.Background(), relClean)
-	if err != nil || len(imgs) != 1 || imgs[0].Width != 1200 || imgs[0].Preview == "" || imgs[0].ID != "clean" {
+	if err != nil || len(imgs) != 1 || imgs[0].Width != 1200 || imgs[0].Preview == "" || imgs[0].ID != "40830094287" {
 		t.Errorf("%+v %v", imgs, err)
 	}
 	if _, err := c.Fronts(context.Background(), relNoFront); !errors.Is(err, ErrNotFound) {
@@ -153,7 +204,7 @@ func TestCAAGroupFronts(t *testing.T) {
 	f := newFakes(t)
 	c := NewCAA(f.URL, "test")
 	imgs, err := c.GroupFronts(context.Background(), rgDamn)
-	if err != nil || len(imgs) != 1 || imgs[0].Width != 1200 || imgs[0].ID != "group" {
+	if err != nil || len(imgs) != 1 || imgs[0].Width != 1200 || imgs[0].ID != "40830094287" {
 		t.Errorf("%+v %v", imgs, err)
 	}
 	if _, err := c.GroupFronts(context.Background(), rgNothing); !errors.Is(err, ErrNotFound) {
@@ -200,5 +251,22 @@ func TestFindLeavesAppleToThePicker(t *testing.T) {
 	}
 	if f.count("/search") != 0 {
 		t.Error("the automatic job asked Apple Music")
+	}
+}
+
+func TestCAADecodesNumericAndStringIDs(t *testing.T) {
+	// Real shape: the id is a number, here above 2^53.
+	for name, id := range map[string]string{"number": `9007199254740993123`, "string": `"9007199254740993123"`} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"images":[{"types":["Front"],"front":true,"back":false,"edit":12345,"image":"http://coverartarchive.org/release/x/` + `9007199254740993123.jpg",` +
+					`"comment":"","approved":true,"id":` + id + `,"thumbnails":{"250":"http://coverartarchive.org/release/x/1-250.jpg","500":"http://coverartarchive.org/release/x/1-500.jpg","1200":"http://coverartarchive.org/release/x/1-1200.jpg","small":"http://coverartarchive.org/release/x/1-250.jpg","large":"http://coverartarchive.org/release/x/1-500.jpg"}}],"release":"https://musicbrainz.org/release/x"}`))
+			}))
+			defer srv.Close()
+			ims, err := NewCAA(srv.URL, "test").Fronts(context.Background(), "x")
+			if err != nil || len(ims) != 1 || ims[0].ID != "9007199254740993123" || ims[0].Width != 1200 {
+				t.Fatalf("%+v %v", ims, err)
+			}
+		})
 	}
 }

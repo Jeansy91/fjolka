@@ -32,6 +32,9 @@ type Candidate struct {
 	// Cover Art Archive); PreviewURL a small version for lists.
 	URL        string `json:"-"`
 	PreviewURL string `json:"-"`
+	// smallURL is a 500 px version of URL, when the source has one (Cover Art
+	// Archive); used when the maximum cover size is 500 or less.
+	smallURL string
 	// Width and Height are the pixel size of URL when known, else 0.
 	Width  int `json:"width,omitempty"`
 	Height int `json:"height,omitempty"`

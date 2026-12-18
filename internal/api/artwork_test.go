@@ -58,7 +58,7 @@ func onlineFake(t *testing.T) *httptest.Server {
 			if strings.HasSuffix(r.URL.Path, relClean) {
 				name = "clean"
 			}
-			_, _ = fmt.Fprintf(w, `{"images":[{"approved":true,"front":true,"id":"1","image":"%[1]s/img/%[2]s.png","thumbnails":{"250":"%[1]s/img/%[2]s-250.png","1200":"%[1]s/img/%[2]s-1200.png"}}]}`, srv.URL, name)
+			_, _ = fmt.Fprintf(w, `{"images":[{"approved":true,"front":true,"id":40830094287,"image":"%[1]s/img/%[2]s.png","thumbnails":{"250":"%[1]s/img/%[2]s-250.png","1200":"%[1]s/img/%[2]s-1200.png"}}]}`, srv.URL, name)
 		case strings.HasPrefix(r.URL.Path, imgPrefix):
 			seed := 40
 			if strings.Contains(r.URL.Path, "clean") {
@@ -112,6 +112,35 @@ func TestArtworkEndpoints(t *testing.T) {
 	}
 	if res := send(t, client, "PUT", srv.URL+"/api/settings/artwork", map[string]string{"preference": "bogus"}); res.StatusCode != http.StatusBadRequest {
 		t.Errorf("bad preference: %d", res.StatusCode)
+	}
+
+	// Maximum cover size: default 0, validated, stored; preference stays.
+	var capSet struct {
+		Preference string
+		MaxSize    int
+	}
+	getJSON(t, srv.URL+"/api/settings/artwork", &capSet)
+	if capSet.MaxSize != 0 {
+		t.Errorf("default max size: %+v", capSet)
+	}
+	for _, bad := range []map[string]any{{}, {"maxSize": 777}, {"maxSize": -1}} {
+		if res := send(t, client, "PUT", srv.URL+"/api/settings/artwork", bad); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("bad settings %v: %d", bad, res.StatusCode)
+		}
+	}
+	if res := send(t, client, "POST", srv.URL+"/api/artwork/shrink", nil); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("shrink without a limit: %d", res.StatusCode)
+	}
+	msRes := send(t, client, "PUT", srv.URL+"/api/settings/artwork", map[string]any{"maxSize": 600})
+	if err := jsonBody(msRes, &capSet); msRes.StatusCode != 200 || err != nil || capSet.MaxSize != 600 || capSet.Preference != "clean" {
+		t.Errorf("set max size: %d %+v %v", msRes.StatusCode, capSet, err)
+	}
+	getJSON(t, srv.URL+"/api/settings/artwork", &capSet)
+	if capSet.MaxSize != 600 {
+		t.Errorf("max size not kept: %+v", capSet)
+	}
+	if res := send(t, client, "PUT", srv.URL+"/api/settings/artwork", map[string]any{"maxSize": 0}); res.StatusCode != 200 {
+		t.Errorf("reset max size: %d", res.StatusCode)
 	}
 
 	// Candidates: clean first, then the local cover, then the explicit edition.

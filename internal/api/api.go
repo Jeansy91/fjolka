@@ -286,6 +286,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/settings/artwork", s.admin(s.artworkSettings))
 	api.HandleFunc("PUT /api/settings/artwork", s.admin(s.setArtworkSettings))
 	api.HandleFunc("POST /api/artwork/run", s.admin(s.runArtwork))
+	api.HandleFunc("POST /api/artwork/shrink", s.admin(s.shrinkArtwork))
 	api.HandleFunc("GET /api/retouch/status", s.admin(s.retouchStatus))
 	api.HandleFunc("POST /api/retouch/run", s.admin(s.runRetouch))
 	api.HandleFunc("GET /api/retouch/proposals", s.admin(s.retouchProposals))

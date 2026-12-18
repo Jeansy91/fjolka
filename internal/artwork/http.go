@@ -1,6 +1,7 @@
 package artwork
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,14 @@ var (
 	// ErrNotImage means a download wasn't an image.
 	ErrNotImage = errors.New("artwork: not an image")
 )
+
+// StatusError is an unexpected HTTP status of a cover source.
+type StatusError struct {
+	Code   int
+	Status string
+}
+
+func (e *StatusError) Error() string { return "artwork: " + e.Status }
 
 // userAgent identifies Fjolka to the services.
 func userAgent(version string) string {
@@ -53,7 +62,7 @@ func getJSON(ctx context.Context, hc *http.Client, ua, u string, out any) error 
 		return ErrNotFound
 	case res.StatusCode != http.StatusOK:
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
-		return fmt.Errorf("artwork: %s", res.Status)
+		return &StatusError{Code: res.StatusCode, Status: res.Status}
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(out); err != nil {
 		return fmt.Errorf("artwork: decode answer: %w", err)
@@ -75,4 +84,30 @@ func upgrade(base, u string) string {
 		return "https://" + strings.TrimPrefix(u, "http://")
 	}
 	return u
+}
+
+// flexString decodes a JSON string or number into a string. The Cover Art
+// Archive sends image ids as numbers that may exceed 2^53, so the digits are
+// kept as text and never go through float64.
+type flexString string
+
+func (s *flexString) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if string(b) == "null" {
+		return nil
+	}
+	if len(b) > 0 && b[0] == '"' {
+		var v string
+		if err := json.Unmarshal(b, &v); err != nil {
+			return err
+		}
+		*s = flexString(v)
+		return nil
+	}
+	var n json.Number
+	if err := json.Unmarshal(b, &n); err != nil {
+		return err
+	}
+	*s = flexString(n.String())
+	return nil
 }

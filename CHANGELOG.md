@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - "Neu in deiner Bibliothek" lists automatically loaded albums too, marked as loaded automatically; the wanted list shows them as "Für deine Mixe".
 - **Playlists in the web app, with discoveries mixed in.** The Playlists page lists your playlists, a playlist page plays, shuffles and edits one, and every song menu has "Add to playlist". With "Mix in discoveries" on, fitting songs you don't know yet appear between the songs of a playlist (like Spotify's Enhance, but a feature here): one after every 5, 3 or 2 songs, set under Settings, Playback, "Suggestions in playlists" (off, few, some, many). Each suggestion says why it fits, "+" makes it a real entry at its place and "×" drops it; Play and Shuffle include them and the queue marks them. Subsonic apps see only the songs you saved. Adds migration 0020.
 - Apple Music as a cover source in the cover picker (iTunes Search API, no key, up to 3000 px; "cleaned" editions are marked clean). Works for albums without a MusicBrainz match. `FJOLKA_APPLE_MUSIC=false` turns it off, `FJOLKA_APPLE_MUSIC_COUNTRY` picks the store (default `us`). Only the picker uses it, not the automatic cover choice. Migration `0022` allows the cover source `apple`.
+- Maximum cover size (Settings, Library, Cover): covers Fjolka downloads are fetched at or shrunk to at most 500 to 1400 px (default: original). "Vorhandene Cover verkleinern" shrinks covers already downloaded; covers in the music folder are never changed. The cover picker also shows the real size of Apple Music and fanart.tv images.
 
 ### Changed
 
@@ -28,6 +29,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Cover Art Archive lookups always failed: the archive sends image IDs as numbers, Fjolka expected text. This also stopped the automatic cover job after five failures in a row. When archive.org doesn't answer, the picker still lists the covers via the archive's direct links and shows why the lookup failed.
+- Apple Music found nothing for artists named only with symbols (e.g. "†††"): the search now tries the artist, the MusicBrainz sort name and the title alone, and logs each search.
+- On iPhone, a strip of the page showed below bottom sheets when Safari's toolbar collapsed; the page behind an open dialog no longer scrolls.
 - The cover picker showed only "Covers could not be loaded" when MusicBrainz was busy. The Cover Art Archive is now also asked directly by release group when MusicBrainz fails.
 
 ### Fixed

@@ -48,6 +48,8 @@ type fakes struct {
 	hits map[string]int
 	// failCAA makes Cover Art Archive lookups answer 500.
 	failCAA bool
+	// failRelease makes /release/{id} (the JSON that redirects to archive.org) answer 502.
+	failRelease bool
 	// failMB makes MusicBrainz answer 503 (busy).
 	failMB bool
 	// failApple makes the Apple Music search answer 500.
@@ -68,10 +70,10 @@ func (f *fakes) count(prefix string) int {
 
 func (f *fakes) caaJSON(rel string, images ...string) string {
 	var parts []string
-	for _, name := range images {
-		parts = append(parts, fmt.Sprintf(`{"approved":true,"front":true,"back":false,"comment":"","id":"%[2]s","types":["Front"],
+	for i, name := range images {
+		parts = append(parts, fmt.Sprintf(`{"approved":true,"front":true,"back":false,"comment":"","id":%[2]d,"types":["Front"],
 		 "image":"%[1]s/img/%[3]s.png","thumbnails":{"250":"%[1]s/img/%[3]s-250.png","500":"%[1]s/img/%[3]s-500.png","1200":"%[1]s/img/%[3]s-1200.png"}}`,
-			f.URL, name, name))
+			f.URL, int64(40830094287)+int64(i), name))
 	}
 	return `{"release":"https://musicbrainz.org/release/` + rel + `","images":[` + strings.Join(parts, ",") + `]}`
 }
@@ -125,6 +127,10 @@ func newFakes(t *testing.T) *fakes {
 				_, _ = w.Write([]byte(`{"release-count":0,"releases":[]}`))
 			}
 		case strings.HasPrefix(path, "/release/"):
+			if f.failRelease {
+				http.Error(w, "bad gateway", http.StatusBadGateway)
+				return
+			}
 			if f.failCAA {
 				http.Error(w, "boom", http.StatusInternalServerError)
 				return

@@ -2,8 +2,6 @@ package artwork
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -33,6 +31,8 @@ var (
 	ErrNoCandidate = errors.New("cover candidate not found")
 	// ErrNoLocal means the album has no cover in the music folder.
 	ErrNoLocal = errors.New("album has no local cover")
+	// ErrBadMaxSize means the maximum cover size isn't one of MaxSizes.
+	ErrBadMaxSize = errors.New("unsupported maximum cover size")
 	// ErrNoCache means there is no directory to store downloads in.
 	ErrNoCache = errors.New("no cache directory for artwork")
 )
@@ -80,11 +80,13 @@ type Service struct {
 	http   *http.Client
 	ua     string
 
-	running atomic.Bool
-	mu      sync.Mutex
-	st      Status
-	after   func(context.Context)
-	cache   map[cacheKey]cached
+	running   atomic.Bool
+	shrinking atomic.Bool
+	shrinkSt  ShrinkStatus
+	mu        sync.Mutex
+	st        Status
+	after     func(context.Context)
+	cache     map[cacheKey]cached
 
 	processed, queued, chosen, clean, failed atomic.Int64
 }
@@ -220,12 +222,15 @@ type Status struct {
 	Failed int64  `json:"failed"`
 	Error  string `json:"error,omitempty"`
 	Albums Counts `json:"albums"`
+	// Shrink is the pass that downscales stored covers.
+	Shrink ShrinkStatus `json:"shrink"`
 }
 
 // Status returns the progress of the current or last run with the counts.
 func (s *Service) Status(ctx context.Context) (Status, error) {
 	s.mu.Lock()
 	st := s.st
+	st.Shrink = s.shrinkSt
 	s.mu.Unlock()
 	st.Online, st.Fanart = s.online, s.FanartEnabled()
 	st.Running = s.running.Load()
@@ -289,9 +294,11 @@ func (s *Service) setCurrent(c string) {
 }
 
 type albumRow struct {
-	id       int64
-	title    string
-	artist   string
+	id     int64
+	title  string
+	artist string
+	// sortName is the MusicBrainz sort name from catalog_artists, "" if unknown.
+	sortName string
 	rg, mbid string
 	hasLocal bool
 	manual   bool
@@ -418,7 +425,11 @@ func (s *Service) apply(ctx context.Context, a albumRow, d Decision) (Decision, 
 		if a.artPath != "" && a.artURL == c.URL && s.File(a.artPath) != "" && fileExists(s.File(a.artPath)) {
 			st.path = a.artPath
 		} else {
-			name, err := s.download(ctx, c.URL)
+			limit, err := s.MaxSize(ctx)
+			if err != nil {
+				return d, err
+			}
+			name, err := s.download(ctx, downloadURL(c, limit), limit)
 			if err != nil {
 				return d, err
 			}
@@ -460,14 +471,15 @@ func nullable(s string) *string {
 }
 
 func fileExists(p string) bool {
-	fi, err := os.Stat(p)
+	fi, err := os.Stat(p) //nolint:gosec // callers pass paths inside the artwork cache dir
 	return err == nil && fi.Mode().IsRegular()
 }
 
 // download stores the image at url in the cache directory and returns its
-// file name. The name is derived from the content, so the same image is
+// file name. An image longer than limit pixels (0 = no limit) is downscaled
+// first and only the small file is kept. The name is derived from the content, so the same image is
 // stored once and a different image gets a new name.
-func (s *Service) download(ctx context.Context, url string) (string, error) {
+func (s *Service) download(ctx context.Context, url string, limit int) (string, error) {
 	if s.dir == "" {
 		return "", ErrNoCache
 	}
@@ -475,41 +487,13 @@ func (s *Service) download(ctx context.Context, url string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ext := ""
-	switch ct := http.DetectContentType(b); ct {
-	case "image/jpeg":
-		ext = ".jpg"
-	case "image/png":
-		ext = ".png"
-	case "image/webp":
-		ext = ".webp"
-	default:
-		return "", ErrNotImage
-	}
-	sum := sha256.Sum256(b)
-	name := hex.EncodeToString(sum[:])[:24] + ext
-	path := filepath.Join(s.dir, name)
-	if fileExists(path) {
-		return name, nil
+	if small, ok := shrink(b, limit); ok {
+		b = small
 	}
 	if err := os.MkdirAll(s.dir, 0o750); err != nil {
 		return "", err
 	}
-	tmp, err := os.CreateTemp(s.dir, ".download-*")
-	if err != nil {
-		return "", err
-	}
-	_, werr := tmp.Write(b)
-	cerr := tmp.Close()
-	if werr != nil || cerr != nil {
-		_ = os.Remove(tmp.Name())
-		return "", errors.Join(werr, cerr)
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		_ = os.Remove(tmp.Name())
-		return "", err
-	}
-	return name, nil
+	return s.writeFile(b)
 }
 
 // fetch downloads up to limit bytes. Redirects (the Cover Art Archive sends

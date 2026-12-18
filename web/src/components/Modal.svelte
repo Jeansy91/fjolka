@@ -99,6 +99,7 @@
   }
   .body {
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 8px 24px 20px;
     display: flex;
     flex-direction: column;

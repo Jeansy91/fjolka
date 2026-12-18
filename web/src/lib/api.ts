@@ -392,10 +392,17 @@ export interface ArtworkStatus {
   failed: number;
   error?: string;
   albums: { eligible: number; online: number; clean: number; manual: number; pending: number };
+  /** The pass that downscales stored covers to the maximum size. */
+  shrink: { running: boolean; finishedAt?: string; total: number; processed: number; shrunk: number; albums: number; savedBytes: number; error?: string };
 }
+
+/** Allowed maximum cover sizes in px; 0 means no limit. */
+export const COVER_MAX_SIZES = [0, 500, 600, 800, 1000, 1200, 1400];
 
 export interface ArtworkSettings {
   preference: CoverPreference;
+  /** Longest edge in px downloaded covers are scaled down to; 0 = no limit. */
+  maxSize: number;
   /** True when a fanart.tv API key is configured. */
   fanart: boolean;
   online: boolean;
@@ -436,7 +443,7 @@ export interface CoverCandidates {
   available: boolean;
   reason: CoverReason | "";
   /** Without a source: the sources that failed (`code` is `musicbrainz_busy` or `lookup_failed`). */
-  failed: { source: CoverSource; code: string }[];
+  failed: { source: CoverSource; code: string; detail?: string }[];
   candidates: CoverCandidate[];
 }
 
@@ -1191,6 +1198,8 @@ export const api = {
   artworkSettings: () => get<ArtworkSettings>("/api/settings/artwork"),
   setArtworkPreference: (preference: CoverPreference) =>
     request<ArtworkSettings>("PUT", "/api/settings/artwork", { preference }),
+  setArtworkMaxSize: (maxSize: number) => request<ArtworkSettings>("PUT", "/api/settings/artwork", { maxSize }),
+  shrinkArtwork: () => request<void>("POST", "/api/artwork/shrink"),
   startArtwork: () => request<void>("POST", "/api/artwork/run"),
   discoveryStatus: () => get<DiscoveryStatus>("/api/discovery/status"),
   startDiscovery: () => request<void>("POST", "/api/discovery/sync"),

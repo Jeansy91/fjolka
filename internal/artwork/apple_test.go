@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -105,7 +106,7 @@ func TestAppleAlbums(t *testing.T) {
 	srv := appleServer(t, `{"resultCount":7,"results":[`+strings.Join(items, ",")+`]}`, &seen)
 	a := NewApple(srv.URL, "DE", "test")
 
-	got, err := a.Albums(context.Background(), "Kendrick Lamar", "DAMN.")
+	got, err := a.Albums(context.Background(), "Kendrick Lamar", "", "DAMN.")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestAppleAlbumsLimitAndErrors(t *testing.T) {
 		items = append(items, appleItem(i, "Same", "Band", fmt.Sprintf("https://x.mzstatic.com/%d/100x100bb.jpg", i), "notExplicit"))
 	}
 	srv := appleServer(t, `{"resultCount":12,"results":[`+strings.Join(items, ",")+`]}`, nil)
-	got, err := NewApple(srv.URL, "", "test").Albums(context.Background(), "Band", "Same")
+	got, err := NewApple(srv.URL, "", "test").Albums(context.Background(), "Band", "", "Same")
 	if err != nil || len(got) != maxApple {
 		t.Fatalf("%d candidates, %v", len(got), err)
 	}
@@ -147,11 +148,11 @@ func TestAppleAlbumsLimitAndErrors(t *testing.T) {
 
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "x", 500) }))
 	defer bad.Close()
-	if _, err := NewApple(bad.URL, "", "test").Albums(context.Background(), "Band", "Same"); err == nil {
+	if _, err := NewApple(bad.URL, "", "test").Albums(context.Background(), "Band", "", "Same"); err == nil {
 		t.Error("a 500 must be an error")
 	}
 	var off *Apple
-	if got, err := off.Albums(context.Background(), "Band", "Same"); err != nil || got != nil || off.Enabled() {
+	if got, err := off.Albums(context.Background(), "Band", "", "Same"); err != nil || got != nil || off.Enabled() {
 		t.Errorf("switched off: %v %v", got, err)
 	}
 }
@@ -187,17 +188,102 @@ func TestAppleArtistMatches(t *testing.T) {
 	}
 }
 
-func TestAppleTermAndSymbolArtist(t *testing.T) {
-	if got := appleTerm("†††", "Goodnight, God Bless, I Love U, Delete."); got != "Goodnight, God Bless, I Love U, Delete." {
-		t.Errorf("symbol artist term: %q", got)
+func TestAppleTerms(t *testing.T) {
+	const title = "Goodnight, God Bless, I Love U, Delete."
+	for _, c := range []struct {
+		artist, sort, title string
+		want                []string
+	}{
+		{"†††", "Crosses", title, []string{"Crosses " + title, "Goodnight God Bless I Love U Delete"}},
+		{"†††", "", title, []string{"Goodnight God Bless I Love U Delete"}},
+		{"Crosses", "Crosses", "X", []string{"Crosses X", "X"}},
+		{"Beatles", "Beatles, The", "Abbey Road (Deluxe Edition)", []string{"Beatles Abbey Road (Deluxe Edition)", "Beatles, The Abbey Road (Deluxe Edition)", "Abbey Road Deluxe Edition"}},
+		{"Band", "", "Same (Live)", []string{"Band Same (Live)", "Same Live", "Same"}},
+	} {
+		if got := appleTerms(c.artist, c.sort, c.title); !slices.Equal(got, c.want) {
+			t.Errorf("appleTerms(%q, %q, %q) = %q, want %q", c.artist, c.sort, c.title, got, c.want)
+		}
 	}
-	if got := appleTerm("Crosses", "X"); got != "Crosses X" {
-		t.Errorf("term: %q", got)
-	}
+}
+
+// termServer answers only for the given search terms and records requests.
+func termServer(t *testing.T, answers map[string]string, hits *[]string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		term := r.URL.Query().Get("term")
+		*hits = append(*hits, term)
+		body, ok := answers[term]
+		if !ok {
+			body = `{"resultCount":0,"results":[]}`
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestAppleAlbumsFallbackTerms(t *testing.T) {
+	const title = "Goodnight, God Bless, I Love U, Delete."
+	art := "https://x.mzstatic.com/a/100x100bb.jpg"
+	hit := `{"resultCount":1,"results":[` + appleItem(1, title, "††† (Crosses)", art, "explicit") + `]}`
+	other := `{"resultCount":1,"results":[` + appleItem(2, title, "Someone Else", art, "explicit") + `]}`
+
+	t.Run("title only", func(t *testing.T) {
+		var hits []string
+		srv := termServer(t, map[string]string{"Goodnight God Bless I Love U Delete": hit}, &hits)
+		got, err := NewApple(srv.URL, "", "test").Albums(context.Background(), "†††", "", title)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("%v %v", got, err)
+		}
+		if len(hits) != 1 {
+			t.Errorf("requests: %q", hits)
+		}
+	})
+	t.Run("sort name", func(t *testing.T) {
+		var hits []string
+		srv := termServer(t, map[string]string{"Crosses " + title: `{"resultCount":1,"results":[` + appleItem(1, title, "Crosses", art, "explicit") + `]}`}, &hits)
+		got, err := NewApple(srv.URL, "", "test").Albums(context.Background(), "†††", "Crosses", title)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("%v %v", got, err)
+		}
+		if len(hits) != 1 || hits[0] != "Crosses "+title {
+			t.Errorf("requests: %q", hits)
+		}
+	})
+	t.Run("sort name matches artist", func(t *testing.T) {
+		var hits []string
+		srv := termServer(t, map[string]string{"Goodnight God Bless I Love U Delete": hit}, &hits)
+		got, err := NewApple(srv.URL, "", "test").Albums(context.Background(), "Kreuze", "Crosses", title)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("sort name should match Apple's artist: %v %v", got, err)
+		}
+	})
+	t.Run("wrong artist is not accepted", func(t *testing.T) {
+		var hits []string
+		srv := termServer(t, map[string]string{"Goodnight God Bless I Love U Delete": other}, &hits)
+		got, err := NewApple(srv.URL, "", "test").Albums(context.Background(), "Kreuze", "", title)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("%v %v", got, err)
+		}
+		if len(hits) > maxAppleSearches {
+			t.Errorf("too many requests: %q", hits)
+		}
+	})
+	t.Run("stripped edition", func(t *testing.T) {
+		var hits []string
+		srv := termServer(t, map[string]string{"Abbey Road": `{"resultCount":1,"results":[` + appleItem(1, "Abbey Road", "The Beatles", art, "") + `]}`}, &hits)
+		got, err := NewApple(srv.URL, "", "test").Albums(context.Background(), "The Beatles", "", "Abbey Road (Deluxe Edition)")
+		if err != nil || len(got) != 1 || len(hits) != 3 {
+			t.Fatalf("%v %v %q", got, err, hits)
+		}
+	})
+}
+
+func TestAppleSymbolArtist(t *testing.T) {
 	var seen string
 	srv := appleServer(t, `{"results":[`+
 		appleItem(1, "Goodnight, God Bless, I Love U, Delete.", "††† (Crosses)", "https://x.mzstatic.com/a/100x100bb.jpg", "explicit")+`]}`, &seen)
-	got, err := NewApple(srv.URL, "", "test").Albums(context.Background(), "†††", "Goodnight, God Bless, I Love U, Delete.")
+	got, err := NewApple(srv.URL, "", "test").Albums(context.Background(), "†††", "", "Goodnight, God Bless, I Love U, Delete.")
 	if err != nil || len(got) != 1 {
 		t.Fatalf("%v %v", got, err)
 	}

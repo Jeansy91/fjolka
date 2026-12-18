@@ -42,14 +42,14 @@ type FanartImage struct {
 }
 
 type fanartImage struct {
-	ID    string `json:"id"`
-	URL   string `json:"url"`
-	Likes string `json:"likes"`
+	ID    flexString `json:"id"`
+	URL   string     `json:"url"`
+	Likes flexString `json:"likes"`
 }
 
 func (i fanartImage) convert() FanartImage {
-	n, _ := strconv.Atoi(i.Likes)
-	return FanartImage{ID: i.ID, URL: i.URL, Likes: n}
+	n, _ := strconv.Atoi(string(i.Likes))
+	return FanartImage{ID: string(i.ID), URL: i.URL, Likes: n}
 }
 
 func convertAll(in []fanartImage) []FanartImage {

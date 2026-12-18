@@ -70,11 +70,12 @@ func (s *Service) album(ctx context.Context, id int64) (albumRow, string, error)
 	row := s.pool.QueryRow(ctx, `
 		SELECT al.id, al.title, ar.name, coalesce(al.release_group_mbid::text, ''), coalesce(al.mbid::text, ''),
 		       al.cover_path IS NOT NULL, al.art_manual, coalesce(al.art_path, ''), coalesce(al.art_url, ''), al.art_clean,
-		       coalesce(al.cover_path, '')
-		  FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = $1`, id)
+		       coalesce(al.cover_path, ''), coalesce(ca.sort_name, '')
+		  FROM albums al JOIN artists ar ON ar.id = al.artist_id
+		  LEFT JOIN catalog_artists ca ON ca.mbid = ar.mbid WHERE al.id = $1`, id)
 	var a albumRow
 	var local string
-	err := row.Scan(&a.id, &a.title, &a.artist, &a.rg, &a.mbid, &a.hasLocal, &a.manual, &a.artPath, &a.artURL, &a.artClean, &local)
+	err := row.Scan(&a.id, &a.title, &a.artist, &a.rg, &a.mbid, &a.hasLocal, &a.manual, &a.artPath, &a.artURL, &a.artClean, &local, &a.sortName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, "", ErrNoAlbum
 	}
@@ -134,7 +135,7 @@ func (s *Service) onlineSource(ctx context.Context, a albumRow, source string) (
 	if ok && time.Since(c.at) < candidateTTL {
 		return slices.Clone(c.cands), nil
 	}
-	q := Query{ReleaseGroup: a.rg, Release: a.mbid, Artist: a.artist, Title: a.title}
+	q := Query{ReleaseGroup: a.rg, Release: a.mbid, Artist: a.artist, SortName: a.sortName, Title: a.title}
 	var cands []Candidate
 	var err error
 	switch source {
@@ -149,6 +150,13 @@ func (s *Service) onlineSource(ctx context.Context, a albumRow, source string) (
 	}
 	if err != nil {
 		return nil, err
+	}
+	if source == SourceApple || source == SourceFanart {
+		// The size of these images isn't in the answer; it is cached with them.
+		s.probeSizes(ctx, cands)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 	}
 	s.mu.Lock()
 	if len(s.cache) >= maxCached {
@@ -331,7 +339,11 @@ func (s *Service) Choose(ctx context.Context, albumID int64, id string) error {
 	if err != nil {
 		return err
 	}
-	name, err := s.download(ctx, c.URL)
+	limit, err := s.MaxSize(ctx)
+	if err != nil {
+		return err
+	}
+	name, err := s.download(ctx, downloadURL(c, limit), limit)
 	if err != nil {
 		return err
 	}

@@ -104,6 +104,25 @@ select:focus-visible {
   box-shadow: 0 0 0 1px var(--fj-line);
 }
 
+/* Keep the page still behind an open modal: scrolling it makes mobile Safari
+   collapse its toolbar, and the modal's fixed box lags behind. */
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+
+/* A dialog that is a bottom sheet on narrow screens. Its surface and the
+   backdrop continue below the viewport, so no strip of the page shows when
+   Safari's bottom toolbar collapses. No ring: a 1px line would show at the
+   bottom edge (and borders must not follow rounded corners). */
+@media (max-width: 720px) {
+  dialog.sheet {
+    box-shadow: 0 160px 0 0 var(--fj-surface);
+  }
+  dialog.sheet::backdrop {
+    bottom: -160px;
+  }
+}
+
 .page {
   padding: 28px var(--fj-gutter) 48px;
   max-width: 1600px;

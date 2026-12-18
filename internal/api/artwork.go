@@ -1,11 +1,16 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
+	"syscall"
 
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/logsafe"
@@ -35,7 +40,11 @@ func (s *Server) artFail(w http.ResponseWriter, r *http.Request, err error) {
 		// Network trouble with MusicBrainz, the Cover Art Archive, Apple Music or fanart.tv.
 		s.log.Warn("artwork lookup failed", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
 		status, code, msg := lookupError(err)
-		writeCode(w, status, code, msg, nil)
+		var extra map[string]any
+		if d := lookupDetail(err); d != "" {
+			extra = map[string]any{"detail": d}
+		}
+		writeCode(w, status, code, msg, extra)
 	}
 }
 
@@ -64,6 +73,43 @@ type candidateJSON struct {
 type failedSource struct {
 	Source string `json:"source"`
 	Code   string `json:"code"`
+	// Detail is a short reason without URLs ("timeout", "HTTP 502"), if known.
+	Detail string `json:"detail,omitempty"`
+}
+
+var statusInMessage = regexp.MustCompile(`^[a-z ]+: (\d{3}) `)
+
+// lookupDetail gives a short, URL-free reason for a failed online lookup:
+// "timeout", "HTTP 502", "connection refused", ... or "" when none fits.
+func lookupDetail(err error) string {
+	var se *artwork.StatusError
+	var ne net.Error
+	var de *net.DNSError
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &se):
+		return "HTTP " + strconv.Itoa(se.Code)
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+		return "timeout"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "connection reset"
+	case errors.As(err, &de):
+		return "DNS lookup failed"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "connection closed"
+	case errors.Is(err, musicbrainz.ErrUnavailable):
+		return "MusicBrainz busy"
+	}
+	if m := statusInMessage.FindStringSubmatch(err.Error()); m != nil {
+		return "HTTP " + m[1]
+	}
+	if strings.Contains(err.Error(), "decode answer") {
+		return "unreadable answer"
+	}
+	return ""
 }
 
 // coverCandidates lists the covers an album could have, fetched live.
@@ -111,7 +157,7 @@ func (s *Server) coverCandidates(w http.ResponseWriter, r *http.Request) {
 	for _, f := range l.Failed {
 		s.log.Warn("cover lookup failed", "source", f.Source, "err", logsafe.Err(f.Err))
 		_, code, _ := lookupError(f.Err)
-		out.Failed = append(out.Failed, failedSource{Source: f.Source, Code: code})
+		out.Failed = append(out.Failed, failedSource{Source: f.Source, Code: code, Detail: lookupDetail(f.Err)})
 	}
 	base := "/api/albums/" + strconv.FormatInt(id, 10) + "/cover/candidates/"
 	for _, c := range l.Candidates {
@@ -195,6 +241,9 @@ func (s *Server) setCover(w http.ResponseWriter, r *http.Request) {
 type artworkSettings struct {
 	// Preference is "local", "fill" or "clean".
 	Preference artwork.Preference `json:"preference"`
+	// MaxSize is the longest edge in pixels downloaded covers are scaled down
+	// to; 0 means no limit.
+	MaxSize int `json:"maxSize"`
 	// Fanart is true when a fanart.tv API key is configured.
 	Fanart bool `json:"fanart"`
 	// Online is false when online lookups are switched off.
@@ -207,7 +256,12 @@ func (s *Server) currentArtworkSettings(w http.ResponseWriter, r *http.Request) 
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, r, artworkSettings{Preference: p, Fanart: s.art.FanartEnabled(), Online: s.art.Online()})
+	limit, err := s.art.MaxSize(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, r, artworkSettings{Preference: p, MaxSize: limit, Fanart: s.art.FanartEnabled(), Online: s.art.Online()})
 }
 
 func (s *Server) artworkSettings(w http.ResponseWriter, r *http.Request) {
@@ -218,28 +272,50 @@ func (s *Server) artworkSettings(w http.ResponseWriter, r *http.Request) {
 	s.currentArtworkSettings(w, r)
 }
 
-// setArtworkSettings changes the cover preference. Automatic decisions are
-// redone in the background; covers picked by hand stay.
+// setArtworkSettings changes the cover preference and/or the maximum cover
+// size ({"preference"?, "maxSize"?}). Automatic decisions are redone in the
+// background when the preference changes; covers picked by hand stay. The
+// maximum size applies to later downloads only.
 func (s *Server) setArtworkSettings(w http.ResponseWriter, r *http.Request) {
 	if s.art == nil {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	var body struct {
-		Preference string `json:"preference"`
+		Preference *string `json:"preference"`
+		MaxSize    *int    `json:"maxSize"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	p, err := artwork.ParsePreference(body.Preference)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if body.Preference == nil && body.MaxSize == nil {
+		writeError(w, http.StatusBadRequest, `body must have "preference" or "maxSize"`)
 		return
 	}
-	if err := s.art.SetPreference(r.Context(), s.baseCtx, p); err != nil {
-		s.fail(w, r, err)
+	var p artwork.Preference
+	if body.Preference != nil {
+		var err error
+		if p, err = artwork.ParsePreference(*body.Preference); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	if body.MaxSize != nil && !artwork.ValidMaxSize(*body.MaxSize) {
+		writeError(w, http.StatusBadRequest, "maxSize must be 0 (no limit), 500, 600, 800, 1000, 1200 or 1400")
 		return
+	}
+	if body.MaxSize != nil {
+		if err := s.art.SetMaxSize(r.Context(), *body.MaxSize); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
+	if body.Preference != nil {
+		if err := s.art.SetPreference(r.Context(), s.baseCtx, p); err != nil {
+			s.fail(w, r, err)
+			return
+		}
 	}
 	s.currentArtworkSettings(w, r)
 }
@@ -255,4 +331,21 @@ func (s *Server) runArtwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// shrinkArtwork starts the pass that downscales stored covers to the maximum
+// cover size. It answers 202, 409 while a pass runs and 400 without a limit.
+func (s *Server) shrinkArtwork(w http.ResponseWriter, r *http.Request) {
+	if s.art == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	switch err := s.art.StartShrink(s.baseCtx); {
+	case err == nil:
+		w.WriteHeader(http.StatusAccepted)
+	case errors.Is(err, artwork.ErrBadMaxSize):
+		writeError(w, http.StatusBadRequest, "no maximum cover size is set")
+	default:
+		s.artFail(w, r, err)
+	}
 }
