@@ -58,6 +58,11 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Berlin
+    # The retouch service needs onnxruntime, which has no wheels for Python
+    # 3.15 yet (1.32.0 ships cp311 to cp314). Remove once it does.
+    ignore:
+      - dependency-name: python
+        versions: [">=3.15"]
     commit-message:
       prefix: chore
       include: scope
