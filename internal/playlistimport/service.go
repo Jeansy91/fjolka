@@ -21,7 +21,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/playlists"
 )
 
-// Row states (see migration 0024).
+// Row states (see migration 0025).
 const (
 	StatusUnresolved = "unresolved"
 	StatusPending    = "pending"

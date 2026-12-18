@@ -17,7 +17,7 @@
 //  5. optionally reads the source again every day and appends new songs.
 //
 // Everything that has to survive a restart is in the database (see
-// migration 0024); the background job only works through rows that wait.
+// migration 0025); the background job only works through rows that wait.
 package playlistimport
 
 import (
