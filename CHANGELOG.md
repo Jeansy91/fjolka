@@ -51,6 +51,7 @@ This release is about playlists and discovery. Playlists are now part of the web
 
 ### Fixed
 
+- Apple Music found nothing for some albums that exist there (e.g. "Goodnight, God Bless, I Love U, Delete." by †††), because Apple's text search doesn't return them. The cover search now also looks up the artist and matches the title in the artist's album list.
 - Cover Art Archive lookups always failed: the archive sends image IDs as numbers, Fjolka expected text. This also stopped the automatic cover job after five failures in a row. When archive.org doesn't answer, the picker still lists the covers via the archive's direct links and shows why the lookup failed.
 - The cover picker showed only "Covers could not be loaded" when MusicBrainz was busy. The Cover Art Archive is now also asked directly by release group when MusicBrainz fails.
 - Apple Music found nothing for artists named only with symbols (e.g. "†††"): the search now tries the artist, the MusicBrainz sort name and the title alone, and logs each search.
