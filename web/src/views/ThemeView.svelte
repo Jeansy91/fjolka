@@ -161,7 +161,7 @@
           <div class="menu-root" bind:this={menuRoot} {onfocusout} onkeydown={(e) => e.key === "Escape" && (menuOpen = false)}>
             <button
               type="button"
-              class="icon-btn"
+              class="icon-btn on-tint"
               aria-label={m.theme_menu()}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
