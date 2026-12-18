@@ -49,6 +49,7 @@ func (d *Deezer) allowedHost(h string) bool {
 
 var (
 	deezerPlaylist = regexp.MustCompile(`^/(?:[a-z]{2}(?:-[a-z]{2})?/)?playlist/(\d{1,20})/?$`)
+	deezerProfile  = regexp.MustCompile(`^/(?:[a-z]{2}(?:-[a-z]{2})?/)?profile/(\d{1,20})/?$`)
 	deezerPrefix   = "short:"
 )
 
@@ -67,6 +68,9 @@ func (d *Deezer) Parse(raw string) (string, bool) {
 		if m := deezerPlaylist.FindStringSubmatch(u.Path); m != nil {
 			return m[1], true
 		}
+		if m := deezerProfile.FindStringSubmatch(u.Path); m != nil {
+			return "user:" + m[1] + ":favorites", true
+		}
 	case "link.deezer.com", "deezer.page.link":
 		if len(u.Path) > 1 {
 			u.Scheme = "https"
@@ -77,7 +81,7 @@ func (d *Deezer) Parse(raw string) (string, bool) {
 	return "", false
 }
 
-// resolve follows a short link and returns the playlist id.
+// resolve follows a short link and returns the playlist id, or the reference of the favorites of a profile.
 func (d *Deezer) resolve(ctx context.Context, ref string) (string, error) {
 	raw := strings.TrimPrefix(ref, deezerPrefix)
 	u, ok := parseURL(raw)
@@ -93,6 +97,9 @@ func (d *Deezer) resolve(ctx context.Context, ref string) (string, error) {
 	}
 	if m := deezerPlaylist.FindStringSubmatch(final.Path); m != nil {
 		return m[1], nil
+	}
+	if m := deezerProfile.FindStringSubmatch(final.Path); m != nil {
+		return "user:" + m[1] + ":favorites", nil
 	}
 	return "", ErrNotFound
 }
@@ -155,6 +162,9 @@ func (d *Deezer) Fetch(ctx context.Context, ref string) (Source, error) {
 		if id, err = d.resolve(ctx, ref); err != nil {
 			return Source{}, err
 		}
+	}
+	if uid, ok := deezerFavorites(id); ok {
+		return d.fetchFavorites(ctx, uid)
 	}
 	if _, err := strconv.ParseUint(id, 10, 64); err != nil {
 		return Source{}, ErrUnsupported

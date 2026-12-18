@@ -24,6 +24,8 @@ type YTMusic struct {
 	base string
 	f    *fetcher
 	now  func() time.Time
+	// archives holds the Takeout uploads of people (set by the Service).
+	archives ArchiveStore
 }
 
 // DefaultYTMusicURL is the YouTube Music web player.

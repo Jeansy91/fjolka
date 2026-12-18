@@ -162,7 +162,7 @@ func (s *Spotify) FetchFor(ctx context.Context, userID int64, ref string) (Sourc
 			}
 			return Source{}, mapSpotifyErr(err)
 		}
-		return Source{Name: "Liked Songs", URL: "https://open.spotify.com/collection/tracks", Tracks: convertSpotify(tracks), Truncated: truncated}, nil
+		return Source{Name: "Liked Songs", URL: "https://open.spotify.com/collection/tracks", Tracks: convertSpotify(tracks), Truncated: truncated, Favorites: true}, nil
 	}
 	src, err := s.fromAPI(ctx, userID, acct, ref)
 	switch {
@@ -211,7 +211,7 @@ func (s *Spotify) fromAPI(ctx context.Context, userID int64, acct spotifyaccount
 func convertSpotify(in []spotifyaccount.Track) []SourceTrack {
 	out := make([]SourceTrack, 0, len(in))
 	for _, t := range in {
-		out = append(out, SourceTrack{Title: t.Title, Artists: t.Artists, Album: t.Album, ISRC: t.ISRC, DurationMs: t.DurationMs, Explicit: t.Explicit, ExternalID: t.ID})
+		out = append(out, SourceTrack{Title: t.Title, Artists: t.Artists, Album: t.Album, ISRC: t.ISRC, DurationMs: t.DurationMs, Explicit: t.Explicit, ExternalID: t.ID, AddedAt: t.AddedAt})
 	}
 	return out
 }
@@ -394,4 +394,46 @@ func number(v any) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// SpotifyLister is what the library list needs of a connected account (spotifyaccount.Service).
+type SpotifyLister interface {
+	Playlists(ctx context.Context, userID int64) ([]spotifyaccount.Playlist, error)
+	LikedTotal(ctx context.Context, userID int64) (int, error)
+}
+
+// LibraryMode: the person connects their own account.
+func (s *Spotify) LibraryMode() string { return ModeAccount }
+
+// Library lists the Liked Songs and the playlists of the connected account.
+func (s *Spotify) Library(ctx context.Context, userID int64, _ string) (Library, error) {
+	lib := Library{Mode: ModeAccount, Sources: []LibrarySource{}}
+	l, ok := s.api.(SpotifyLister)
+	if !ok {
+		return lib, nil
+	}
+	acct, err := s.api.Account(ctx, userID)
+	if err != nil {
+		if errors.Is(err, spotifyaccount.ErrNotConnected) {
+			return lib, nil
+		}
+		return lib, mapSpotifyErr(err)
+	}
+	lists, err := l.Playlists(ctx, userID)
+	if err != nil {
+		return lib, mapSpotifyErr(err)
+	}
+	lib.Connected, lib.Account = true, acct.DisplayName
+	liked, lerr := l.LikedTotal(ctx, userID)
+	if lerr != nil && errors.Is(lerr, spotifyaccount.ErrRateLimited) {
+		return lib, mapSpotifyErr(lerr)
+	}
+	lib.Sources = append(lib.Sources, LibrarySource{Ref: SpotifyLiked, Kind: KindFavorites, Name: "Liked Songs", URL: "https://open.spotify.com/collection/tracks", TrackCount: liked, Importable: true})
+	for _, p := range lists {
+		lib.Sources = append(lib.Sources, LibrarySource{
+			Ref: p.ID, Kind: KindPlaylist, Name: p.Name, ImageURL: safeImage(p.ImageURL), URL: "https://open.spotify.com/playlist/" + p.ID,
+			TrackCount: p.TrackCount, Importable: p.Owned(acct.SpotifyUserID),
+		})
+	}
+	return lib, nil
 }

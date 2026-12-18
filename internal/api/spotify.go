@@ -251,7 +251,7 @@ func (s *Server) spotifyPlaylists(w http.ResponseWriter, r *http.Request) {
 		// The list is of use without the count (a missing scope after an older connection).
 		s.log.Warn("spotify: liked songs count", "err", logsafe.Err(lerr))
 	}
-	imported := map[string]int64{}
+	imported := map[string]playlistimport.ImportedRef{}
 	if s.pimport != nil {
 		if imported, err = s.pimport.ImportedRefs(r.Context(), u.ID, "spotify"); err != nil {
 			s.fail(w, r, err)
@@ -271,16 +271,16 @@ func (s *Server) spotifyPlaylists(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]item, 0, len(lists))
 	for _, p := range lists {
-		pid, done := imported[p.ID]
+		r, done := imported[p.ID]
 		items = append(items, item{
 			ID: p.ID, Ref: p.ID, Name: p.Name, ImageURL: p.ImageURL, TrackCount: p.TrackCount, Owned: p.Owned(acct.SpotifyUserID),
-			URL: "https://open.spotify.com/playlist/" + p.ID, Imported: done, PlaylistID: pid,
+			URL: "https://open.spotify.com/playlist/" + p.ID, Imported: done, PlaylistID: r.PlaylistID,
 		})
 	}
 	likedID, likedDone := imported[playlistimport.SpotifyLiked]
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, r, map[string]any{
-		"liked": map[string]any{"ref": playlistimport.SpotifyLiked, "trackCount": liked, "imported": likedDone, "playlistId": likedID},
+		"liked": map[string]any{"ref": playlistimport.SpotifyLiked, "trackCount": liked, "imported": likedDone, "playlistId": likedID.PlaylistID, "importId": likedID.ImportID},
 		"items": items,
 	})
 }

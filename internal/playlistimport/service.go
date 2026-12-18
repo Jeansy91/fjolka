@@ -16,18 +16,20 @@ import (
 
 	"github.com/jeansy91/fjolka/internal/acquisition"
 	"github.com/jeansy91/fjolka/internal/library"
+	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/playlists"
 )
 
 // Row states (see migration 0024).
 const (
-	StatusPending  = "pending"
-	StatusMatched  = "matched"
-	StatusMissing  = "missing"
-	StatusQueued   = "queued"
-	StatusNotFound = "not_found"
-	StatusRemoved  = "removed"
+	StatusUnresolved = "unresolved"
+	StatusPending    = "pending"
+	StatusMatched    = "matched"
+	StatusMissing    = "missing"
+	StatusQueued     = "queued"
+	StatusNotFound   = "not_found"
+	StatusRemoved    = "removed"
 )
 
 // MaxQueuedAlbums is how many albums of one import may be wanted (and not yet
@@ -58,8 +60,13 @@ type Service struct {
 	wake chan struct{}
 	// deep is set when the library changed (an album arrived): the next round
 	// looks at the unresolved songs by name again.
+	maxArchive int64
+	// resolveBatch is how many video titles one round looks up, resolveEvery the pause between two requests.
+	resolveBatch int
+	resolveEvery time.Duration
 	deep         atomic.Bool
 	lastDeep     time.Time
+	lastClean    time.Time
 	deepEvery    time.Duration
 	lookupBatch  int
 	syncInterval time.Duration
@@ -83,7 +90,14 @@ type Options struct {
 	// DeepEvery is the least time between two looks at all unresolved songs by
 	// name (default 5 minutes; negative disables the pause, for tests).
 	DeepEvery time.Duration
+	// MaxArchive is the largest upload of an export (YouTube Takeout), default 200 MB.
+	MaxArchive int64
+	// ResolveEvery is the pause between two title lookups (default 200 ms, 5 a second; negative: none, for tests).
+	ResolveEvery time.Duration
 }
+
+// DefaultMaxArchive is the default size limit of an uploaded export.
+const DefaultMaxArchive = 200 << 20
 
 func New(o Options) *Service {
 	if o.Log == nil {
@@ -101,11 +115,30 @@ func New(o Options) *Service {
 	case o.DeepEvery < 0:
 		o.DeepEvery = 0
 	}
-	return &Service{
+	if o.MaxArchive <= 0 {
+		o.MaxArchive = DefaultMaxArchive
+	}
+	switch {
+	case o.ResolveEvery == 0:
+		o.ResolveEvery = 200 * time.Millisecond
+	case o.ResolveEvery < 0:
+		o.ResolveEvery = 0
+	}
+	svc := &Service{
+		maxArchive: o.MaxArchive, resolveBatch: 25, resolveEvery: o.ResolveEvery,
 		pool: o.Pool, pl: o.Playlists, mb: o.MB, acq: o.Acquisition, reg: o.Registry, online: o.Online, log: o.Log, now: o.Now,
 		wake: make(chan struct{}, 1), deepEvery: o.DeepEvery, lookupBatch: 20, syncInterval: 24 * time.Hour,
 	}
+	for _, p := range svc.reg.All() {
+		if a, ok := p.(ArchiveLibrary); ok {
+			a.SetArchives(svc)
+		}
+	}
+	return svc
 }
+
+// MaxArchive is the largest upload of an export.
+func (s *Service) MaxArchive() int64 { return s.maxArchive }
 
 // Registry returns the providers.
 func (s *Service) Registry() *Registry { return s.reg }
@@ -130,18 +163,30 @@ func (s *Service) LibraryChanged() {
 
 // Counts are the rows of an import by state.
 type Counts struct {
-	Pending  int `json:"pending"`
-	Matched  int `json:"matched"`
-	Missing  int `json:"missing"`
-	Queued   int `json:"queued"`
-	NotFound int `json:"notFound"`
-	Removed  int `json:"removed"`
+	// Resolving are songs known by an id only, whose title is looked up.
+	Resolving int `json:"resolving"`
+	Pending   int `json:"pending"`
+	Matched   int `json:"matched"`
+	Missing   int `json:"missing"`
+	Queued    int `json:"queued"`
+	NotFound  int `json:"notFound"`
+	Removed   int `json:"removed"`
 }
 
 // Import is an imported playlist as the web app shows it.
 type Import struct {
-	ID           int64      `json:"id"`
-	PlaylistID   int64      `json:"playlistId"`
+	ID int64 `json:"id"`
+	// PlaylistID is the Fjolka playlist, 0 for an import that only likes songs.
+	PlaylistID int64 `json:"playlistId"`
+	// LikeSongs: matched songs are liked for the person. Favorites: the source is
+	// the person's favorites at the service. Liked counts the songs liked so far.
+	LikeSongs bool `json:"likeSongs"`
+	Favorites bool `json:"favorites"`
+	Liked     int  `json:"liked"`
+	// Refreshable: the source can be read again (sync and "match now"); false for files and uploaded archives.
+	Refreshable bool `json:"refreshable"`
+	// Ref is what the provider reads; for archive lists it names the list.
+	Ref          string     `json:"ref"`
 	Provider     string     `json:"provider"`
 	ProviderName string     `json:"providerName"`
 	SourceURL    string     `json:"sourceUrl"`
@@ -187,6 +232,12 @@ type CreateOptions struct {
 	Sync bool
 	// FetchMissing loads the albums of missing songs automatically, if the person may.
 	FetchMissing bool
+	// LikeSongs likes the songs of the list for the person. NoPlaylist (only with
+	// LikeSongs) makes no playlist: the import only likes.
+	LikeSongs  bool
+	NoPlaylist bool
+	// Favorites overrides whether the list counts as the person's favorites; nil keeps what the source says.
+	Favorites *bool
 }
 
 // Preview reads the playlist behind a link and says what it is.
@@ -234,22 +285,28 @@ func (s *Service) CreateFromRef(ctx context.Context, userID int64, provider, ref
 	return s.create(ctx, userID, p, ref, src, o)
 }
 
-// ImportedRefs returns the references of the person's imports of a provider,
-// with the playlist each became.
-func (s *Service) ImportedRefs(ctx context.Context, userID int64, provider string) (map[string]int64, error) {
-	rows, err := s.pool.Query(ctx, `SELECT external_ref, playlist_id FROM playlist_imports WHERE user_id = $1 AND provider = $2 AND external_ref <> ''`, userID, provider)
+// ImportedRef is an import of a list, as ImportedRefs names it.
+type ImportedRef struct {
+	ImportID   int64
+	PlaylistID int64
+	LikeSongs  bool
+}
+
+// ImportedRefs returns the person's imports of a provider by reference.
+func (s *Service) ImportedRefs(ctx context.Context, userID int64, provider string) (map[string]ImportedRef, error) {
+	rows, err := s.pool.Query(ctx, `SELECT external_ref, id, coalesce(playlist_id, 0), like_songs FROM playlist_imports WHERE user_id = $1 AND provider = $2 AND external_ref <> ''`, userID, provider)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]int64{}
+	out := map[string]ImportedRef{}
 	for rows.Next() {
 		var ref string
-		var id int64
-		if err := rows.Scan(&ref, &id); err != nil {
+		var r ImportedRef
+		if err := rows.Scan(&ref, &r.ImportID, &r.PlaylistID, &r.LikeSongs); err != nil {
 			return nil, err
 		}
-		out[ref] = id
+		out[ref] = r
 	}
 	return out, rows.Err()
 }
@@ -269,8 +326,8 @@ func (s *Service) CreateFromFile(ctx context.Context, userID int64, r io.Reader,
 }
 
 func (s *Service) create(ctx context.Context, userID int64, p Provider, ref string, src Source, o CreateOptions) (Import, error) {
-	if o.Sync && p.ID() == "file" {
-		return Import{}, ErrNoSync
+	if noSync(p.ID(), ref) {
+		o.Sync = false // a file or an uploaded list can't be read again
 	}
 	if len(src.Tracks) == 0 {
 		return Import{}, ErrEmpty
@@ -280,8 +337,26 @@ func (s *Service) create(ctx context.Context, userID int64, p Provider, ref stri
 	}
 	src.ImageURL = safeImage(src.ImageURL)
 	src.URL = safeImage(src.URL)
+	// A list of an uploaded archive that was imported before gets the new songs.
+	if strings.HasPrefix(ref, archiveRefPrefix) {
+		var id int64
+		err := s.pool.QueryRow(ctx, `SELECT id FROM playlist_imports WHERE user_id = $1 AND provider = $2 AND external_ref = $3`, userID, p.ID(), ref).Scan(&id)
+		if err == nil {
+			if _, _, err := s.appendFresh(ctx, id, userID, src.Tracks); err != nil {
+				return Import{}, err
+			}
+			s.LibraryChanged()
+			return s.Get(ctx, userID, id)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Import{}, err
+		}
+	}
+	if o.NoPlaylist && !o.LikeSongs {
+		o.NoPlaylist = false
+	}
 	// Fast and local: what the library has is in the playlist at once.
-	ms, err := s.matchLocal(ctx, src.Tracks, createFallbacks)
+	ms, err := s.matchTracks(ctx, src.Tracks, createFallbacks)
 	if err != nil {
 		return Import{}, err
 	}
@@ -301,56 +376,109 @@ func (s *Service) create(ctx context.Context, userID int64, p Provider, ref stri
 	if utf8.RuneCountInString(name) > playlists.MaxName {
 		name = string([]rune(name)[:playlists.MaxName])
 	}
-	if err := playlists.ValidName(name); err != nil {
-		return Import{}, err
+	var playlistID int64
+	if !o.NoPlaylist {
+		if err := playlists.ValidName(name); err != nil {
+			return Import{}, err
+		}
+		if playlistID, err = s.pl.Create(ctx, userID, name, songs); err != nil {
+			return Import{}, err
+		}
+		if d := trimDesc(src.Description, playlists.MaxComment); d != "" {
+			c := d
+			_ = s.pl.Update(ctx, userID, playlistID, playlists.Patch{Comment: &c})
+		}
 	}
-	playlistID, err := s.pl.Create(ctx, userID, name, songs)
+	fav := src.Favorites
+	if o.Favorites != nil {
+		fav = *o.Favorites
+	}
+	id, err := s.insertImport(ctx, userID, playlistID, p.ID(), ref, src, ms, o, fav)
 	if err != nil {
+		if playlistID != 0 {
+			_ = s.pl.Delete(context.WithoutCancel(ctx), userID, playlistID)
+		}
 		return Import{}, err
 	}
-	if d := trimDesc(src.Description, playlists.MaxComment); d != "" {
-		c := d
-		_ = s.pl.Update(ctx, userID, playlistID, playlists.Patch{Comment: &c})
-	}
-	id, err := s.insertImport(ctx, userID, playlistID, p.ID(), ref, src, ms, o)
-	if err != nil {
-		_ = s.pl.Delete(context.WithoutCancel(ctx), userID, playlistID)
-		return Import{}, err
+	if o.LikeSongs {
+		if err := s.likeMatched(ctx); err != nil {
+			s.log.Warn("playlist import: like songs", "err", logsafe.Err(err))
+		}
 	}
 	s.Kick()
 	return s.Get(ctx, userID, id)
 }
 
-func (s *Service) insertImport(ctx context.Context, userID, playlistID int64, provider, ref string, src Source, ms []int64, o CreateOptions) (int64, error) {
+// matchTracks is matchLocal for songs that may be known by an id only (no
+// title yet): those are not matched.
+func (s *Service) matchTracks(ctx context.Context, tracks []SourceTrack, fallbacks int) ([]int64, error) {
+	out := make([]int64, len(tracks))
+	var idx []int
+	var sub []SourceTrack
+	for i, t := range tracks {
+		if strings.TrimSpace(t.Title) != "" {
+			idx, sub = append(idx, i), append(sub, t)
+		}
+	}
+	if len(sub) == 0 {
+		return out, nil
+	}
+	ms, err := s.matchLocal(ctx, sub, fallbacks)
+	if err != nil {
+		return nil, err
+	}
+	for k, i := range idx {
+		out[i] = ms[k]
+	}
+	return out, nil
+}
+
+var trackColumns = []string{"import_id", "position", "title", "artists", "album", "isrc", "duration_ms", "explicit", "external_id", "status", "song_id", "inserted", "added_at"}
+
+// trackRow is a row of playlist_import_tracks for a new song of the source.
+func (s *Service) trackRow(importID int64, pos int, t SourceTrack, match int64) []any {
+	status, song, inserted := StatusPending, (*int64)(nil), false
+	switch {
+	case match != 0:
+		status, inserted = StatusMatched, true
+		song = &match
+	case strings.TrimSpace(t.Title) == "":
+		status = StatusUnresolved
+	case !s.online:
+		status = StatusNotFound
+	}
+	var added *time.Time
+	if !t.AddedAt.IsZero() {
+		added = &t.AddedAt
+	}
+	return []any{importID, pos, t.Title, nonNilStrings(t.Artists), t.Album, t.ISRC, t.DurationMs, t.Explicit, t.ExternalID, status, song, inserted, added}
+}
+
+// insertImport saves the import and its rows. playlistID 0: the import only likes songs.
+func (s *Service) insertImport(ctx context.Context, userID, playlistID int64, provider, ref string, src Source, ms []int64, o CreateOptions, favorites bool) (int64, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	now := s.now()
+	var pid *int64
+	if playlistID != 0 {
+		pid = &playlistID
+	}
 	var id int64
 	err = tx.QueryRow(ctx, `
-		INSERT INTO playlist_imports (user_id, playlist_id, provider, external_ref, source_url, source_name, image_url, sync, fetch_missing, truncated, created_at, last_synced_at, last_checked_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11, $11) RETURNING id`,
-		userID, playlistID, provider, ref, src.URL, src.Name, src.ImageURL, o.Sync, o.FetchMissing, src.Truncated, now).Scan(&id)
+		INSERT INTO playlist_imports (user_id, playlist_id, provider, external_ref, source_url, source_name, image_url, sync, fetch_missing, truncated, like_songs, favorites, created_at, last_synced_at, last_checked_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $13) RETURNING id`,
+		userID, pid, provider, ref, src.URL, src.Name, src.ImageURL, o.Sync, o.FetchMissing, src.Truncated, o.LikeSongs, favorites, now).Scan(&id)
 	if err != nil {
 		return 0, err
 	}
 	rows := make([][]any, len(src.Tracks))
 	for i, t := range src.Tracks {
-		status, song, inserted := StatusPending, (*int64)(nil), false
-		switch {
-		case ms[i] != 0:
-			status, inserted = StatusMatched, true
-			song = &ms[i]
-		case !s.online:
-			status = StatusNotFound
-		}
-		rows[i] = []any{id, i, t.Title, nonNilStrings(t.Artists), t.Album, t.ISRC, t.DurationMs, t.Explicit, t.ExternalID, status, song, inserted}
+		rows[i] = s.trackRow(id, i, t, ms[i])
 	}
-	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"playlist_import_tracks"},
-		[]string{"import_id", "position", "title", "artists", "album", "isrc", "duration_ms", "explicit", "external_id", "status", "song_id", "inserted"},
-		pgx.CopyFromRows(rows)); err != nil {
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"playlist_import_tracks"}, trackColumns, pgx.CopyFromRows(rows)); err != nil {
 		return 0, err
 	}
 	return id, tx.Commit(ctx)
@@ -364,8 +492,8 @@ func nonNilStrings(s []string) []string {
 }
 
 const selectImport = `
-	SELECT i.id, i.playlist_id, i.provider, i.source_url, i.source_name, i.image_url, i.sync, i.sync_requested, i.fetch_missing, i.truncated,
-	       i.created_at, i.last_synced_at, i.last_error, i.user_id
+	SELECT i.id, coalesce(i.playlist_id, 0), i.provider, i.source_url, i.source_name, i.image_url, i.sync, i.sync_requested, i.fetch_missing, i.truncated,
+	       i.created_at, i.last_synced_at, i.last_error, i.user_id, i.like_songs, i.favorites, i.external_ref
 	  FROM playlist_imports i`
 
 type importRow struct {
@@ -377,7 +505,7 @@ type importRow struct {
 func scanImport(row pgx.Row) (importRow, error) {
 	var r importRow
 	err := row.Scan(&r.ID, &r.PlaylistID, &r.Provider, &r.SourceURL, &r.SourceName, &r.ImageURL, &r.Sync, &r.syncRequested, &r.FetchMissing, &r.Truncated,
-		&r.CreatedAt, &r.LastSyncedAt, &r.LastError, &r.userID)
+		&r.CreatedAt, &r.LastSyncedAt, &r.LastError, &r.userID, &r.LikeSongs, &r.Favorites, &r.Ref)
 	return r, err
 }
 
@@ -396,6 +524,8 @@ func (s *Service) fill(ctx context.Context, r *importRow) error {
 		}
 		r.Total += n
 		switch st {
+		case StatusUnresolved:
+			r.Counts.Resolving = n
 		case StatusPending:
 			r.Counts.Pending = n
 		case StatusMatched:
@@ -416,8 +546,9 @@ func (s *Service) fill(ctx context.Context, r *importRow) error {
 	}
 	if err := s.pool.QueryRow(ctx, `
 		SELECT count(DISTINCT release_group_mbid) FILTER (WHERE status = 'queued')::int,
-		       count(DISTINCT release_group_mbid) FILTER (WHERE status = 'missing')::int
-		  FROM playlist_import_tracks WHERE import_id = $1`, r.ID).Scan(&r.QueuedAlbums, &r.MissingAlbums); err != nil {
+		       count(DISTINCT release_group_mbid) FILTER (WHERE status = 'missing')::int,
+		       count(*) FILTER (WHERE liked)::int
+		  FROM playlist_import_tracks WHERE import_id = $1`, r.ID).Scan(&r.QueuedAlbums, &r.MissingAlbums, &r.Liked); err != nil {
 		return err
 	}
 	if p, ok := s.reg.Get(r.Provider); ok {
@@ -425,7 +556,8 @@ func (s *Service) fill(ctx context.Context, r *importRow) error {
 	} else {
 		r.ProviderName = r.Provider
 	}
-	r.Working = r.Counts.Pending > 0 || r.syncRequested
+	r.Working = r.Counts.Pending > 0 || r.Counts.Resolving > 0 || r.syncRequested
+	r.Refreshable = !noSync(r.Provider, r.Ref)
 	if s.acq != nil && r.FetchMissing {
 		ok, err := s.acq.CanFetch(ctx, r.userID)
 		if err != nil {
@@ -536,7 +668,7 @@ func (s *Service) Tracks(ctx context.Context, userID, id int64, status string, l
 	for _, st := range strings.Split(status, ",") {
 		switch st {
 		case "":
-		case StatusPending, StatusMatched, StatusMissing, StatusQueued, StatusNotFound, StatusRemoved:
+		case StatusUnresolved, StatusPending, StatusMatched, StatusMissing, StatusQueued, StatusNotFound, StatusRemoved:
 			states = append(states, st)
 		default:
 			return TrackPage{}, fmt.Errorf("%w: unknown status", library.ErrBadRequest)
@@ -582,15 +714,15 @@ func (s *Service) Tracks(ctx context.Context, userID, id int64, status string, l
 
 // Update changes the switches of one of the person's imports; nil stays as it is.
 func (s *Service) Update(ctx context.Context, userID, id int64, sync, fetchMissing *bool) error {
-	var provider string
-	err := s.pool.QueryRow(ctx, `SELECT provider FROM playlist_imports WHERE id = $1 AND user_id = $2`, id, userID).Scan(&provider)
+	var provider, ref string
+	err := s.pool.QueryRow(ctx, `SELECT provider, external_ref FROM playlist_imports WHERE id = $1 AND user_id = $2`, id, userID).Scan(&provider, &ref)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return library.ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	if sync != nil && *sync && provider == "file" {
+	if sync != nil && *sync && noSync(provider, ref) {
 		return ErrNoSync
 	}
 	if _, err := s.pool.Exec(ctx, `UPDATE playlist_imports SET sync = coalesce($3, sync), fetch_missing = coalesce($4, fetch_missing) WHERE id = $1 AND user_id = $2`,
@@ -603,15 +735,15 @@ func (s *Service) Update(ctx context.Context, userID, id int64, sync, fetchMissi
 
 // RequestSync asks the background job to read the source now and append new songs.
 func (s *Service) RequestSync(ctx context.Context, userID, id int64) error {
-	var provider string
-	err := s.pool.QueryRow(ctx, `SELECT provider FROM playlist_imports WHERE id = $1 AND user_id = $2`, id, userID).Scan(&provider)
+	var provider, ref string
+	err := s.pool.QueryRow(ctx, `SELECT provider, external_ref FROM playlist_imports WHERE id = $1 AND user_id = $2`, id, userID).Scan(&provider, &ref)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return library.ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	if provider == "file" {
+	if noSync(provider, ref) {
 		return ErrNoSync
 	}
 	if _, err := s.pool.Exec(ctx, `UPDATE playlist_imports SET sync_requested = true WHERE id = $1`, id); err != nil {

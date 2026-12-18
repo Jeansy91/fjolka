@@ -175,7 +175,7 @@ func TestSpotifyLikedSongs(t *testing.T) {
 		t.Fatal(err)
 	}
 	refs, err := e.svc.ImportedRefs(ctx, e.anna, "spotify")
-	if err != nil || len(refs) != 2 || refs[SpotifyLiked] == 0 || refs[ownID] == 0 {
+	if err != nil || len(refs) != 2 || refs[SpotifyLiked].PlaylistID == 0 || refs[ownID].PlaylistID == 0 {
 		t.Errorf("refs %v %v", refs, err)
 	}
 	if refs, _ = e.svc.ImportedRefs(ctx, e.bob, "spotify"); len(refs) != 0 {
@@ -218,5 +218,41 @@ func TestSpotifySyncUsesTheToken(t *testing.T) {
 	// Liked Songs without the account can't be read at all.
 	if _, err := e.svc.CreateFromRef(ctx, e.anna, "spotify", SpotifyLiked, CreateOptions{}); !errors.Is(err, ErrNeedsAccount) {
 		t.Errorf("liked after disconnect: %v", err)
+	}
+}
+
+func TestSpotifyLibraryAndLikedSongsAsLikes(t *testing.T) {
+	e := newSpotifyEnv(t)
+	ctx := context.Background()
+	if lib, err := e.svc.Library(ctx, e.anna, "spotify"); err != nil || lib.Connected || len(lib.Sources) != 0 {
+		t.Fatalf("not connected: %+v %v", lib, err)
+	}
+	e.connect(e.anna)
+	lib, err := e.svc.Library(ctx, e.anna, "spotify")
+	if err != nil || !lib.Connected || lib.Mode != ModeAccount || len(lib.Sources) != 4 {
+		t.Fatalf("library %+v %v", lib, err)
+	}
+	if f := lib.Sources[0]; f.Kind != KindFavorites || f.Ref != SpotifyLiked || f.TrackCount != 1 || !f.Importable {
+		t.Errorf("liked %+v", f)
+	}
+	own := map[string]bool{}
+	for _, s := range lib.Sources[1:] {
+		own[s.Ref] = s.Importable
+	}
+	if !own[ownID] || own[foreignID] || own[hiddenID] {
+		t.Errorf("importable %v", own)
+	}
+	song := e.song("Band", "Liked One", "L", 100000, "", "")
+	imp, err := e.svc.CreateFromRef(ctx, e.anna, "spotify", SpotifyLiked, CreateOptions{LikeSongs: true, NoPlaylist: true, Sync: true})
+	if err != nil || !imp.Favorites || imp.PlaylistID != 0 {
+		t.Fatalf("%+v %v", imp, err)
+	}
+	likes := e.likedSongs(e.anna)
+	if at, ok := likes[song]; !ok || !at.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("likes %v (the date is the one Spotify gives)", likes)
+	}
+	lib, _ = e.svc.Library(ctx, e.anna, "spotify")
+	if !lib.Sources[0].Imported || lib.Sources[0].ImportID != imp.ID || lib.Sources[0].PlaylistID != 0 {
+		t.Errorf("imported %+v", lib.Sources[0])
 	}
 }

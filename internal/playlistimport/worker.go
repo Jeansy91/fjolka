@@ -57,6 +57,15 @@ func (s *Service) RunOnce(ctx context.Context) time.Duration {
 	if err := s.resolveArrivals(ctx, deep); err != nil && ctx.Err() == nil {
 		s.log.Warn("playlist import: put arrived songs in place", "err", logsafe.Err(err))
 	}
+	if n, down, err := s.resolveTitles(ctx); err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("playlist import: look up titles", "err", logsafe.Err(err))
+		}
+	} else if down {
+		wait = min(wait, mbDownWait)
+	} else if n > 0 {
+		wait = busyWait
+	}
 	n, down, err := s.lookupPending(ctx)
 	switch {
 	case err != nil:
@@ -74,6 +83,12 @@ func (s *Service) RunOnce(ctx context.Context) time.Duration {
 	}
 	if err := s.fetchMissing(ctx); err != nil && ctx.Err() == nil {
 		s.log.Warn("playlist import: load missing albums", "err", logsafe.Err(err))
+	}
+	if s.now().Sub(s.lastClean) >= time.Hour {
+		s.lastClean = s.now()
+		if _, err := s.pool.Exec(ctx, `DELETE FROM import_archives WHERE uploaded_at < $1`, s.now().Add(-archiveTTL)); err != nil && ctx.Err() == nil {
+			s.log.Warn("playlist import: remove old uploads", "err", logsafe.Err(err))
+		}
 	}
 	did, err := s.syncNext(ctx)
 	if err != nil && ctx.Err() == nil {
@@ -184,8 +199,34 @@ func (s *Service) resolveArrivals(ctx context.Context, deep bool) error {
 			return err
 		}
 	}
+	if err := s.likeMatched(ctx); err != nil {
+		return err
+	}
 	return s.insertMatched(ctx)
 }
+
+// likeMatched likes the matched songs of imports that like songs, once each:
+// a song the person unlikes later is not liked again, an existing like is
+// left alone. The date of the like is the date the person added the song at
+// the source, else now (a little earlier for later rows, so the order of the
+// source is kept).
+func (s *Service) likeMatched(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `
+		WITH t AS (
+			UPDATE playlist_import_tracks r SET liked = true
+			  FROM playlist_imports i
+			 WHERE r.import_id = i.id AND i.like_songs AND r.status = 'matched' AND r.song_id IS NOT NULL AND NOT r.liked
+			RETURNING i.user_id, r.song_id, r.position, r.added_at
+		)
+		INSERT INTO likes (user_id, track_id, created_at)
+		SELECT user_id, song_id, coalesce(min(added_at), $1::timestamptz - min(position) * interval '1 millisecond')
+		  FROM t GROUP BY user_id, song_id
+		ON CONFLICT DO NOTHING`, s.now())
+	return err
+}
+
+// archiveTTL is how long an uploaded export is kept.
+const archiveTTL = 30 * 24 * time.Hour
 
 // matchArrivedAlbums matches missing and queued songs whose album is in the
 // library now. A song the album doesn't have under its title is not found.
@@ -378,7 +419,7 @@ func placeSongs(cur []int64, rows []placeRow) (next []int64, placed []int) {
 
 // insertMatched puts every matched song that is not in its playlist yet in place.
 func (s *Service) insertMatched(ctx context.Context) error {
-	ids, err := s.importsWith(ctx, `status = 'matched' AND NOT inserted AND song_id IS NOT NULL`)
+	ids, err := s.importsWith(ctx, `status = 'matched' AND NOT inserted AND song_id IS NOT NULL AND import_id IN (SELECT id FROM playlist_imports WHERE playlist_id IS NOT NULL)`)
 	if err != nil {
 		return err
 	}
@@ -532,6 +573,10 @@ func errorCode(err error) string {
 		return "empty_playlist"
 	case errors.Is(err, ErrNeedsAccount):
 		return "account_required"
+	case errors.Is(err, ErrProfilePrivate):
+		return "profile_private"
+	case errors.Is(err, ErrProfileNotFound):
+		return "profile_not_found"
 	}
 	return "error"
 }
@@ -578,7 +623,7 @@ func trackKey(t SourceTrack) string {
 func (s *Service) syncImport(ctx context.Context, id int64) error {
 	var userID, playlistID int64
 	var provider, ref string
-	err := s.pool.QueryRow(ctx, `SELECT user_id, playlist_id, provider, external_ref FROM playlist_imports WHERE id = $1`, id).Scan(&userID, &playlistID, &provider, &ref)
+	err := s.pool.QueryRow(ctx, `SELECT user_id, coalesce(playlist_id, 0), provider, external_ref FROM playlist_imports WHERE id = $1`, id).Scan(&userID, &playlistID, &provider, &ref)
 	if err != nil {
 		return err
 	}
@@ -592,7 +637,7 @@ func (s *Service) syncImport(ctx context.Context, id int64) error {
 		return err
 	}
 	p, ok := s.reg.Get(provider)
-	if !ok || provider == "file" {
+	if !ok || noSync(provider, ref) {
 		return fail("unsupported_url", false)
 	}
 	src, err := fetchWith(ctx, p, userID, ref)
@@ -603,10 +648,43 @@ func (s *Service) syncImport(ctx context.Context, id int64) error {
 		s.log.Info("playlist import: reading the source failed", "import", id, "provider", provider, "err", logsafe.Err(err))
 		return fail(errorCode(err), true)
 	}
-	// What the import has.
-	rows, err := s.pool.Query(ctx, `SELECT position, title, artists, external_id FROM playlist_import_tracks WHERE import_id = $1 ORDER BY position`, id)
+	n, code, err := s.appendFresh(ctx, id, userID, src.Tracks)
 	if err != nil {
 		return err
+	}
+	if playlistID != 0 {
+		if _, err := s.pool.Exec(ctx, `
+			UPDATE playlist_import_tracks r SET status = 'removed'
+			 WHERE r.import_id = $1 AND r.status = 'matched' AND r.inserted AND r.song_id IS NOT NULL
+			   AND NOT EXISTS (SELECT 1 FROM playlist_tracks pt WHERE pt.playlist_id = $2 AND pt.track_id = r.song_id)`, id, playlistID); err != nil {
+			return err
+		}
+	}
+	now := s.now()
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE playlist_imports SET source_name = $2, image_url = coalesce(nullif($3, ''), image_url), truncated = $4,
+		       last_synced_at = $5, last_checked_at = $5, last_error = $6, sync_requested = false WHERE id = $1`,
+		id, src.Name, safeImage(src.ImageURL), src.Truncated, now, code); err != nil {
+		return err
+	}
+	if n > 0 {
+		s.LibraryChanged() // new songs may be missing: look them up, then load
+	}
+	return nil
+}
+
+// appendFresh adds the songs of tracks that the import doesn't have yet (by
+// the service's song id, else title and artist) to the import, and the ones
+// the library has to the end of the playlist, if there is one. It returns how
+// many songs were new and a code when the playlist could not take them.
+func (s *Service) appendFresh(ctx context.Context, id, userID int64, tracks []SourceTrack) (int, string, error) {
+	var playlistID int64
+	if err := s.pool.QueryRow(ctx, `SELECT coalesce(playlist_id, 0) FROM playlist_imports WHERE id = $1`, id).Scan(&playlistID); err != nil {
+		return 0, "", err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT position, title, artists, external_id FROM playlist_import_tracks WHERE import_id = $1 ORDER BY position`, id)
+	if err != nil {
+		return 0, "", err
 	}
 	have := map[string]int{}
 	next := 0
@@ -615,17 +693,17 @@ func (s *Service) syncImport(ctx context.Context, id int64) error {
 		var t SourceTrack
 		if err := rows.Scan(&pos, &t.Title, &t.Artists, &t.ExternalID); err != nil {
 			rows.Close()
-			return err
+			return 0, "", err
 		}
 		have[trackKey(t)]++
 		next = pos + 1
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return 0, "", err
 	}
 	var fresh []SourceTrack
-	for _, t := range src.Tracks {
+	for _, t := range tracks {
 		k := trackKey(t)
 		if have[k] > 0 {
 			have[k]--
@@ -636,59 +714,42 @@ func (s *Service) syncImport(ctx context.Context, id int64) error {
 	if room := MaxTracks - next; len(fresh) > room {
 		fresh = fresh[:max(room, 0)]
 	}
-	code := ""
-	if len(fresh) > 0 {
-		if err := s.appendSongs(ctx, id, userID, playlistID, next, fresh); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			s.log.Warn("playlist import: append new songs", "import", id, "err", logsafe.Err(err))
-			code = "playlist_full"
+	if len(fresh) == 0 {
+		return 0, "", nil
+	}
+	if err := s.appendSongs(ctx, id, userID, playlistID, next, fresh); err != nil {
+		if ctx.Err() != nil {
+			return 0, "", ctx.Err()
 		}
+		s.log.Warn("playlist import: append new songs", "import", id, "err", logsafe.Err(err))
+		return 0, "playlist_full", nil
 	}
-	if _, err := s.pool.Exec(ctx, `
-		UPDATE playlist_import_tracks r SET status = 'removed'
-		 WHERE r.import_id = $1 AND r.status = 'matched' AND r.inserted AND r.song_id IS NOT NULL
-		   AND NOT EXISTS (SELECT 1 FROM playlist_tracks pt WHERE pt.playlist_id = $2 AND pt.track_id = r.song_id)`, id, playlistID); err != nil {
-		return err
-	}
-	now := s.now()
-	if _, err := s.pool.Exec(ctx, `
-		UPDATE playlist_imports SET source_name = $2, image_url = coalesce(nullif($3, ''), image_url), truncated = $4,
-		       last_synced_at = $5, last_checked_at = $5, last_error = $6, sync_requested = false WHERE id = $1`,
-		id, src.Name, safeImage(src.ImageURL), src.Truncated, now, code); err != nil {
-		return err
-	}
-	if len(fresh) > 0 {
-		s.LibraryChanged() // new songs may be missing: look them up, then load
-	}
-	return nil
+	return len(fresh), "", nil
 }
 
-// appendSongs adds new source songs to the import and the ones the library has to the end of the playlist.
+// appendSongs adds new source songs to the import and the ones the library has to the end of the playlist
+// (playlistID 0: there is none, the import only likes).
 func (s *Service) appendSongs(ctx context.Context, importID, userID, playlistID int64, from int, fresh []SourceTrack) error {
-	ms, err := s.matchLocal(ctx, fresh, createFallbacks)
+	ms, err := s.matchTracks(ctx, fresh, createFallbacks)
 	if err != nil {
+		return err
+	}
+	rows := make([][]any, len(fresh))
+	for i, t := range fresh {
+		rows[i] = s.trackRow(importID, from+i, t, ms[i])
+	}
+	if playlistID == 0 {
+		_, err := s.pool.CopyFrom(ctx, pgx.Identifier{"playlist_import_tracks"}, trackColumns, pgx.CopyFromRows(rows))
 		return err
 	}
 	return s.pl.Mutate(ctx, userID, playlistID, func(tx pgx.Tx, cur []int64) ([]int64, error) {
 		next := slices.Clone(cur)
-		rows := make([][]any, len(fresh))
-		for i, t := range fresh {
-			status, song, inserted := StatusPending, (*int64)(nil), false
-			switch {
-			case ms[i] != 0:
-				status, inserted = StatusMatched, true
-				song = &ms[i]
-				next = append(next, ms[i])
-			case !s.online:
-				status = StatusNotFound
+		for _, m := range ms {
+			if m != 0 {
+				next = append(next, m)
 			}
-			rows[i] = []any{importID, from + i, t.Title, nonNilStrings(t.Artists), t.Album, t.ISRC, t.DurationMs, t.Explicit, t.ExternalID, status, song, inserted}
 		}
-		_, err := tx.CopyFrom(ctx, pgx.Identifier{"playlist_import_tracks"},
-			[]string{"import_id", "position", "title", "artists", "album", "isrc", "duration_ms", "explicit", "external_id", "status", "song_id", "inserted"},
-			pgx.CopyFromRows(rows))
+		_, err := tx.CopyFrom(ctx, pgx.Identifier{"playlist_import_tracks"}, trackColumns, pgx.CopyFromRows(rows))
 		return next, err
 	})
 }

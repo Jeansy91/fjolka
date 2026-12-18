@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // MaxTracks bounds one read of a playlist or of Liked Songs (the size of a Fjolka playlist).
@@ -26,6 +27,8 @@ type Track struct {
 	ISRC       string
 	DurationMs int
 	Explicit   bool
+	// AddedAt is when the person added the song to the list; zero if unknown.
+	AddedAt time.Time
 }
 
 // Playlist is a playlist of the Web API.
@@ -154,8 +157,9 @@ func (t *apiTrack) track() (Track, bool) {
 // playlist endpoint calls the song "item" instead of "track"; both are read.
 type trackPage struct {
 	Items []struct {
-		Item  *apiTrack `json:"item"`
-		Track *apiTrack `json:"track"`
+		AddedAt time.Time `json:"added_at"`
+		Item    *apiTrack `json:"item"`
+		Track   *apiTrack `json:"track"`
 	} `json:"items"`
 	Total int `json:"total"`
 }
@@ -188,6 +192,7 @@ func (s *Service) readTracks(ctx context.Context, userID int64, path string, lim
 			if len(tracks) >= MaxTracks {
 				return tracks, total, true, nil
 			}
+			tr.AddedAt = it.AddedAt
 			tracks = append(tracks, tr)
 		}
 		offset += len(p.Items)

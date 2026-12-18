@@ -1,6 +1,7 @@
 package api
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"fmt"
@@ -38,6 +39,16 @@ func importServer(t *testing.T) (*httptest.Server, *playlistimport.Service, *pgx
 		switch r.URL.Path {
 		case "/playlist/4242":
 			_, _ = io.WriteString(w, deezerList)
+		case "/user/77":
+			_, _ = io.WriteString(w, `{"id":77,"name":"Jane"}`)
+		case "/user/77/playlists":
+			_, _ = io.WriteString(w, `{"data":[{"id":4242,"title":"From Deezer","nb_tracks":3,"public":true}],"total":1}`)
+		case "/user/77/tracks":
+			_, _ = io.WriteString(w, `{"data":[{"id":1,"title":"Song 1","duration":1,"artist":{"name":"Artist 1"},"album":{"title":"Album 1"},"time_add":1700000000}],"total":1}`)
+		case "/user/88":
+			_, _ = io.WriteString(w, `{"id":88,"name":"Hidden"}`)
+		case "/user/88/playlists", "/user/88/tracks":
+			_, _ = io.WriteString(w, `{"error":{"type":"OAuthException","message":"permission","code":200}}`)
 		case "/playlist/404":
 			_, _ = io.WriteString(w, `{"error":{"type":"DataException","message":"no data","code":800}}`)
 		case "/playlist/429":
@@ -340,5 +351,108 @@ func TestPlaylistImportRoutesAreOffWithoutService(t *testing.T) {
 		if res := get(t, srv.URL+p, nil); res.StatusCode != 404 {
 			t.Errorf("%s: %d", p, res.StatusCode)
 		}
+	}
+}
+
+func TestPlaylistImportLibraryAPI(t *testing.T) {
+	srv, _, pool := importServer(t)
+	anon := newClient(t)
+	for _, c := range [][2]string{{"GET", "/api/playlist-import/library/deezer"}, {"PUT", "/api/playlist-import/library/deezer"}, {"DELETE", "/api/playlist-import/library/deezer"}, {"POST", "/api/playlist-import/library/ytmusic/upload"}} {
+		if res := send(t, anon, c[0], srv.URL+c[1], nil); res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s %s anonymous: %d", c[0], c[1], res.StatusCode)
+		}
+	}
+	loginAdmin(t, srv)
+	base := srv.URL + "/api/playlist-import"
+	var prov struct {
+		Items []struct{ ID, Library string } `json:"items"`
+	}
+	getJSON(t, base+"/providers", &prov)
+	modes := map[string]string{}
+	for _, p := range prov.Items {
+		modes[p.ID] = p.Library
+	}
+	if modes["spotify"] != "account" || modes["deezer"] != "profile" || modes["ytmusic"] != "archive" || modes["file"] != "" {
+		t.Errorf("modes %v", modes)
+	}
+	// Nothing remembered yet.
+	lib := jsonObj{}
+	getJSON(t, base+"/library/deezer", &lib)
+	if lib["connected"] != false || lib["mode"] != "profile" || len(lib["sources"].([]any)) != 0 {
+		t.Errorf("empty library %v", lib)
+	}
+	// A private profile: a clear code.
+	res := send(t, client, "PUT", base+"/library/deezer", jsonObj{"link": "https://www.deezer.com/de/profile/88"})
+	if e := decodeObj(t, res); res.StatusCode != 403 || e["code"] != "profile_private" {
+		t.Errorf("private: %d %v", res.StatusCode, e)
+	}
+	res = send(t, client, "PUT", base+"/library/deezer", jsonObj{"link": "https://example.org/profile/77"})
+	if e := decodeObj(t, res); res.StatusCode != 400 || e["code"] != "unsupported_url" {
+		t.Errorf("foreign link: %d %v", res.StatusCode, e)
+	}
+	res = send(t, client, "PUT", base+"/library/deezer", jsonObj{"link": "https://www.deezer.com/de/profile/77"})
+	lib = decodeObj(t, res)
+	srcs, _ := lib["sources"].([]any)
+	if res.StatusCode != 200 || lib["account"] != "Jane" || lib["connected"] != true || len(srcs) != 2 {
+		t.Fatalf("profile: %d %v", res.StatusCode, lib)
+	}
+	fav := srcs[0].(jsonObj)
+	if fav["kind"] != "favorites" || fav["ref"] != "user:77:favorites" || fav["imported"] != false {
+		t.Errorf("favorites %v", fav)
+	}
+	// Likes only: no playlist.
+	res = send(t, client, "POST", base, jsonObj{"provider": "deezer", "ref": "user:77:favorites", "likeSongs": true, "alsoPlaylist": false, "sync": true})
+	made := decodeObj(t, res)
+	imp, _ := made["import"].(jsonObj)
+	if res.StatusCode != 201 || made["playlistId"] != 0.0 || imp["likeSongs"] != true || imp["favorites"] != true || imp["sync"] != true {
+		t.Fatalf("likes import: %d %v", res.StatusCode, made)
+	}
+	var playlists int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM playlists`).Scan(&playlists); err != nil || playlists != 0 {
+		t.Errorf("playlists %d %v", playlists, err)
+	}
+	// It is listed, can be read, and marked in the library.
+	var list struct {
+		Items []jsonObj `json:"items"`
+	}
+	getJSON(t, base, &list)
+	if len(list.Items) != 1 || list.Items[0]["playlistId"] != 0.0 {
+		t.Errorf("list %v", list)
+	}
+	getJSON(t, base+"/library/deezer", &lib)
+	if first := lib["sources"].([]any)[0].(jsonObj); first["imported"] != true || first["importId"] != imp["id"] {
+		t.Errorf("imported mark %v", first)
+	}
+	if res = send(t, client, "POST", fmt.Sprintf("%s/%v/sync", base, imp["id"]), nil); res.StatusCode != 202 {
+		t.Errorf("sync: %d", res.StatusCode)
+	}
+	if res = send(t, client, "DELETE", base+"/library/deezer", nil); res.StatusCode != 204 {
+		t.Errorf("forget: %d", res.StatusCode)
+	}
+	if res = send(t, client, "GET", base+"/library/nonsense", nil); res.StatusCode != 400 {
+		t.Errorf("unknown provider: %d", res.StatusCode)
+	}
+
+	// The Takeout upload.
+	var zb bytes.Buffer
+	zw := zip.NewWriter(&zb)
+	w, _ := zw.Create("Takeout/YouTube and YouTube Music/playlists/Liked music-videos.csv")
+	_, _ = io.WriteString(w, "Video ID,Playlist Video Creation Timestamp\naaaaaaaaaa1,2024-01-02T10:00:00+00:00\n")
+	_ = zw.Close()
+	res = upload(t, base+"/library/ytmusic/upload", "takeout.zip", zb.String(), nil)
+	lib = decodeObj(t, res)
+	srcs, _ = lib["sources"].([]any)
+	if res.StatusCode != 200 || lib["mode"] != "archive" || len(srcs) != 1 || srcs[0].(jsonObj)["kind"] != "favorites" || srcs[0].(jsonObj)["trackCount"] != 1.0 {
+		t.Fatalf("upload: %d %v", res.StatusCode, lib)
+	}
+	res = upload(t, base+"/library/ytmusic/upload", "nothing.csv", "a,b\n1,2\n", nil)
+	if e := decodeObj(t, res); res.StatusCode != 400 || e["code"] != "invalid_file" {
+		t.Errorf("useless upload: %d %v", res.StatusCode, e)
+	}
+	if res = upload(t, base+"/library/ytmusic/upload", "", "", nil); res.StatusCode != 400 {
+		t.Errorf("no file: %d", res.StatusCode)
+	}
+	if res = upload(t, base+"/library/deezer/upload", "x.csv", "a", nil); res.StatusCode != 400 {
+		t.Errorf("upload to a provider without archives: %d", res.StatusCode)
 	}
 }

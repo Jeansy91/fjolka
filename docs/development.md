@@ -89,6 +89,7 @@ cd web && npm install && npm run dev
 | `FJOLKA_DEEZER_URL` | `https://api.deezer.com` | Deezer API for the playlist import, for mirrors and testing |
 | `FJOLKA_SPOTIFY_URL` | `https://open.spotify.com` | Spotify web player (embed pages) for the playlist import |
 | `FJOLKA_YTMUSIC_URL` | `https://music.youtube.com` | YouTube Music (InnerTube) for the playlist import |
+| `FJOLKA_IMPORT_MAX_UPLOAD` | `200M` | Largest export (YouTube Takeout ZIP) a person may upload to the playlist import |
 | `FJOLKA_WIKIDATA_URL` | `https://www.wikidata.org` | Wikidata, for artist information (follows `FJOLKA_METADATA_ONLINE`) |
 | `FJOLKA_WIKIPEDIA_URL` | `https://{lang}.wikipedia.org` | Wikipedia; `{lang}` becomes `de` or `en` |
 | `FJOLKA_LISTENBRAINZ_URL` | `https://api.listenbrainz.org` | ListenBrainz API (top recordings; follows `FJOLKA_METADATA_ONLINE`) |

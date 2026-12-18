@@ -77,6 +77,9 @@ type Config struct {
 	SpotifyAccountsURL string
 	SpotifyAPIURL      string
 	YTMusicURL         string
+	// ImportMaxUpload is the largest export (YouTube Takeout ZIP) a person may
+	// upload to the playlist import, in bytes (default 200 MB).
+	ImportMaxUpload int64
 	// WikidataURL is the Wikidata site, used for artist information.
 	WikidataURL string
 	// WikipediaURL is the Wikipedia address with a {lang} placeholder.
@@ -205,6 +208,12 @@ func Load() (Config, error) {
 	if v := os.Getenv("FJOLKA_TRANSCODE_CACHE_SIZE"); v != "" {
 		if c.TranscodeCacheSize, err = parseSize(v); err != nil {
 			return c, fmt.Errorf("FJOLKA_TRANSCODE_CACHE_SIZE: %w", err)
+		}
+	}
+	c.ImportMaxUpload = 200 << 20
+	if v := os.Getenv("FJOLKA_IMPORT_MAX_UPLOAD"); v != "" {
+		if c.ImportMaxUpload, err = parseSize(v); err != nil || c.ImportMaxUpload < 1<<20 {
+			return c, fmt.Errorf("FJOLKA_IMPORT_MAX_UPLOAD: must be a size of at least 1M, e.g. 500M")
 		}
 	}
 	if v := os.Getenv("FJOLKA_TRANSCODE_WORKERS"); v != "" {

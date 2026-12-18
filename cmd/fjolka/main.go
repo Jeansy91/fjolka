@@ -186,7 +186,7 @@ func run(log *slog.Logger) error {
 	// Playlist import: looks up the songs of imported playlists, loads their missing albums and puts songs in place when albums arrive.
 	playlistStore := playlists.New(pool, library.New(pool))
 	imports := playlistimport.New(playlistimport.Options{
-		Pool: pool, Playlists: playlistStore, MB: mb, Acquisition: acq, Online: cfg.MetadataOnline, Log: log,
+		Pool: pool, Playlists: playlistStore, MB: mb, Acquisition: acq, Online: cfg.MetadataOnline, Log: log, MaxArchive: cfg.ImportMaxUpload,
 		Registry: playlistimport.DefaultRegistry(playlistimport.ProviderOptions{
 			DeezerURL: cfg.DeezerURL, SpotifyURL: cfg.SpotifyURL, YTMusicURL: cfg.YTMusicURL, Spotify: spotify, Version: version,
 		}),

@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 
@@ -45,7 +46,9 @@ func writeImportError(w http.ResponseWriter, status int, code, msg string) {
 //	provider_unreachable 502  the service doesn't answer or answers nonsense
 //	account_required     409  the source (Liked Songs) needs the person's connected account
 //	sync_unsupported     400  the import has no source that can be read again (a file)
-//	file_too_large       413  the upload is larger than 2 MB
+//	file_too_large       413  the upload is larger than the limit (2 MB for a CSV, 200 MB for an export)
+//	profile_private      403  the Deezer profile shows nothing to others
+//	profile_not_found    404  there is no such profile
 func (s *Server) importFail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, playlistimport.ErrUnsupported):
@@ -64,6 +67,12 @@ func (s *Server) importFail(w http.ResponseWriter, r *http.Request, err error) {
 		writeImportError(w, http.StatusBadGateway, "provider_unreachable", "the service could not be reached")
 	case errors.Is(err, playlistimport.ErrNeedsAccount):
 		writeImportError(w, http.StatusConflict, "account_required", "this needs your connected account (Settings, Spotify)")
+	case errors.Is(err, playlistimport.ErrProfilePrivate):
+		writeImportError(w, http.StatusForbidden, "profile_private", "the profile shows no playlists or favorites: it is probably private")
+	case errors.Is(err, playlistimport.ErrProfileNotFound):
+		writeImportError(w, http.StatusNotFound, "profile_not_found", "there is no such profile")
+	case errors.Is(err, playlistimport.ErrTooLarge):
+		writeImportError(w, http.StatusRequestEntityTooLarge, "file_too_large", err.Error())
 	case errors.Is(err, playlistimport.ErrNoSync):
 		writeImportError(w, http.StatusBadRequest, "sync_unsupported", "this import has no source that can be read again")
 	case errors.Is(err, playlists.ErrTooLong), errors.Is(err, playlists.ErrTooMany), errors.Is(err, playlists.ErrNameTooLong), errors.Is(err, playlists.ErrNameMissing):
@@ -88,10 +97,16 @@ func (s *Server) importProviders(w http.ResponseWriter, r *http.Request) {
 		Name    string `json:"name"`
 		Example string `json:"example"`
 		File    bool   `json:"file"`
+		// Library: the provider can list the person's own favorites and playlists, how: account, profile or archive.
+		Library string `json:"library"`
 	}
 	items := []item{}
 	for _, p := range s.pimport.Registry().All() {
-		items = append(items, item{ID: p.ID(), Name: p.Name(), Example: p.Example(), File: p.ID() == "file"})
+		it := item{ID: p.ID(), Name: p.Name(), Example: p.Example(), File: p.ID() == "file"}
+		if l, ok := p.(playlistimport.LibraryLister); ok {
+			it.Library = l.LibraryMode()
+		}
+		items = append(items, it)
 	}
 	can := false
 	if s.acq != nil {
@@ -152,6 +167,11 @@ type importBody struct {
 	Sync              bool   `json:"sync"`
 	FetchMissing      *bool  `json:"fetchMissing"`
 	FetchMissingSnake *bool  `json:"fetch_missing"`
+	// LikeSongs likes the matched songs; AlsoPlaylist (default true) makes a playlist as well, false with LikeSongs only likes.
+	LikeSongs    bool  `json:"likeSongs"`
+	AlsoPlaylist *bool `json:"alsoPlaylist"`
+	// Favorites corrects whether the list counts as the person's favorites.
+	Favorites *bool `json:"favorites"`
 }
 
 func (b importBody) options() playlistimport.CreateOptions {
@@ -161,7 +181,10 @@ func (b importBody) options() playlistimport.CreateOptions {
 	} else if b.FetchMissingSnake != nil {
 		fetch = *b.FetchMissingSnake
 	}
-	return playlistimport.CreateOptions{Name: strings.TrimSpace(b.Name), Sync: b.Sync, FetchMissing: fetch}
+	return playlistimport.CreateOptions{
+		Name: strings.TrimSpace(b.Name), Sync: b.Sync, FetchMissing: fetch,
+		LikeSongs: b.LikeSongs, NoPlaylist: b.LikeSongs && b.AlsoPlaylist != nil && !*b.AlsoPlaylist, Favorites: b.Favorites,
+	}
 }
 
 // createImport imports a playlist: from a link (JSON) or an uploaded CSV
@@ -173,6 +196,10 @@ func (b importBody) options() playlistimport.CreateOptions {
 //	  (the lists of GET /api/spotify/playlists), else
 //	POST /api/playlist-import {"url": "...", "name": "optional", "sync": false, "fetchMissing": true}
 //	→ 201 {"import": {...}, "playlistId": 12}
+//
+// "likeSongs": true likes the matched songs for the person (also those that arrive later; never unliked
+// again), "alsoPlaylist": false then makes no playlist (playlistId is 0). "favorites" corrects whether the
+// list counts as the person's favorites. A list of an uploaded export that was imported before gets only the new songs.
 func (s *Server) createImport(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -383,4 +410,133 @@ func (s *Server) detachImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// libraryProvider reads the provider id of the route.
+func libraryProvider(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := r.PathValue("provider")
+	if id == "" || len(id) > 32 {
+		writeError(w, http.StatusNotFound, "not found")
+		return "", false
+	}
+	return id, true
+}
+
+// importLibrary lists a person's own favorites and playlists at a service.
+//
+//	GET /api/playlist-import/library/{provider} →
+//	  {"provider", "mode": "account"|"profile"|"archive", "connected": bool, "account": "name", "imageUrl", "uploadedAt",
+//	   "sources": [{"ref", "kind": "favorites"|"playlist"|"library", "name", "imageUrl", "url", "trackCount",
+//	                "importable", "updatable", "imported", "importId", "playlistId"}],
+//	   "skipped": ["file names that were not recognised"], "skippedCount", "truncated"}
+//
+// Not connected (no account, no profile, nothing uploaded): connected false and no sources. Errors:
+// profile_private, profile_not_found, rate_limited, provider_unreachable.
+func (s *Server) importLibrary(w http.ResponseWriter, r *http.Request) {
+	id, ok := libraryProvider(w, r)
+	if !ok {
+		return
+	}
+	lib, err := s.pimport.Library(r.Context(), currentUser(r).ID, id)
+	if err != nil {
+		s.importFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, lib)
+}
+
+// setImportProfile remembers the public profile of the person at a service (Deezer) by its link.
+//
+//	PUT /api/playlist-import/library/{provider} {"link": "https://www.deezer.com/en/profile/123"} → the library (like GET)
+func (s *Server) setImportProfile(w http.ResponseWriter, r *http.Request) {
+	id, ok := libraryProvider(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Link string `json:"link"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	lib, err := s.pimport.SetProfile(r.Context(), currentUser(r).ID, id, strings.TrimSpace(body.Link))
+	if err != nil {
+		s.importFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, lib)
+}
+
+// forgetImportLibrary removes the remembered profile or the uploaded export; imports made from it stay.
+//
+//	DELETE /api/playlist-import/library/{provider} → 204
+func (s *Server) forgetImportLibrary(w http.ResponseWriter, r *http.Request) {
+	id, ok := libraryProvider(w, r)
+	if !ok {
+		return
+	}
+	if err := s.pimport.ForgetLibrary(r.Context(), currentUser(r).ID, id); err != nil {
+		s.importFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// uploadImportLibrary reads an export of a service (YouTube Music: a Google Takeout ZIP, or single CSV
+// files) and lists what it holds. The upload is streamed to a temporary file (limit: the server's
+// archive size, 200 MB by default), read in memory entry by entry with caps, and deleted.
+//
+//	POST /api/playlist-import/library/{provider}/upload multipart/form-data with "file" → the library (like GET)
+func (s *Server) uploadImportLibrary(w http.ResponseWriter, r *http.Request) {
+	id, ok := libraryProvider(w, r)
+	if !ok {
+		return
+	}
+	limit := s.pimport.MaxArchive()
+	r.Body = http.MaxBytesReader(w, r.Body, limit+64<<10)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeImportError(w, http.StatusBadRequest, "invalid_file", "invalid upload")
+		return
+	}
+	for {
+		part, perr := mr.NextPart()
+		if errors.Is(perr, io.EOF) {
+			writeImportError(w, http.StatusBadRequest, "invalid_file", "the part \"file\" is missing")
+			return
+		}
+		if perr != nil {
+			s.uploadFail(w, perr)
+			return
+		}
+		if part.FormName() != "file" {
+			continue
+		}
+		tmp, terr := os.CreateTemp("", "fjolka-upload-*")
+		if terr != nil {
+			s.fail(w, r, terr)
+			return
+		}
+		defer os.Remove(tmp.Name()) //nolint:errcheck // a temporary file
+		defer tmp.Close()
+		n, cerr := io.Copy(tmp, io.LimitReader(part, limit+1))
+		if cerr != nil {
+			s.uploadFail(w, cerr)
+			return
+		}
+		if n > limit {
+			writeImportError(w, http.StatusRequestEntityTooLarge, "file_too_large", "the file is larger than the limit")
+			return
+		}
+		lib, err := s.pimport.Upload(r.Context(), currentUser(r).ID, id, tmp, n, part.FileName())
+		if err != nil {
+			s.importFail(w, r, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, r, lib)
+		return
+	}
 }
