@@ -15,6 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The retouch service uses Python 3.14, and `compose.yaml` pulls the published image (`FJOLKA_RETOUCH_TAG`, default `latest`) instead of building it.
 - CI builds and tests the retouch image on every pull request and scans it with Trivy.
+- The setup guides in Settings show commands, environment variables and image names as inline code that no longer breaks in the middle of an option such as `--profile`.
+
+### Fixed
+
+- **Ghost logo after retouching small covers.** On covers smaller than the 512 px model window (every 300 px cover) the fill padded the context with a mirrored copy of the logo, and the model painted that copy back next to the hole. Small windows are now scaled up to the model size instead of padded; only the masked pixels are pasted back, so everything outside the mask is still byte-identical.
+- **The retouch service found no logo on real covers.** Real logos on 300 px covers are small, soft and have no thin inner border line, so the template match and the structure check rejected them. Detection now has a second path that looks for the dark / bright / dark band layout and the regular rhythm of the lettering anywhere in the image. `retouch/tools/evaluate.py` runs the detector over a folder of covers and reports hits, misses and timing.
 
 ## [0.3.0] - 2026-12-18
 

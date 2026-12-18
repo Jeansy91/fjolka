@@ -132,3 +132,68 @@ def test_dark_background_full_outer_rect(name, bg, corner, frac, inv):
     # Negative = box extends past the true rect. At most 3 px outside, never more than 1 px inside.
     for side, v in d.items():
         assert -3 <= v <= 1, (name, side, d)
+
+
+# --- the soft, small logo of real covers (no inner border line, blurred, JPEG) ---------------
+
+REAL_CASES = [
+    (kind, corner, wd, inv, size)
+    for kind, corner, wd, inv, size in [
+        ("gradient", "bl", 56, False, 300),
+        ("flat", "br", 70, True, 300),
+        ("noise", "tl", 56, False, 300),
+        ("stripes", "tr", 60, False, 320),
+        ("noise", "br", 70, False, 500),
+        ("gradient", "br", 110, True, 640),
+        ("stripes", "bl", 90, False, 500),
+        ("flat", "tl", 52, False, 300),
+    ]
+]
+
+
+@pytest.mark.parametrize("kind,corner,wd,inv,size", REAL_CASES)
+def test_detects_soft_real_style_logo(kind, corner, wd, inv, size):
+    from synth import jpeg, render_real_logo
+
+    rng = np.random.default_rng(zlib.crc32((kind + corner).encode()))
+    img, truth = paste_logo(make_background(kind, size, rng), render_real_logo(wd, 1.45, inv), corner, 0.03)
+    boxes = detect(jpeg(img, 60))
+    assert boxes, "soft logo not found"
+    assert iou((boxes[0].x, boxes[0].y, boxes[0].w, boxes[0].h), truth) > 0.55, (boxes[0], truth)
+    assert len(boxes) == 1, boxes
+
+
+def test_detects_soft_logo_away_from_the_corners():
+    from synth import jpeg, render_real_logo
+
+    rng = np.random.default_rng(4)
+    bg = make_background("noise", 320, rng)
+    logo = np.asarray(render_real_logo(62, 1.55))
+    bg[96:96 + logo.shape[0], 24:24 + logo.shape[1]] = logo
+    boxes = detect(jpeg(bg, 70))
+    assert boxes and iou((boxes[0].x, boxes[0].y, boxes[0].w, boxes[0].h), (24, 96, logo.shape[1], logo.shape[0])) > 0.55
+
+
+def test_soft_style_no_false_positives():
+    """Look-alikes at cover size: text rows, hard rectangles and noise, JPEG-compressed."""
+    from synth import jpeg
+
+    rng = np.random.default_rng(12)
+    covers = []
+    for kind in KINDS:
+        covers.append(jpeg(make_background(kind, 300, rng), 60))
+    for n in range(4):
+        im = Image.fromarray(make_background("gradient", 300, rng))
+        d = ImageDraw.Draw(im)
+        for row in range(5):
+            d.text((10, 10 + row * 22 + 140 * (n % 2)), "PARENTAL ADVISORY BOARD EXPLICIT", font=ImageFont.load_default(size=11 + 3 * n), fill=(255, 255, 255))
+        covers.append(jpeg(np.asarray(im), 60))
+    for i, (w, h) in enumerate([(60, 40), (70, 45), (50, 36)]):
+        im = Image.fromarray(make_background("light" if i % 2 else "flat", 300, rng))
+        d = ImageDraw.Draw(im)
+        d.rectangle([10, 250, 10 + w, 250 + h], fill=(0, 0, 0))
+        d.rectangle([10, 262, 10 + w, 276], fill=(255, 255, 255))
+        covers.append(jpeg(np.asarray(im), 60))
+    covers.append(jpeg((rng.random((300, 300, 3)) > 0.5).astype(np.uint8) * 255, 70))
+    for i, img in enumerate(covers):
+        assert not detect(img), f"false positive on look-alike {i}"
