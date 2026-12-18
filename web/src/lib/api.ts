@@ -1123,10 +1123,12 @@ export interface QualityProfile {
   default: boolean;
   /** Search again for albums in the library that are below the cutoff. */
   upgrade: boolean;
+  /** Releases marked clean/edited/censored rank last; clean albums of the library can be upgraded to explicit ones. */
+  preferExplicit: boolean;
   inUse: number;
 }
 
-export type ProfileInput = Pick<QualityProfile, "name" | "formats" | "cutoff" | "minSeeders" | "preferredWords" | "ignoredWords" | "upgrade">;
+export type ProfileInput = Pick<QualityProfile, "name" | "formats" | "cutoff" | "minSeeders" | "preferredWords" | "ignoredWords" | "upgrade" | "preferExplicit">;
 
 /** New or upcoming release of a monitored artist. */
 export interface ReleaseEvent extends AcqAlbum {
@@ -1179,6 +1181,8 @@ export interface UpgradeState {
   formatLabel: string;
   cutoff: string;
   possible: boolean;
+  /** The album is a clean edition and an explicit one is preferred. */
+  clean: boolean;
   searching: boolean;
 }
 
@@ -1200,6 +1204,8 @@ export interface ReleaseCandidate {
   format: string;
   formatLabel: string;
   score: number;
+  /** "clean" or "explicit" when the title says so, else "". */
+  edition: "" | "clean" | "explicit";
   accepted: boolean;
   rejections: Rejection[];
 }
@@ -1308,6 +1314,8 @@ export const api = {
   setDiscoveryRange: (discoveryRange: number) => request<User>("PATCH", "/api/me", { discoveryRange }),
   setPlaylistBlend: (playlistBlend: number) => request<User>("PATCH", "/api/me", { playlistBlend }),
   playlists: (signal?: AbortSignal) => get<{ items: Playlist[] }>("/api/playlists", signal).then((r) => r.items),
+  /** Public playlists of the other people on this server. */
+  sharedPlaylists: (signal?: AbortSignal) => get<{ items: Playlist[] }>("/api/playlists/shared", signal).then((r) => r.items),
   playlist: (id: number, signal?: AbortSignal) => get<PlaylistDetail>(`/api/playlists/${id}`, signal),
   createPlaylist: (name: string, trackIds?: number[]) => request<Playlist>("POST", "/api/playlists", { name, trackIds }),
   updatePlaylist: (id: number, changes: { name?: string; comment?: string; public?: boolean; blend?: boolean }) =>
@@ -1412,7 +1420,10 @@ export const api = {
     get<PagedList<AcqRequest>>(`/api/requests${qs(o)}`, signal),
   acqCounts: (signal?: AbortSignal) => get<AcqCounts>("/api/acquisition/counts", signal),
   createRequest: (kind: "album" | "artist", mbid: string) => request<AcqRequest>("POST", "/api/requests", { kind, mbid }),
-  cancelRequest: (id: number) => request<void>("DELETE", `/api/requests/${id}`),
+  /** Withdraws a pending wish or removes a decided one (members: their own; admins: anybody's). */
+  removeRequest: (id: number) => request<void>("DELETE", `/api/requests/${id}`),
+  /** Removes all finished wishes of the signed-in person. */
+  removeDoneRequests: () => request<{ removed: number }>("DELETE", "/api/requests?done=1"),
   approveRequest: (id: number) => request<AcqRequest>("POST", `/api/requests/${id}/approve`),
   rejectRequest: (id: number, note: string) => request<AcqRequest>("POST", `/api/requests/${id}/reject`, { note }),
   monitored: (limit?: number, cursor?: string, signal?: AbortSignal) => get<PagedList<MonitoredArtist>>(`/api/monitored${qs({ limit, cursor })}`, signal),

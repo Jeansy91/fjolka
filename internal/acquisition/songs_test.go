@@ -11,6 +11,11 @@ func relOf(id, status, date, rgID, primary string, secondary ...string) musicbra
 		ReleaseGroup: musicbrainz.ReleaseGroup{ID: rgID, Title: rgID, PrimaryType: primary, SecondaryTypes: secondary}}
 }
 
+func relDis(r musicbrainz.Release, d string) musicbrainz.Release {
+	r.Disambiguation = d
+	return r
+}
+
 func TestPickRelease(t *testing.T) {
 	tests := []struct {
 		name string
@@ -33,6 +38,16 @@ func TestPickRelease(t *testing.T) {
 		{"single or EP before unofficial album", []musicbrainz.Release{
 			relOf("boot", "Bootleg", "1990", "g2", "Album"),
 			relOf("ep", "Official", "1995", "g3", "EP")}, "ep"},
+		{"explicit before earlier clean", []musicbrainz.Release{
+			relDis(relOf("clean", "Official", "1997-05-21", "g1", "Album"), "clean"),
+			relDis(relOf("expl", "Official", "1997-06-16", "g1", "Album"), "explicit"),
+			relOf("plain", "Official", "1997-05-01", "g1", "Album")}, "expl"},
+		{"unmarked before earlier clean", []musicbrainz.Release{
+			relDis(relOf("clean", "Official", "1997-05-21", "g1", "Album"), "edited"),
+			relOf("plain", "Official", "1997-06-01", "g1", "Album")}, "plain"},
+		{"tier still wins over explicit", []musicbrainz.Release{
+			relDis(relOf("expl-single", "Official", "1997", "g2", "Single"), "explicit"),
+			relOf("album", "Official", "1998", "g1", "Album")}, "album"},
 		{"only compilations: first", []musicbrainz.Release{
 			relOf("c1", "Official", "2000", "g2", "Album", "Compilation"),
 			relOf("c2", "Official", "", "g3", "Album", "Compilation")}, "c1"},

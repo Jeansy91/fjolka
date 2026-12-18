@@ -96,7 +96,7 @@ func (s *Service) profileFor(ctx context.Context, w wantedRow) (Profile, error) 
 	}
 	p, err := s.profile(ctx, 0)
 	if errors.Is(err, ErrNotFound) { // nothing configured at all: allow everything lossless
-		return Profile{Name: "default", Formats: []string{release.FLAC24, release.FLAC, release.ALAC}, Cutoff: release.FLAC, MinSeeders: 1}, nil
+		return Profile{Name: "default", Formats: []string{release.FLAC24, release.FLAC, release.ALAC}, Cutoff: release.FLAC, MinSeeders: 1, PreferExplicit: true}, nil
 	}
 	return p, err
 }
@@ -225,20 +225,22 @@ func (s *Service) find(ctx context.Context, pc *prowlarr.Client, w wantedRow, p 
 // Candidate is a search result as shown to admins. It has no download
 // link: Prowlarr's links carry its API key.
 type Candidate struct {
-	GUID        string              `json:"guid"`
-	IndexerID   int                 `json:"indexerId"`
-	Indexer     string              `json:"indexer"`
-	Title       string              `json:"title"`
-	Protocol    string              `json:"protocol"`
-	Size        int64               `json:"size"`
-	Seeders     *int                `json:"seeders"`
-	Leechers    *int                `json:"leechers"`
-	PublishedAt *time.Time          `json:"publishedAt"`
-	Format      string              `json:"format"`
-	FormatLabel string              `json:"formatLabel"`
-	Score       int                 `json:"score"`
-	Accepted    bool                `json:"accepted"`
-	Rejections  []release.Rejection `json:"rejections"`
+	GUID        string     `json:"guid"`
+	IndexerID   int        `json:"indexerId"`
+	Indexer     string     `json:"indexer"`
+	Title       string     `json:"title"`
+	Protocol    string     `json:"protocol"`
+	Size        int64      `json:"size"`
+	Seeders     *int       `json:"seeders"`
+	Leechers    *int       `json:"leechers"`
+	PublishedAt *time.Time `json:"publishedAt"`
+	Format      string     `json:"format"`
+	FormatLabel string     `json:"formatLabel"`
+	Score       int        `json:"score"`
+	// Edition is "clean" or "explicit" when the title says so, else "".
+	Edition    string              `json:"edition"`
+	Accepted   bool                `json:"accepted"`
+	Rejections []release.Rejection `json:"rejections"`
 }
 
 // ReleaseSearch is the outcome of an interactive search.
@@ -252,7 +254,7 @@ func candidate(c scored) Candidate {
 	out := Candidate{
 		GUID: c.Rel.GUID, IndexerID: c.Rel.IndexerID, Indexer: c.Rel.Indexer, Title: c.Rel.Title, Protocol: c.Rel.Protocol,
 		Size: c.Rel.Size, Seeders: c.Rel.Seeders, Leechers: c.Rel.Leechers, Format: c.Res.Info.Format,
-		Score: c.Res.Score, Accepted: c.Res.Accepted(), Rejections: c.Res.Rejections,
+		Score: c.Res.Score, Edition: c.Res.Edition.String(), Accepted: c.Res.Accepted(), Rejections: c.Res.Rejections,
 	}
 	if out.Rejections == nil {
 		out.Rejections = []release.Rejection{}

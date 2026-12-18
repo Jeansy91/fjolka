@@ -169,7 +169,7 @@ func (s *Service) searchNext(ctx context.Context) (bool, error) {
 	}
 	sctx, cancel := context.WithTimeout(ctx, searchTimeout)
 	defer cancel()
-	have := ""
+	have, haveClean := "", false
 	if w.Upgrade {
 		if have, err = s.albumFormat(ctx, mbid); err != nil {
 			return true, err
@@ -177,6 +177,10 @@ func (s *Service) searchNext(ctx context.Context) (bool, error) {
 		if have == "" { // the album left the library: it is an ordinary wish now
 			w.Upgrade = false
 			_, _ = s.pool.Exec(ctx, `UPDATE wanted_albums SET upgrade = false WHERE release_group_mbid = $1`, mbid)
+		} else if p.PreferExplicit {
+			if haveClean, err = s.albumClean(ctx, mbid); err != nil {
+				return true, err
+			}
 		}
 	}
 	list, err := s.find(sctx, pc, w, p, blocked, false)
@@ -188,8 +192,9 @@ func (s *Service) searchNext(ctx context.Context) (bool, error) {
 		if !c.Res.Accepted() {
 			continue
 		}
-		// An upgrade must be better than what the library has.
-		if w.Upgrade && !release.Better(c.Res.Info.Format, have) {
+		// An upgrade must be better than what the library has: a better
+		// format, or the explicit edition of a clean album in the same format or better.
+		if w.Upgrade && !release.Better(c.Res.Info.Format, have) && !editionUpgrade(haveClean, have, c.Res.Info.Format, c.Res.Edition) {
 			continue
 		}
 		if _, err := s.grab(ctx, w, c, false); err != nil {

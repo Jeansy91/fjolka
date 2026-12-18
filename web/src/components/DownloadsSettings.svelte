@@ -234,7 +234,7 @@
               {/each}
             </ol>
             <span class="muted small">
-              {[p.cutoff ? m.dl_profile_cutoff_line({ format: formatLabel(p.cutoff) }) : "", m.dl_profile_seeders_line({ n: String(p.minSeeders) }), p.inUse ? m.dl_profile_in_use({ n: String(p.inUse) }) : ""].filter(Boolean).join(" · ")}
+              {[p.cutoff ? m.dl_profile_cutoff_line({ format: formatLabel(p.cutoff) }) : "", m.dl_profile_seeders_line({ n: String(p.minSeeders) }), p.preferExplicit ? m.dl_profile_explicit_line() : "", p.inUse ? m.dl_profile_in_use({ n: String(p.inUse) }) : ""].filter(Boolean).join(" · ")}
             </span>
           </div>
           <div class="actions">

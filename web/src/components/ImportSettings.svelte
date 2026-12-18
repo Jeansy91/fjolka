@@ -3,6 +3,7 @@
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type ImportCover, type ImportInfo, type ImportMode, type Replacements, type TemplatePreview } from "../lib/api";
   import Icon from "./Icon.svelte";
+  import ReplacementsDialog from "./ReplacementsDialog.svelte";
   import { toast } from "../lib/toast.svelte";
 
   let info = $state<ImportInfo | null>(null);
@@ -18,6 +19,7 @@
   let preview = $state<TemplatePreview | null>(null);
   let busy = $state(false);
   let msg = $state("");
+  let replOpen = $state(false);
 
   function apply(i: ImportInfo) {
     info = i;
@@ -78,6 +80,26 @@
     }
   }
 
+  // The dialog saves on its own: only the table changes, other unsaved edits of the form stay as they are.
+  async function saveRepl(r: Replacements) {
+    if (!info) return;
+    const i = info;
+    const saved = await api.setImportSettings({
+      modeTorrent: i.modeTorrent,
+      modeUsenet: i.modeUsenet,
+      template: i.template,
+      removeFromClient: i.removeFromClient,
+      cover: i.cover,
+      tagRemove: [...i.tagRemove],
+      tagRemoveUnknown: i.tagRemoveUnknown,
+      replacements: r,
+    });
+    info = saved;
+    repl = { windows: saved.replacements.windows, table: saved.replacements.table.map((x) => ({ ...x })) };
+    toast.show(m.saved());
+    replOpen = false;
+  }
+
   const modes: ImportMode[] = ["copy", "move", "hardlink"];
   const modeLabel: Record<ImportMode, () => string> = {
     copy: () => m.imp_mode_copy(),
@@ -112,15 +134,8 @@
     tagRemove = [...fresh, ...tagRemove];
     newTag = "";
   }
-  const codepoints = (t: string) =>
-    [...t].map((c) => "U+" + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")).join(" ");
   const dropTag = (t: string) => (tagRemove = tagRemove.filter((x) => x !== t));
   const resetTags = () => info && ((tagRemove = [...info.defaultTagRemove]), (tagUnknown = true));
-  function addRepl() {
-    repl.table = [...repl.table, { from: "", to: "" }];
-  }
-  const dropRepl = (i: number) => (repl.table = repl.table.filter((_, j) => j !== i));
-  const resetRepl = () => info && (repl = { windows: info.defaultReplacements.windows, table: info.defaultReplacements.table.map((r) => ({ ...r })) });
 </script>
 
 <section class="card">
@@ -205,32 +220,18 @@
       </div>
     {/if}
 
-    <fieldset class="repl">
-      <legend>{m.imp_repl_title()}</legend>
-      <p class="muted small">{m.imp_repl_hint()}</p>
-      <label class="check">
-        <input type="checkbox" bind:checked={repl.windows} />
-        <span>
-          {m.imp_repl_windows()}
-          <small class="muted">{m.imp_repl_windows_hint()}</small>
-        </span>
-      </label>
-      <div class="rows" class:off={!repl.windows}>
-        <div class="rowhead" aria-hidden="true"><span>{m.imp_repl_from()}</span><span>{m.imp_repl_to()}</span><span></span><span></span></div>
-        {#each repl.table as row, i (i)}
-          <div class="rrow">
-            <input class="mono ch" bind:value={row.from} maxlength="2" aria-label={m.imp_repl_from()} autocomplete="off" spellcheck="false" />
-            <input class="mono ch" bind:value={row.to} maxlength="8" aria-label={m.imp_repl_to()} autocomplete="off" spellcheck="false" />
-            <button type="button" class="icon-btn" aria-label={m.imp_repl_remove({ char: row.from || "?" })} onclick={() => dropRepl(i)}><Icon name="close" /></button>
-            <span class="muted small mono cp">{codepoints(row.from)}{row.to ? " → " + codepoints(row.to) : ""}</span>
-          </div>
-        {/each}
+    <div class="repl" role="group" aria-label={m.imp_repl_title()}>
+      <div class="repl-text">
+        <span class="label">{m.imp_repl_title()}</span>
+        <span class="repl-status">{repl.windows ? m.imp_repl_summary_on({ n: repl.table.length }) : m.imp_repl_summary_off()}</span>
+        {#if repl.windows && repl.table.length}
+          <span class="repl-map mono" aria-hidden="true">
+            {#each repl.table as r, i (i)}<span class="pair">{r.from}<span class="arrow">→</span>{r.to || "∅"}</span>{/each}
+          </span>
+        {/if}
       </div>
-      <div class="row">
-        <button type="button" class="btn btn-quiet" onclick={addRepl}>{m.imp_repl_add()}</button>
-        <button type="button" class="btn btn-quiet" onclick={resetRepl}>{m.imp_repl_reset()}</button>
-      </div>
-    </fieldset>
+      <button type="button" class="btn btn-secondary" disabled={!info} onclick={() => (replOpen = true)}>{m.imp_repl_edit()}</button>
+    </div>
 
     <fieldset>
       <legend>{m.imp_cover()}</legend>
@@ -308,6 +309,10 @@
     </div>
   </form>
 </section>
+
+{#if replOpen && info}
+  <ReplacementsDialog value={info.replacements} defaults={info.defaultReplacements} onclose={() => (replOpen = false)} onsave={saveRepl} />
+{/if}
 
 <style>
   section {
@@ -499,17 +504,14 @@
   .btn-quiet:hover:not(:disabled) {
     background: var(--fj-bg);
   }
-  fieldset.repl,
   fieldset.tags {
     display: flex;
     flex-direction: column;
     gap: 12px;
   }
-  fieldset.repl legend,
   fieldset.tags legend {
     margin-bottom: 0;
   }
-  .rrow input,
   .addrow input {
     min-height: 44px;
     padding: 0 12px;
@@ -520,42 +522,52 @@
     color: var(--fj-text);
     min-width: 0;
   }
-  .rows {
+  .repl {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    background: var(--fj-bg);
+    border-radius: 16px;
+    padding: 14px 18px;
+  }
+  .repl-text {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 4px;
+    min-width: 0;
   }
-  .rows.off {
-    opacity: 0.45;
+  .repl-text .label {
+    font-size: 14px;
+    font-weight: 600;
   }
-  .rowhead,
-  .rrow {
-    display: grid;
-    grid-template-columns: 90px minmax(0, 160px) 44px minmax(0, 1fr);
-    gap: 8px;
+  .repl-status {
+    font-size: 14px;
+    color: var(--fj-muted);
+  }
+  .repl-map {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .pair {
+    display: inline-flex;
     align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 0 10px;
+    border-radius: 14px;
+    background: var(--fj-tint);
+    font-size: 14px;
   }
-  .rowhead {
-    font-size: 13px;
+  .arrow {
     color: var(--fj-muted);
+    font-size: 12px;
   }
-  .ch {
-    text-align: center;
-    font-size: 17px;
-  }
-  .icon-btn {
-    width: 44px;
-    height: 44px;
-    border: 0;
-    border-radius: 22px;
-    background: transparent;
-    color: var(--fj-muted);
-    display: inline-grid;
-    place-items: center;
-  }
-  .icon-btn:hover {
-    background: var(--fj-bg);
-    color: var(--fj-text);
+  .repl .btn {
+    min-height: 44px;
+    flex-shrink: 0;
   }
   .addrow {
     display: flex;
@@ -610,12 +622,9 @@
     overflow-wrap: anywhere;
   }
   @media (max-width: 720px) {
-    .rowhead,
-    .rrow {
-      grid-template-columns: 72px minmax(0, 1fr) 44px;
-    }
-    .cp {
-      display: none;
+    .repl {
+      flex-direction: column;
+      align-items: stretch;
     }
     section {
       padding: 22px 18px;

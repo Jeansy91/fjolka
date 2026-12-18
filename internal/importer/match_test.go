@@ -125,7 +125,7 @@ func TestEvaluateShuffledTrackNumbers(t *testing.T) {
 	}
 }
 
-func TestRankPrefersRightEditionAndCleanOnTies(t *testing.T) {
+func TestRankPrefersRightEditionAndExplicitOnTies(t *testing.T) {
 	deluxe := append(append([]trk{}, album12...), trk{"Polyethylene (Parts 1 & 2)", 254000})
 	files := filesOf(album12, 0)
 	std := Evaluate(files, release("std", "OK Computer", "", album12))
@@ -134,8 +134,11 @@ func TestRankPrefersRightEditionAndCleanOnTies(t *testing.T) {
 	clean := Evaluate(files, release("cln", "OK Computer", "clean", album12))
 	ms := []Match{dlx, explicit, std, clean}
 	Rank(ms)
-	if got := ms[0].Release.ID; got != "cln" {
-		t.Errorf("best: %s, want the clean edition when everything else is equal", got)
+	if got := ms[0].Release.ID; got != "exp" {
+		t.Errorf("best: %s, want the explicit edition when everything else is equal", got)
+	}
+	if got := ms[len(ms)-2].Release.ID; got != "cln" {
+		t.Errorf("second to last: %s, want the clean edition behind the unmarked one", got)
 	}
 	if got := ms[len(ms)-1].Release.ID; got != "dlx" {
 		t.Errorf("worst: %s, want the deluxe edition that misses a track", got)

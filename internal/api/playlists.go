@@ -64,6 +64,19 @@ func (s *Server) listPlaylists(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, map[string]any{"items": items})
 }
 
+// sharedPlaylists returns the public playlists of the other people.
+//
+//	GET /api/playlists/shared → {"items": [...]}
+func (s *Server) sharedPlaylists(w http.ResponseWriter, r *http.Request) {
+	items, err := s.playlists.Shared(r.Context(), currentUser(r).ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
+
 // createPlaylist makes a playlist, optionally with songs.
 //
 //	POST /api/playlists {"name": "...", "trackIds": [1, 2]} → the playlist

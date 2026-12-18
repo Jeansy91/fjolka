@@ -169,6 +169,8 @@ type importJob struct {
 	Placed []string
 	// Upgrade: the album is in the library and the files replace it.
 	Upgrade bool
+	// Title is the title of the release that was downloaded.
+	Title string
 	// Manual: an admin chose the release, so it isn't judged by its quality.
 	Manual bool
 }
@@ -209,8 +211,8 @@ func (s *Service) importNext(ctx context.Context) (bool, error) {
 		 WHERE id = (SELECT id FROM downloads
 		              WHERE status = 'completed' AND (import_retry_at IS NULL OR import_retry_at <= $1)
 		              ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING id, release_group_mbid::text, protocol, client_id, client_ref, client_path, coalesce(import_release_mbid::text, ''), import_dir, import_summary, manual`,
-		s.now()).Scan(&j.ID, &j.MBID, &j.Protocol, &j.ClientID, &j.ClientRef, &j.ClientPath, &j.Forced, &j.ImportDir, &rawSummary, &j.Manual)
+		RETURNING id, release_group_mbid::text, title, protocol, client_id, client_ref, client_path, coalesce(import_release_mbid::text, ''), import_dir, import_summary, manual`,
+		s.now()).Scan(&j.ID, &j.MBID, &j.Title, &j.Protocol, &j.ClientID, &j.ClientRef, &j.ClientPath, &j.Forced, &j.ImportDir, &rawSummary, &j.Manual)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

@@ -1,11 +1,13 @@
 package metadata
 
 import (
+	"math"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 
+	"github.com/jeansy91/fjolka/internal/edition"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
@@ -292,6 +294,29 @@ type Candidate struct {
 	Score
 }
 
+// editionTie is how close two scores of releases of one release group have
+// to be to count as equally good when choosing between editions. The
+// difference between releases of one group is mostly MusicBrainz' own search
+// score, which says nothing about the files.
+const editionTie = 0.005
+
+// betterCandidate reports whether c beats best. A higher total wins; among
+// releases of the same release group with practically equal totals the
+// explicit edition beats an unmarked one beats a clean, edited or censored one
+// (audio only, covers are chosen elsewhere), then an official release beats
+// an unofficial one.
+func betterCandidate(c, best Candidate) bool {
+	sameGroup := c.Release.ReleaseGroup.ID != "" && c.Release.ReleaseGroup.ID == best.Release.ReleaseGroup.ID
+	if sameGroup && math.Abs(c.Total-best.Total) < editionTie {
+		ce := edition.OfDisambiguation(c.Release.Disambiguation).Rank()
+		be := edition.OfDisambiguation(best.Release.Disambiguation).Rank()
+		if ce != be {
+			return ce > be
+		}
+	}
+	return c.Total > best.Total || (c.Total == best.Total && isOfficial(c.Release) && !isOfficial(best.Release))
+}
+
 // BestRelease picks the release to use for an album, or false if none is
 // confident enough. See the constants above for the rules.
 func BestRelease(a Album, releases []musicbrainz.Release) (Candidate, bool) {
@@ -304,7 +329,7 @@ func BestRelease(a Album, releases []musicbrainz.Release) (Candidate, bool) {
 		}
 		c := Candidate{Release: r, Score: ScoreRelease(a, r)}
 		cands = append(cands, c)
-		if !found || c.Total > best.Total || (c.Total == best.Total && isOfficial(c.Release) && !isOfficial(best.Release)) {
+		if !found || betterCandidate(c, best) {
 			best, found = c, true
 		}
 	}

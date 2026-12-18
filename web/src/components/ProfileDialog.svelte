@@ -28,6 +28,7 @@
   let preferred = $state((start?.preferredWords ?? []).join(", "));
   let ignored = $state((start?.ignoredWords ?? []).join(", "));
   let upgrade = $state(start?.upgrade ?? false);
+  let preferExplicit = $state(start?.preferExplicit ?? true);
   let busy = $state(false);
   let error = $state("");
 
@@ -62,6 +63,7 @@
       preferredWords: words(preferred),
       ignoredWords: words(ignored),
       upgrade,
+      preferExplicit,
     };
     try {
       if (profile) await api.updateQualityProfile(profile.id, body);
@@ -143,6 +145,13 @@
       <span>
         {m.dl_profile_upgrade()}
         <small class="muted">{m.dl_profile_upgrade_hint()}</small>
+      </span>
+    </label>
+    <label class="check">
+      <input type="checkbox" bind:checked={preferExplicit} />
+      <span>
+        {m.dl_profile_explicit()}
+        <small class="muted">{m.dl_profile_explicit_hint()}</small>
       </span>
     </label>
     {#if error}<p class="note" role="alert">{error}</p>{/if}
