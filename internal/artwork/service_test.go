@@ -7,11 +7,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/settings"
 	"github.com/jeansy91/fjolka/internal/testdb"
 )
@@ -602,5 +604,155 @@ func TestPickCover(t *testing.T) {
 	}
 	if _, err := e.svc.Pick(ctx, 999999); !errors.Is(err, ErrNoAlbum) {
 		t.Errorf("unknown album: %v", err)
+	}
+}
+
+func TestSourceCandidates(t *testing.T) {
+	e := newEnv(t, fanartKey)
+	e.svc.finder.Apple = NewApple(e.URL, "", "test")
+	ctx := context.Background()
+	id := e.album(t, "A", rgDamn, relExplicit, "")
+	noRG := e.album(t, "B", "", "", "")
+
+	// Each source answers on its own.
+	caa, err := e.svc.SourceCandidates(ctx, id, SourceCAA)
+	if err != nil || !caa.Available || len(caa.Candidates) != 3 || caa.Source != SourceCAA {
+		t.Fatalf("caa: %+v %v", caa, err)
+	}
+	if e.count("/search") != 0 || e.count("/v3/") != 0 {
+		t.Error("other sources were asked")
+	}
+	apple, err := e.svc.SourceCandidates(ctx, id, SourceApple)
+	if err != nil || !apple.Available || len(apple.Candidates) != 2 || !apple.Apple {
+		t.Fatalf("apple: %+v %v", apple, err)
+	}
+	for _, c := range apple.Candidates {
+		if c.Source != SourceApple || SourceOfID(c.ID) != SourceApple {
+			t.Errorf("apple candidate: %+v", c)
+		}
+	}
+	if l, err := e.svc.SourceCandidates(ctx, id, SourceFanart); err != nil || len(l.Candidates) != 1 {
+		t.Errorf("fanart: %+v %v", l, err)
+	}
+	if l, err := e.svc.SourceCandidates(ctx, id, SourceLocal); err != nil || !l.Available || len(l.Candidates) != 0 {
+		t.Errorf("local without cover: %+v %v", l, err)
+	}
+	if _, err := e.svc.SourceCandidates(ctx, id, "bogus"); !errors.Is(err, ErrBadSource) {
+		t.Errorf("bogus: %v", err)
+	}
+
+	// Unavailable sources say why, without asking anyone.
+	n := e.count("/")
+	for src, reason := range map[string]string{SourceCAA: ReasonNoReleaseGroup, SourceFanart: ReasonNoReleaseGroup} {
+		if l, err := e.svc.SourceCandidates(ctx, noRG, src); err != nil || l.Available || l.Reason != reason {
+			t.Errorf("%s without group: %+v %v", src, l, err)
+		}
+	}
+	if l, err := e.svc.SourceCandidates(ctx, noRG, SourceApple); err != nil || !l.Available {
+		t.Errorf("apple needs no group: %+v %v", l, err)
+	}
+	if e.count("/") != n+1 {
+		t.Errorf("requests for unavailable sources: %d", e.count("/")-n)
+	}
+	e.svc.finder.Fanart = NewFanart(e.URL, "", "test")
+	if l, _ := e.svc.SourceCandidates(ctx, id, SourceFanart); l.Available || l.Reason != ReasonNoKey || l.Fanart {
+		t.Errorf("fanart without key: %+v", l)
+	}
+	e.svc.online = false
+	for _, src := range []string{SourceCAA, SourceApple, SourceFanart} {
+		if l, _ := e.svc.SourceCandidates(ctx, id, src); l.Available || l.Reason != ReasonOffline {
+			t.Errorf("%s offline: %+v", src, l)
+		}
+	}
+	if l, _ := e.svc.SourceCandidates(ctx, id, SourceLocal); !l.Available {
+		t.Error("local is always available")
+	}
+}
+
+func TestFailingSourceDoesNotHideTheOthers(t *testing.T) {
+	e := newEnv(t, fanartKey)
+	e.svc.finder.Apple = NewApple(e.URL, "", "test")
+	ctx := context.Background()
+	local := filepath.Join(t.TempDir(), "cover.png")
+	if err := os.WriteFile(local, pngBytes(3), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id := e.album(t, "A", rgDamn, relExplicit, local)
+
+	// MusicBrainz busy: the Cover Art Archive answers for the release group.
+	e.failMB = true
+	if l, err := e.svc.SourceCandidates(ctx, id, SourceCAA); err != nil || len(l.Candidates) != 1 || l.Candidates[0].ReleaseMBID != "" {
+		t.Fatalf("caa fallback: %+v %v", l, err)
+	}
+	e.svc.mu.Lock()
+	e.svc.cache = map[cacheKey]cached{}
+	e.svc.mu.Unlock()
+	// ... and when that fails too, the source errors; nothing is cached.
+	e.failCAA = true
+	if _, err := e.svc.SourceCandidates(ctx, id, SourceCAA); !errors.Is(err, musicbrainz.ErrUnavailable) {
+		t.Fatalf("caa must fail with ErrUnavailable, got %v", err)
+	}
+	if l, err := e.svc.SourceCandidates(ctx, id, SourceLocal); err != nil || len(l.Candidates) != 1 {
+		t.Errorf("local: %+v %v", l, err)
+	}
+
+	// The combined list returns what worked and names the failed source.
+	l, err := e.svc.Candidates(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Failed) != 1 || l.Failed[0].Source != SourceCAA || !errors.Is(l.Failed[0].Err, musicbrainz.ErrUnavailable) {
+		t.Errorf("failed: %+v", l.Failed)
+	}
+	var sources []string
+	for _, c := range l.Candidates {
+		sources = append(sources, c.Source)
+	}
+	if !slices.Contains(sources, SourceLocal) || !slices.Contains(sources, SourceApple) || !slices.Contains(sources, SourceFanart) || slices.Contains(sources, SourceCAA) {
+		t.Errorf("sources: %v", sources)
+	}
+
+	// Apple failing leaves caa alone.
+	e.failMB, e.failCAA, e.failApple = false, false, true
+	e.svc.mu.Lock()
+	e.svc.cache = map[cacheKey]cached{}
+	e.svc.mu.Unlock()
+	if _, err := e.svc.SourceCandidates(ctx, id, SourceApple); err == nil {
+		t.Error("apple must fail")
+	}
+	if l, err := e.svc.SourceCandidates(ctx, id, SourceCAA); err != nil || len(l.Candidates) != 3 {
+		t.Errorf("caa: %+v %v", l, err)
+	}
+}
+
+func TestPickAppleCover(t *testing.T) {
+	e := newEnv(t, "")
+	e.svc.finder.Apple = NewApple(e.URL, "", "test")
+	ctx := context.Background()
+	id := e.album(t, "A", "", "", "") // no release group: only Apple works
+	l, err := e.svc.SourceCandidates(ctx, id, SourceApple)
+	if err != nil || len(l.Candidates) != 2 {
+		t.Fatalf("%+v %v", l, err)
+	}
+	// Preview and pick refresh only the Apple source.
+	e.svc.mu.Lock()
+	e.svc.cache = map[cacheKey]cached{}
+	e.svc.mu.Unlock()
+	cid := l.Candidates[0].ID
+	if _, ct, err := e.svc.Preview(ctx, id, cid); err != nil || ct != "image/png" {
+		t.Fatalf("preview: %q %v", ct, err)
+	}
+	if e.count("/ws/") != 0 || e.count("/v3/") != 0 {
+		t.Error("other sources were asked")
+	}
+	if err := e.svc.Choose(ctx, id, cid); err != nil {
+		t.Fatal(err)
+	}
+	if a := e.art(t, id); a.source() != SourceApple || !a.Manual {
+		t.Errorf("after pick: %+v", a)
+	}
+	l, _ = e.svc.SourceCandidates(ctx, id, SourceApple)
+	if !currentIs(l, cid) {
+		t.Errorf("not current: %+v", l.Candidates)
 	}
 }

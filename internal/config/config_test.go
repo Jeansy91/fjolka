@@ -67,3 +67,20 @@ func TestProxyAndCookieSettings(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 }
+
+func TestAppleMusicSettings(t *testing.T) {
+	c, err := Load()
+	if err != nil || !c.AppleMusic || c.AppleMusicCountry != "us" || c.AppleMusicURL != "https://itunes.apple.com" {
+		t.Fatalf("defaults: %+v, %v", c, err)
+	}
+	t.Setenv("FJOLKA_APPLE_MUSIC", "false")
+	t.Setenv("FJOLKA_APPLE_MUSIC_COUNTRY", "DE")
+	t.Setenv("FJOLKA_APPLE_MUSIC_URL", "http://apple:1")
+	if c, err = Load(); err != nil || c.AppleMusic || c.AppleMusicCountry != "de" || c.AppleMusicURL != "http://apple:1" {
+		t.Fatalf("custom: %+v, %v", c, err)
+	}
+	t.Setenv("FJOLKA_APPLE_MUSIC_COUNTRY", "germany")
+	if _, err = Load(); err == nil {
+		t.Error("a country name must be refused")
+	}
+}

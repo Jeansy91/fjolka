@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
 
 func TestFindRanksCleanFirst(t *testing.T) {
@@ -144,5 +146,59 @@ func TestCAAClient(t *testing.T) {
 	}
 	if _, err := c.Fronts(context.Background(), relNoFront); !errors.Is(err, ErrNotFound) {
 		t.Errorf("missing release: %v", err)
+	}
+}
+
+func TestCAAGroupFronts(t *testing.T) {
+	f := newFakes(t)
+	c := NewCAA(f.URL, "test")
+	imgs, err := c.GroupFronts(context.Background(), rgDamn)
+	if err != nil || len(imgs) != 1 || imgs[0].Width != 1200 || imgs[0].ID != "group" {
+		t.Errorf("%+v %v", imgs, err)
+	}
+	if _, err := c.GroupFronts(context.Background(), rgNothing); !errors.Is(err, ErrNotFound) {
+		t.Errorf("group without art: %v", err)
+	}
+}
+
+func TestFindCAAFallsBackToReleaseGroup(t *testing.T) {
+	f := newFakes(t)
+	f.failMB = true
+	fd := f.finder("")
+
+	cands, err := fd.FindCAA(context.Background(), Query{ReleaseGroup: rgDamn, Release: relExplicit})
+	if err != nil || len(cands) != 1 {
+		t.Fatalf("%v %v", cands, err)
+	}
+	c := cands[0]
+	if c.Source != SourceCAA || c.ReleaseMBID != "" || c.Mine || !strings.HasSuffix(c.URL, "/img/group-1200.png") || !strings.HasPrefix(c.ID, "caa-") {
+		t.Errorf("fallback candidate: %+v", c)
+	}
+	// The automatic job gets the fallback too.
+	if cands, err := fd.Find(context.Background(), Query{ReleaseGroup: rgDamn}); err != nil || len(cands) != 1 {
+		t.Errorf("Find: %v %v", cands, err)
+	}
+
+	// Without art at the group either, the MusicBrainz error is reported, so
+	// the album is tried again later.
+	if _, err := fd.FindCAA(context.Background(), Query{ReleaseGroup: rgNothing}); !errors.Is(err, musicbrainz.ErrUnavailable) {
+		t.Errorf("want ErrUnavailable, got %v", err)
+	}
+	// Both failing is an error, too.
+	f.failCAA = true
+	if _, err := fd.FindCAA(context.Background(), Query{ReleaseGroup: rgDamn}); !errors.Is(err, musicbrainz.ErrUnavailable) {
+		t.Errorf("want ErrUnavailable, got %v", err)
+	}
+}
+
+func TestFindLeavesAppleToThePicker(t *testing.T) {
+	f := newFakes(t)
+	fd := f.finder("")
+	fd.Apple = NewApple(f.URL, "", "test")
+	if _, err := fd.Find(context.Background(), Query{ReleaseGroup: rgDamn, Artist: "Artist A", Title: "A"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.count("/search") != 0 {
+		t.Error("the automatic job asked Apple Music")
 	}
 }

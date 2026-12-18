@@ -20,6 +20,7 @@ const (
 	SourceLocal  = "local"
 	SourceCAA    = "caa"
 	SourceFanart = "fanart"
+	SourceApple  = "apple"
 )
 
 // Candidate is one possible cover for an album.
@@ -54,10 +55,22 @@ type Candidate struct {
 	Current bool `json:"current"`
 }
 
-// MakeID derives a short stable ID from the source and image URL.
+// MakeID derives a short stable ID from the source and image URL. The ID
+// starts with the source ("caa-0123456789abcdef"), so a later preview or
+// pick can refresh just that source (see SourceOfID).
 func MakeID(source, url string) string {
 	sum := sha256.Sum256([]byte(source + "\x00" + url))
-	return hex.EncodeToString(sum[:])[:16]
+	return source + "-" + hex.EncodeToString(sum[:])[:16]
+}
+
+// SourceOfID returns the source an online candidate ID was made for, or ""
+// if the ID is not an online candidate ID.
+func SourceOfID(id string) string {
+	src, _, ok := strings.Cut(id, "-")
+	if ok && (src == SourceCAA || src == SourceFanart || src == SourceApple) {
+		return src
+	}
+	return ""
 }
 
 // Phrases are matched against text folded to lowercase letters and digits
@@ -227,8 +240,10 @@ func sourceOrder(s string) int {
 		return 0
 	case SourceCAA:
 		return 1
+	case SourceFanart:
+		return 2
 	}
-	return 2
+	return 3
 }
 
 // compareDate orders ISO dates of any precision ("2017", "2017-04") earliest

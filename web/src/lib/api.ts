@@ -364,9 +364,11 @@ export interface ArtworkSettings {
   online: boolean;
 }
 
+export type CoverSource = "local" | "caa" | "apple" | "fanart";
+
 export interface CoverCandidate {
   id: string;
-  source: "local" | "caa" | "fanart";
+  source: CoverSource;
   previewUrl: string;
   width?: number;
   height?: number;
@@ -381,10 +383,23 @@ export interface CoverCandidate {
   current: boolean;
 }
 
+/** Why a source can't be asked: online lookups are off, no MusicBrainz release group, no fanart.tv key, or the source is switched off. */
+export type CoverReason = "offline" | "no_release_group" | "no_key" | "disabled";
+
 export interface CoverCandidates {
   mode: "auto" | "manual";
   online: boolean;
+  /** A fanart.tv key is set. */
   fanart: boolean;
+  /** The Apple Music source is switched on. */
+  apple: boolean;
+  /** Set when the list was asked for one source. */
+  source: CoverSource | "";
+  /** False when the source can't be asked; `reason` says why. */
+  available: boolean;
+  reason: CoverReason | "";
+  /** Without a source: the sources that failed (`code` is `musicbrainz_busy` or `lookup_failed`). */
+  failed: { source: CoverSource; code: string }[];
   candidates: CoverCandidate[];
 }
 
@@ -1176,8 +1191,9 @@ export const api = {
       (r) => r.items,
     ),
   setDiscoveryFetch: (discoveryFetch: boolean) => request<User>("PATCH", "/api/me", { discoveryFetch }),
-  coverCandidates: (albumId: number, signal?: AbortSignal) =>
-    get<CoverCandidates>(`/api/albums/${albumId}/cover/candidates`, signal),
+  /** Covers of one source (or of all without `source`). A failing source is an ApiError with code `musicbrainz_busy` or `lookup_failed`. */
+  coverCandidates: (albumId: number, source?: CoverSource, signal?: AbortSignal) =>
+    get<CoverCandidates>(`/api/albums/${albumId}/cover/candidates${qs({ source })}`, signal),
   setCover: (albumId: number, pick: { candidate: string } | { source: "local" | "auto" }) =>
     request<{ coverRev: number; hasCover: boolean }>("PUT", `/api/albums/${albumId}/cover`, pick),
   retouchStatus: (signal?: AbortSignal) => get<RetouchStatus>("/api/retouch/status", signal),
@@ -1213,7 +1229,10 @@ export const api = {
     get<PagedList<AcqRequest>>(`/api/requests${qs(o)}`, signal),
   acqCounts: (signal?: AbortSignal) => get<AcqCounts>("/api/acquisition/counts", signal),
   createRequest: (kind: "album" | "artist", mbid: string) => request<AcqRequest>("POST", "/api/requests", { kind, mbid }),
-  cancelRequest: (id: number) => request<void>("DELETE", `/api/requests/${id}`),
+  /** Withdraws a pending wish or removes a decided one (members: their own; admins: anybody's). */
+  removeRequest: (id: number) => request<void>("DELETE", `/api/requests/${id}`),
+  /** Removes all finished wishes of the signed-in person. */
+  removeDoneRequests: () => request<{ removed: number }>("DELETE", "/api/requests?done=1"),
   approveRequest: (id: number) => request<AcqRequest>("POST", `/api/requests/${id}/approve`),
   rejectRequest: (id: number, note: string) => request<AcqRequest>("POST", `/api/requests/${id}/reject`, { note }),
   monitored: (limit?: number, cursor?: string, signal?: AbortSignal) => get<PagedList<MonitoredArtist>>(`/api/monitored${qs({ limit, cursor })}`, signal),
