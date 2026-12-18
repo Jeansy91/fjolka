@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
+  import StatusChip from "../components/StatusChip.svelte";
   import { api, ApiError, type AlbumDetail, type Track, type UpgradeState } from "../lib/api";
   import { covers } from "../lib/covers.svelte";
   import { retouch } from "../lib/retouch.svelte";
@@ -216,6 +217,9 @@
           <span class="muted num"> · {m.track_count({ count: String(album.trackCount) })} · {duration(album.durationMs)}</span>
           {#if album.mbid}<span class="muted"> ·&nbsp;</span><MusicBrainzLink kind="release" mbid={album.mbid} name={album.title} />{/if}
         </p>
+        {#if upgrade?.clean}
+          <span class="edition" title={m.album_upgrade_clean()}><StatusChip tone="info" label={upgrade.searching ? m.album_clean_chip_searching() : m.album_clean_chip()} /></span>
+        {/if}
         <div class="actions">
           <button type="button" class="btn btn-primary" onclick={() => player.playTracks(album!.tracks, 0, `album:${album!.id}`)}>
             <Icon name="play" size={16} />
@@ -334,6 +338,10 @@
 {/if}
 
 <style>
+  .edition {
+    display: block;
+    margin: 2px 0 4px;
+  }
   .album-head {
     display: flex;
     gap: 32px;

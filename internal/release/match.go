@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jeansy91/fjolka/internal/edition"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
 
@@ -46,6 +47,9 @@ type Profile struct {
 	// Preferred and Ignored are words or phrases in the release title.
 	Preferred []string
 	Ignored   []string
+	// PreferExplicit ranks releases marked clean, edited or censored below
+	// every other release (see CleanPenalty) and explicit ones slightly above.
+	PreferExplicit bool
 }
 
 // Rejection says why a release can't be used. Codes are translated by the
@@ -77,6 +81,8 @@ type Result struct {
 	Info       Info
 	Score      int
 	Rejections []Rejection
+	// Edition is what the title says about clean or explicit.
+	Edition edition.Kind
 }
 
 // Accepted reports whether the release can be downloaded.
@@ -139,8 +145,28 @@ func Evaluate(w Wanted, c Candidate, p Profile) Result {
 	}
 
 	res.Score = score(w, c, p, in, rank, m, toks)
+	res.Edition = edition.OfTitle(c.Title, w.Artist+" "+w.Title)
+	if p.PreferExplicit {
+		switch res.Edition {
+		case edition.Clean:
+			res.Score -= CleanPenalty
+		case edition.Explicit:
+			res.Score += ExplicitBonus
+		}
+	}
 	return res
 }
+
+// CleanPenalty is subtracted from the score of a release marked clean when
+// the profile prefers explicit editions. It is larger than anything else that
+// goes into a score (all format steps together), so a clean release only wins
+// when no other release is acceptable. It stays acceptable: nothing is
+// rejected for being clean.
+const CleanPenalty = 10000
+
+// ExplicitBonus is added for a release marked explicit: enough to beat an
+// otherwise equal release, not enough to beat a better format.
+const ExplicitBonus = 40
 
 func score(w Wanted, c Candidate, p Profile, in Info, rank int, m titleMatch, toks string) int {
 	s := 0
@@ -300,7 +326,8 @@ var noise = setOf(`deluxe expanded edition remastered remaster remastering anniv
 digipak digipack reissue reissued version japan japanese import original mono stereo cd cdda cdr web vinyl lp rip lossless cue log
 flac alac mp3 aac ogg opus m4a wav kbps kbit khz hz bit bits vbr cbr lame itunes qobuz bandcamp tidal amazon digital hires res hi
 v0 v2 aps apx scene proper repack internal readnfo nfo dirfix multi disc discs cds the and a of full album albums ost
-rutracker retail remixed collectors collector gold platinum super master mastered audio tracks lossy ep single remasters`)
+rutracker retail remixed collectors collector gold platinum super master mastered audio tracks lossy ep single remasters
+explicit clean edited censored uncensored dirty explizit unzensiert bereinigt`)
 
 func setOf(s string) map[string]bool {
 	m := map[string]bool{}

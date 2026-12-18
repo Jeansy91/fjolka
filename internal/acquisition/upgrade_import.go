@@ -9,6 +9,7 @@ import (
 
 	"go.senan.xyz/taglib"
 
+	"github.com/jeansy91/fjolka/internal/edition"
 	"github.com/jeansy91/fjolka/internal/importer"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/release"
@@ -102,7 +103,14 @@ func (s *Service) planUpgrade(ctx context.Context, j importJob, rel *musicbrainz
 	}
 	up.to = sourceFormat(files)
 	if !replace && !j.Manual && !release.Better(up.to, up.from) {
-		return nil, &Reason{Code: ReasonNotBetter, Detail: up.from + ">" + up.to}, nil
+		haveClean, err := s.albumClean(ctx, j.MBID)
+		if err != nil {
+			return nil, nil, err
+		}
+		// The explicit edition replaces a clean one in the same quality.
+		if !editionUpgrade(haveClean, up.from, up.to, edition.OfTitle(j.Title, rel.Title+" "+musicbrainz.CreditName(rel.ArtistCredit))) {
+			return nil, &Reason{Code: ReasonNotBetter, Detail: up.from + ">" + up.to}, nil
+		}
 	}
 	return up, nil, nil
 }
