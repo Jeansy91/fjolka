@@ -739,10 +739,12 @@ func (s *Service) appendSongs(ctx context.Context, importID, userID, playlistID 
 		rows[i] = s.trackRow(importID, from+i, t, ms[i])
 	}
 	if playlistID == 0 {
-		_, err := s.pool.CopyFrom(ctx, pgx.Identifier{"playlist_import_tracks"}, trackColumns, pgx.CopyFromRows(rows))
-		return err
+		if _, err := s.pool.CopyFrom(ctx, pgx.Identifier{"playlist_import_tracks"}, trackColumns, pgx.CopyFromRows(rows)); err != nil {
+			return err
+		}
+		return s.likeMatched(ctx)
 	}
-	return s.pl.Mutate(ctx, userID, playlistID, func(tx pgx.Tx, cur []int64) ([]int64, error) {
+	err = s.pl.Mutate(ctx, userID, playlistID, func(tx pgx.Tx, cur []int64) ([]int64, error) {
 		next := slices.Clone(cur)
 		for _, m := range ms {
 			if m != 0 {
@@ -752,4 +754,8 @@ func (s *Service) appendSongs(ctx context.Context, importID, userID, playlistID 
 		_, err := tx.CopyFrom(ctx, pgx.Identifier{"playlist_import_tracks"}, trackColumns, pgx.CopyFromRows(rows))
 		return next, err
 	})
+	if err != nil {
+		return err
+	}
+	return s.likeMatched(ctx)
 }

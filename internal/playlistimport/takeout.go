@@ -383,6 +383,9 @@ func assembleArchive(files []csvFile) Archive {
 			name = fmt.Sprintf("Playlist %d", len(a.Sources)+1)
 		}
 		ref := archiveRefPrefix + prefix + ":" + slug(name)
+		if kind == KindFavorites {
+			ref = archiveRefPrefix + prefix // the same in every language: a new upload merges
+		}
 		if used[ref]++; used[ref] > 1 {
 			ref = fmt.Sprintf("%s-%d", ref, used[ref])
 		}

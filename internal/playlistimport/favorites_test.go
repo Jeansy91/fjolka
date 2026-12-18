@@ -98,7 +98,7 @@ func TestLikesOnMatchOnArrivalAndNeverUnlike(t *testing.T) {
 		t.Fatalf("a song was unliked: %v", likes)
 	}
 	imp, err := e.svc.Get(ctx, e.anna, imp.ID)
-	if err != nil || imp.Liked != 3 || imp.Counts.Matched != 4 {
+	if err != nil || imp.Liked != 4 || imp.Counts.Matched != 4 {
 		t.Errorf("import %+v %v", imp, err)
 	}
 	// Nobody else is affected.
@@ -617,9 +617,9 @@ func TestTakeoutImportEndToEnd(t *testing.T) {
 		t.Errorf("sync of an upload: %v", err)
 	}
 	e.run()
-	// Titles resolved, then matched: A is in the library and liked; B needs its album.
+	// Titles resolved, then matched (newest first): B needs its album, A is in the library and liked.
 	got := e.statuses(imp.ID)
-	if strings.Join(got, ",") != "matched,missing" {
+	if strings.Join(got, ",") != "missing,matched" {
 		t.Fatalf("statuses %v (calls %v)", got, calls)
 	}
 	if likes := e.likedSongs(e.anna); len(likes) != 1 || likes[a].IsZero() {
@@ -647,7 +647,7 @@ func TestTakeoutImportEndToEnd(t *testing.T) {
 	if len(calls) != n1+2 {
 		t.Errorf("requests after the merge: %d, before %d: %v", len(calls), n1, calls)
 	}
-	if got := e.statuses(imp.ID); strings.Join(got, ",") != "matched,missing,not_found" {
+	if got := e.statuses(imp.ID); strings.Join(got, ",") != "missing,matched,not_found" {
 		t.Errorf("statuses after the merge %v", got)
 	}
 	var imports int
