@@ -26,6 +26,7 @@ var ErrUnknownKey = errors.New("encrypted with an unknown key")
 
 type secretKey struct {
 	id   string
+	raw  []byte
 	aead cipher.AEAD
 }
 
@@ -39,7 +40,7 @@ func newSecretKey(prefix string, raw []byte) (secretKey, error) {
 		return secretKey{}, err
 	}
 	fp := sha256.Sum256(append([]byte("fjolka key id\x00"), raw...))
-	return secretKey{id: prefix + ":" + hex.EncodeToString(fp[:4]), aead: aead}, nil
+	return secretKey{id: prefix + ":" + hex.EncodeToString(fp[:4]), raw: raw, aead: aead}, nil
 }
 
 // Keys encrypts secrets that must be read back later (app passwords). The

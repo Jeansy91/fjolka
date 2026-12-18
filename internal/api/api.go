@@ -68,6 +68,8 @@ type Server struct {
 	img     *imaging.Service
 	lyrics  *lyrics.Service
 	apps    *auth.AppPasswords
+	// keys signs Cast tokens; nil turns Chromecast support off (404).
+	keys *auth.Keys
 	// subsonic serves /rest; nil when there is no database pool or app passwords.
 	subsonic http.Handler
 	// musicDir is the absolute library root; files outside it are never served.
@@ -125,7 +127,9 @@ type Deps struct {
 	// AppPasswords and Pool enable the Subsonic API (/rest) and the app
 	// password endpoints; without them both answer 404.
 	AppPasswords *auth.AppPasswords
-	Pool         *pgxpool.Pool
+	// Keys is optional; without it the Cast endpoints answer 404.
+	Keys *auth.Keys
+	Pool *pgxpool.Pool
 	// Version is the server version Subsonic clients see.
 	Version string
 	// TrustedProxies limits who may set X-Forwarded-For and X-Forwarded-Proto;
@@ -144,7 +148,7 @@ func New(ctx context.Context, d Deps) *Server {
 	}
 	srv := &Server{
 		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, cleanup: d.Cleanup, disc: d.Discovery, playlists: d.Playlists, pimport: d.PlaylistImport, spotify: d.Spotify, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
-		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords,
+		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords, keys: d.Keys,
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
 	if d.Pool != nil && d.AppPasswords != nil {
@@ -186,6 +190,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/me", s.authed(s.me))
 	api.HandleFunc("PATCH /api/me", s.authed(s.updateMe))
 	api.HandleFunc("POST /api/me/password", s.authed(s.changePassword))
+	api.HandleFunc("POST /api/cast/session", s.authed(s.castSession))
 	api.HandleFunc("GET /api/me/app-passwords", s.authed(s.listAppPasswords))
 	api.HandleFunc("POST /api/me/app-passwords", s.authed(s.createAppPassword))
 	api.HandleFunc("DELETE /api/me/app-passwords/{id}", s.authed(s.deleteAppPassword))
@@ -368,6 +373,7 @@ func (s *Server) Handler() http.Handler {
 	// so they bypass the gzip wrapper.
 	root.HandleFunc("GET /api/tracks/{id}/stream", s.authed(s.stream))
 	root.HandleFunc("GET /api/albums/{id}/cover", s.authed(s.cover))
+	s.handleCast(root)
 	root.HandleFunc("GET /api/albums/{id}/retouch/image", s.admin(s.retouchImage))
 	root.HandleFunc("GET /api/artists/{id}/image", s.authed(s.artistImage))
 	root.HandleFunc("GET /api/acquisition/cover/{mbid}", s.authed(s.acquisitionCover))
@@ -392,8 +398,10 @@ func (s *Server) Handler() http.Handler {
 // contentSecurityPolicy fits the built web app: everything comes from the
 // same origin, except pictures: the preview of a playlist import shows the
 // cover of the other service (https only). Svelte sets inline style attributes, hence 'unsafe-inline'
-// for styles (but not for scripts).
-const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+// for styles (but not for scripts). The Google Cast sender (loaded only when
+// the person turns Chromecast on) comes from gstatic.com and from Chrome's own
+// Cast extension; nothing else is allowed to run scripts.
+const contentSecurityPolicy = "default-src 'self'; script-src 'self' https://www.gstatic.com chrome-extension://pkedcjkdefgpdelpbcmbmeomcjbeemfm; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; " +
 	"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
@@ -432,7 +440,7 @@ func (s *Server) timing(next http.Handler) http.Handler {
 		start := time.Now()
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, start)))
 		if d := time.Since(start); d > 250*time.Millisecond && !longRunning(r.URL.Path) {
-			s.log.Warn("slow request", "method", r.Method, "path", logsafe.Clean(r.URL.Path), "took", d.Round(time.Millisecond))
+			s.log.Warn("slow request", "method", r.Method, "path", logPath(r), "took", d.Round(time.Millisecond))
 		}
 	})
 }
@@ -485,7 +493,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, context.Canceled):
 		// client went away
 	default:
-		s.log.Error("request failed", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
+		s.log.Error("request failed", "path", logPath(r), "err", logsafe.Err(err))
 		writeError(w, http.StatusInternalServerError, "internal error")
 	}
 }
