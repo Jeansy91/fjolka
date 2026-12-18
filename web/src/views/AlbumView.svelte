@@ -221,6 +221,9 @@
             <Icon name="play" size={16} />
             {m.play_all()}
           </button>
+          {#if upgrade?.possible && upgrade.clean}
+            <span class="muted small">{m.album_upgrade_clean()}</span>
+          {/if}
           {#if upgrade?.possible}
             <button type="button" class="btn btn-secondary" title={m.album_upgrade_state({ format: upgrade.formatLabel, cutoff: upgrade.cutoff })} onclick={askUpgrade}>{m.album_upgrade_button()}</button>
           {:else if upgrade?.searching}

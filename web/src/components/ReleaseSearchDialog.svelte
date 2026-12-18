@@ -144,6 +144,7 @@
               <span class="rtitle">{c.title}</span>
               <span class="meta">
                 {#if c.formatLabel}<span class="fmt">{c.formatLabel}</span>{:else}<span class="fmt none">?</span>{/if}
+                {#if c.edition}<span class="fmt ed {c.edition}">{c.edition === "clean" ? m.dl_edition_clean() : m.dl_edition_explicit()}</span>{/if}
                 <span>{c.indexer}</span>
                 <span class="num">{fileSize(c.size, prefs.locale)}</span>
                 {#if c.protocol === "torrent"}
@@ -303,6 +304,14 @@
   .fmt.none {
     background: transparent;
     box-shadow: inset 0 0 0 1px var(--fj-line);
+    color: var(--fj-muted);
+  }
+  .fmt.ed {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--fj-line);
+    color: var(--fj-text);
+  }
+  .fmt.ed.clean {
     color: var(--fj-muted);
   }
   .score {

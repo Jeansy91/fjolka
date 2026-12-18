@@ -970,10 +970,12 @@ export interface QualityProfile {
   default: boolean;
   /** Search again for albums in the library that are below the cutoff. */
   upgrade: boolean;
+  /** Releases marked clean/edited/censored rank last; clean albums of the library can be upgraded to explicit ones. */
+  preferExplicit: boolean;
   inUse: number;
 }
 
-export type ProfileInput = Pick<QualityProfile, "name" | "formats" | "cutoff" | "minSeeders" | "preferredWords" | "ignoredWords" | "upgrade">;
+export type ProfileInput = Pick<QualityProfile, "name" | "formats" | "cutoff" | "minSeeders" | "preferredWords" | "ignoredWords" | "upgrade" | "preferExplicit">;
 
 /** New or upcoming release of a monitored artist. */
 export interface ReleaseEvent extends AcqAlbum {
@@ -1026,6 +1028,8 @@ export interface UpgradeState {
   formatLabel: string;
   cutoff: string;
   possible: boolean;
+  /** The album is a clean edition and an explicit one is preferred. */
+  clean: boolean;
   searching: boolean;
 }
 
@@ -1047,6 +1051,8 @@ export interface ReleaseCandidate {
   format: string;
   formatLabel: string;
   score: number;
+  /** "clean" or "explicit" when the title says so, else "". */
+  edition: "" | "clean" | "explicit";
   accepted: boolean;
   rejections: Rejection[];
 }
