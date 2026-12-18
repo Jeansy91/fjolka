@@ -1142,6 +1142,7 @@
   "pimport_forget_confirm": "Verknüpfung lösen",
   "pimport_forgotten": "Die Verknüpfung ist gelöst.",
   "pimport_section": "Noch nicht in deiner Bibliothek ({count})",
+  "pimport_section_hint_likes": "Sobald ein Album da ist, bekommt sein Song automatisch ein Herz.",
   "pimport_section_hint": "Sobald ein Album da ist, rückt sein Song an die ursprüngliche Stelle der Playlist.",
   "pimport_status_queued": "Wird geladen",
   "pimport_status_missing": "Fehlt",

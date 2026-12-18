@@ -1142,6 +1142,7 @@
   "pimport_forget_confirm": "Unlink",
   "pimport_forgotten": "Unlinked.",
   "pimport_section": "Not in your library yet ({count})",
+  "pimport_section_hint_likes": "When an album arrives, its song is liked automatically.",
   "pimport_section_hint": "When an album arrives, its song moves to its original place in the playlist.",
   "pimport_status_queued": "Loading",
   "pimport_status_missing": "Missing",

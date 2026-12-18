@@ -81,7 +81,7 @@
       <span class="chev" class:open aria-hidden="true"><Icon name="chevron" size={20} /></span>
       <span class="head-text">
         <span class="section-title">{m.pimport_section({ count: String(count) })}</span>
-        <span class="muted hint">{m.pimport_section_hint()}</span>
+        <span class="muted hint">{imp.playlistId ? m.pimport_section_hint() : m.pimport_section_hint_likes()}</span>
       </span>
     </button>
 
