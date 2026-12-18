@@ -497,6 +497,26 @@ export interface ImportTrack {
   releaseGroup?: { mbid: string; title: string; artist: string; type: string } | null;
 }
 
+export type ImportGapState = "matching" | "missing" | "requested" | "wanted" | "searching" | "downloading" | "importing" | "failed" | "not_found";
+
+/** A song of the source list that is not in the playlist (yet), with where it will go. */
+export interface ImportGap {
+  position: number;
+  title: string;
+  artists: string[];
+  album: string;
+  durationMs: number;
+  explicit: boolean;
+  status: ImportTrackStatus;
+  state: ImportGapState;
+  /** 0 to 1; only while downloading. */
+  progress?: number;
+  releaseGroup?: { mbid: string; title: string; artist: string; type: string } | null;
+  /** Library song of the nearest earlier / later source row that is in the playlist; the gap sits right after / before it. */
+  afterSong: number | null;
+  beforeSong: number | null;
+}
+
 export interface PlaylistDetail extends Playlist {
   tracks: Track[];
 }
@@ -1434,6 +1454,8 @@ export const api = {
     get<{ import: PlaylistImport; tracks: { items: ImportTrack[]; total: number } }>(`/api/playlist-import/${id}${qs(o)}`, signal),
   updateImport: (id: number, changes: { sync?: boolean; fetchMissing?: boolean }) =>
     request<PlaylistImport>("PATCH", `/api/playlist-import/${id}`, changes),
+  playlistImportGaps: (id: number, signal?: AbortSignal) =>
+    get<{ items: ImportGap[]; total: number }>(`/api/playlist-import/gaps/${id}`, signal),
   syncImport: (id: number) => request<PlaylistImport>("POST", `/api/playlist-import/${id}/sync`),
   /** Forgets the source; the playlist stays. */
   forgetImport: (id: number) => request<void>("DELETE", `/api/playlist-import/${id}`),
