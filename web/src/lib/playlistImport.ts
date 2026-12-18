@@ -30,7 +30,7 @@ export function importErrorText(e: unknown): string {
 // Which service a pasted text probably is, known without asking the server. Only for the chip while
 // typing; the server decides. A new service only needs a line here to get the chip sooner.
 const hints: [id: string, test: RegExp][] = [
-  ["spotify", /^spotify:|spotify\.com/i],
+  ["spotify", /(?:^spotify:)|(?:spotify\.com)/i],
   ["deezer", /deezer\./i],
   ["ytmusic", /youtu\.?be/i],
 ];
