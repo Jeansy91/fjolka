@@ -676,6 +676,15 @@ func TestRadarPerPerson(t *testing.T) {
 	if strings.Join(got, ",") != want {
 		t.Errorf("radar:\n got %v\nwant %s", got, want)
 	}
+	var radioheadID int64
+	if err := e.pool.QueryRow(ctx, `SELECT id FROM artists WHERE mbid = $1`, listened).Scan(&radioheadID); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if it.Reason == RadarListen && (it.ArtistLibraryID == nil || *it.ArtistLibraryID != radioheadID) {
+			t.Errorf("library artist of %q: %v, want %d", it.Title, it.ArtistLibraryID, radioheadID)
+		}
+	}
 	if !items[0].Upcoming || items[1].Upcoming {
 		t.Errorf("upcoming flags: %+v", items)
 	}
