@@ -180,6 +180,41 @@
     }
   }
 
+  async function togglePublic() {
+    const pl = playlist;
+    if (!pl) return;
+    const next = !pl.public;
+    playlist = { ...pl, public: next };
+    try {
+      playlist = await api.updatePlaylist(pl.id, { public: next });
+      toast.show(next ? m.playlist_shared_on() : m.playlist_shared_off());
+    } catch {
+      playlist = pl;
+      toast.show(m.playlist_failed());
+    }
+  }
+
+  let saving = $state(false);
+
+  /** Copies somebody else's playlist into the person's own. */
+  async function saveCopy() {
+    const pl = playlist;
+    if (!pl || saving) return;
+    saving = true;
+    try {
+      const copy = await api.createPlaylist(
+        pl.name,
+        tracks.map((t) => t.id),
+      );
+      toast.show(m.playlist_copy_saved({ name: copy.name }));
+      router.go(`/playlists/${copy.id}`);
+    } catch {
+      toast.show(m.playlist_failed());
+    } finally {
+      saving = false;
+    }
+  }
+
   // --- Playing -----------------------------------------------------------------------------
 
   function play(start = 0) {
@@ -236,7 +271,7 @@
         <MixCover mix={playlist} size="clamp(168px, 24vw, 260px)" radius="26px" />
       </div>
       <div class="info">
-        <span class="kind muted">{m.playlist_kind()}{#if !own} · {m.playlist_by({ name: playlist.owner })}{/if}</span>
+        <span class="kind muted">{m.playlist_kind()}{#if !own} · {m.playlist_by({ name: playlist.owner })}{/if}{#if own && playlist.public}<span class="chip"><Icon name="people" size={14} />{m.playlist_shared_chip()}</span>{/if}</span>
         <h1 class="page-title">{playlist.name}</h1>
         <p class="muted meta num">{m.track_count({ count: String(playlist.songCount) })} · {duration(playlist.durationMs)}</p>
         <div class="actions">
@@ -248,6 +283,12 @@
             <Icon name="shuffle" size={16} />
             {m.shuffle()}
           </button>
+          {#if !own}
+            <button type="button" class="btn btn-secondary" disabled={saving || tracks.length === 0} onclick={saveCopy}>
+              <Icon name="plus" size={16} />
+              {m.playlist_save_copy()}
+            </button>
+          {/if}
           {#if own}
             <!-- svelte-ignore a11y_no_static_element_interactions (focus tracking only) -->
             <div class="menu-root" bind:this={menuRoot} {onfocusout} onkeydown={(e) => e.key === "Escape" && (menuOpen = false)}>
@@ -288,31 +329,43 @@
     </header>
 
     {#if own}
-      <section class="blend card" class:on={active}>
-        <span class="spark" aria-hidden="true"><Icon name="sparkle" size={20} /></span>
-        <div class="blend-text">
-          <span class="blend-title" id="blend-label">{m.playlist_blend()}</span>
-          <span class="muted blend-hint">
-            {#if every === 0}
-              {m.playlist_blend_off_setting()} <a href="/settings/playback">{m.playlist_blend_change()}</a>
-            {:else if suggestionsFailed && active}
-              {m.playlist_suggestions_failed()}
-            {:else}
-              {m.playlist_blend_hint()}
-            {/if}
-          </span>
+      <section class="options card">
+        <div class="opt" class:on={active}>
+          <span class="spark" aria-hidden="true"><Icon name="sparkle" size={20} /></span>
+          <div class="opt-text">
+            <span class="opt-title" id="blend-label">{m.playlist_blend()}</span>
+            <span class="muted opt-hint">
+              {#if every === 0}
+                {m.playlist_blend_off_setting()} <a href="/settings/playback">{m.playlist_blend_change()}</a>
+              {:else if suggestionsFailed && active}
+                {m.playlist_suggestions_failed()}
+              {:else}
+                {m.playlist_blend_hint()}
+              {/if}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="switch"
+            role="switch"
+            aria-checked={playlist.blend && every > 0}
+            aria-labelledby="blend-label"
+            disabled={every === 0}
+            onclick={toggleBlend}
+          >
+            <span class="knob"></span>
+          </button>
         </div>
-        <button
-          type="button"
-          class="switch"
-          role="switch"
-          aria-checked={playlist.blend && every > 0}
-          aria-labelledby="blend-label"
-          disabled={every === 0}
-          onclick={toggleBlend}
-        >
-          <span class="knob"></span>
-        </button>
+        <div class="opt" class:on={playlist.public}>
+          <span class="spark" aria-hidden="true"><Icon name="people" size={20} /></span>
+          <div class="opt-text">
+            <span class="opt-title" id="share-label">{m.playlist_share()}</span>
+            <span class="muted opt-hint">{m.playlist_share_hint()}</span>
+          </div>
+          <button type="button" class="switch" role="switch" aria-checked={playlist.public} aria-labelledby="share-label" onclick={togglePublic}>
+            <span class="knob"></span>
+          </button>
+        </div>
       </section>
     {/if}
 
@@ -431,16 +484,36 @@
     background: var(--fj-tint);
   }
 
-  .blend {
+  .options {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px;
+    margin-bottom: 20px;
+    border-radius: 22px;
+  }
+  .opt {
     display: flex;
     align-items: center;
     gap: 14px;
-    padding: 14px 18px;
-    margin-bottom: 20px;
-    border-radius: 20px;
+    padding: 8px 12px;
+    border-radius: 16px;
   }
-  .blend.on {
+  .opt.on {
     background: color-mix(in srgb, var(--fj-alt-tint) 70%, var(--fj-surface));
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: 8px;
+    height: 24px;
+    padding: 0 10px 0 8px;
+    border-radius: 12px;
+    background: var(--fj-alt-tint);
+    color: var(--fj-text);
+    font-size: 13px;
+    vertical-align: middle;
   }
   .spark {
     width: 40px;
@@ -452,22 +525,22 @@
     align-items: center;
     justify-content: center;
   }
-  .blend-text {
+  .opt-text {
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
-  .blend-title {
+  .opt-title {
     font-weight: 700;
     font-size: 16px;
   }
-  .blend-hint {
+  .opt-hint {
     font-size: 14px;
     line-height: 1.35;
   }
-  .blend-hint a {
+  .opt-hint a {
     color: var(--fj-text);
     font-weight: 600;
     text-decoration: underline;
@@ -547,8 +620,8 @@
     .page-title {
       font-size: 30px;
     }
-    .blend {
-      padding: 12px 14px;
+    .opt {
+      padding: 8px 8px;
       gap: 12px;
     }
     .spark {
