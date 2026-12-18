@@ -1,6 +1,7 @@
 <script lang="ts">
   // Quality profile editor: which formats are allowed, in which order, and
   // from which one on a download is good enough.
+  import Select from "./Select.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type FormatInfo, type QualityProfile } from "../lib/api";
   import Icon from "./Icon.svelte";
@@ -118,12 +119,11 @@
 
     <label>
       <span>{m.dl_profile_cutoff()}</span>
-      <select bind:value={cutoff}>
-        <option value="">{m.dl_profile_cutoff_none()}</option>
-        {#each allowed as code (code)}
-          <option value={code}>{label(code)}</option>
-        {/each}
-      </select>
+      <Select
+        bind:value={cutoff}
+        label={m.dl_profile_cutoff()}
+        options={[{ value: "", label: m.dl_profile_cutoff_none() }, ...allowed.map((code) => ({ value: code, label: label(code) }))]}
+      />
       <small class="muted">{m.dl_profile_cutoff_hint()}</small>
     </label>
     <label>
