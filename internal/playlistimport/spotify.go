@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/jeansy91/fjolka/internal/spotifyaccount"
 )
 
 // Spotify reads public playlists from the embed page of Spotify's web player
@@ -23,9 +26,28 @@ import (
 // playlists may be cut after about 100 songs (Source.Truncated is set when the
 // count looks like that cap). The page is not a documented API, so the parser
 // searches the JSON for the entity with a "trackList" instead of relying on one path.
+//
+// For a person who connected their own Spotify account (see package
+// spotifyaccount) FetchFor uses the Web API instead: private playlists the
+// person owns or collaborates on, in full and with ISRC, album and explicit
+// flag, and their Liked Songs (ref "me:liked"). Playlists of others, which
+// the API does not show to a Development Mode app, fall back to the embed page.
 type Spotify struct {
 	base string
 	f    *fetcher
+	api  SpotifyAPI
+}
+
+// SpotifyLiked is the reference of the Liked Songs.
+const SpotifyLiked = "me:liked"
+
+// SpotifyAPI is what the provider needs of a connected account
+// (spotifyaccount.Service).
+type SpotifyAPI interface {
+	Account(ctx context.Context, userID int64) (spotifyaccount.Account, error)
+	PlaylistMeta(ctx context.Context, userID int64, id string) (spotifyaccount.Playlist, error)
+	PlaylistItems(ctx context.Context, userID int64, id string) ([]spotifyaccount.Track, bool, error)
+	LikedTracks(ctx context.Context, userID int64) ([]spotifyaccount.Track, bool, error)
 }
 
 // DefaultSpotifyURL is the web player.
@@ -36,7 +58,7 @@ const spotifyEmbedCap = 100
 
 // NewSpotify returns the Spotify provider; o.SpotifyURL overrides the web player address.
 func NewSpotify(o ProviderOptions) *Spotify {
-	s := &Spotify{base: strings.TrimRight(o.SpotifyURL, "/")}
+	s := &Spotify{base: strings.TrimRight(o.SpotifyURL, "/"), api: o.Spotify}
 	if s.base == "" {
 		s.base = DefaultSpotifyURL
 	}
@@ -65,6 +87,10 @@ func (s *Spotify) Parse(raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	if rest, ok := strings.CutPrefix(raw, "spotify:"); ok {
 		parts := strings.Split(rest, ":")
+		// The Liked Songs: spotify:liked, or spotify:user:{name}:collection as the apps write it.
+		if rest == "liked" || (len(parts) == 3 && parts[0] == "user" && parts[2] == "collection") {
+			return SpotifyLiked, true
+		}
 		if n := len(parts); n >= 2 && parts[n-2] == "playlist" && spotifyID.MatchString(parts[n-1]) && (n == 2 || (n == 4 && parts[0] == "user")) {
 			return parts[n-1], true
 		}
@@ -80,6 +106,9 @@ func (s *Spotify) Parse(raw string) (string, bool) {
 	if m := spotifyPath.FindStringSubmatch(u.Path); m != nil {
 		return m[1], true
 	}
+	if strings.TrimRight(u.Path, "/") == "/collection/tracks" {
+		return SpotifyLiked, true
+	}
 	return "", false
 }
 
@@ -87,6 +116,9 @@ var nextData = regexp.MustCompile(`(?s)<script[^>]*\bid="__NEXT_DATA__"[^>]*>(.*
 
 // Fetch reads the embed page of the playlist.
 func (s *Spotify) Fetch(ctx context.Context, ref string) (Source, error) {
+	if ref == SpotifyLiked {
+		return Source{}, ErrNeedsAccount
+	}
 	if !spotifyID.MatchString(ref) {
 		return Source{}, ErrUnsupported
 	}
@@ -103,6 +135,99 @@ func (s *Spotify) Fetch(ctx context.Context, ref string) (Source, error) {
 	}
 	src.URL = "https://open.spotify.com/playlist/" + ref
 	return src, nil
+}
+
+// FetchFor reads the list with the person's Spotify account if they have one,
+// else (and for lists the API does not show) from the embed page.
+func (s *Spotify) FetchFor(ctx context.Context, userID int64, ref string) (Source, error) {
+	liked := ref == SpotifyLiked
+	if !liked && !spotifyID.MatchString(ref) {
+		return Source{}, ErrUnsupported
+	}
+	if s.api == nil {
+		return s.Fetch(ctx, ref)
+	}
+	acct, err := s.api.Account(ctx, userID)
+	if err != nil {
+		if errors.Is(err, spotifyaccount.ErrNotConnected) {
+			return s.Fetch(ctx, ref)
+		}
+		return Source{}, mapSpotifyErr(err)
+	}
+	if liked {
+		tracks, truncated, err := s.api.LikedTracks(ctx, userID)
+		if err != nil {
+			if errors.Is(err, spotifyaccount.ErrNotConnected) {
+				return Source{}, ErrNeedsAccount
+			}
+			return Source{}, mapSpotifyErr(err)
+		}
+		return Source{Name: "Liked Songs", URL: "https://open.spotify.com/collection/tracks", Tracks: convertSpotify(tracks), Truncated: truncated}, nil
+	}
+	src, err := s.fromAPI(ctx, userID, acct, ref)
+	switch {
+	case err == nil:
+		return src, nil
+	case errors.Is(err, spotifyaccount.ErrNotFound), errors.Is(err, spotifyaccount.ErrNotConnected), errors.Is(err, errForeign):
+		// Not the person's own: what the public embed page shows is all there is.
+		return s.Fetch(ctx, ref)
+	case errors.Is(err, errEmptyAPI):
+		if emb, ferr := s.Fetch(ctx, ref); ferr == nil {
+			return emb, nil
+		}
+		return Source{}, ErrEmpty
+	}
+	return Source{}, mapSpotifyErr(err)
+}
+
+var (
+	errForeign  = errors.New("playlist of someone else")
+	errEmptyAPI = errors.New("the API returned no songs")
+)
+
+// fromAPI reads a playlist through the Web API.
+func (s *Spotify) fromAPI(ctx context.Context, userID int64, acct spotifyaccount.Account, ref string) (Source, error) {
+	meta, err := s.api.PlaylistMeta(ctx, userID, ref)
+	if err != nil {
+		return Source{}, err
+	}
+	// The API shows the songs only of playlists the person owns or collaborates on.
+	if !meta.Owned(acct.SpotifyUserID) {
+		return Source{}, errForeign
+	}
+	tracks, truncated, err := s.api.PlaylistItems(ctx, userID, ref)
+	if err != nil {
+		return Source{}, err
+	}
+	if len(tracks) == 0 {
+		return Source{}, errEmptyAPI
+	}
+	return Source{
+		Name: meta.Name, Description: meta.Description, ImageURL: meta.ImageURL, URL: "https://open.spotify.com/playlist/" + ref,
+		Tracks: convertSpotify(tracks), Truncated: truncated,
+	}, nil
+}
+
+func convertSpotify(in []spotifyaccount.Track) []SourceTrack {
+	out := make([]SourceTrack, 0, len(in))
+	for _, t := range in {
+		out = append(out, SourceTrack{Title: t.Title, Artists: t.Artists, Album: t.Album, ISRC: t.ISRC, DurationMs: t.DurationMs, Explicit: t.Explicit, ExternalID: t.ID})
+	}
+	return out
+}
+
+func mapSpotifyErr(err error) error {
+	switch {
+	case errors.Is(err, spotifyaccount.ErrRateLimited):
+		return fmt.Errorf("%w: %w", ErrRateLimited, err)
+	case errors.Is(err, spotifyaccount.ErrNotFound):
+		return ErrNotFound
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
+	case errors.Is(err, spotifyaccount.ErrUnreachable):
+		return fmt.Errorf("%w: %w", ErrUnreachable, err)
+	}
+	return fmt.Errorf("%w: %w", ErrUnreachable, err)
 }
 
 // parseSpotifyEmbed reads the songs out of the embed page.

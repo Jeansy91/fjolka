@@ -43,6 +43,7 @@ func writeImportError(w http.ResponseWriter, status int, code, msg string) {
 //	playlist_not_found   404  the playlist doesn't exist or is not public
 //	rate_limited         429  the service turns us away for the moment
 //	provider_unreachable 502  the service doesn't answer or answers nonsense
+//	account_required     409  the source (Liked Songs) needs the person's connected account
 //	sync_unsupported     400  the import has no source that can be read again (a file)
 //	file_too_large       413  the upload is larger than 2 MB
 func (s *Server) importFail(w http.ResponseWriter, r *http.Request, err error) {
@@ -61,6 +62,8 @@ func (s *Server) importFail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, playlistimport.ErrUnreachable):
 		s.log.Warn("playlist import: service not reachable", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
 		writeImportError(w, http.StatusBadGateway, "provider_unreachable", "the service could not be reached")
+	case errors.Is(err, playlistimport.ErrNeedsAccount):
+		writeImportError(w, http.StatusConflict, "account_required", "this needs your connected account (Settings, Spotify)")
 	case errors.Is(err, playlistimport.ErrNoSync):
 		writeImportError(w, http.StatusBadRequest, "sync_unsupported", "this import has no source that can be read again")
 	case errors.Is(err, playlists.ErrTooLong), errors.Is(err, playlists.ErrTooMany), errors.Is(err, playlists.ErrNameTooLong), errors.Is(err, playlists.ErrNameMissing):
@@ -114,7 +117,7 @@ func (s *Server) importPreview(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	pv, err := s.pimport.Preview(r.Context(), body.URL)
+	pv, err := s.pimport.Preview(r.Context(), currentUser(r).ID, body.URL)
 	if err != nil {
 		s.importFail(w, r, err)
 		return
@@ -143,6 +146,8 @@ const maxImportFile = playlistimport.MaxFileSize + 64<<10
 // and snake_case) are accepted.
 type importBody struct {
 	URL               string `json:"url"`
+	Provider          string `json:"provider"`
+	Ref               string `json:"ref"`
 	Name              string `json:"name"`
 	Sync              bool   `json:"sync"`
 	FetchMissing      *bool  `json:"fetchMissing"`
@@ -164,6 +169,8 @@ func (b importBody) options() playlistimport.CreateOptions {
 // "sync", "fetchMissing"). The playlist exists when it answers; songs the
 // library lacks are looked up in the background.
 //
+//	POST /api/playlist-import {"provider": "spotify", "ref": "<playlist id or me:liked>", ...} imports by reference
+//	  (the lists of GET /api/spotify/playlists), else
 //	POST /api/playlist-import {"url": "...", "name": "optional", "sync": false, "fetchMissing": true}
 //	→ 201 {"import": {...}, "playlistId": 12}
 func (s *Server) createImport(w http.ResponseWriter, r *http.Request) {
@@ -225,7 +232,11 @@ func (s *Server) createImport(w http.ResponseWriter, r *http.Request) {
 		if !readJSON(w, r, &b) {
 			return
 		}
-		imp, err = s.pimport.Create(r.Context(), u.ID, b.URL, b.options())
+		if b.Ref != "" {
+			imp, err = s.pimport.CreateFromRef(r.Context(), u.ID, b.Provider, b.Ref, b.options())
+		} else {
+			imp, err = s.pimport.Create(r.Context(), u.ID, b.URL, b.options())
+		}
 	}
 	if err != nil {
 		s.importFail(w, r, err)

@@ -530,6 +530,8 @@ func errorCode(err error) string {
 		return "unsupported_url"
 	case errors.Is(err, ErrEmpty):
 		return "empty_playlist"
+	case errors.Is(err, ErrNeedsAccount):
+		return "account_required"
 	}
 	return "error"
 }
@@ -593,7 +595,7 @@ func (s *Service) syncImport(ctx context.Context, id int64) error {
 	if !ok || provider == "file" {
 		return fail("unsupported_url", false)
 	}
-	src, err := p.Fetch(ctx, ref)
+	src, err := fetchWith(ctx, p, userID, ref)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

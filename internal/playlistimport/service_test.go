@@ -666,7 +666,7 @@ func TestOwnershipAndCascade(t *testing.T) {
 	if l, _ := e.pl.List(ctx, e.anna); len(l) != 1 { // the detached one
 		t.Errorf("playlists left behind: %d", len(l))
 	}
-	pv, err := e.svc.Preview(ctx, "fake:x")
+	pv, err := e.svc.Preview(ctx, 0, "fake:x")
 	if err != nil || pv.Provider != "fake" {
 		t.Errorf("preview %+v %v", pv, err)
 	}

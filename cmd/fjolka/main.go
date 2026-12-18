@@ -40,6 +40,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/settings"
 	"github.com/jeansy91/fjolka/internal/similarity"
+	"github.com/jeansy91/fjolka/internal/spotifyaccount"
 	"github.com/jeansy91/fjolka/internal/transcode"
 )
 
@@ -166,6 +167,12 @@ func run(log *slog.Logger) error {
 	if err := acq.ReencryptSecrets(ctx); err != nil {
 		return fmt.Errorf("re-encrypt download client secrets: %w", err)
 	}
+	spotify := spotifyaccount.New(spotifyaccount.Options{
+		Pool: pool, Keys: keys, AccountsURL: cfg.SpotifyAccountsURL, APIURL: cfg.SpotifyAPIURL, Log: log, Version: version,
+	})
+	if err := spotify.ReencryptSecrets(ctx); err != nil {
+		return fmt.Errorf("re-encrypt Spotify tokens: %w", err)
+	}
 	// Only now that app passwords and acquisition secrets are re-encrypted
 	// can the key stored in the database go.
 	if err := keys.RemoveDBKeyIfUnused(ctx, pool, log); err != nil {
@@ -181,7 +188,7 @@ func run(log *slog.Logger) error {
 	imports := playlistimport.New(playlistimport.Options{
 		Pool: pool, Playlists: playlistStore, MB: mb, Acquisition: acq, Online: cfg.MetadataOnline, Log: log,
 		Registry: playlistimport.DefaultRegistry(playlistimport.ProviderOptions{
-			DeezerURL: cfg.DeezerURL, SpotifyURL: cfg.SpotifyURL, YTMusicURL: cfg.YTMusicURL, Version: version,
+			DeezerURL: cfg.DeezerURL, SpotifyURL: cfg.SpotifyURL, YTMusicURL: cfg.YTMusicURL, Spotify: spotify, Version: version,
 		}),
 	})
 	acq.SetOnImported(imports.LibraryChanged)
@@ -249,7 +256,7 @@ func run(log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Playlists: playlistStore, PlaylistImport: imports, Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
+			Library: library.New(pool), Playlists: playlistStore, PlaylistImport: imports, Spotify: spotify, Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
 			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies, SetupToken: setupToken,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyricsSvc,

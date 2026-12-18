@@ -72,7 +72,11 @@ type Config struct {
 	// player (embed pages) and YouTube Music (InnerTube).
 	DeezerURL  string
 	SpotifyURL string
-	YTMusicURL string
+	// SpotifyAccountsURL and SpotifyAPIURL are Spotify's login and Web API
+	// hosts, used for the accounts people connect (for mirrors and tests).
+	SpotifyAccountsURL string
+	SpotifyAPIURL      string
+	YTMusicURL         string
 	// WikidataURL is the Wikidata site, used for artist information.
 	WikidataURL string
 	// WikipediaURL is the Wikipedia address with a {lang} placeholder.
@@ -133,6 +137,8 @@ func Load() (Config, error) {
 		AppleMusicCountry:  strings.ToLower(strings.TrimSpace(env("FJOLKA_APPLE_MUSIC_COUNTRY", "us"))),
 		DeezerURL:          env("FJOLKA_DEEZER_URL", "https://api.deezer.com"),
 		SpotifyURL:         env("FJOLKA_SPOTIFY_URL", "https://open.spotify.com"),
+		SpotifyAccountsURL: env("FJOLKA_SPOTIFY_ACCOUNTS_URL", "https://accounts.spotify.com"),
+		SpotifyAPIURL:      env("FJOLKA_SPOTIFY_API_URL", "https://api.spotify.com"),
 		YTMusicURL:         env("FJOLKA_YTMUSIC_URL", "https://music.youtube.com"),
 		WikidataURL:        env("FJOLKA_WIKIDATA_URL", "https://www.wikidata.org"),
 		WikipediaURL:       env("FJOLKA_WIKIPEDIA_URL", "https://{lang}.wikipedia.org"),

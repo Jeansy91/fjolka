@@ -190,12 +190,12 @@ type CreateOptions struct {
 }
 
 // Preview reads the playlist behind a link and says what it is.
-func (s *Service) Preview(ctx context.Context, link string) (Preview, error) {
+func (s *Service) Preview(ctx context.Context, userID int64, link string) (Preview, error) {
 	p, ref, err := s.reg.Detect(link)
 	if err != nil {
 		return Preview{}, err
 	}
-	src, err := p.Fetch(ctx, ref)
+	src, err := fetchWith(ctx, p, userID, ref)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -212,11 +212,46 @@ func (s *Service) Create(ctx context.Context, userID int64, link string, o Creat
 	if err != nil {
 		return Import{}, err
 	}
-	src, err := p.Fetch(ctx, ref)
+	src, err := fetchWith(ctx, p, userID, ref)
 	if err != nil {
 		return Import{}, err
 	}
 	return s.create(ctx, userID, p, ref, src, o)
+}
+
+// CreateFromRef imports a playlist by provider and reference (what
+// ImportedRefs and the lists of connected accounts name), e.g. "spotify" and
+// a playlist id or "me:liked".
+func (s *Service) CreateFromRef(ctx context.Context, userID int64, provider, ref string, o CreateOptions) (Import, error) {
+	p, ok := s.reg.Get(provider)
+	if !ok || provider == "file" || ref == "" || len(ref) > 256 {
+		return Import{}, ErrUnsupported
+	}
+	src, err := fetchWith(ctx, p, userID, ref)
+	if err != nil {
+		return Import{}, err
+	}
+	return s.create(ctx, userID, p, ref, src, o)
+}
+
+// ImportedRefs returns the references of the person's imports of a provider,
+// with the playlist each became.
+func (s *Service) ImportedRefs(ctx context.Context, userID int64, provider string) (map[string]int64, error) {
+	rows, err := s.pool.Query(ctx, `SELECT external_ref, playlist_id FROM playlist_imports WHERE user_id = $1 AND provider = $2 AND external_ref <> ''`, userID, provider)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var ref string
+		var id int64
+		if err := rows.Scan(&ref, &id); err != nil {
+			return nil, err
+		}
+		out[ref] = id
+	}
+	return out, rows.Err()
 }
 
 // CreateFromFile imports an uploaded CSV export.

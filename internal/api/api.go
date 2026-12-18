@@ -38,6 +38,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/retouch"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/similarity"
+	"github.com/jeansy91/fjolka/internal/spotifyaccount"
 	"github.com/jeansy91/fjolka/internal/subsonic"
 	"github.com/jeansy91/fjolka/internal/transcode"
 )
@@ -56,6 +57,8 @@ type Server struct {
 	playlists *playlists.Store
 	// pimport is nil without the playlist import; its endpoints answer 404.
 	pimport *playlistimport.Service
+	// spotify is nil without Spotify accounts; its endpoints answer 404.
+	spotify *spotifyaccount.Service
 	// covercheck is nil when there is no cover check; its endpoints answer 404.
 	covercheck *covercheck.Service
 	// cleanup is nil when the library cleanup is off; its endpoints answer 404.
@@ -109,6 +112,8 @@ type Deps struct {
 	Playlists *playlists.Store
 	// PlaylistImport is optional; without it the playlist import endpoints answer 404.
 	PlaylistImport *playlistimport.Service
+	// Spotify is optional; without it the Spotify endpoints answer 404.
+	Spotify *spotifyaccount.Service
 	// Transcoder is optional; without it only original files are served.
 	Transcoder *transcode.Service
 	// Images is optional; without it covers are served at full size.
@@ -138,7 +143,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	srv := &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, cleanup: d.Cleanup, disc: d.Discovery, playlists: d.Playlists, pimport: d.PlaylistImport, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, cleanup: d.Cleanup, disc: d.Discovery, playlists: d.Playlists, pimport: d.PlaylistImport, spotify: d.Spotify, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords,
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
@@ -212,6 +217,13 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /api/playlists/{id}/tracks/{position}", s.authed(s.playlistRoute(s.removePlaylistTrack)))
 	api.HandleFunc("GET /api/playlists/{id}/suggestions", s.authed(s.playlistRoute(s.playlistSuggestions)))
 	api.HandleFunc("GET /api/playlists/{id}/import", s.authed(s.pimportRoute(s.playlistImportOf)))
+	api.HandleFunc("GET /api/spotify/connection", s.authed(s.spotifyRoute(s.spotifyConnection)))
+	api.HandleFunc("PUT /api/spotify/app", s.authed(s.spotifyRoute(s.setSpotifyApp)))
+	api.HandleFunc("POST /api/spotify/connect", s.authed(s.spotifyRoute(s.spotifyConnect)))
+	api.HandleFunc("POST /api/spotify/callback", s.authed(s.spotifyRoute(s.spotifyCallback)))
+	api.HandleFunc("GET /api/spotify/callback", s.spotifyRedirect)
+	api.HandleFunc("DELETE /api/spotify/connection", s.authed(s.spotifyRoute(s.spotifyDisconnect)))
+	api.HandleFunc("GET /api/spotify/playlists", s.authed(s.spotifyRoute(s.spotifyPlaylists)))
 	api.HandleFunc("GET /api/playlist-import/providers", s.authed(s.pimportRoute(s.importProviders)))
 	api.HandleFunc("POST /api/playlist-import/preview", s.authed(s.pimportRoute(s.importPreview)))
 	api.HandleFunc("GET /api/playlist-import", s.authed(s.pimportRoute(s.listImports)))

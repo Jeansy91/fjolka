@@ -44,6 +44,9 @@ var (
 	ErrEmpty = errors.New("the playlist has no songs")
 	// ErrBadFile means an uploaded file is no playlist export.
 	ErrBadFile = errors.New("the file is not a playlist export")
+	// ErrNeedsAccount means the source can only be read with a connected account
+	// of the person (Spotify Liked Songs).
+	ErrNeedsAccount = errors.New("this needs a connected account")
 	// ErrNoSync means the import has no source that can be read again (a file).
 	ErrNoSync = errors.New("this import can't be read again")
 )
@@ -88,6 +91,25 @@ type Provider interface {
 	// Fetch reads the playlist. Errors are ErrNotFound, ErrRateLimited,
 	// ErrUnreachable (wrapped is fine).
 	Fetch(ctx context.Context, ref string) (Source, error)
+}
+
+// UserFetcher is a Provider that can read more with the account a person
+// connected (Spotify's Web API, later perhaps Apple Music or Deezer logins).
+// FetchFor falls back to Fetch where the account does not help (the person
+// has no connection, or the list is not theirs). The service uses it whenever
+// it knows the person; ref values only an account can read return
+// ErrNeedsAccount from Fetch.
+type UserFetcher interface {
+	Provider
+	FetchFor(ctx context.Context, userID int64, ref string) (Source, error)
+}
+
+// fetchWith reads the list with the person's account where the provider supports it.
+func fetchWith(ctx context.Context, p Provider, userID int64, ref string) (Source, error) {
+	if uf, ok := p.(UserFetcher); ok && userID != 0 {
+		return uf.FetchFor(ctx, userID, ref)
+	}
+	return p.Fetch(ctx, ref)
 }
 
 // Registry holds the providers, in the order they are offered.
@@ -151,6 +173,8 @@ type ProviderOptions struct {
 	DeezerURL  string
 	SpotifyURL string
 	YTMusicURL string
+	// Spotify gives the Spotify provider the Web API of connected people; nil means embed pages only.
+	Spotify SpotifyAPI
 	// ExtraHosts are hosts short links may redirect to, besides the services' own (tests).
 	ExtraHosts []string
 	// Version is shown in the User-Agent.

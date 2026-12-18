@@ -101,3 +101,47 @@ CREATE TABLE playlist_import_lookups (
 ALTER TABLE wanted_albums DROP CONSTRAINT wanted_albums_source_check;
 ALTER TABLE wanted_albums
     ADD CONSTRAINT wanted_albums_source_check CHECK (source IN ('request', 'new_release', 'upgrade', 'upgrade_manual', 'discovery', 'playlist'));
+
+-- Spotify accounts: every person brings their own Spotify developer app
+-- (the Client ID is no secret; the flow is Authorization Code with PKCE, so
+-- there is no client secret) and connects their own account to it. That lets
+-- the Web API read their private playlists and Liked Songs in full.
+--
+--   spotify_apps          the person's app: Client ID and an optional
+--                         redirect address (empty = http://127.0.0.1:8888/callback)
+--   spotify_accounts      the connection. Tokens are sealed with the server
+--                         key (see auth.Keys); key_id names the key. The
+--                         client_id is the one the tokens were issued for
+--                         (a refresh needs it, even after the app was changed).
+--   spotify_auth_states   a started connection: the random state, the PKCE
+--                         verifier and the redirect address used, bound to the
+--                         person, valid for a short time and usable once.
+CREATE TABLE spotify_apps (
+    user_id      bigint PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    client_id    text NOT NULL,
+    redirect_uri text NOT NULL DEFAULT '',
+    updated_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE spotify_accounts (
+    user_id           bigint PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    spotify_user_id   text NOT NULL,
+    display_name      text NOT NULL DEFAULT '',
+    client_id         text NOT NULL,
+    refresh_token_enc bytea NOT NULL,
+    access_token_enc  bytea,
+    key_id            text NOT NULL,
+    expires_at        timestamptz,
+    scopes            text NOT NULL DEFAULT '',
+    connected_at      timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE spotify_auth_states (
+    state        text PRIMARY KEY,
+    user_id      bigint NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    client_id    text NOT NULL,
+    verifier     text NOT NULL,
+    redirect_uri text NOT NULL,
+    expires_at   timestamptz NOT NULL
+);
+CREATE INDEX spotify_auth_states_user_idx ON spotify_auth_states (user_id);
