@@ -271,7 +271,7 @@
         <MixCover mix={playlist} size="clamp(168px, 24vw, 260px)" radius="26px" />
       </div>
       <div class="info">
-        <span class="kind muted">{m.playlist_kind()}{#if !own} · {m.playlist_by({ name: playlist.owner })}{/if}{#if own && playlist.public}<span class="chip"><Icon name="people" size={14} />{m.playlist_shared_chip()}</span>{/if}</span>
+        <span class="kind muted">{m.playlist_kind()}{#if !own}{" · "}{m.playlist_by({ name: playlist.owner })}{/if}{#if own && playlist.public}<span class="chip"><Icon name="people" size={14} />{m.playlist_shared_chip()}</span>{/if}</span>
         <h1 class="page-title">{playlist.name}</h1>
         <p class="muted meta num">{m.track_count({ count: String(playlist.songCount) })} · {duration(playlist.durationMs)}</p>
         <div class="actions">
