@@ -244,6 +244,10 @@ func TestPlaylistImportAPI(t *testing.T) {
 	if page.Tracks.Total != 1 || len(page.Tracks.Items) != 1 || page.Tracks.Items[0].Title != "Song 9" {
 		t.Errorf("filtered %+v", page.Tracks)
 	}
+	getJSON(t, fmt.Sprintf("%s/%d?status=missing,not_found", base, importID), &page)
+	if page.Tracks.Total != 2 || len(page.Tracks.Items) != 2 || page.Tracks.Items[1].Status != "not_found" {
+		t.Errorf("several states %+v", page.Tracks)
+	}
 	if res := get(t, fmt.Sprintf("%s/%d?status=bogus", base, importID), nil); res.StatusCode != 400 {
 		t.Errorf("bad status: %d", res.StatusCode)
 	}

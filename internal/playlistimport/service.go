@@ -496,10 +496,16 @@ func (s *Service) Tracks(ctx context.Context, userID, id int64, status string, l
 	if n == 0 {
 		return TrackPage{}, library.ErrNotFound
 	}
-	switch status {
-	case "", StatusPending, StatusMatched, StatusMissing, StatusQueued, StatusNotFound, StatusRemoved:
-	default:
-		return TrackPage{}, fmt.Errorf("%w: unknown status", library.ErrBadRequest)
+	// status may name several states, separated by commas.
+	states := []string{}
+	for _, st := range strings.Split(status, ",") {
+		switch st {
+		case "":
+		case StatusPending, StatusMatched, StatusMissing, StatusQueued, StatusNotFound, StatusRemoved:
+			states = append(states, st)
+		default:
+			return TrackPage{}, fmt.Errorf("%w: unknown status", library.ErrBadRequest)
+		}
 	}
 	if limit <= 0 || limit > 1000 {
 		limit = 200
@@ -512,8 +518,8 @@ func (s *Service) Tracks(ctx context.Context, userID, id int64, status string, l
 		SELECT position, title, artists, album, isrc, duration_ms, explicit, status, song_id, inserted,
 		       coalesce(release_group_mbid::text, ''), rg_title, rg_artist, rg_type, count(*) OVER()::int
 		  FROM playlist_import_tracks
-		 WHERE import_id = $1 AND ($2 = '' OR status = $2)
-		 ORDER BY position LIMIT $3 OFFSET $4`, id, status, limit, offset)
+		 WHERE import_id = $1 AND (cardinality($2::text[]) = 0 OR status = ANY($2))
+		 ORDER BY position LIMIT $3 OFFSET $4`, id, states, limit, offset)
 	if err != nil {
 		return page, err
 	}
@@ -534,7 +540,7 @@ func (s *Service) Tracks(ctx context.Context, userID, id int64, status string, l
 		return page, err
 	}
 	if page.Total == 0 && offset > 0 {
-		_ = s.pool.QueryRow(ctx, `SELECT count(*)::int FROM playlist_import_tracks WHERE import_id = $1 AND ($2 = '' OR status = $2)`, id, status).Scan(&page.Total)
+		_ = s.pool.QueryRow(ctx, `SELECT count(*)::int FROM playlist_import_tracks WHERE import_id = $1 AND (cardinality($2::text[]) = 0 OR status = ANY($2))`, id, states).Scan(&page.Total)
 	}
 	return page, nil
 }

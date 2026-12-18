@@ -362,10 +362,11 @@ func (s *Server) Handler() http.Handler {
 }
 
 // contentSecurityPolicy fits the built web app: everything comes from the
-// same origin. Svelte sets inline style attributes, hence 'unsafe-inline'
+// same origin, except pictures: the preview of a playlist import shows the
+// cover of the other service (https only). Svelte sets inline style attributes, hence 'unsafe-inline'
 // for styles (but not for scripts).
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-	"img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; " +
+	"img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; " +
 	"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 // permissionsPolicy switches off browser features the app never uses.

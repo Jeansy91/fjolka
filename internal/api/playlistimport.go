@@ -252,7 +252,7 @@ func (s *Server) uploadFail(w http.ResponseWriter, err error) {
 //	  {"import": {...}, "tracks": {"items": [track, ...], "total": 120}}
 //
 // status filters the tracks: pending, matched, missing, queued, not_found,
-// removed. limit is at most 1000.
+// removed; several can be joined with commas. limit is at most 1000.
 func (s *Server) getImport(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
