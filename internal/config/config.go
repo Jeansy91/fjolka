@@ -67,6 +67,12 @@ type Config struct {
 	AppleMusicURL string
 	// AppleMusicCountry is the two-letter store searched for covers.
 	AppleMusicCountry string
+	// DeezerURL, SpotifyURL and YTMusicURL are the services playlists are
+	// imported from (for mirrors and tests): the Deezer API, the Spotify web
+	// player (embed pages) and YouTube Music (InnerTube).
+	DeezerURL  string
+	SpotifyURL string
+	YTMusicURL string
 	// WikidataURL is the Wikidata site, used for artist information.
 	WikidataURL string
 	// WikipediaURL is the Wikipedia address with a {lang} placeholder.
@@ -125,6 +131,9 @@ func Load() (Config, error) {
 		AppleMusic:         true,
 		AppleMusicURL:      env("FJOLKA_APPLE_MUSIC_URL", "https://itunes.apple.com"),
 		AppleMusicCountry:  strings.ToLower(strings.TrimSpace(env("FJOLKA_APPLE_MUSIC_COUNTRY", "us"))),
+		DeezerURL:          env("FJOLKA_DEEZER_URL", "https://api.deezer.com"),
+		SpotifyURL:         env("FJOLKA_SPOTIFY_URL", "https://open.spotify.com"),
+		YTMusicURL:         env("FJOLKA_YTMUSIC_URL", "https://music.youtube.com"),
 		WikidataURL:        env("FJOLKA_WIKIDATA_URL", "https://www.wikidata.org"),
 		WikipediaURL:       env("FJOLKA_WIKIPEDIA_URL", "https://{lang}.wikipedia.org"),
 		FanartKey:          os.Getenv("FJOLKA_FANARTTV_KEY"),

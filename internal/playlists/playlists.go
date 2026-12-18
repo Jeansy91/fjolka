@@ -430,3 +430,40 @@ func (s *Store) RemoveSong(ctx context.Context, userID, id int64, index int, son
 	}
 	return tx.Commit(ctx)
 }
+
+// Mutate rewrites the songs of one of the person's playlists inside a
+// transaction: fn gets the current song ids and the transaction (so the caller
+// can keep its own bookkeeping atomic) and returns the new list. It is for
+// callers that insert songs at several places at once (playlist import).
+// fn returning an error rolls everything back.
+func (s *Store) Mutate(ctx context.Context, userID, id int64, fn func(tx pgx.Tx, cur []int64) ([]int64, error)) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	if err := lock(ctx, tx, userID, id); err != nil {
+		return err
+	}
+	cur, err := currentSongs(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	next, err := fn(tx, cur)
+	if err != nil {
+		return err
+	}
+	if len(next) > MaxSongs {
+		return ErrTooLong
+	}
+	if err := CheckSongs(ctx, tx, next); err != nil {
+		return err
+	}
+	if err := ReplaceSongs(ctx, tx, id, next); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE playlists SET updated_at = now() WHERE id = $1`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}

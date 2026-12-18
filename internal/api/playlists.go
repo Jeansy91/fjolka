@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jeansy91/fjolka/internal/library"
+	"github.com/jeansy91/fjolka/internal/playlistimport"
 	"github.com/jeansy91/fjolka/internal/playlists"
 )
 
@@ -94,6 +95,8 @@ func (s *Server) createPlaylist(w http.ResponseWriter, r *http.Request) {
 type playlistDetail struct {
 	playlists.Playlist
 	Tracks []library.Track `json:"tracks"`
+	// Import is set for the owner of a playlist that was imported from another service.
+	Import *playlistimport.Import `json:"import,omitempty"`
 }
 
 // playlist returns one playlist with its songs: the person's own or a public one.
@@ -108,8 +111,17 @@ func (s *Server) playlist(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	d := playlistDetail{Playlist: p, Tracks: tracks}
+	if s.pimport != nil && p.Own {
+		if imp, err := s.pimport.ForPlaylist(r.Context(), currentUser(r).ID, id); err == nil {
+			d.Import = &imp
+		} else if !errors.Is(err, library.ErrNotFound) {
+			s.fail(w, r, err)
+			return
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, r, playlistDetail{Playlist: p, Tracks: tracks})
+	writeJSON(w, r, d)
 }
 
 // updatePlaylist changes name, comment, visibility or the suggestions switch.

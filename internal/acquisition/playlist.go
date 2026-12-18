@@ -1,0 +1,114 @@
+package acquisition
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jeansy91/fjolka/internal/musicbrainz"
+)
+
+// SourcePlaylist marks wanted albums that were added by a playlist import:
+// the songs of the list that the library lacks. Like discovery albums they
+// have no request row.
+const SourcePlaylist = "playlist"
+
+// CanFetch reports whether albums can be loaded for the person without asking:
+// they have no request limits (see noLimits) and downloads are set up.
+func (s *Service) CanFetch(ctx context.Context, userID int64) (bool, error) {
+	var admin bool
+	err := s.pool.QueryRow(ctx, `SELECT role = 'admin' FROM users WHERE id = $1`, userID).Scan(&admin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	free, err := s.noLimits(ctx, s.pool, Actor{ID: userID, Admin: admin})
+	if err != nil || !free {
+		return false, err
+	}
+	return s.Configured(ctx)
+}
+
+// QueueAlbums makes release groups wanted for a person (source playlist),
+// skipping the ones that are in the library or wanted already, and wakes the
+// download job. It does not check CanFetch; the caller does. It returns the
+// MBIDs that are wanted now and not yet imported, whether this call added them
+// or somebody else had: the caller can tell its songs "on the way".
+func (s *Service) QueueAlbums(ctx context.Context, userID int64, albums []Album) ([]string, error) {
+	if len(albums) == 0 {
+		return nil, nil
+	}
+	groups := make([]musicbrainz.ReleaseGroup, 0, len(albums))
+	ids := make([]string, 0, len(albums))
+	for _, a := range albums {
+		a.MBID = strings.ToLower(a.MBID)
+		groups = append(groups, musicbrainz.ReleaseGroup{
+			ID: a.MBID, Title: a.Title, PrimaryType: a.PrimaryType, SecondaryTypes: a.SecondaryTypes,
+			FirstReleaseDate: a.FirstReleaseDate, ArtistCredit: creditFor(a),
+		})
+		ids = append(ids, a.MBID)
+	}
+	// The catalog knows the albums, so a request for one of them later needs no MusicBrainz call.
+	if err := s.cacheGroups(ctx, groups); err != nil {
+		return nil, err
+	}
+	added := false
+	for _, a := range albums {
+		tag, err := s.pool.Exec(ctx, `
+			INSERT INTO wanted_albums (release_group_mbid, title, artist_mbid, artist_name, primary_type, first_release_date, requested_by, source)
+			SELECT $1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8
+			 WHERE NOT EXISTS (SELECT 1 FROM albums al WHERE al.release_group_mbid = $1::uuid)
+			ON CONFLICT DO NOTHING`,
+			strings.ToLower(a.MBID), a.Title, a.ArtistMBID, a.Artist, a.PrimaryType, a.FirstReleaseDate, userID, SourcePlaylist)
+		if err != nil {
+			return nil, err
+		}
+		added = added || tag.RowsAffected() > 0
+	}
+	if added {
+		s.Kick()
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT release_group_mbid::text FROM wanted_albums
+		 WHERE release_group_mbid = ANY($1::uuid[]) AND status IN ('wanted', 'searching', 'downloading')`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// AlbumOfGroup turns a MusicBrainz release group into an Album.
+func AlbumOfGroup(g musicbrainz.ReleaseGroup) Album { return albumFromGroup(g) }
+
+// ReleaseTier ranks a release as the album of a song, 0 being best (see releaseTier).
+func ReleaseTier(r musicbrainz.Release) int { return releaseTier(r) }
+
+// SetOnImported registers a function that is called after an album was
+// imported into the library (and scanned). It must return quickly.
+func (s *Service) SetOnImported(f func()) {
+	s.mu.Lock()
+	s.onImported = f
+	s.mu.Unlock()
+}
+
+func (s *Service) notifyImported() {
+	s.mu.Lock()
+	f := s.onImported
+	s.mu.Unlock()
+	if f != nil {
+		f()
+	}
+}

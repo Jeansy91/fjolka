@@ -34,6 +34,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
+	"github.com/jeansy91/fjolka/internal/playlistimport"
 	"github.com/jeansy91/fjolka/internal/playlists"
 	"github.com/jeansy91/fjolka/internal/retouch"
 	"github.com/jeansy91/fjolka/internal/scanner"
@@ -175,6 +176,16 @@ func run(log *slog.Logger) error {
 	// Watches monitored artists for new releases, and builds the release radar and weekly discovery lists.
 	go acq.RunReleases(ctx)
 	go acq.RunRadar(ctx)
+	// Playlist import: looks up the songs of imported playlists, loads their missing albums and puts songs in place when albums arrive.
+	playlistStore := playlists.New(pool, library.New(pool))
+	imports := playlistimport.New(playlistimport.Options{
+		Pool: pool, Playlists: playlistStore, MB: mb, Acquisition: acq, Online: cfg.MetadataOnline, Log: log,
+		Registry: playlistimport.DefaultRegistry(playlistimport.ProviderOptions{
+			DeezerURL: cfg.DeezerURL, SpotifyURL: cfg.SpotifyURL, YTMusicURL: cfg.YTMusicURL, Version: version,
+		}),
+	})
+	acq.SetOnImported(imports.LibraryChanged)
+	go imports.Run(ctx)
 	cleaning, err := cleanup.New(ctx, cleanup.Options{
 		Pool: pool, LibraryDir: cfg.MusicDir, Log: log, Images: images,
 		Config: func(ctx context.Context) (cleanup.Config, error) {
@@ -238,7 +249,7 @@ func run(log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Playlists: playlists.New(pool, library.New(pool)), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
+			Library: library.New(pool), Playlists: playlistStore, PlaylistImport: imports, Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Pool: pool, Version: version,
 			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies, SetupToken: setupToken,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyricsSvc,

@@ -1,0 +1,340 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jeansy91/fjolka/internal/musicbrainz"
+	"github.com/jeansy91/fjolka/internal/playlistimport"
+	"github.com/jeansy91/fjolka/internal/safehttp"
+)
+
+const deezerList = `{"id":4242,"title":"From Deezer","description":"d","public":true,"nb_tracks":3,"picture_xl":"https://cdn.example/p.jpg",
+ "tracks":{"data":[
+  {"id":1,"title":"Song 1","duration":1,"explicit_lyrics":false,"artist":{"name":"Artist 1"},"album":{"title":"Album 1"}},
+  {"id":2,"title":"Song 9","duration":200,"explicit_lyrics":true,"artist":{"name":"Artist 9"},"album":{"title":"Album 9"}},
+  {"id":3,"title":"Nothing","duration":200,"artist":{"name":"Nobody"},"album":{"title":"None"}}]}}`
+
+const mbSong9 = `{"count":1,"recordings":[{"id":"bbbbbbbb-0000-4000-8000-000000000009","score":100,"title":"Song 9","length":200000,
+ "artist-credit":[{"name":"Artist 9","artist":{"id":"aaaaaaaa-0000-4000-8000-000000000009","name":"Artist 9"}}],
+ "releases":[{"id":"00000000-0000-4000-8000-000000000001","title":"Album 9","status":"Official","date":"2001-01-01",
+  "release-group":{"id":"99999999-9999-4999-8999-999999999999","title":"Album 9","primary-type":"Album"}}]}]}`
+
+func importServer(t *testing.T) (*httptest.Server, *playlistimport.Service, *pgxpool.Pool) {
+	t.Helper()
+	safehttp.AllowLoopback = true
+	t.Cleanup(func() { safehttp.AllowLoopback = false })
+	deezer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/playlist/4242":
+			_, _ = io.WriteString(w, deezerList)
+		case "/playlist/404":
+			_, _ = io.WriteString(w, `{"error":{"type":"DataException","message":"no data","code":800}}`)
+		case "/playlist/429":
+			_, _ = io.WriteString(w, `{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}`)
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	t.Cleanup(deezer.Close)
+	mb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Query().Get("query"), `"Song 9"`) {
+			_, _ = io.WriteString(w, mbSong9)
+			return
+		}
+		_, _ = io.WriteString(w, `{"count":0,"recordings":[]}`)
+	}))
+	t.Cleanup(mb.Close)
+	var svc *playlistimport.Service
+	srv, pool := setupWith(t, func(d *Deps, pool *pgxpool.Pool, log *slog.Logger) {
+		svc = playlistimport.New(playlistimport.Options{
+			Pool: pool, Playlists: d.Playlists, MB: musicbrainz.New(musicbrainz.Options{BaseURL: mb.URL}), Online: true, Log: log,
+			Registry: playlistimport.DefaultRegistry(playlistimport.ProviderOptions{DeezerURL: deezer.URL}), DeepEvery: -1,
+		})
+		d.PlaylistImport = svc
+	})
+	return srv, svc, pool
+}
+
+type jsonObj = map[string]any
+
+func decodeObj(t *testing.T, res *http.Response) jsonObj {
+	t.Helper()
+	var v jsonObj
+	decodeBody(t, res, &v)
+	return v
+}
+
+func upload(t *testing.T, url, filename, content string, fields map[string]string) *http.Response {
+	t.Helper()
+	var b bytes.Buffer
+	mw := multipart.NewWriter(&b)
+	for k, v := range fields {
+		_ = mw.WriteField(k, v)
+	}
+	if filename != "" {
+		fw, _ := mw.CreateFormFile("file", filename)
+		_, _ = io.WriteString(fw, content)
+	}
+	_ = mw.Close()
+	req, _ := http.NewRequest("POST", url, &b)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func TestPlaylistImportAPI(t *testing.T) {
+	srv, svc, pool := importServer(t)
+	anon := newClient(t)
+	for _, c := range [][2]string{
+		{"GET", "/api/playlist-import/providers"}, {"POST", "/api/playlist-import/preview"}, {"GET", "/api/playlist-import"}, {"POST", "/api/playlist-import"},
+		{"GET", "/api/playlist-import/1"}, {"PATCH", "/api/playlist-import/1"}, {"DELETE", "/api/playlist-import/1"}, {"POST", "/api/playlist-import/1/sync"},
+		{"GET", "/api/playlists/1/import"},
+	} {
+		if res := send(t, anon, c[0], srv.URL+c[1], nil); res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s %s anonymous: %d", c[0], c[1], res.StatusCode)
+		}
+	}
+	loginAdmin(t, srv)
+	base := srv.URL + "/api/playlist-import"
+
+	// Providers.
+	var prov struct {
+		Items []struct {
+			ID, Name, Example string
+			File              bool
+		} `json:"items"`
+		CanFetch bool `json:"canFetch"`
+		Online   bool `json:"online"`
+	}
+	getJSON(t, base+"/providers", &prov)
+	var ids []string
+	for _, p := range prov.Items {
+		ids = append(ids, p.ID)
+	}
+	if strings.Join(ids, ",") != "spotify,deezer,ytmusic,file" || prov.CanFetch || !prov.Online || prov.Items[0].Example == "" || !prov.Items[3].File {
+		t.Errorf("providers %+v", prov)
+	}
+
+	// Preview reads without importing.
+	res := send(t, client, "POST", base+"/preview", jsonObj{"url": "https://www.deezer.com/en/playlist/4242"})
+	pv := decodeObj(t, res)
+	if res.StatusCode != 200 || pv["provider"] != "deezer" || pv["providerName"] != "Deezer" || pv["name"] != "From Deezer" || pv["trackCount"] != 3.0 || pv["truncated"] != false {
+		t.Errorf("preview %d %v", res.StatusCode, pv)
+	}
+	var n int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM playlist_imports`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("preview imported something: %d", n)
+	}
+
+	// Errors have codes.
+	for _, c := range []struct {
+		url    string
+		status int
+		code   string
+	}{
+		{"https://example.org/whatever", 400, "unsupported_url"},
+		{"", 400, "unsupported_url"},
+		{"https://www.deezer.com/playlist/404", 404, "playlist_not_found"},
+		{"https://www.deezer.com/playlist/429", 429, "rate_limited"},
+		{"https://www.deezer.com/playlist/500", 502, "provider_unreachable"},
+	} {
+		res := send(t, client, "POST", base, jsonObj{"url": c.url})
+		body := decodeObj(t, res)
+		if res.StatusCode != c.status || body["code"] != c.code || body["error"] == "" {
+			t.Errorf("%q: %d %v", c.url, res.StatusCode, body)
+		}
+	}
+
+	// Import: the playlist exists at once, with what the library has.
+	res = send(t, client, "POST", base, jsonObj{"url": "https://www.deezer.com/en/playlist/4242?utm=x", "name": "Mein Import", "sync": true, "fetch_missing": true})
+	created := decodeObj(t, res)
+	if res.StatusCode != 201 {
+		t.Fatalf("create: %d %v", res.StatusCode, created)
+	}
+	imp := created["import"].(jsonObj)
+	pid := int64(created["playlistId"].(float64))
+	counts := imp["counts"].(jsonObj)
+	if imp["provider"] != "deezer" || imp["sync"] != true || imp["fetchMissing"] != true || imp["total"] != 3.0 || counts["matched"] != 1.0 || counts["pending"] != 2.0 ||
+		imp["working"] != true || imp["canFetch"] != false || imp["sourceName"] != "From Deezer" || imp["sourceUrl"] != "https://www.deezer.com/playlist/4242" {
+		t.Errorf("import %v", imp)
+	}
+	if got := listed(t, fmt.Sprintf("%s/api/playlists/%d", srv.URL, pid)); len(got) != 1 {
+		t.Errorf("playlist songs %v", got)
+	}
+	importID := int64(imp["id"].(float64))
+
+	// The background job looks up the rest.
+	for i := 0; i < 5; i++ {
+		svc.RunOnce(context.Background())
+	}
+	var detail struct {
+		Name   string `json:"name"`
+		Import *struct {
+			ID           int64          `json:"id"`
+			Provider     string         `json:"provider"`
+			SourceURL    string         `json:"sourceUrl"`
+			Sync         bool           `json:"sync"`
+			Counts       map[string]int `json:"counts"`
+			Working      bool           `json:"working"`
+			MissingAlbum int            `json:"missingAlbums"`
+		} `json:"import"`
+	}
+	getJSON(t, fmt.Sprintf("%s/api/playlists/%d", srv.URL, pid), &detail)
+	if detail.Name != "Mein Import" || detail.Import == nil || detail.Import.ID != importID || detail.Import.Provider != "deezer" || !detail.Import.Sync ||
+		detail.Import.Counts["matched"] != 1 || detail.Import.Counts["missing"] != 1 || detail.Import.Counts["notFound"] != 1 || detail.Import.Working || detail.Import.MissingAlbum != 1 {
+		t.Errorf("playlist detail %+v", detail.Import)
+	}
+	var viaPlaylist jsonObj
+	getJSON(t, fmt.Sprintf("%s/api/playlists/%d/import", srv.URL, pid), &viaPlaylist)
+	if viaPlaylist["id"] != float64(importID) {
+		t.Errorf("import of a playlist %v", viaPlaylist)
+	}
+	var plain struct {
+		Import *jsonObj `json:"import"`
+	}
+	srvPlain := send(t, client, "POST", srv.URL+"/api/playlists", jsonObj{"name": "Plain"})
+	var plainList jsonObj
+	decodeBody(t, srvPlain, &plainList)
+	getJSON(t, fmt.Sprintf("%s/api/playlists/%d", srv.URL, int64(plainList["id"].(float64))), &plain)
+	if plain.Import != nil {
+		t.Errorf("a playlist that was not imported has an import: %v", *plain.Import)
+	}
+	if res := get(t, fmt.Sprintf("%s/api/playlists/%d/import", srv.URL, int64(plainList["id"].(float64))), nil); res.StatusCode != 404 {
+		t.Errorf("import of a plain playlist: %d", res.StatusCode)
+	}
+
+	// The list with the state of every song.
+	var page struct {
+		Import jsonObj `json:"import"`
+		Tracks struct {
+			Items []struct {
+				Position     int      `json:"position"`
+				Title        string   `json:"title"`
+				Artists      []string `json:"artists"`
+				Status       string   `json:"status"`
+				SongID       *int64   `json:"songId"`
+				ReleaseGroup *struct {
+					MBID, Title, Artist, Type string
+				} `json:"releaseGroup"`
+			} `json:"items"`
+			Total int `json:"total"`
+		} `json:"tracks"`
+	}
+	getJSON(t, fmt.Sprintf("%s/%d", base, importID), &page)
+	if page.Tracks.Total != 3 || len(page.Tracks.Items) != 3 || page.Tracks.Items[0].Status != "matched" || page.Tracks.Items[0].SongID == nil ||
+		page.Tracks.Items[1].Status != "missing" || page.Tracks.Items[1].ReleaseGroup == nil || page.Tracks.Items[1].ReleaseGroup.MBID != "99999999-9999-4999-8999-999999999999" ||
+		page.Tracks.Items[1].ReleaseGroup.Title != "Album 9" || page.Tracks.Items[1].ReleaseGroup.Type != "Album" || page.Tracks.Items[2].Status != "not_found" || page.Tracks.Items[2].ReleaseGroup != nil {
+		t.Errorf("tracks %+v", page.Tracks)
+	}
+	getJSON(t, fmt.Sprintf("%s/%d?status=missing&limit=1&offset=0", base, importID), &page)
+	if page.Tracks.Total != 1 || len(page.Tracks.Items) != 1 || page.Tracks.Items[0].Title != "Song 9" {
+		t.Errorf("filtered %+v", page.Tracks)
+	}
+	if res := get(t, fmt.Sprintf("%s/%d?status=bogus", base, importID), nil); res.StatusCode != 400 {
+		t.Errorf("bad status: %d", res.StatusCode)
+	}
+	if res := get(t, base+"/99999", nil); res.StatusCode != 404 {
+		t.Errorf("unknown import: %d", res.StatusCode)
+	}
+	if res := get(t, base+"/abc", nil); res.StatusCode != 400 {
+		t.Errorf("bad id: %d", res.StatusCode)
+	}
+	var list struct {
+		Items []jsonObj `json:"items"`
+	}
+	getJSON(t, base, &list)
+	if len(list.Items) != 1 {
+		t.Errorf("list %v", list)
+	}
+
+	// Switches, and "match now".
+	res = send(t, client, "PATCH", fmt.Sprintf("%s/%d", base, importID), jsonObj{"sync": false, "fetchMissing": false})
+	upd := decodeObj(t, res)
+	if res.StatusCode != 200 || upd["sync"] != false || upd["fetchMissing"] != false {
+		t.Errorf("patch %d %v", res.StatusCode, upd)
+	}
+	res = send(t, client, "POST", fmt.Sprintf("%s/%d/sync", base, importID), nil)
+	if body := decodeObj(t, res); res.StatusCode != 202 || body["working"] != true {
+		t.Errorf("sync %d %v", res.StatusCode, body)
+	}
+	svc.RunOnce(context.Background())
+	getJSON(t, fmt.Sprintf("%s/%d", base, importID), &page)
+	if page.Import["working"] != false || page.Import["lastError"] != "" || page.Import["lastSyncedAt"] == nil {
+		t.Errorf("after sync %v", page.Import)
+	}
+
+	// A CSV upload.
+	res = upload(t, base, "Liste.csv", "Track Name,Artist Name(s),Duration (ms)\nSong 2,Artist 2,1000\nSong Z,Nobody,1000\n", map[string]string{"sync": "true"})
+	created = decodeObj(t, res)
+	if res.StatusCode != 201 {
+		t.Fatalf("upload: %d %v", res.StatusCode, created)
+	}
+	fileImp := created["import"].(jsonObj)
+	if fileImp["provider"] != "file" || fileImp["sourceName"] != "Liste" || fileImp["sync"] != false || fileImp["total"] != 2.0 || fileImp["fetchMissing"] != true {
+		t.Errorf("file import %v", fileImp)
+	}
+	fileID := int64(fileImp["id"].(float64))
+	for _, c := range []struct {
+		name, file, content string
+		status              int
+		code                string
+	}{
+		{"no file", "", "", 400, "invalid_file"},
+		{"not a playlist", "x.csv", "a,b\n1,2\n", 400, "invalid_file"},
+		{"too large", "big.csv", "Title,Artist\n" + strings.Repeat("x", 3<<20), 413, "file_too_large"},
+		{"only videos", "t.csv", "Video ID,Playlist Video Creation Timestamp\nabc,2020\n", 400, "invalid_file"},
+	} {
+		res := upload(t, base, c.file, c.content, nil)
+		body := decodeObj(t, res)
+		if res.StatusCode != c.status || body["code"] != c.code {
+			t.Errorf("%s: %d %v", c.name, res.StatusCode, body)
+		}
+	}
+	res = send(t, client, "PATCH", fmt.Sprintf("%s/%d", base, fileID), jsonObj{"sync": true})
+	if body := decodeObj(t, res); res.StatusCode != 400 || body["code"] != "sync_unsupported" {
+		t.Errorf("sync on a file: %d %v", res.StatusCode, body)
+	}
+	res = send(t, client, "POST", fmt.Sprintf("%s/%d/sync", base, fileID), nil)
+	if body := decodeObj(t, res); res.StatusCode != 400 || body["code"] != "sync_unsupported" {
+		t.Errorf("sync of a file: %d %v", res.StatusCode, body)
+	}
+
+	// Forget the source: the playlist stays.
+	if res := send(t, client, "DELETE", fmt.Sprintf("%s/%d", base, fileID), nil); res.StatusCode != 204 {
+		t.Errorf("detach: %d", res.StatusCode)
+	}
+	if res := get(t, fmt.Sprintf("%s/%d", base, fileID), nil); res.StatusCode != 404 {
+		t.Errorf("detached import: %d", res.StatusCode)
+	}
+	// Deleting the playlist deletes the import.
+	if res := send(t, client, "DELETE", fmt.Sprintf("%s/api/playlists/%d", srv.URL, pid), nil); res.StatusCode != 204 {
+		t.Errorf("delete playlist: %d", res.StatusCode)
+	}
+	if res := get(t, fmt.Sprintf("%s/%d", base, importID), nil); res.StatusCode != 404 {
+		t.Errorf("import of a deleted playlist: %d", res.StatusCode)
+	}
+}
+
+func TestPlaylistImportRoutesAreOffWithoutService(t *testing.T) {
+	srv, _ := setup(t)
+	loginAdmin(t, srv)
+	for _, p := range []string{"/api/playlist-import/providers", "/api/playlist-import", "/api/playlists/1/import"} {
+		if res := get(t, srv.URL+p, nil); res.StatusCode != 404 {
+			t.Errorf("%s: %d", p, res.StatusCode)
+		}
+	}
+}

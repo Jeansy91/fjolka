@@ -1,0 +1,27 @@
+{
+  "id": 1313621735,
+  "title": "Road Trip Classics",
+  "description": "Songs for the long drive",
+  "duration": 1047,
+  "public": true,
+  "is_loved_track": false,
+  "collaborative": false,
+  "nb_tracks": 4,
+  "fans": 120,
+  "link": "https://www.deezer.com/playlist/1313621735",
+  "share": "https://www.deezer.com/playlist/1313621735?utm_source=deezer",
+  "picture": "https://api.deezer.com/playlist/1313621735/image",
+  "picture_small": "https://cdn-images.dzcdn.net/images/playlist/abc/56x56-000000-80-0-0.jpg",
+  "picture_big": "https://cdn-images.dzcdn.net/images/playlist/abc/500x500-000000-80-0-0.jpg",
+  "picture_xl": "https://cdn-images.dzcdn.net/images/playlist/abc/1000x1000-000000-80-0-0.jpg",
+  "creator": {"id": 4711, "name": "road_tripper", "type": "user"},
+  "type": "playlist",
+  "tracks": {
+    "data": [
+      {"id": 3135556, "readable": true, "title": "Harder, Better, Faster, Stronger", "title_short": "Harder, Better, Faster, Stronger", "title_version": "", "link": "https://www.deezer.com/track/3135556", "duration": 224, "rank": 872345, "explicit_lyrics": false, "explicit_content_lyrics": 0, "preview": "https://cdns-preview-d.dzcdn.net/stream/c-x.mp3", "artist": {"id": 27, "name": "Daft Punk", "type": "artist"}, "album": {"id": 302127, "title": "Discovery", "type": "album"}, "type": "track"},
+      {"id": 916424, "readable": true, "title": "Without Me", "title_short": "Without Me", "title_version": "", "duration": 290, "explicit_lyrics": true, "explicit_content_lyrics": 1, "artist": {"id": 13, "name": "Eminem", "type": "artist"}, "album": {"id": 103248, "title": "The Eminem Show (Expanded Edition)", "type": "album"}, "type": "track"}
+    ],
+    "checksum": "d41d8cd98f00b204e9800998ecf8427e",
+    "next": "https://api.deezer.com/playlist/1313621735/tracks?index=2"
+  }
+}
