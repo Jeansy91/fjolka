@@ -14,6 +14,8 @@
   let creating = $state(false);
   let playing = $state<number | null>(null);
   let reload = $state(0);
+  // Playlists of others: a failure here only hides the section.
+  let shared = $state<Playlist[]>([]);
 
   $effect(() => {
     reload;
@@ -25,6 +27,10 @@
       .catch((e) => {
         if (e.name !== "AbortError") failed = true;
       });
+    api
+      .sharedPlaylists(ctrl.signal)
+      .then((l) => (shared = l))
+      .catch(() => {});
     return () => ctrl.abort();
   });
 
@@ -78,6 +84,17 @@
       {/each}
     </div>
   {/if}
+
+  {#if shared.length > 0}
+    <section class="shared" aria-labelledby="shared-title">
+      <h2 id="shared-title" class="section-title">{m.playlists_shared_title()}</h2>
+      <div class="grid">
+        {#each shared as p (p.id)}
+          <PlaylistCard playlist={p} showOwner busy={playing !== null} onplay={() => play(p)} />
+        {/each}
+      </div>
+    </section>
+  {/if}
 </div>
 
 {#if creating}
@@ -96,6 +113,13 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
     gap: 16px;
+  }
+  .shared {
+    margin-top: 36px;
+  }
+  .section-title {
+    font-size: 22px;
+    margin: 0 0 16px;
   }
   .skeleton {
     height: 280px;

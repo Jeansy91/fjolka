@@ -4,7 +4,9 @@
   import Icon from "./Icon.svelte";
   import MixCover from "./MixCover.svelte";
 
-  let { playlist, onplay, busy = false }: { playlist: Playlist; onplay: () => void; busy?: boolean } = $props();
+  // showOwner: a playlist of somebody else, shown with its owner. Own public playlists get a "Shared" chip.
+  let { playlist, onplay, busy = false, showOwner = false }: { playlist: Playlist; onplay: () => void; busy?: boolean; showOwner?: boolean } = $props();
+  const count = $derived(m.track_count({ count: String(playlist.songCount) }));
 </script>
 
 <div class="card-pl">
@@ -12,6 +14,9 @@
     <a class="face" href={`/playlists/${playlist.id}`} aria-label={m.playlist_open({ name: playlist.name })}>
       <MixCover mix={playlist} radius="18px" />
     </a>
+    {#if playlist.own && playlist.public}
+      <span class="chip"><Icon name="people" size={14} />{m.playlist_shared_chip()}</span>
+    {/if}
     {#if playlist.songCount > 0}
       <button type="button" class="play" aria-label={m.playlist_play({ name: playlist.name })} disabled={busy} onclick={onplay}>
         <Icon name="play" size={20} />
@@ -20,7 +25,7 @@
   </div>
   <a class="text" href={`/playlists/${playlist.id}`} tabindex="-1" aria-hidden="true">
     <span class="title">{playlist.name}</span>
-    <span class="sub num">{m.track_count({ count: String(playlist.songCount) })}</span>
+    <span class="sub num">{showOwner ? `${m.playlist_by({ name: playlist.owner })} · ${count}` : count}</span>
   </a>
 </div>
 
@@ -65,6 +70,25 @@
   .sub {
     font-size: 14px;
     color: var(--fj-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .chip {
+    position: absolute;
+    left: 8px;
+    top: 8px;
+    height: 26px;
+    padding: 0 10px 0 8px;
+    border-radius: 13px;
+    background: color-mix(in srgb, var(--fj-surface) 88%, transparent);
+    color: var(--fj-text);
+    font-size: 13px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    pointer-events: none;
   }
   .play {
     position: absolute;

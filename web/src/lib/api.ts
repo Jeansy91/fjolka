@@ -1175,6 +1175,8 @@ export const api = {
   setDiscoveryRange: (discoveryRange: number) => request<User>("PATCH", "/api/me", { discoveryRange }),
   setPlaylistBlend: (playlistBlend: number) => request<User>("PATCH", "/api/me", { playlistBlend }),
   playlists: (signal?: AbortSignal) => get<{ items: Playlist[] }>("/api/playlists", signal).then((r) => r.items),
+  /** Public playlists of the other people on this server. */
+  sharedPlaylists: (signal?: AbortSignal) => get<{ items: Playlist[] }>("/api/playlists/shared", signal).then((r) => r.items),
   playlist: (id: number, signal?: AbortSignal) => get<PlaylistDetail>(`/api/playlists/${id}`, signal),
   createPlaylist: (name: string, trackIds?: number[]) => request<Playlist>("POST", "/api/playlists", { name, trackIds }),
   updatePlaylist: (id: number, changes: { name?: string; comment?: string; public?: boolean; blend?: boolean }) =>
