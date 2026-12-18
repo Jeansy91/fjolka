@@ -258,7 +258,7 @@ func TestCAADecodesNumericAndStringIDs(t *testing.T) {
 	// Real shape: the id is a number, here above 2^53.
 	for name, id := range map[string]string{"number": `9007199254740993123`, "string": `"9007199254740993123"`} {
 		t.Run(name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(`{"images":[{"types":["Front"],"front":true,"back":false,"edit":12345,"image":"http://coverartarchive.org/release/x/` + `9007199254740993123.jpg",` +
 					`"comment":"","approved":true,"id":` + id + `,"thumbnails":{"250":"http://coverartarchive.org/release/x/1-250.jpg","500":"http://coverartarchive.org/release/x/1-500.jpg","1200":"http://coverartarchive.org/release/x/1-1200.jpg","small":"http://coverartarchive.org/release/x/1-250.jpg","large":"http://coverartarchive.org/release/x/1-500.jpg"}}],"release":"https://musicbrainz.org/release/x"}`))
 			}))
