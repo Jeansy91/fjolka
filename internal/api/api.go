@@ -208,6 +208,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/themes/{id}/keep", s.authed(s.discRoute(s.keepTheme)))
 	api.HandleFunc("POST /api/themes/{id}/playlist", s.authed(s.discRoute(s.themePlaylist)))
 	api.HandleFunc("GET /api/playlists", s.authed(s.playlistRoute(s.listPlaylists)))
+	api.HandleFunc("GET /api/playlists/shared", s.authed(s.playlistRoute(s.sharedPlaylists)))
 	api.HandleFunc("POST /api/playlists", s.authed(s.playlistRoute(s.createPlaylist)))
 	api.HandleFunc("GET /api/playlists/{id}", s.authed(s.playlistRoute(s.playlist)))
 	api.HandleFunc("PATCH /api/playlists/{id}", s.authed(s.playlistRoute(s.updatePlaylist)))

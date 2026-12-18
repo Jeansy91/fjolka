@@ -191,6 +191,11 @@ func (s *Store) List(ctx context.Context, userID int64) ([]Playlist, error) {
 	return s.query(ctx, userID, `p.user_id = $1`)
 }
 
+// Shared returns the public playlists of the other people, by name.
+func (s *Store) Shared(ctx context.Context, viewer int64) ([]Playlist, error) {
+	return s.query(ctx, viewer, `p.public AND p.user_id <> $1`)
+}
+
 // Get returns one playlist: the person's own or a public one. Others are not found.
 func (s *Store) Get(ctx context.Context, viewer, id int64) (Playlist, error) {
 	l, err := s.query(ctx, viewer, `p.id = $2 AND (p.user_id = $1 OR p.public)`, id)
