@@ -115,3 +115,37 @@ func (s *Server) radioStations(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, r, st)
 }
+
+// radioLikedStations pages through the liked-artist stations.
+//
+//	GET /api/radio/stations/liked?offset=0&limit=24
+func (s *Server) radioLikedStations(w http.ResponseWriter, r *http.Request) {
+	if s.disc == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	q := r.URL.Query()
+	offset, limit := 0, 24
+	if v := q.Get("offset"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "invalid offset")
+			return
+		}
+		offset = n
+	}
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "invalid limit")
+			return
+		}
+		limit = min(n, 60)
+	}
+	items, more, err := s.disc.LikedStations(r.Context(), currentUser(r).ID, offset, limit)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, r, map[string]any{"items": items, "more": more})
+}

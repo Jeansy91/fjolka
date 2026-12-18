@@ -29,7 +29,7 @@ func TestRadio(t *testing.T) {
 
 	// Not for anonymous visitors.
 	anon := newClient(t)
-	for _, p := range []string{"/api/radio?seed=track:1", "/api/radio/stations"} {
+	for _, p := range []string{"/api/radio?seed=track:1", "/api/radio/stations", "/api/radio/stations/liked"} {
 		if res := send(t, anon, "GET", srv.URL+p, nil); res.StatusCode != http.StatusUnauthorized {
 			t.Errorf("%s anonymous: %d", p, res.StatusCode)
 		}
@@ -195,6 +195,24 @@ func TestRadioStations(t *testing.T) {
 		t.Errorf("fresh: %+v", st.Fresh)
 	}
 	_ = a4
+
+	var page struct {
+		Items []struct{ Artist library.Artist }
+		More  bool
+	}
+	getJSON(t, srv.URL+"/api/radio/stations/liked?offset=0&limit=5", &page)
+	if len(page.Items) != 1 || page.Items[0].Artist.ID != a2 || page.More {
+		t.Errorf("liked page: %+v", page)
+	}
+	getJSON(t, srv.URL+"/api/radio/stations/liked?offset=1", &page)
+	if len(page.Items) != 0 || page.More {
+		t.Errorf("liked page past the end: %+v", page)
+	}
+	for _, q := range []string{"offset=-1", "limit=0", "limit=x"} {
+		if res := send(t, client, "GET", srv.URL+"/api/radio/stations/liked?"+q, nil); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: status %d", q, res.StatusCode)
+		}
+	}
 
 	// Other people's history is private.
 	send(t, client, "POST", srv.URL+"/api/users", map[string]string{"username": "anna", "password": "anna-password"})

@@ -19,6 +19,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The discovery range slider can be dragged with mouse or finger; it snaps to the nearest stop when released.
 
+### Fixed
+
+- Radio page: "From your liked songs" stopped after 12 artists, and with likes made at the same time (for example starred in one go from a Subsonic app) these were simply the first artists of the alphabet. The section now loads more artists while scrolling and comes last, so "New for you" stays in reach. Artists are ordered by the day of their latest like, then by how many of their songs you like, then in a fixed shuffled order instead of by name. New `GET /api/radio/stations/liked?offset=&limit=`; `/api/radio/stations` also returns `likedMore`.
+
 ## [0.2.0] - 2026-12-17
 
 This release is about getting music into the library and keeping it in good shape. It completes milestone 6 of the [roadmap](docs/roadmap.md): wishes and requests, downloads through Prowlarr, qBittorrent and SABnzbd, a tagging importer, new releases and quality upgrades, discovery outside the library, library cleanup and a cover check. It also closes several security gaps, one of them with a breaking change for automated setups.
