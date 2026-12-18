@@ -107,8 +107,8 @@ Then run `docker compose up -d`. The server prints a one-time setup token to its
 `docker compose logs fjolka` (look for "SETUP NOT FINISHED"). Open http://localhost:8090 and
 create the admin account with that token. The first scan starts automatically.
 
-Images are published at `ghcr.io/jeansy91/fjolka` with the tags `0.2.0`, `0.2` and `latest`
-(newest release); `edge` is the current development state. `0.2` follows patch releases; the
+Images are published at `ghcr.io/jeansy91/fjolka` with the tags `0.3.0`, `0.3` and `latest`
+(newest release); `edge` is the current development state. `0.3` follows patch releases; the
 version is below 1.0, so read the [changelog](CHANGELOG.md) before moving to a new minor version.
 
 To build from source instead, clone the repository, copy `.env.example` to `.env`, set
