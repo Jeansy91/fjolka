@@ -399,7 +399,7 @@ export interface CoverCandidates {
   available: boolean;
   reason: CoverReason | "";
   /** Without a source: the sources that failed (`code` is `musicbrainz_busy` or `lookup_failed`). */
-  failed: { source: CoverSource; code: string }[];
+  failed: { source: CoverSource; code: string; detail?: string }[];
   candidates: CoverCandidate[];
 }
 

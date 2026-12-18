@@ -1,11 +1,16 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
+	"syscall"
 
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/logsafe"
@@ -35,7 +40,11 @@ func (s *Server) artFail(w http.ResponseWriter, r *http.Request, err error) {
 		// Network trouble with MusicBrainz, the Cover Art Archive, Apple Music or fanart.tv.
 		s.log.Warn("artwork lookup failed", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
 		status, code, msg := lookupError(err)
-		writeCode(w, status, code, msg, nil)
+		var extra map[string]any
+		if d := lookupDetail(err); d != "" {
+			extra = map[string]any{"detail": d}
+		}
+		writeCode(w, status, code, msg, extra)
 	}
 }
 
@@ -64,6 +73,43 @@ type candidateJSON struct {
 type failedSource struct {
 	Source string `json:"source"`
 	Code   string `json:"code"`
+	// Detail is a short reason without URLs ("timeout", "HTTP 502"), if known.
+	Detail string `json:"detail,omitempty"`
+}
+
+var statusInMessage = regexp.MustCompile(`^[a-z ]+: (\d{3}) `)
+
+// lookupDetail gives a short, URL-free reason for a failed online lookup:
+// "timeout", "HTTP 502", "connection refused", ... or "" when none fits.
+func lookupDetail(err error) string {
+	var se *artwork.StatusError
+	var ne net.Error
+	var de *net.DNSError
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &se):
+		return "HTTP " + strconv.Itoa(se.Code)
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+		return "timeout"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "connection reset"
+	case errors.As(err, &de):
+		return "DNS lookup failed"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "connection closed"
+	case errors.Is(err, musicbrainz.ErrUnavailable):
+		return "MusicBrainz busy"
+	}
+	if m := statusInMessage.FindStringSubmatch(err.Error()); m != nil {
+		return "HTTP " + m[1]
+	}
+	if strings.Contains(err.Error(), "decode answer") {
+		return "unreadable answer"
+	}
+	return ""
 }
 
 // coverCandidates lists the covers an album could have, fetched live.
@@ -111,7 +157,7 @@ func (s *Server) coverCandidates(w http.ResponseWriter, r *http.Request) {
 	for _, f := range l.Failed {
 		s.log.Warn("cover lookup failed", "source", f.Source, "err", logsafe.Err(f.Err))
 		_, code, _ := lookupError(f.Err)
-		out.Failed = append(out.Failed, failedSource{Source: f.Source, Code: code})
+		out.Failed = append(out.Failed, failedSource{Source: f.Source, Code: code, Detail: lookupDetail(f.Err)})
 	}
 	base := "/api/albums/" + strconv.FormatInt(id, 10) + "/cover/candidates/"
 	for _, c := range l.Candidates {

@@ -25,6 +25,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Cover Art Archive lookups always failed: the archive sends image IDs as numbers, Fjolka expected text. This also stopped the automatic cover job after five failures in a row. When archive.org doesn't answer, the picker still lists the covers via the archive's direct links and shows why the lookup failed.
+- Apple Music found nothing for artists named only with symbols (e.g. "†††"): the search now tries the artist, the MusicBrainz sort name and the title alone, and logs each search.
+- On iPhone, a strip of the page showed below bottom sheets when Safari's toolbar collapsed; the page behind an open dialog no longer scrolls.
 - The cover picker showed only "Covers could not be loaded" when MusicBrainz was busy. The Cover Art Archive is now also asked directly by release group when MusicBrainz fails.
 
 ### Fixed

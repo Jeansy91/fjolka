@@ -26,7 +26,7 @@
   /** The order of the sections. */
   const SOURCES: CoverSource[] = ["local", "caa", "apple", "fanart"];
 
-  type Section = { status: "loading" | "done" | "error"; data?: CoverCandidates; code?: string };
+  type Section = { status: "loading" | "done" | "error"; data?: CoverCandidates; code?: string; detail?: string };
 
   let dialog: HTMLDialogElement;
   let sections = $state<Record<CoverSource, Section>>({
@@ -50,7 +50,8 @@
       .then((data) => (sections[source] = { status: "done", data }))
       .catch((e) => {
         if (e?.name === "AbortError") return;
-        sections[source] = { status: "error", code: e instanceof ApiError ? e.code : undefined };
+        const detail = e instanceof ApiError ? e.data?.detail : undefined;
+        sections[source] = { status: "error", code: e instanceof ApiError ? e.code : undefined, detail: typeof detail === "string" ? detail : undefined };
       });
   }
 
@@ -131,7 +132,7 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Escape closes a modal dialog natively) -->
-<dialog bind:this={dialog} class="picker card" aria-labelledby="cover-picker-title" onclose={onclose} onclick={backdrop}>
+<dialog bind:this={dialog} class="picker card sheet" aria-labelledby="cover-picker-title" onclose={onclose} onclick={backdrop}>
   <header>
     <div>
       <h2 id="cover-picker-title">{m.cover_picker_title()}</h2>
@@ -175,7 +176,10 @@
 
         {#if sec.status === "error"}
           <div class="fail" role="alert">
-            <span>{errorText(sec.code)}</span>
+            <span class="why">
+              <span>{errorText(sec.code)}</span>
+              {#if sec.detail && sec.code !== "musicbrainz_busy"}<small class="muted">{sec.detail}</small>{/if}
+            </span>
             <button type="button" class="retry" onclick={() => load(source)}>{m.cover_retry()}</button>
           </div>
         {:else if sec.status === "loading"}
@@ -286,6 +290,7 @@
   }
   .body {
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 4px 24px 24px;
     display: flex;
     flex-direction: column;
@@ -362,6 +367,15 @@
     padding: 8px 8px 8px 14px;
     border-radius: 12px;
     font-size: 14px;
+  }
+  .why {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .why small {
+    font-size: 12px;
+    overflow-wrap: anywhere;
   }
   .retry {
     min-height: 36px;

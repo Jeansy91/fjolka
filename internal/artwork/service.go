@@ -289,9 +289,11 @@ func (s *Service) setCurrent(c string) {
 }
 
 type albumRow struct {
-	id       int64
-	title    string
-	artist   string
+	id     int64
+	title  string
+	artist string
+	// sortName is the MusicBrainz sort name from catalog_artists, "" if unknown.
+	sortName string
 	rg, mbid string
 	hasLocal bool
 	manual   bool

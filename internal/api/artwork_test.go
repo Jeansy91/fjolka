@@ -58,7 +58,7 @@ func onlineFake(t *testing.T) *httptest.Server {
 			if strings.HasSuffix(r.URL.Path, relClean) {
 				name = "clean"
 			}
-			_, _ = fmt.Fprintf(w, `{"images":[{"approved":true,"front":true,"id":"1","image":"%[1]s/img/%[2]s.png","thumbnails":{"250":"%[1]s/img/%[2]s-250.png","1200":"%[1]s/img/%[2]s-1200.png"}}]}`, srv.URL, name)
+			_, _ = fmt.Fprintf(w, `{"images":[{"approved":true,"front":true,"id":40830094287,"image":"%[1]s/img/%[2]s.png","thumbnails":{"250":"%[1]s/img/%[2]s-250.png","1200":"%[1]s/img/%[2]s-1200.png"}}]}`, srv.URL, name)
 		case strings.HasPrefix(r.URL.Path, imgPrefix):
 			seed := 40
 			if strings.Contains(r.URL.Path, "clean") {

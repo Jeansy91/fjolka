@@ -255,7 +255,7 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Escape closes a modal dialog natively) -->
-<dialog bind:this={dialog} class="retouch card" aria-labelledby="retouch-title" {onclose} onclick={backdrop}>
+<dialog bind:this={dialog} class="retouch card sheet" aria-labelledby="retouch-title" {onclose} onclick={backdrop}>
   <header>
     <div>
       <h2 id="retouch-title">{m.retouch_title()}</h2>
@@ -422,6 +422,7 @@
   }
   .body {
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 4px 24px 16px;
     display: flex;
     flex-direction: column;

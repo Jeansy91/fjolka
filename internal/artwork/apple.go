@@ -2,13 +2,16 @@ package artwork
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
+	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
 
@@ -78,32 +81,51 @@ func appleImage(u string, edge int) string {
 	return u
 }
 
+// maxAppleSearches caps the requests one lookup makes.
+const maxAppleSearches = 3
+
 // Albums searches the catalogue for an album and returns the covers of the
-// results that match the artist and title, in the order Apple ranks them
-// (at most six). It returns nothing when nothing matches.
-func (a *Apple) Albums(ctx context.Context, artist, title string) ([]Candidate, error) {
+// results that match the artist (or its MusicBrainz sort name, "" if unknown)
+// and title, in the order Apple ranks them (at most six). Several search terms
+// are tried one after another (see appleTerms) until one has matching
+// results. It returns nothing when nothing matches.
+func (a *Apple) Albums(ctx context.Context, artist, sortName, title string) ([]Candidate, error) {
+	return a.albums(ctx, artist, sortName, title, nil)
+}
+
+func (a *Apple) albums(ctx context.Context, artist, sortName, title string, log *slog.Logger) ([]Candidate, error) {
 	if !a.Enabled() || strings.TrimSpace(title) == "" {
 		return nil, nil
 	}
-	q := url.Values{
-		"term": {appleTerm(artist, title)}, "media": {"music"}, "entity": {"album"},
-		"limit": {strconv.Itoa(appleSearchLimit)}, "country": {a.country},
+	for _, term := range appleTerms(artist, sortName, title) {
+		q := url.Values{
+			"term": {term}, "media": {"music"}, "entity": {"album"},
+			"limit": {strconv.Itoa(appleSearchLimit)}, "country": {a.country},
+		}
+		var r struct {
+			ResultCount int           `json:"resultCount"`
+			Results     []appleResult `json:"results"`
+		}
+		// The endpoint may answer as text/javascript; getJSON decodes regardless.
+		if err := getJSON(ctx, a.http, a.ua, a.base+"/search?"+q.Encode(), &r); err != nil {
+			return nil, err
+		}
+		out := a.candidates(r.Results, artist, sortName, title)
+		if log != nil {
+			log.Info("apple music search", "term", logsafe.Clean(term), "resultCount", r.ResultCount, "results", len(r.Results), "matched", len(out))
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
 	}
-	var r struct {
-		Results []appleResult `json:"results"`
-	}
-	// The endpoint may answer as text/javascript; getJSON decodes regardless.
-	if err := getJSON(ctx, a.http, a.ua, a.base+"/search?"+q.Encode(), &r); err != nil {
-		return nil, err
-	}
-	return a.candidates(r.Results, artist, title), nil
+	return nil, nil
 }
 
-func (a *Apple) candidates(results []appleResult, artist, title string) []Candidate {
+func (a *Apple) candidates(results []appleResult, artist, sortName, title string) []Candidate {
 	var out []Candidate
 	seen := map[string]bool{}
 	for _, res := range results {
-		if res.ArtworkURL100 == "" || !appleMatches(res, artist, title) {
+		if res.ArtworkURL100 == "" || !appleMatches(res, artist, sortName, title) {
 			continue
 		}
 		key := appleSize.ReplaceAllLiteralString(res.ArtworkURL100, "")
@@ -193,13 +215,40 @@ func sameArtist(a, b string) bool {
 // hasWords reports whether s has any letter or digit.
 func hasWords(s string) bool { return strings.TrimSpace(words(s)) != "" }
 
-// appleTerm is the search term: artist and title, or the title alone when the
-// artist name is only symbols ("†††"), which Apple's search can't use.
-func appleTerm(artist, title string) string {
-	if !hasWords(artist) {
-		return title
+// plainWords turns punctuation into spaces and keeps the letters and digits
+// as written ("Goodnight, God Bless." becomes "Goodnight God Bless").
+func plainWords(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), " ")
+}
+
+// appleTerms lists the search terms to try, in order, at most
+// maxAppleSearches and without repeats: artist and title (skipped when the
+// artist has no letters or digits, which Apple's search can't use), sort name
+// and title (when known and different), the title alone with punctuation
+// turned into spaces, and that title without edition qualifiers.
+func appleTerms(artist, sortName, title string) []string {
+	var out []string
+	add := func(t string) {
+		t = strings.TrimSpace(t)
+		if t == "" || len(out) >= maxAppleSearches {
+			return
+		}
+		for _, o := range out {
+			if strings.EqualFold(o, t) {
+				return
+			}
+		}
+		out = append(out, t)
 	}
-	return artist + " " + title
+	if hasWords(artist) {
+		add(artist + " " + title)
+	}
+	if hasWords(sortName) && nameKey(sortName) != nameKey(artist) {
+		add(sortName + " " + title)
+	}
+	add(plainWords(title))
+	add(plainWords(stripEdition(title)))
+	return out
 }
 
 // parenTail splits "††† (Crosses)" into "†††" and "Crosses".
@@ -212,6 +261,10 @@ func appleArtistMatches(apple, lib string) bool {
 	if !hasWords(lib) || sameArtist(apple, lib) {
 		return true
 	}
+	return appleParenMatches(apple, lib)
+}
+
+func appleParenMatches(apple, lib string) bool {
 	if m := parenTail.FindStringSubmatch(apple); m != nil {
 		for _, part := range m[1:] {
 			if k := nameKey(part); k != "" && k == nameKey(lib) {
@@ -223,6 +276,10 @@ func appleArtistMatches(apple, lib string) bool {
 	return false
 }
 
-func appleMatches(r appleResult, artist, title string) bool {
-	return appleArtistMatches(r.ArtistName, artist) && sameTitle(r.CollectionName, title)
+// appleMatches checks an Apple result against the library's artist (or its
+// sort name, "Crosses" for "†††") and the album title.
+func appleMatches(r appleResult, artist, sortName, title string) bool {
+	artistOK := appleArtistMatches(r.ArtistName, artist) ||
+		hasWords(sortName) && (sameArtist(r.ArtistName, sortName) || appleParenMatches(r.ArtistName, sortName))
+	return artistOK && sameTitle(r.CollectionName, title)
 }

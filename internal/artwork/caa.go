@@ -43,7 +43,7 @@ type Image struct {
 
 type caaRelease struct {
 	Images []struct {
-		ID         string            `json:"id"`
+		ID         flexString        `json:"id"`
 		Image      string            `json:"image"`
 		Comment    string            `json:"comment"`
 		Approved   bool              `json:"approved"`
@@ -82,7 +82,7 @@ func (c *CAA) fronts(ctx context.Context, path string) ([]Image, error) {
 		if !front || im.Back && !im.Front {
 			continue
 		}
-		img := Image{ID: im.ID, Comment: im.Comment, Approved: im.Approved}
+		img := Image{ID: string(im.ID), Comment: im.Comment, Approved: im.Approved}
 		for _, size := range []int{1200, 500} {
 			if u := im.Thumbnails[strconv.Itoa(size)]; u != "" {
 				img.URL, img.Width = u, size
