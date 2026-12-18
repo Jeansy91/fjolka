@@ -2,6 +2,7 @@
 // so playback survives navigation and language switches.
 import { api, coverUrl, type RadioKind, type RadioReason, type Track } from "./api";
 import { discoveryRange } from "./discoveryRange.svelte";
+import { cast } from "./cast.svelte";
 import { covers } from "./covers.svelte";
 import { streaming } from "./stream.svelte";
 
@@ -32,6 +33,15 @@ class Player {
   duration = $state(0);
   volume = $state(1);
 
+  /** AirPlay targets are in reach (Safari only). The sound still comes from our own audio element. */
+  airplayAvailable = $state(false);
+  /** The audio is playing on an AirPlay target right now. */
+  airplayActive = $state(false);
+  /** Whether the songs play on a Chromecast instead of this device. */
+  get casting(): boolean {
+    return cast.connected;
+  }
+
   /** Where the queue came from, e.g. "album:12"; stored with plays. */
   context = "";
 
@@ -60,30 +70,40 @@ class Player {
   private offset = 0;
   private transcoded = false;
   private fellBack = false;
+  // While casting the volume slider is the receiver's; this is the device's own.
+  private localVolume = 1;
+  // Bumped on every load on the receiver, so answers to older loads are dropped.
+  private castGen = 0;
+  // Wall clock of the last receiver position, to tell playing from seeking.
+  private castTick = 0;
 
   constructor() {
     this.audio = new Audio();
     this.audio.preload = "auto";
+    this.audio.setAttribute("x-webkit-airplay", "allow");
     try {
       const v = Number(localStorage.getItem("fjolka.volume"));
       if (Number.isFinite(v) && v >= 0 && v <= 1 && localStorage.getItem("fjolka.volume") !== null) this.volume = v;
     } catch {
       /* ignore */
     }
+    this.localVolume = this.volume;
     this.audio.volume = this.volume;
-    this.audio.addEventListener("play", () => (this.playing = true));
-    this.audio.addEventListener("pause", () => (this.playing = false));
+    // While casting the local element is silent and its events don't count.
+    this.audio.addEventListener("play", () => cast.connected || (this.playing = true));
+    this.audio.addEventListener("pause", () => cast.connected || (this.playing = false));
     this.audio.addEventListener("timeupdate", () => {
+      if (cast.connected) return;
       const t = this.offset + this.audio.currentTime;
       const delta = t - this.lastTime;
       if (delta > 0 && delta < 2) this.listenedMs += delta * 1000;
       this.lastTime = t;
       this.currentTime = t;
     });
-    this.audio.addEventListener("seeking", () => (this.lastTime = this.offset + this.audio.currentTime));
+    this.audio.addEventListener("seeking", () => !cast.connected && (this.lastTime = this.offset + this.audio.currentTime));
     this.audio.addEventListener("durationchange", () => {
       // Live transcodes report no or a guessed duration; the library knows better.
-      if (!this.transcoded && Number.isFinite(this.audio.duration)) this.duration = this.audio.duration;
+      if (!cast.connected && !this.transcoded && Number.isFinite(this.audio.duration)) this.duration = this.audio.duration;
     });
     // The browser couldn't play the original (e.g. ALAC in Chrome): try a transcode once.
     this.audio.addEventListener("error", () => {
@@ -95,13 +115,37 @@ class Player {
       this.report(false);
       this.next(true);
     });
+    // AirPlay (Safari): the browser tells whether targets exist and whether the sound goes to one.
+    this.audio.addEventListener("webkitplaybacktargetavailabilitychanged", (e) => {
+      this.airplayAvailable = (e as Event & { availability?: string }).availability === "available";
+    });
+    this.audio.addEventListener("webkitcurrentplaybacktargetiswirelesschanged", () => {
+      this.airplayActive = !!(this.audio as HTMLAudioElement & { webkitCurrentPlaybackTargetIsWireless?: boolean }).webkitCurrentPlaybackTargetIsWireless;
+    });
+    cast.attach({
+      connected: () => this.castConnected(),
+      disconnected: () => this.castDisconnected(),
+      time: (t) => this.castTime(t),
+      playing: (p) => (this.playing = p),
+      finished: () => {
+        this.report(false);
+        this.next(true);
+      },
+      failed: () => {
+        // Like the browser: try a transcode once.
+        if (!this.current || this.transcoded || this.fellBack || !streaming.available) return;
+        this.fellBack = true;
+        this.setSource(this.currentTime, true, true);
+      },
+      volume: (v) => (this.volume = v),
+    });
     // Closing the tab still records what was heard.
     addEventListener("pagehide", () => this.report(true, true));
 
     if ("mediaSession" in navigator) {
       const ms = navigator.mediaSession;
-      ms.setActionHandler("play", () => this.audio.play());
-      ms.setActionHandler("pause", () => this.audio.pause());
+      ms.setActionHandler("play", () => this.play());
+      ms.setActionHandler("pause", () => this.pause());
       ms.setActionHandler("previoustrack", () => this.previous());
       ms.setActionHandler("nexttrack", () => this.next());
       ms.setActionHandler("seekto", (d) => d.seekTime !== undefined && this.seek(d.seekTime));
@@ -275,15 +319,36 @@ class Player {
 
   toggle() {
     if (!this.current) return;
-    if (this.audio.paused) this.audio.play().catch(() => {});
+    if (this.playing) this.pause();
+    else this.play();
+  }
+
+  /** Start or continue playback on this device or on the receiver. */
+  play() {
+    if (!this.current) return;
+    if (cast.connected) cast.play();
+    else this.audio.play().catch(() => {});
+  }
+
+  pause() {
+    if (cast.connected) cast.pause();
     else this.audio.pause();
+  }
+
+  /** Open the AirPlay picker (Safari). */
+  showAirplayPicker() {
+    (this.audio as HTMLAudioElement & { webkitShowPlaybackTargetPicker?: () => void }).webkitShowPlaybackTargetPicker?.();
   }
 
   /** Skip to the next track. `reported` is set when the current one already ended. */
   next(reported = false) {
     if (!reported) this.report(true);
     if (this.index + 1 < this.queue.length) this.load(this.index + 1);
-    else {
+    else if (cast.connected) {
+      // The receiver is done with the media; show the last song again, paused.
+      this.report(true);
+      this.setSource(0, false);
+    } else {
       this.audio.pause();
       this.seek(0);
     }
@@ -291,7 +356,7 @@ class Player {
 
   previous() {
     // Like most players: restart the song unless we are at its beginning.
-    if (this.audio.currentTime > 3 || this.index <= 0) this.seek(0);
+    if (this.currentTime > 3 || this.index <= 0) this.seek(0);
     else {
       this.report(true);
       this.load(this.index - 1);
@@ -302,6 +367,13 @@ class Player {
     if (!Number.isFinite(seconds) || !this.current) return;
     seconds = Math.max(0, seconds);
     this.currentTime = seconds;
+    if (cast.connected) {
+      this.lastTime = seconds;
+      // Transcodes start anew at the position; originals seek on the receiver.
+      if (this.transcoded) this.setSource(seconds, this.playing);
+      else cast.seek(seconds);
+      return;
+    }
     const local = seconds - this.offset;
     if (this.transcoded && (local < 0 || !this.isSeekable(local))) {
       this.setSource(seconds, !this.audio.paused);
@@ -320,6 +392,7 @@ class Player {
   private setSource(start: number, play: boolean, force = false) {
     const track = this.current;
     if (!track) return;
+    if (cast.connected) return this.setRemoteSource(track, start, play, force);
     const src = streaming.source(track, start, force || this.fellBack);
     this.transcoded = src.transcoded;
     // Originals are seekable, so they always start at 0 and seek locally.
@@ -332,6 +405,8 @@ class Player {
 
   setVolume(v: number) {
     this.volume = Math.min(Math.max(v, 0), 1);
+    if (cast.connected) return cast.setVolume(this.volume);
+    this.localVolume = this.volume;
     this.audio.volume = this.volume;
     try {
       localStorage.setItem("fjolka.volume", String(this.volume));
@@ -340,10 +415,74 @@ class Player {
     }
   }
 
+  /** Play the current song on the receiver, starting at `start` seconds. */
+  private async setRemoteSource(track: Track, start: number, play: boolean, force: boolean) {
+    const src = streaming.castSource(track, start, force || this.fellBack);
+    this.transcoded = src.transcoded;
+    this.offset = src.transcoded ? Math.max(0, Math.round(start * 10) / 10) : 0;
+    this.lastTime = start;
+    this.castTick = Date.now();
+    const gen = ++this.castGen;
+    this.playing = play;
+    const ok = await cast.load({
+      path: src.path,
+      contentType: src.contentType,
+      title: track.title,
+      artist: track.artist.name,
+      album: track.album.name,
+      albumId: track.album.id,
+      coverRev: covers.rev(track.album.id, track.coverRev),
+      hasCover: track.hasCover,
+      duration: track.durationMs / 1000,
+      start: src.transcoded ? 0 : start,
+      autoplay: play,
+    });
+    if (gen === this.castGen && !ok && cast.connected) this.playing = false;
+  }
+
+  // A session started: the current song goes on playing on the receiver, where it was.
+  private castConnected() {
+    this.localVolume = this.volume;
+    const wasPlaying = this.playing;
+    const at = this.currentTime;
+    this.audio.pause();
+    // Nothing more is buffered here; the receiver loads the song itself.
+    this.audio.removeAttribute("src");
+    this.audio.load();
+    this.playing = false;
+    if (this.current) this.setSource(at, wasPlaying);
+  }
+
+  // The session ended: continue here at the receiver's last position, playing or paused as it was.
+  private castDisconnected() {
+    this.castGen++;
+    this.volume = this.localVolume;
+    this.audio.volume = this.volume;
+    const wasPlaying = this.playing;
+    this.playing = false;
+    if (this.current) this.setSource(this.currentTime, wasPlaying);
+  }
+
+  // The receiver reports its position about once a second. Playing moves it
+  // forward by about the time that passed; a seek jumps and doesn't count as listening.
+  private castTime(seconds: number) {
+    const t = this.offset + seconds;
+    // The SDK resets to 0 when a session ends; real zeros are set by us first.
+    if (t === 0 && this.currentTime > 2) return;
+    const now = Date.now();
+    const delta = t - this.lastTime;
+    if (delta > 0 && delta <= (now - this.castTick) / 1000 + 1) this.listenedMs += delta * 1000;
+    this.castTick = now;
+    this.lastTime = t;
+    this.currentTime = t;
+  }
+
   /** Stop and forget the queue, e.g. on sign-out. */
   reset() {
     this.stopRadio();
     this.report(true);
+    this.castGen++;
+    cast.stop();
     this.audio.pause();
     this.audio.removeAttribute("src");
     this.audio.load();

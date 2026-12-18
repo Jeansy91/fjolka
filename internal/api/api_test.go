@@ -80,6 +80,7 @@ func setupWith(t *testing.T, tweak func(d *Deps, pool *pgxpool.Pool, log *slog.L
 		MusicDir: root, WebDir: web, Log: log,
 		Images:     imaging.New("ffmpeg", t.TempDir(), 2, log),
 		Lyrics:     lyrics.New(pool, false, ""),
+		Keys:       testKeys(t),
 		Transcoder: transcode.New(transcode.Options{FFmpeg: "ffmpeg", CacheDir: t.TempDir(), CacheSize: 1 << 30, Workers: 2, Log: log}),
 	}
 	if tweak != nil {
@@ -322,4 +323,13 @@ func TestBrowseSearchStream(t *testing.T) {
 	if res := get(t, srv.URL+"/library/albums", nil); res.StatusCode != 200 {
 		t.Errorf("spa fallback: %d", res.StatusCode)
 	}
+}
+
+func testKeys(t *testing.T) *auth.Keys {
+	t.Helper()
+	k, err := auth.NewKeys("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
 }

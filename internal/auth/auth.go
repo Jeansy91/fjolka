@@ -439,6 +439,11 @@ func (s *Service) DeleteExpiredSessions(ctx context.Context) error {
 	return err
 }
 
+// UserByID returns one account, or ErrNotFound.
+func (s *Service) UserByID(ctx context.Context, id int64) (User, error) {
+	return scanUser(s.pool.QueryRow(ctx, `SELECT `+userCols+` FROM users WHERE id = $1`, id))
+}
+
 func (s *Service) Users(ctx context.Context) ([]User, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+userCols+` FROM users ORDER BY username_key`)
 	if err != nil {

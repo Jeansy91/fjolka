@@ -2,6 +2,7 @@
   import Select from "../components/Select.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, accountError, ApiError, type AppPassword, COVER_MAX_SIZES, type ArtworkSettings, type CoverPreference, type DiscoverySettings, type DiscoveryStatus, type MetadataStatus, type RequestOverride, type RequestSettings, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
+  import { cast } from "../lib/cast.svelte";
   import { number } from "../lib/format";
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
@@ -10,6 +11,7 @@
   import { toast } from "../lib/toast.svelte";
   import { qualities, streaming, type Quality } from "../lib/stream.svelte";
   import Icon, { type IconName } from "../components/Icon.svelte";
+  import GuideWizard, { type Step } from "../components/GuideWizard.svelte";
   import CleanupSection from "../components/CleanupSection.svelte";
   import CoverCheckSection from "../components/CoverCheckSection.svelte";
   import DownloadsSettings from "../components/DownloadsSettings.svelte";
@@ -83,6 +85,13 @@
 
   // Playback: loading new music for the mixes
   let fetchBusy = $state(false);
+  let castGuide = $state(false);
+  // "So richtest du Chromecast ein": needs HTTPS, so the steps are about that.
+  const castSteps = $derived<Step[]>([
+    { title: m.cast_g1_title(), text: m.cast_g1_text(), items: [m.cast_g1_a(), m.cast_g1_b()], hint: m.cast_g1_hint() },
+    { title: m.cast_g2_title(), text: m.cast_g2_text() },
+    { title: m.cast_g3_title(), text: m.cast_g3_text(), hint: m.cast_g3_hint() },
+  ]);
   $effect(() => {
     if (active === "playback") requests.loadInfo();
   });
@@ -529,6 +538,32 @@
             </div>
             <small class="muted">{streaming.available ? m.quality_device() : m.transcode_unavailable()}</small>
           </fieldset>
+        </section>
+        <section class="card">
+          <h2><Icon name="cast" size={20} /> {m.cast_title()}</h2>
+          {#if cast.chromium}
+            <label class="option" class:on={cast.enabled && cast.supported}>
+              <input
+                type="checkbox"
+                checked={cast.enabled && cast.supported}
+                disabled={!cast.supported}
+                onchange={(e) => cast.setEnabled(e.currentTarget.checked)}
+              />
+              <span>
+                <strong>{m.cast_switch_label()}</strong>
+                <small class="muted">{m.cast_switch_hint()}</small>
+              </span>
+            </label>
+            {#if cast.needsHttps}
+              <p class="muted note">{m.cast_https_needed()}</p>
+              <div class="row">
+                <button type="button" class="btn btn-secondary" onclick={() => (castGuide = true)}>{m.cast_guide_open()}</button>
+              </div>
+            {:else if cast.localAddress}
+              <p class="muted note">{m.cast_local_hint()}</p>
+            {/if}
+          {/if}
+          <p class="muted note">{m.cast_airplay_note()}</p>
         </section>
         {#if session.user}
           <section class="card">
@@ -1024,6 +1059,10 @@
     </div>
   </div>
 </div>
+
+{#if castGuide}
+  <GuideWizard title={m.cast_guide_title()} steps={castSteps} onclose={() => (castGuide = false)} />
+{/if}
 
 <style>
   .layout {
