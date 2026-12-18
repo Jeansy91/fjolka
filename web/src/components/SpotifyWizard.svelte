@@ -2,7 +2,7 @@
   // A guide that walks a person through linking their own Spotify account: create a small Spotify app
   // (Premium needed), paste its Client ID, sign in at Spotify, paste the address the browser ended up on.
   // The Client ID is saved at step 3, so closing the guide loses nothing; opening it again carries on.
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type SpotifyConnection } from "../lib/api";
   import { importErrorText } from "../lib/playlistImport";
@@ -12,11 +12,17 @@
 
   let { onclose, onpick, ondone }: { onclose: () => void; onpick?: () => void; ondone?: () => void } = $props();
 
-  const TOTAL = 5;
+  const OWN = `${location.origin}/api/spotify/callback`;
+  const SECURE = location.protocol === "https:";
   const DASHBOARD = "https://developer.spotify.com/dashboard";
 
   let conn = $state<SpotifyConnection | null>(null);
   let step = $state(0); // 0: still loading
+  // The redirect address: this Fjolka's own callback on https (Spotify then sends the browser back here
+  // and the connection finishes by itself), else the loopback address and a pasted result. Can be changed.
+  let useOther = $state(false);
+  let otherUri = $state("");
+  let poll: ReturnType<typeof setInterval> | undefined;
   let failedLoad = $state(false);
 
   let clientId = $state("");
@@ -33,13 +39,23 @@
       .then((c) => {
         conn = c;
         clientId = c.clientId;
+        const base = SECURE ? OWN : c.defaultRedirectUri;
+        if (c.customRedirect && c.customRedirect !== base) {
+          useOther = true;
+          otherUri = c.customRedirect;
+        }
         step = c.connected ? 6 : c.configured ? 4 : 1;
-        if (step === 4) prepare();
+        if (step === 4) go(4);
       })
       .catch(() => (failedLoad = true));
   });
 
-  const redirect = $derived(conn?.redirectUri ?? "http://127.0.0.1:8888/callback");
+  const base = $derived(SECURE ? OWN : (conn?.defaultRedirectUri ?? "http://127.0.0.1:8888/callback"));
+  const redirect = $derived(useOther ? otherUri.trim() : base);
+  const redirectOk = $derived(/^https:\/\/[^\s/]+(\/\S*)?$/.test(redirect) || /^http:\/\/(127\.0\.0\.1|\[::1\]):\d+(\/\S*)?$/.test(redirect));
+  // On this Fjolka's own address the browser comes back here and nothing has to be pasted.
+  const auto = $derived(redirect === OWN);
+  const TOTAL = $derived(auto ? 4 : 5);
   const idOk = $derived(/^[0-9a-f]{32}$/i.test(clientId.trim()));
   const idShown = $derived(clientId.trim().length > 0 && !idOk);
 
@@ -60,7 +76,25 @@
     errorCode = "";
     step = n;
     if (n === 4) prepare();
+    clearInterval(poll);
+    if (n === 4 && auto) {
+      // The browser lands on Fjolka in the Spotify tab; here we notice that the connection is there.
+      poll = setInterval(async () => {
+        try {
+          const c = await api.spotifyConnection();
+          if (c.connected) {
+            clearInterval(poll);
+            conn = c;
+            step = 6;
+            ondone?.();
+          }
+        } catch {
+          /* keep waiting */
+        }
+      }, 3000);
+    }
   }
+  onDestroy(() => clearInterval(poll));
 
   async function copy(text: string) {
     try {
@@ -94,7 +128,7 @@
     busy = true;
     error = "";
     try {
-      conn = await api.setSpotifyApp(clientId.trim());
+      conn = await api.setSpotifyApp(clientId.trim(), redirect === (conn?.defaultRedirectUri ?? "") ? "" : redirect);
       go(4);
     } catch (e) {
       error = errorText(e);
@@ -157,9 +191,20 @@
           <span class="grow">
             {m.sp_w2_s3()}
             <span class="copyfield">
-              <code class="value num">{redirect}</code>
-              <button type="button" class="btn btn-quiet" onclick={() => copy(redirect)}><Icon name="copy" size={18} />{m.apps_copy()}</button>
+              <code class="value num">{redirect || "…"}</code>
+              <button type="button" class="btn btn-quiet" disabled={!redirectOk} onclick={() => copy(redirect)}><Icon name="copy" size={18} />{m.apps_copy()}</button>
             </span>
+            <button type="button" class="btn btn-quiet other" aria-pressed={useOther} onclick={() => (useOther = !useOther)}>
+              <Icon name={useOther ? "check" : "link"} size={18} />{m.sp_w2_other()}
+            </button>
+            {#if useOther}
+              <span class="otherbox">
+                <label for="sp-other">{m.sp_w2_other_label()}</label>
+                <input id="sp-other" bind:value={otherUri} class="num" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="512"
+                  placeholder="https://music.example.com/api/spotify/callback" aria-invalid={otherUri && !redirectOk ? "true" : undefined} />
+                <span class="note" class:bad={!!otherUri && !redirectOk}>{otherUri && !redirectOk ? m.sp_w2_other_bad() : m.sp_w2_other_hint()}</span>
+              </span>
+            {/if}
           </span>
         </li>
         <li><span class="n num" aria-hidden="true">4</span><span>{m.sp_w2_s4()}</span></li>
@@ -191,7 +236,7 @@
       {:else}
         <button type="button" class="btn btn-primary open" disabled>{preparing ? m.sp_w4_preparing() : m.sp_w4_button()}</button>
       {/if}
-      <p class="expect"><Icon name="clock" size={20} /><span>{m.sp_w4_expect()}</span></p>
+      <p class="expect"><Icon name="clock" size={20} /><span>{auto ? m.sp_w4_expect_auto() : m.sp_w4_expect()}</span></p>
     {:else if step === 5}
       <form id="sp-connect" onsubmit={connect}>
         <p class="muted text">{m.sp_w5_text()}</p>
@@ -232,9 +277,11 @@
     {:else if step === 2 || step === 3 || step === 4}
       <button type="button" class="btn btn-secondary" onclick={() => go(step - 1)}>{m.sp_w_back()}</button>
       {#if step === 3}
-        <button type="button" class="btn btn-primary" disabled={!idOk || busy} onclick={saveId}>{m.next()}</button>
+        <button type="button" class="btn btn-primary" disabled={!idOk || !redirectOk || busy} onclick={saveId}>{m.next()}</button>
       {:else}
-        <button type="button" class="btn btn-primary" disabled={step === 4 && !authorizeUrl} onclick={() => go(step + 1)}>{m.next()}</button>
+        {#if !(step === 4 && auto)}
+          <button type="button" class="btn btn-primary" disabled={step === 4 && !authorizeUrl} onclick={() => go(step + 1)}>{m.next()}</button>
+        {/if}
       {/if}
     {:else if step === 5}
       <button type="button" class="btn btn-secondary" onclick={() => go(4)}>{m.sp_w_back()}</button>
@@ -351,6 +398,15 @@
     overflow-wrap: anywhere;
     user-select: all;
     font-size: 14.5px;
+  }
+  .other {
+    align-self: flex-start;
+    gap: 8px;
+  }
+  .otherbox {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
   .btn-quiet {
     background: transparent;

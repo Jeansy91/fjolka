@@ -49,7 +49,7 @@
 
   function importedMany(count: number) {
     importing = false;
-    toast.show(m.sp_imported_many({ count: String(count) }));
+    toast.show(m.lib_imported({ count: String(count) }));
     reload++;
   }
 
@@ -64,6 +64,10 @@
   <header class="head">
     <h1 class="page-title">{m.playlists_title()}</h1>
     <div class="head-actions">
+      <a class="btn btn-secondary" href="/playlists/imports">
+        <Icon name="restore" size={16} />
+        {m.ovw_title()}
+      </a>
       <button type="button" class="btn btn-secondary" onclick={() => (importing = true)}>
         <Icon name="download" size={16} />
         {m.pimport_button()}

@@ -87,7 +87,8 @@
 {/if}
 {#if importing}
   <PlaylistImportDialog
-    initialTab="spotify"
+    initialTab="mine"
+    initialSource="spotify"
     onclose={() => (importing = false)}
     ondone={(id, name) => {
       importing = false;
@@ -96,7 +97,7 @@
     }}
     ondoneMany={(count) => {
       importing = false;
-      toast.show(m.sp_imported_many({ count: String(count) }));
+      toast.show(m.lib_imported({ count: String(count) }));
       router.go("/playlists");
     }}
   />

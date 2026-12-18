@@ -361,7 +361,7 @@
                   >
                   {#if imp}
                     <hr />
-                    {#if imp.provider !== "file"}
+                    {#if imp.refreshable}
                       <button role="menuitemcheckbox" aria-checked={imp.sync} type="button" onclick={() => changeImport({ sync: !imp!.sync })}>
                         <span class="tick" aria-hidden="true">{#if imp.sync}<Icon name="check" size={16} />{/if}</span>{m.pimport_menu_sync()}
                       </button>
@@ -371,7 +371,7 @@
                         <span class="tick" aria-hidden="true">{#if imp.fetchMissing}<Icon name="check" size={16} />{/if}</span>{m.pimport_menu_fetch()}
                       </button>
                     {/if}
-                    {#if imp.provider !== "file"}
+                    {#if imp.refreshable}
                       <button
                         role="menuitem"
                         type="button"

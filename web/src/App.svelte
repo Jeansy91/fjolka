@@ -9,6 +9,8 @@
   import MixView from "./views/MixView.svelte";
   import Playlists from "./views/Playlists.svelte";
   import PlaylistView from "./views/PlaylistView.svelte";
+  import Imports from "./views/Imports.svelte";
+  import ImportView from "./views/ImportView.svelte";
   import RadioView from "./views/RadioView.svelte";
   import Discover from "./views/Discover.svelte";
   import Requests from "./views/Requests.svelte";
@@ -65,6 +67,10 @@
       <RadioView />
     {:else if route.name === "playlists"}
       <Playlists />
+    {:else if route.name === "imports"}
+      <Imports />
+    {:else if route.name === "importDetail"}
+      <ImportView id={route.id} />
     {:else if route.name === "playlist"}
       <PlaylistView id={route.id} />
     {:else if route.name === "requests"}

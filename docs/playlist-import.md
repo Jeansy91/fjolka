@@ -1,6 +1,6 @@
 # Playlist import
 
-Take over a playlist from Spotify, Deezer or YouTube Music (or a CSV export) as a Fjolka playlist. The songs the library has are in the playlist at once; for the songs it lacks, Fjolka finds the album on MusicBrainz and, for people without request limits, loads it automatically. When the album has been imported, the missing songs appear in the playlist at their original position.
+Take over playlists **and favorites** from Spotify, Deezer or YouTube Music (or a CSV export). A playlist becomes a Fjolka playlist; the favorites of a service (Spotify Liked Songs, Deezer favorites, YouTube Music liked music) become Fjolka **likes** (hearts), optionally also a playlist. The songs the library has are in the playlist at once; for the songs it lacks, Fjolka finds the album on MusicBrainz and, for people without request limits, loads it automatically. When the album has been imported, the missing songs appear in the playlist at their original position.
 
 ## What you can paste
 
@@ -9,6 +9,7 @@ Take over a playlist from Spotify, Deezer or YouTube Music (or a CSV export) as 
 | Spotify | `open.spotify.com/playlist/{id}` (also `?si=` and `intl-xx/` forms), `spotify:playlist:{id}`; Liked Songs: `spotify:liked`, `open.spotify.com/collection/tracks` | Without a connected account: read from the public embed page, **public playlists only**. The embed page may cut long playlists after about 100 songs; the import then says it is truncated. No ISRC, no album names. **With your own Spotify account connected** (see below): your own playlists in full, private ones too, with ISRC, album and explicit flag, and your Liked Songs. |
 | Deezer | `deezer.com/{lang}/playlist/{id}`, `link.deezer.com/...`, `deezer.page.link/...` | Public Deezer API, no key. Only public playlists. |
 | YouTube Music, YouTube | `music.youtube.com/playlist?list=...`, `youtube.com/playlist?list=...`, watch and `youtu.be` links with `list=` | Uses YouTube's **unofficial InnerTube endpoint** (the one the web player uses, as the library ytmusicapi does). It can change without notice. Public and unlisted playlists. |
+| Deezer profile | `deezer.com/{lang}/profile/{id}`, `deezer.com/profile/{id}`, short links | Pasted in the link field it imports the favorites of the profile. Normally you use **Import, "Meine Playlists", Deezer** (see below). |
 | CSV file | upload, up to 2 MB and 10,000 rows | Exportify (Spotify), TuneMyMusic, or any file with title and artist columns (`Title`, `Artist`, `Album`, `ISRC`, `Duration`; German `Titel`, `Künstler` work too). A Google Takeout file has only video ids and is refused. A file can't be read again, so it has no sync. |
 
 Fjolka only ever contacts the hosts of these services, never the address you pasted (short links are followed to Deezer hosts only).
@@ -27,9 +28,9 @@ You need **Spotify Premium** on your own account (Spotify requires it to use the
 6. In Fjolka paste the Client ID (step 3 of the guide), then **sign in at Spotify** (step 4: a Spotify tab opens, agree).
 7. Spotify then sends the browser to `http://127.0.0.1:8888/callback?code=...`. **That page does not load, which is expected**: copy the whole address from the address bar and paste it into Fjolka (step 5). Fjolka checks that the attempt is yours and still fresh (15 minutes), trades the code for tokens and shows "Verbunden als <your name>".
 
-If your Fjolka runs behind an https address, you can instead register `https://music.example.com/api/spotify/callback` as a second Redirect URI of your app and save it as the redirect address (`PUT /api/spotify/app`, `redirectUri`): the browser then lands on Fjolka, which finishes the connection by itself (you must be signed in to Fjolka in that browser) and returns you to Settings. Nothing needs to be pasted.
+If you open Fjolka through an **https** address, the guide uses `{your address}/api/spotify/callback` by itself (step 2 shows it with a copy button, step 3 saves it with the Client ID): after you agreed at Spotify the browser lands on Fjolka, which finishes the connection, shows "Verbunden" and nothing is pasted. On plain http (LAN) the guide keeps `http://127.0.0.1:8888/callback` and the paste step. "Andere Adresse verwenden" in step 2 switches between the two, or takes another address (for example when you open Fjolka by its LAN address but have a public https domain). The server only checks the form of the address (https, or http on a loopback IP with a port); it does not compare the host with the request. In the same way, you can register `https://music.example.com/api/spotify/callback` as a second Redirect URI of your app and save it as the redirect address (`PUT /api/spotify/app`, `redirectUri`): the browser then lands on Fjolka, which finishes the connection by itself (you must be signed in to Fjolka in that browser) and returns you to Settings. Nothing needs to be pasted.
 
-Then **Import, "Meine Spotify-Playlists"** lists your playlists and Liked Songs (already imported ones are marked and can't be ticked twice). Tick as many as you like and import them at once; **sync is on by default** for your own lists, so new songs follow every day. The background sync uses the stored token (refreshed automatically; Spotify may rotate the refresh token, the new one is kept). **Disconnect** forgets the tokens in Fjolka; Spotify has no revoke call, you can remove the app's access in your Spotify account page.
+Then **Import, "Meine Playlists", Spotify** lists your playlists and Liked Songs (already imported ones are marked and can't be ticked twice). Tick as many as you like and import them at once; **sync is on by default** for your own lists, so new songs follow every day. The background sync uses the stored token (refreshed automatically; Spotify may rotate the refresh token, the new one is kept). **Disconnect** forgets the tokens in Fjolka; Spotify has no revoke call, you can remove the app's access in your Spotify account page.
 
 Good to know:
 
@@ -37,6 +38,36 @@ Good to know:
 - Tokens are stored encrypted with the server key (`FJOLKA_SECRET_KEY`, same as app passwords), never logged, and never leave the server. The scopes are `playlist-read-private`, `playlist-read-collaborative` and `user-library-read`: Fjolka can read, never change.
 - If Spotify answers "too many requests", Fjolka waits for the time Spotify names (`Retry-After`) and tries again.
 - Liked Songs are read newest first, up to 10,000 songs.
+
+## Favorites become likes
+
+A list that is the person's favorites at a service (`Liked Songs` of Spotify, the favorites of a Deezer profile, "liked music" of a YouTube Takeout; the person can correct the guess for Takeout lists) is imported with two switches, shown wherever such a list is picked:
+
+- **"Als Lieblingssongs in Fjolka markieren"** (`likeSongs`, on by default for favorites): every song that is matched, now or later when its album arrives, is liked for the person, exactly once. A like that already exists is not touched (its date stays); a song the person unlikes is not liked again; Fjolka **never unlikes** anything, not even if the song disappears from the source. The date of the like is the date the person added the song at the service (`added_at` of Spotify, `time_add` of Deezer, the timestamp of the Takeout row), else now.
+- **"Zusätzlich als Playlist anlegen"** (`alsoPlaylist`, off for favorites): with it off the import has **no playlist** (`playlistId` is 0) and only likes. The playlist is always made when likes are off.
+
+Missing albums are loaded by the same rules as for playlists (`fetchMissing`, only for people without request limits). With sync on, new favorites are liked on the next read (daily or "Jetzt abgleichen"). A list that only likes has no playlist page, so **Playlists, "Übernahmen"** (`/playlists/imports`) lists every import with source, counts (da / wird geladen / fehlt), the working state, the sync switch and "Jetzt abgleichen"; a list without a playlist opens its detail page (`/playlists/imports/{id}`) with the missing songs. Deleting a playlist deletes its import (the likes stay).
+
+## Deezer with a profile link
+
+Deezer closed new API app registrations in 2025, so there is no login. Fjolka reads the **public profile** instead (no key): `GET /user/{id}`, `/user/{id}/playlists` (also lists the "Loved tracks" playlist, `is_loved_track`, which is shown as the favorites entry) and `/user/{id}/tracks` (the favorites, with `time_add`). In the dialog choose **"Meine Playlists", Deezer**, paste the link of your profile (guide: open deezer.com, profile picture, "Mein Profil", copy the address; in the app Profile, Share, Copy link; a private profile has to be made public in the settings under "Privatsphäre") and tick favorites and playlists. The profile is remembered per person (`import_profiles`). A profile that shows nothing is answered with `profile_private` (403), an unknown one with `profile_not_found` (404). Sync is on by default.
+
+## YouTube Music with a Google Takeout
+
+There is no open interface for a person's own library, so the person uploads their **Google Takeout** (takeout.google.com, only "YouTube und YouTube Music", ZIP; the dialog has a short guide) or single CSV files. The upload is limited to 200 MB (`FJOLKA_IMPORT_MAX_UPLOAD`), streamed to a temporary file that is deleted at once, and read **in memory**: nothing is extracted to disk. Only `.csv` files below a folder named `YouTube...` are read (any language; without such a folder all CSVs), each at most 32 MB and 128 MB together, a ZIP that compresses suspiciously well (ratio above 500 for files over 1 MB), has more than 20,000 entries or declares larger files is refused, names with `..`, an absolute path or a backslash are ignored, and at most 50,000 rows are taken in total (the rest is dropped and the list says so).
+
+The folder and file names are in the language of the Google account, so a CSV is recognised **by its header**:
+
+| Header has | Is | Becomes |
+|---|---|---|
+| video id and a time column (`Playlist Video Creation Timestamp`, `Zeitstempel ...`) | a playlist; the file name without `.csv` and `-videos` is its name | a playlist; names with *liked*, *mag ich*, *ich mag*, *gefällt*, *me gusta*, *j'aime* are the favorites (the person can correct it with "Das sind meine Lieblingssongs") |
+| video id and a song title (and album, artist columns) | the saved songs of the music library | "Mediathek-Songs", likes off by default |
+| playlist id and playlist title, no video id | the index `playlists.csv` | only gives the real titles of the playlists |
+| anything else | unknown | listed as "unbekannt", skipped |
+
+Rows with only a video id have **no title yet**: the background job (rate limit 5 a second, restart safe) asks YouTube's InnerTube endpoint (`/youtubei/v1/next`, like ytmusicapi's `get_watch_playlist`; `/player` is the fallback) for title, artists, album and length, strips "(Official Video)" and the "- Topic" of channel names, and keeps every answer in `ytmusic_videos` (a video on several lists costs one request). Rows wait in the state `unresolved` until then (the import shows them as "wird geladen"); a video YouTube doesn't know any more is `not_found`. Then the normal matching goes on.
+
+An export can't be read again, so it has no sync. Importing a list of a **newer upload** again (same list name) adds only the songs that are new to the earlier import (`Updatable`), instead of making a second one. The last upload of a person is kept for 30 days (`import_archives`).
 
 ## How songs are matched
 
@@ -67,22 +98,30 @@ When an album is imported, the job puts its songs in the playlist after the near
 | `FJOLKA_SPOTIFY_ACCOUNTS_URL` | `https://accounts.spotify.com` | Spotify sign-in and token endpoint |
 | `FJOLKA_SPOTIFY_API_URL` | `https://api.spotify.com` | Spotify Web API |
 | `FJOLKA_YTMUSIC_URL` | `https://music.youtube.com` | YouTube Music (InnerTube) |
+| `FJOLKA_IMPORT_MAX_UPLOAD` | `200M` | Largest export (YouTube Takeout ZIP) a person may upload to the playlist import |
 
 MusicBrainz lookups follow `FJOLKA_METADATA_ONLINE`; without them songs that are not in the library are `not_found`.
 
 ## Adding a service
 
+A service that can list a person's own favorites and playlists additionally implements **`LibraryLister`** (`LibraryMode`, `Library`). The dialog's "Meine Playlists" picker is generic: it lists every registered service that has a `LibraryLister`, shows the favorites entry with the likes switches and imports the chosen lists by `provider` and `ref` (`CreateFromRef`). How the person lets Fjolka see their library depends on the mode: `account` (Spotify: connected account), `profile` (`ProfileLibrary`, Deezer: the link of a public profile, `ResolveProfile`) or `archive` (`ArchiveLibrary`, YouTube Music: an uploaded export, `ReadArchive`; a `TitleResolver` fills in titles of songs that are known by an id only). Apple Music or others plug in the same way. The refs of the listed sources are what `Fetch` / `FetchFor` read, and a source that is the person's favorites sets `Source.Favorites` and `SourceTrack.AddedAt`.
+
+
 Write a `Provider` (see `internal/playlistimport/provider.go`: `ID`, `Name`, `Example`, `Parse` to recognise links without network access, `Fetch` to read the list) in its own file and add one `Register` line to `DefaultRegistry`. A service with logins (Apple Music, Deezer) additionally implements `UserFetcher` (`FetchFor(ctx, userID, ref)`): the service calls it instead of `Fetch` whenever it knows the person, the sync too, and the provider falls back to `Fetch` where the account doesn't help. A reference that only an account can read (like Spotify's `me:liked`) returns `ErrNeedsAccount` from `Fetch`. Nothing else changes: matching, loading, ordering and sync work on the common `Source`.
 
 ## API
 
-All routes need a signed-in person and only see their own imports. Errors are `{"error": "...", "code": "..."}` with the codes `unsupported_url` (400), `invalid_file` (400), `sync_unsupported` (400), `file_too_large` (413), `playlist_not_found` (404), `empty_playlist` (422), `rate_limited` (429), `provider_unreachable` (502) and `account_required` (409, the source needs the connected account).
+All routes need a signed-in person and only see their own imports. Errors are `{"error": "...", "code": "..."}` with the codes `unsupported_url` (400), `invalid_file` (400), `sync_unsupported` (400), `file_too_large` (413), `playlist_not_found` (404), `empty_playlist` (422), `rate_limited` (429), `provider_unreachable` (502) and `account_required` (409, the source needs the connected account), `profile_private` (403) and `profile_not_found` (404). The import has the extra fields `likeSongs`, `favorites`, `liked` (songs liked so far), `refreshable` (false for files and uploads), `ref`, and `counts.resolving`.
 
 | Route | |
 |---|---|
-| `GET /api/playlist-import/providers` | `{"items": [{"id", "name", "example", "file"}], "canFetch": bool, "online": bool}` |
+| `GET /api/playlist-import/providers` | `{"items": [{"id", "name", "example", "file", "library": "account"\|"profile"\|"archive"\|""}], "canFetch": bool, "online": bool}` |
+| `GET /api/playlist-import/library/{provider}` | the person's library at a service: `{"provider", "mode", "connected", "account", "imageUrl", "sources": [{"ref", "kind": "favorites"\|"playlist"\|"library", "name", "imageUrl", "url", "trackCount", "importable", "updatable", "imported", "importId", "playlistId"}], "skipped", "skippedCount", "truncated", "uploadedAt"}`; not connected: `connected` false and no sources |
+| `PUT /api/playlist-import/library/{provider}` `{"link"}` | remembers the public profile (Deezer) and answers like `GET`; `profile_private` (403), `profile_not_found` (404), `unsupported_url` (400) |
+| `POST /api/playlist-import/library/{provider}/upload` `multipart/form-data` with `file` | reads an export (YouTube Music: Takeout ZIP or CSV) and answers like `GET`; `invalid_file` (400), `file_too_large` (413) |
+| `DELETE /api/playlist-import/library/{provider}` | `204`, forgets the profile or the upload (imports stay) |
 | `POST /api/playlist-import/preview` `{"url"}` | `{"provider", "providerName", "name", "description", "imageUrl", "url", "trackCount", "truncated"}`, nothing is saved |
-| `POST /api/playlist-import` `{"url", "name"?, "sync"?, "fetchMissing"?}`, or `{"provider": "spotify", "ref": "<playlist id or me:liked>", ...}` (what `GET /api/spotify/playlists` lists), or `multipart/form-data` with `file` and the same fields | `201 {"import": {...}, "playlistId": 12}` |
+| `POST /api/playlist-import` `{"url", "name"?, "sync"?, "fetchMissing"?, "likeSongs"?, "alsoPlaylist"?, "favorites"?}`, or `{"provider": "spotify", "ref": "<playlist id or me:liked>", ...}` (what `GET /api/spotify/playlists` lists), or `multipart/form-data` with `file` and the same fields | `201 {"import": {...}, "playlistId": 12}`; `playlistId` is 0 for a list that only likes (`likeSongs` true, `alsoPlaylist` false); `favorites` corrects whether the list counts as favorites; a list of an upload that exists already gets only the new songs and answers with the existing import |
 | `GET /api/playlist-import` | `{"items": [import]}` |
 | `GET /api/playlist-import/{id}?status=&limit=&offset=` | `{"import": {...}, "tracks": {"items": [track], "total": n}}` |
 | `PATCH /api/playlist-import/{id}` `{"sync"?, "fetchMissing"?}` | the import |

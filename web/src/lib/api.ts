@@ -331,6 +331,40 @@ export interface ImportProvider {
   example: string;
   /** The CSV upload. */
   file: boolean;
+  /** The service can list the person's own favorites and playlists: through a connected account, a profile link or an uploaded export. */
+  library: "" | "account" | "profile" | "archive";
+}
+
+/** One list in a person's library at a service. */
+export interface LibrarySource {
+  /** What `importPlaylist` takes as `ref`. */
+  ref: string;
+  kind: "favorites" | "playlist" | "library";
+  name: string;
+  imageUrl: string;
+  url: string;
+  trackCount: number;
+  /** The service gives the whole list out. */
+  importable: boolean;
+  /** From an uploaded export: importing again adds the new songs. */
+  updatable: boolean;
+  imported: boolean;
+  importId: number;
+  /** 0 when the import only likes songs. */
+  playlistId: number;
+}
+
+export interface Library {
+  provider: string;
+  mode: "account" | "profile" | "archive";
+  connected: boolean;
+  account: string;
+  imageUrl: string;
+  sources: LibrarySource[];
+  skipped: string[];
+  skippedCount: number;
+  truncated: boolean;
+  uploadedAt: string | null;
 }
 
 export interface ImportPreview {
@@ -382,7 +416,15 @@ export type ImportTrackStatus = "pending" | "matched" | "missing" | "queued" | "
 /** A playlist taken over from another service and what became of its songs. */
 export interface PlaylistImport {
   id: number;
+  /** 0 when the import only likes songs. */
   playlistId: number;
+  likeSongs: boolean;
+  favorites: boolean;
+  /** Songs liked so far. */
+  liked: number;
+  /** The source can be read again. */
+  refreshable: boolean;
+  ref: string;
   provider: string;
   providerName: string;
   sourceUrl: string;
@@ -395,7 +437,7 @@ export interface PlaylistImport {
   lastSyncedAt: string | null;
   lastError: string;
   total: number;
-  counts: { pending: number; matched: number; missing: number; queued: number; notFound: number; removed: number };
+  counts: { resolving: number; pending: number; matched: number; missing: number; queued: number; notFound: number; removed: number };
   /** Songs are still being looked up or synced. */
   working: boolean;
   /** Missing albums are loaded automatically for this person. */
@@ -1282,14 +1324,36 @@ export const api = {
   importPreview: (url: string, signal?: AbortSignal) => request<ImportPreview>("POST", "/api/playlist-import/preview", { url }, signal),
   /** Takes a playlist over from a link, or from a CSV file when `file` is set. */
   spotifyConnection: (signal?: AbortSignal) => get<SpotifyConnection>("/api/spotify/connection", signal),
-  setSpotifyApp: (clientId: string) => request<SpotifyConnection>("PUT", "/api/spotify/app", { clientId }),
+  setSpotifyApp: (clientId: string, redirectUri = "") => request<SpotifyConnection>("PUT", "/api/spotify/app", { clientId, redirectUri }),
   spotifyConnect: () => request<{ authorizeUrl: string; redirectUri: string }>("POST", "/api/spotify/connect"),
   /** Finishes the connection with the address Spotify sent the browser to. */
   spotifyCallback: (url: string) => request<SpotifyConnection>("POST", "/api/spotify/callback", { url }),
   spotifyDisconnect: () => request<void>("DELETE", "/api/spotify/connection"),
   spotifyPlaylists: (signal?: AbortSignal) => get<SpotifyLists>("/api/spotify/playlists", signal),
   /** Takes a playlist over from a link, from a service and reference (`spotify`, a playlist id or `me:liked`), or from a CSV file when `file` is set. */
-  importPlaylist: (o: { url?: string; provider?: string; ref?: string; file?: File; name?: string; sync?: boolean; fetchMissing?: boolean }) => {
+  importLibrary: (provider: string, signal?: AbortSignal) => get<Library>(`/api/playlist-import/library/${provider}`, signal),
+  /** Remembers the public profile of the person at a service (Deezer) by its link and lists it. */
+  setImportProfile: (provider: string, link: string) => request<Library>("PUT", `/api/playlist-import/library/${provider}`, { link }),
+  forgetImportLibrary: (provider: string) => request<void>("DELETE", `/api/playlist-import/library/${provider}`),
+  /** Uploads an export (YouTube Music: Google Takeout ZIP or CSV files). */
+  uploadLibrary: (provider: string, file: File) => {
+    const form = new FormData();
+    form.set("file", file);
+    return request<Library>("POST", `/api/playlist-import/library/${provider}/upload`, form);
+  },
+  importList: (signal?: AbortSignal) => get<{ items: PlaylistImport[] }>("/api/playlist-import", signal).then((r) => r.items),
+  importPlaylist: (o: {
+    url?: string;
+    provider?: string;
+    ref?: string;
+    file?: File;
+    name?: string;
+    sync?: boolean;
+    fetchMissing?: boolean;
+    likeSongs?: boolean;
+    alsoPlaylist?: boolean;
+    favorites?: boolean;
+  }) => {
     if (!o.file) return request<{ import: PlaylistImport; playlistId: number }>("POST", "/api/playlist-import", o);
     const form = new FormData();
     form.set("file", o.file);

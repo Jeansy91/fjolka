@@ -23,6 +23,10 @@ export function importErrorText(e: unknown): string {
     case "spotify_not_connected":
     case "account_required":
       return m.sp_err_not_connected();
+    case "profile_private":
+      return m.pimport_err_profile_private();
+    case "profile_not_found":
+      return m.pimport_err_profile_missing();
     case "sync_unsupported":
       return m.pimport_err_sync();
     default:
