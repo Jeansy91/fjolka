@@ -137,6 +137,7 @@
     {#if !shown.length}
       <p class="note">{result.results.length ? m.dl_search_none_good() : m.dl_search_none()}</p>
     {:else}
+      <div class="head" aria-hidden="true"><span>{m.dl_score_col()}</span></div>
       <ul class="results">
         {#each shown as c (c.indexerId + "/" + c.guid)}
           <li class:rejected={!c.accepted}>
@@ -153,7 +154,6 @@
                   <span>{m.dl_usenet()}</span>
                 {/if}
                 {#if c.publishedAt}<span>{ago(c.publishedAt, prefs.locale)}</span>{/if}
-                <span class="num score">{m.dl_score({ n: String(c.score) })}</span>
               </span>
               {#if c.rejections.length}
                 <ul class="why" aria-label={m.dl_rejections()}>
@@ -162,6 +162,10 @@
                   {/each}
                 </ul>
               {/if}
+            </div>
+            <div class="pts" class:neg={c.score < 0}>
+              <span class="num">{c.score}</span>
+              <small>{m.dl_score_col()}</small>
             </div>
             <button
               type="button"
@@ -265,7 +269,7 @@
   }
   .results > li {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) 64px 132px;
     align-items: center;
     gap: 10px 16px;
     padding: 14px 0;
@@ -314,8 +318,37 @@
   .fmt.ed.clean {
     color: var(--fj-muted);
   }
-  .score {
+  .head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 64px 132px;
+    gap: 16px;
+    margin-top: 10px;
+    padding-bottom: 6px;
+    font-size: 12px;
     font-weight: 600;
+    color: var(--fj-muted);
+  }
+  .head span {
+    grid-column: 2;
+    text-align: right;
+  }
+  .pts {
+    text-align: right;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .pts small {
+    display: none;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--fj-muted);
+  }
+  .pts.neg {
+    color: var(--fj-muted);
+    font-weight: 500;
+  }
+  .results .btn {
+    width: 100%;
   }
   .why {
     list-style: none;
@@ -334,11 +367,22 @@
     line-height: 1.5;
   }
   @media (max-width: 640px) {
-    .results > li {
-      grid-template-columns: minmax(0, 1fr);
+    .head {
+      display: none;
     }
-    .results .btn {
-      width: 100%;
+    .results > li {
+      grid-template-columns: 76px minmax(0, 1fr);
+    }
+    .results > li .main {
+      grid-column: 1 / -1;
+    }
+    .pts {
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+    }
+    .pts small {
+      display: block;
     }
     .profile {
       flex-direction: column;
