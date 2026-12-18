@@ -2,6 +2,7 @@
   // Admin: tidy up the library. A background scan builds a plan and changes
   // nothing; every change to a file is made here by an explicit click.
   import { m } from "../lib/paraglide/messages.js";
+  import JobProgress from "./JobProgress.svelte";
   import { api, ApiError, cleanupCategories, type CleanupCategory, type CleanupItem, type CleanupStatus } from "../lib/api";
   import { fileSize, number } from "../lib/format";
   import { prefs } from "../lib/prefs.svelte";
@@ -60,7 +61,6 @@
   const pendingOf = (c: CleanupCategory) => counts?.[c]?.pending ?? 0;
   const failedOf = (c: CleanupCategory) => counts?.[c]?.failed ?? 0;
   const openN = $derived(pendingOf(category) + failedOf(category));
-  const pct = (done: number, all: number) => (all > 0 ? Math.min(100, Math.round((done / all) * 100)) : 0);
 
   // Poll: quickly while something runs, slowly otherwise.
   $effect(() => {
@@ -232,11 +232,7 @@
         {#if !scan}
           <span class="muted">{m.cl_scan_none()}</span>
         {:else if scan.status === "scanning"}
-          <strong>
-            {#if scan.phase === "names"}{m.cl_scan_names({ done: n(scan.done), total: n(scan.total) })}
-            {:else if scan.phase === "tracks"}{m.cl_scan_tracks({ done: n(scan.done), total: n(scan.total) })}
-            {:else}{m.cl_scan_folders({ n: n(scan.foldersSeen) })}{/if}
-          </strong>
+          <!-- The running scan is shown below the buttons. -->
         {:else if scan.status === "paused"}
           <span>{m.cl_scan_paused({ done: n(scan.done), total: n(scan.total) })}</span>
         {:else if scan.status === "failed"}
@@ -258,12 +254,14 @@
         {/if}
       </div>
     </div>
-    {#if scanning && scan && scan.phase !== "folders"}
-      <div class="progress" role="progressbar" aria-label={m.cl_scan_start()} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct(scan.done, scan.total)}>
-        <span style:width="{pct(scan.done, scan.total)}%"></span>
-      </div>
-    {:else if scanning}
-      <div class="progress indeterminate" role="progressbar" aria-label={m.cl_scan_start()}><span></span></div>
+    {#if scanning && scan}
+      {#if scan.phase === "names"}
+        <JobProgress label={m.cl_scan_names()} done={scan.done} total={scan.total} />
+      {:else if scan.phase === "tracks"}
+        <JobProgress label={m.cl_scan_tracks()} done={scan.done} total={scan.total} />
+      {:else}
+        <JobProgress label={m.cl_scan_folders()} detail={m.job_so_far({ n: n(scan.foldersSeen) })} />
+      {/if}
     {/if}
     {#if !scanning}
       <label class="check small">
@@ -274,12 +272,7 @@
   </div>
 
   {#if progressRun}
-    <div class="panel" role="status" aria-live="polite">
-      <strong>{running === "undo" ? m.cl_undo_running({ done: n(progressRun.done), total: n(progressRun.total) }) : m.cl_run_running({ done: n(progressRun.done), total: n(progressRun.total) })}</strong>
-      <div class="progress" role="progressbar" aria-label={m.cl_run_running({ done: 0, total: 0 })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct(progressRun.done, progressRun.total)}>
-        <span style:width="{pct(progressRun.done, progressRun.total)}%"></span>
-      </div>
-    </div>
+    <JobProgress label={running === "undo" ? m.cl_undo_running() : m.cl_run_running()} done={progressRun.done} total={progressRun.total} />
   {:else if lastRun && lastRun.status !== "running" && scan}
     <div class="panel result" role="status">
       <span class="label">{m.cl_last_run()}</span>
@@ -501,36 +494,6 @@
     gap: 8px;
     flex-wrap: wrap;
     align-items: center;
-  }
-  .progress {
-    height: 8px;
-    border-radius: 4px;
-    background: var(--fj-track);
-    overflow: hidden;
-  }
-  .progress span {
-    display: block;
-    height: 100%;
-    border-radius: 4px;
-    background: var(--fj-block);
-    transition: width 0.4s ease;
-  }
-  .progress.indeterminate span {
-    width: 35%;
-    animation: slide 1.4s ease-in-out infinite alternate;
-  }
-  @keyframes slide {
-    from {
-      transform: translateX(0);
-    }
-    to {
-      transform: translateX(185%);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .progress.indeterminate span {
-      animation: none;
-    }
   }
   .check {
     display: flex;

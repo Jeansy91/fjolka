@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Chromecast and AirPlay.** The player bar gets a cast icon when a Chromecast is on the network (Chrome, Edge, Chrome on Android; needs HTTPS) and an AirPlay icon in Safari. On a Chromecast the current song moves over at its position, the queue, radio and listening history stay in the web app, and play, pause, seek, volume, next and previous work as usual; "Playing on <device>" shows in the player bar. The receiver gets the original when the format is MP3, FLAC, AAC, Ogg or WAV and the quality is "Original", else an MP3. The Cast sender script comes from Google (`gstatic.com`) and is loaded only with the new per-device switch Settings, Playback, Chromecast (on by default); on an `http://` address a step by step guide explains the HTTPS setup. New `POST /api/cast/session` and the token routes `GET /api/cast/{token}/tracks/{id}/stream` and `/albums/{id}/cover` (HMAC-signed, 12 hours, read-only, kept out of logs); the content security policy allows `https://www.gstatic.com` for scripts. See [docs/casting.md](docs/casting.md).
 
+### Changed
+
+- **Clearer progress in Settings.** Every background job (library scan, matching, cover search and check, retouch, library cleanup) now shows a pulse, a progress bar, "done of total" and, set apart, what it is working on right now. Missing API keys (fanart.tv, Last.fm) and the retouch service show a short notice that says what you gain and where to set it up.
+
 ## [0.3.0] - 2026-12-18
 
 This release is about playlists and discovery. Playlists are now part of the web app: they can be shared with other profiles, can mix in fitting songs you don't know yet, and can be imported (with favorites) from Spotify, Deezer and YouTube Music. Theme and genre playlists, music loaded automatically for your mixes, search outside the library and a cover picker with Apple Music add to discovery. Downloads and imports prefer explicit editions over clean ones.
