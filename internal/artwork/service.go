@@ -471,7 +471,7 @@ func nullable(s string) *string {
 }
 
 func fileExists(p string) bool {
-	fi, err := os.Stat(p)
+	fi, err := os.Stat(p) //nolint:gosec // callers pass paths inside the artwork cache dir
 	return err == nil && fi.Mode().IsRegular()
 }
 

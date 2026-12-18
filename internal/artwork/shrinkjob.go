@@ -183,7 +183,7 @@ func (s *Service) writeFile(b []byte) (string, error) {
 		_ = os.Remove(tmp.Name())
 		return "", errors.Join(werr, cerr)
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	if err := os.Rename(tmp.Name(), path); err != nil { //nolint:gosec // content-hash name inside the artwork cache dir
 		_ = os.Remove(tmp.Name())
 		return "", err
 	}
