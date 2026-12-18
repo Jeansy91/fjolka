@@ -345,6 +345,38 @@ export interface ImportPreview {
   truncated: boolean;
 }
 
+/** A person's Spotify app and connection. */
+export interface SpotifyConnection {
+  /** A Client ID is saved. */
+  configured: boolean;
+  clientId: string;
+  connected: boolean;
+  displayName: string;
+  /** The address Spotify sends the person to after they agreed. */
+  redirectUri: string;
+  defaultRedirectUri: string;
+  customRedirect: string;
+}
+
+export interface SpotifyPlaylist {
+  id: string;
+  /** What `importPlaylist` takes as `ref`. */
+  ref: string;
+  name: string;
+  imageUrl: string;
+  trackCount: number;
+  /** Own or shared: the whole list can be imported. */
+  owned: boolean;
+  url: string;
+  imported: boolean;
+  playlistId: number;
+}
+
+export interface SpotifyLists {
+  liked: { ref: string; trackCount: number; imported: boolean; playlistId: number };
+  items: SpotifyPlaylist[];
+}
+
 export type ImportTrackStatus = "pending" | "matched" | "missing" | "queued" | "not_found" | "removed";
 
 /** A playlist taken over from another service and what became of its songs. */
@@ -1249,7 +1281,15 @@ export const api = {
     get<{ items: ImportProvider[]; canFetch: boolean; online: boolean }>("/api/playlist-import/providers", signal),
   importPreview: (url: string, signal?: AbortSignal) => request<ImportPreview>("POST", "/api/playlist-import/preview", { url }, signal),
   /** Takes a playlist over from a link, or from a CSV file when `file` is set. */
-  importPlaylist: (o: { url?: string; file?: File; name?: string; sync?: boolean; fetchMissing?: boolean }) => {
+  spotifyConnection: (signal?: AbortSignal) => get<SpotifyConnection>("/api/spotify/connection", signal),
+  setSpotifyApp: (clientId: string) => request<SpotifyConnection>("PUT", "/api/spotify/app", { clientId }),
+  spotifyConnect: () => request<{ authorizeUrl: string; redirectUri: string }>("POST", "/api/spotify/connect"),
+  /** Finishes the connection with the address Spotify sent the browser to. */
+  spotifyCallback: (url: string) => request<SpotifyConnection>("POST", "/api/spotify/callback", { url }),
+  spotifyDisconnect: () => request<void>("DELETE", "/api/spotify/connection"),
+  spotifyPlaylists: (signal?: AbortSignal) => get<SpotifyLists>("/api/spotify/playlists", signal),
+  /** Takes a playlist over from a link, from a service and reference (`spotify`, a playlist id or `me:liked`), or from a CSV file when `file` is set. */
+  importPlaylist: (o: { url?: string; provider?: string; ref?: string; file?: File; name?: string; sync?: boolean; fetchMissing?: boolean }) => {
     if (!o.file) return request<{ import: PlaylistImport; playlistId: number }>("POST", "/api/playlist-import", o);
     const form = new FormData();
     form.set("file", o.file);

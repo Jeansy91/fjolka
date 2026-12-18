@@ -47,6 +47,12 @@
     router.go(`/playlists/${id}`);
   }
 
+  function importedMany(count: number) {
+    importing = false;
+    toast.show(m.sp_imported_many({ count: String(count) }));
+    reload++;
+  }
+
   function created(p: Playlist) {
     creating = false;
     toast.show(m.playlist_created({ name: p.name }));
@@ -105,7 +111,7 @@
 {/if}
 
 {#if importing}
-  <PlaylistImportDialog onclose={() => (importing = false)} ondone={imported} />
+  <PlaylistImportDialog onclose={() => (importing = false)} ondone={imported} ondoneMany={importedMany} />
 {/if}
 
 <style>

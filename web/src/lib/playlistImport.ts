@@ -20,6 +20,9 @@ export function importErrorText(e: unknown): string {
       return m.pimport_err_rate();
     case "provider_unreachable":
       return m.pimport_err_unreachable();
+    case "spotify_not_connected":
+    case "account_required":
+      return m.sp_err_not_connected();
     case "sync_unsupported":
       return m.pimport_err_sync();
     default:
