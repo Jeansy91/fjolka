@@ -38,6 +38,9 @@ type Profile struct {
 	// Upgrade lets albums of the library that are below the cutoff be searched
 	// again, to replace them with a better copy.
 	Upgrade bool `json:"upgrade"`
+	// PreferExplicit ranks releases marked clean, edited or censored below all
+	// others and lets a clean album of the library be upgraded to its explicit edition.
+	PreferExplicit bool `json:"preferExplicit"`
 	// InUse is the number of wanted albums that use the profile explicitly.
 	InUse     int       `json:"inUse"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -45,15 +48,15 @@ type Profile struct {
 
 // release gives the part of a profile the matcher needs.
 func (p Profile) release() release.Profile {
-	return release.Profile{Formats: p.Formats, Cutoff: p.Cutoff, MinSeeders: p.MinSeeders, Preferred: p.PreferredWords, Ignored: p.IgnoredWords}
+	return release.Profile{Formats: p.Formats, Cutoff: p.Cutoff, MinSeeders: p.MinSeeders, Preferred: p.PreferredWords, Ignored: p.IgnoredWords, PreferExplicit: p.PreferExplicit}
 }
 
-const profileCols = `p.id, p.name, p.formats, p.cutoff, p.min_seeders, p.preferred_words, p.ignored_words, p.is_default, p.created_at, p.upgrade,
+const profileCols = `p.id, p.name, p.formats, p.cutoff, p.min_seeders, p.preferred_words, p.ignored_words, p.is_default, p.created_at, p.upgrade, p.prefer_explicit,
 	(SELECT count(*) FROM wanted_albums w WHERE w.quality_profile_id = p.id)`
 
 func scanProfile(row pgx.Row) (Profile, error) {
 	var p Profile
-	err := row.Scan(&p.ID, &p.Name, &p.Formats, &p.Cutoff, &p.MinSeeders, &p.PreferredWords, &p.IgnoredWords, &p.Default, &p.CreatedAt, &p.Upgrade, &p.InUse)
+	err := row.Scan(&p.ID, &p.Name, &p.Formats, &p.Cutoff, &p.MinSeeders, &p.PreferredWords, &p.IgnoredWords, &p.Default, &p.CreatedAt, &p.Upgrade, &p.PreferExplicit, &p.InUse)
 	return p, err
 }
 
@@ -99,6 +102,7 @@ type ProfileInput struct {
 	PreferredWords *[]string `json:"preferredWords"`
 	IgnoredWords   *[]string `json:"ignoredWords"`
 	Upgrade        *bool     `json:"upgrade"`
+	PreferExplicit *bool     `json:"preferExplicit"`
 }
 
 // cleanWords trims, lower-cases and de-duplicates a word list.
@@ -138,6 +142,9 @@ func (in ProfileInput) merge(p Profile) (Profile, error) {
 	}
 	if in.Upgrade != nil {
 		p.Upgrade = *in.Upgrade
+	}
+	if in.PreferExplicit != nil {
+		p.PreferExplicit = *in.PreferExplicit
 	}
 	var err error
 	if in.PreferredWords != nil {
@@ -181,15 +188,15 @@ func isUnique(err error) bool {
 
 // CreateProfile adds a profile. The first one ever becomes the default.
 func (s *Service) CreateProfile(ctx context.Context, in ProfileInput) (Profile, error) {
-	p, err := in.merge(Profile{MinSeeders: 1, PreferredWords: []string{}, IgnoredWords: []string{}})
+	p, err := in.merge(Profile{MinSeeders: 1, PreferExplicit: true, PreferredWords: []string{}, IgnoredWords: []string{}})
 	if err != nil {
 		return p, err
 	}
 	var id int64
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO quality_profiles (name, formats, cutoff, min_seeders, preferred_words, ignored_words, upgrade, is_default)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, NOT EXISTS (SELECT 1 FROM quality_profiles)) RETURNING id`,
-		p.Name, p.Formats, p.Cutoff, p.MinSeeders, p.PreferredWords, p.IgnoredWords, p.Upgrade).Scan(&id)
+		INSERT INTO quality_profiles (name, formats, cutoff, min_seeders, preferred_words, ignored_words, upgrade, prefer_explicit, is_default)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOT EXISTS (SELECT 1 FROM quality_profiles)) RETURNING id`,
+		p.Name, p.Formats, p.Cutoff, p.MinSeeders, p.PreferredWords, p.IgnoredWords, p.Upgrade, p.PreferExplicit).Scan(&id)
 	if isUnique(err) {
 		return p, ErrDuplicateName
 	}
@@ -210,8 +217,8 @@ func (s *Service) UpdateProfile(ctx context.Context, id int64, in ProfileInput) 
 		return p, err
 	}
 	_, err = s.pool.Exec(ctx, `
-		UPDATE quality_profiles SET name = $2, formats = $3, cutoff = $4, min_seeders = $5, preferred_words = $6, ignored_words = $7, upgrade = $8
-		 WHERE id = $1`, id, p.Name, p.Formats, p.Cutoff, p.MinSeeders, p.PreferredWords, p.IgnoredWords, p.Upgrade)
+		UPDATE quality_profiles SET name = $2, formats = $3, cutoff = $4, min_seeders = $5, preferred_words = $6, ignored_words = $7, upgrade = $8, prefer_explicit = $9
+		 WHERE id = $1`, id, p.Name, p.Formats, p.Cutoff, p.MinSeeders, p.PreferredWords, p.IgnoredWords, p.Upgrade, p.PreferExplicit)
 	if isUnique(err) {
 		return p, ErrDuplicateName
 	}

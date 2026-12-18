@@ -215,6 +215,7 @@ jobs:
           output: trivy.sarif
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          trivyignores: .trivyignore
           limit-severities-for-sarif: true
           exit-code: "1"
       # The SARIF file is not readable in the log, so list the findings as a table.
@@ -226,6 +227,7 @@ jobs:
           format: table
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          trivyignores: .trivyignore
           skip-setup-trivy: true
           exit-code: "0"
       # Code scanning needs a public repository (or GitHub Advanced Security),

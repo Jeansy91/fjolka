@@ -83,6 +83,27 @@ func TestBestRelease(t *testing.T) {
 			t.Errorf("got %v %v", ok, c.Release.ID)
 		}
 	})
+	t.Run("explicit edition beats clean at equal fit", func(t *testing.T) {
+		clean := release("rc", "g1", "OK Computer", "Radiohead", 100, 12, "1997-05-21")
+		clean.Disambiguation = "clean"
+		expl := release("re", "g1", "OK Computer", "Radiohead", 98, 12, "1997-06-16")
+		expl.Disambiguation = "explicit"
+		for _, rels := range [][]musicbrainz.Release{{clean, expl, good}, {good, expl, clean}, {clean, good}} {
+			c, ok := BestRelease(a, rels)
+			if !ok || c.Release.Disambiguation == "clean" {
+				t.Errorf("picked %q (%v) of %d", c.Release.Disambiguation, ok, len(rels))
+			}
+		}
+		if c, _ := BestRelease(a, []musicbrainz.Release{clean, expl, good}); c.Release.ID != "re" {
+			t.Errorf("want the explicit edition, got %s", c.Release.ID)
+		}
+		// A clean release that fits clearly better (track count) still wins.
+		short := release("rs", "g1", "OK Computer", "Radiohead", 100, 6, "1997")
+		short.Disambiguation = "explicit"
+		if c, ok := BestRelease(a, []musicbrainz.Release{clean, short}); !ok || c.Release.ID != "rc" {
+			t.Errorf("a much better fit must win: %v %s", ok, c.Release.ID)
+		}
+	})
 	t.Run("ambiguous release groups", func(t *testing.T) {
 		other := release("r2", "g2", "OK Computer", "Radiohead", 100, 12, "1997-05-21")
 		if _, ok := BestRelease(a, []musicbrainz.Release{good, other}); ok {
