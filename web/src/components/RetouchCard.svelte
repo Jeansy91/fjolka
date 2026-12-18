@@ -10,6 +10,7 @@
   import { prefs } from "../lib/prefs.svelte";
   import { retouch } from "../lib/retouch.svelte";
   import { toast } from "../lib/toast.svelte";
+  import GuideWizard, { type Step } from "./GuideWizard.svelte";
   import LoadMore from "./LoadMore.svelte";
   import RetouchDialog from "./RetouchDialog.svelte";
 
@@ -23,6 +24,18 @@
   let ended = $state(false);
   let reviewing = $state<RetouchProposal | null>(null);
   let busyId = $state<number | null>(null);
+  let guide = $state(false);
+  // Setting up the service happens outside Fjolka (compose file), so a step by step guide.
+  const guideSteps = $derived<Step[]>([
+    { title: m.retouch_g1_title(), text: m.retouch_g1_text(), hint: m.retouch_g1_hint() },
+    { title: m.retouch_g2_title(), text: m.retouch_g2_text(), hint: m.retouch_g2_hint() },
+    { title: m.retouch_g3_title(), text: m.retouch_g3_text(), hint: m.retouch_g3_hint() },
+    {
+      title: m.retouch_g4_title(),
+      text: m.retouch_g4_text(),
+      link: { href: "https://github.com/Jeansy91/fjolka/blob/main/docs/retouch.md", label: m.retouch_g4_link() },
+    },
+  ]);
   // Bumped to drop answers of an older list request.
   let generation = 0;
 
@@ -142,6 +155,9 @@
     <p class="muted">{m.retouch_intro()}</p>
     {#if !status.enabled}
       <p class="note">{m.retouch_off_hint()}</p>
+      <div class="row">
+        <button type="button" class="btn btn-secondary" onclick={() => (guide = true)}>{m.retouch_guide_open()}</button>
+      </div>
     {:else}
       <p class="muted" role="status">
         <span class="dot" class:on={status.available} aria-hidden="true"></span>
@@ -207,6 +223,10 @@
     {/if}
   {/if}
 </section>
+
+{#if guide}
+  <GuideWizard title={m.retouch_guide_title()} steps={guideSteps} onclose={() => (guide = false)} />
+{/if}
 
 {#if reviewing}
   {@const r = reviewing}

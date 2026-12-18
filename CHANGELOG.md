@@ -8,7 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Published retouch image and setup guide.** The optional cover retouch service is now published as `ghcr.io/jeansy91/fjolka-retouch` for amd64 and arm64 (Raspberry Pi 5 included), with the same tags as the main image (`latest`, `edge`, `0.x`). Settings, Parental Advisory logos has a step by step guide for adding it to your compose file. See [docs/retouch.md](docs/retouch.md).
 - **Chromecast and AirPlay.** The player bar gets a cast icon when a Chromecast is on the network (Chrome, Edge, Chrome on Android; needs HTTPS) and an AirPlay icon in Safari. On a Chromecast the current song moves over at its position, the queue, radio and listening history stay in the web app, and play, pause, seek, volume, next and previous work as usual; "Playing on <device>" shows in the player bar. The receiver gets the original when the format is MP3, FLAC, AAC, Ogg or WAV and the quality is "Original", else an MP3. The Cast sender script comes from Google (`gstatic.com`) and is loaded only with the new per-device switch Settings, Playback, Chromecast (on by default); on an `http://` address a step by step guide explains the HTTPS setup. New `POST /api/cast/session` and the token routes `GET /api/cast/{token}/tracks/{id}/stream` and `/albums/{id}/cover` (HMAC-signed, 12 hours, read-only, kept out of logs); the content security policy allows `https://www.gstatic.com` for scripts. See [docs/casting.md](docs/casting.md).
+
+### Changed
+
+- The retouch service uses Python 3.14, and `compose.yaml` pulls the published image (`FJOLKA_RETOUCH_TAG`, default `latest`) instead of building it.
+- CI builds and tests the retouch image on every pull request and scans it with Trivy.
 
 ## [0.3.0] - 2026-12-18
 

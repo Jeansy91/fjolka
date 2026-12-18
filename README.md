@@ -111,6 +111,10 @@ Images are published at `ghcr.io/jeansy91/fjolka` with the tags `0.3.0`, `0.3` a
 (newest release); `edge` is the current development state. `0.3` follows patch releases; the
 version is below 1.0, so read the [changelog](CHANGELOG.md) before moving to a new minor version.
 
+Optional: covers with a "Parental Advisory" logo can be retouched. The retouch service is a
+separate image, `ghcr.io/jeansy91/fjolka-retouch` (amd64 and arm64). Setup, with a service
+snippet for the compose file above, is in [docs/retouch.md](docs/retouch.md).
+
 To build from source instead, clone the repository, copy `.env.example` to `.env`, set
 `MUSIC_DIR` and run `docker compose up -d --build`. Its `compose.yaml` uses `build: .`.
 Configuration options are listed in [docs/development.md](docs/development.md#configuration).
