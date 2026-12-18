@@ -178,6 +178,16 @@ html:has(dialog[open]) {
   flex-shrink: 0;
   padding: 0;
 }
+/* On tinted page heads a white button sticks out: use a flat,
+   see-through fill that takes on the tint underneath. */
+.icon-btn.on-tint {
+  background: color-mix(in srgb, var(--fj-text) 8%, transparent);
+  box-shadow: none;
+}
+.icon-btn.on-tint:hover,
+.icon-btn.on-tint[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--fj-text) 14%, transparent);
+}
 
 /* Album grids: big libraries render quickly because offscreen
    tiles skip layout and paint. */
