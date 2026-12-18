@@ -4,8 +4,8 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,8 +38,7 @@ func (k *Keys) castMAC(payload []byte) []byte {
 
 // NewCastToken signs a token for a person, valid until expires.
 func (k *Keys) NewCastToken(userID int64, expires time.Time) string {
-	payload := binary.BigEndian.AppendUint64(nil, uint64(userID))
-	payload = binary.BigEndian.AppendUint64(payload, uint64(expires.Unix()))
+	payload := []byte(strconv.FormatInt(userID, 10) + ":" + strconv.FormatInt(expires.Unix(), 10))
 	enc := base64.RawURLEncoding.Strict()
 	return enc.EncodeToString(payload) + "." + enc.EncodeToString(k.castMAC(payload))
 }
@@ -53,14 +52,20 @@ func (k *Keys) ParseCastToken(token string, now time.Time) (int64, error) {
 	enc := base64.RawURLEncoding.Strict()
 	payload, err1 := enc.DecodeString(p)
 	mac, err2 := enc.DecodeString(m)
-	if err1 != nil || err2 != nil || len(payload) != 16 {
+	if err1 != nil || err2 != nil || len(payload) == 0 {
 		return 0, ErrInvalidCastToken
 	}
 	if !hmac.Equal(mac, k.castMAC(payload)) {
 		return 0, ErrInvalidCastToken
 	}
-	if !now.Before(time.Unix(int64(binary.BigEndian.Uint64(payload[8:])), 0)) {
+	user, exp, ok := strings.Cut(string(payload), ":")
+	if !ok {
 		return 0, ErrInvalidCastToken
 	}
-	return int64(binary.BigEndian.Uint64(payload[:8])), nil
+	id, err1 := strconv.ParseInt(user, 10, 64)
+	unix, err2 := strconv.ParseInt(exp, 10, 64)
+	if err1 != nil || err2 != nil || !now.Before(time.Unix(unix, 0)) {
+		return 0, ErrInvalidCastToken
+	}
+	return id, nil
 }
