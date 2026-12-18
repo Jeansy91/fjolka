@@ -8,6 +8,11 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     FJOLKA_RETOUCH_MODEL_DIR=/models
 
+# Debian security updates that are newer than the pinned base image (Trivy flags them).
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install -r requirements.txt
@@ -25,6 +30,9 @@ RUN python -m pytest -q
 
 # Runtime image (keep last, so a plain `docker build` produces it).
 FROM base
+
+# pip is not needed at runtime, and its vendored SBOM lists an old setuptools that Trivy flags.
+RUN python -m pip uninstall -y --root-user-action=ignore pip
 
 USER retouch
 VOLUME /models
