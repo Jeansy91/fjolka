@@ -32,6 +32,7 @@ jobs:
       go: ${{ steps.detect.outputs.go }}
       web: ${{ steps.detect.outputs.web }}
       image: ${{ steps.detect.outputs.image }}
+      retouch: ${{ steps.detect.outputs.retouch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,6 +44,7 @@ jobs:
             echo "go=$(has go.mod)"
             echo "web=$(has web/package-lock.json)"
             echo "image=$(has Dockerfile)"
+            echo "retouch=$(has retouch/Dockerfile)"
           } >> "$GITHUB_OUTPUT"
 
   backend:
@@ -254,10 +256,118 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
 
+  # Optional cover retouch service (retouch/, Python + ONNX Runtime). It has its own
+  # image so a broken base image update (for example a Python version without
+  # onnxruntime wheels) fails the pull request instead of going unnoticed. Every run
+  # runs the pytest suite inside the image, then builds and scans the runtime image.
+  # Pushes to main and version tags publish amd64 + arm64 (Raspberry Pi) to GHCR.
+  retouch:
+    needs: detect
+    if: needs.detect.outputs.retouch == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: github.event_name != 'pull_request'
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        # Same Docker Hub mirror as the image job, see there.
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/jeansy91/fjolka-retouch
+          tags: |
+            # latest = newest release (added for version tags by flavor latest=auto); edge = main
+            type=edge,branch=main
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=short
+      # The build fails when a test fails (the test stage runs pytest).
+      - name: Run tests in the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: retouch
+          target: test
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=retouch
+          cache-to: type=gha,mode=max,scope=retouch
+      - name: Build image for scanning
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: retouch
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: fjolka-retouch:scan
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=retouch
+          cache-to: type=gha,mode=max,scope=retouch
+      - name: Scan image with Trivy
+        id: trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: fjolka-retouch:scan
+          format: sarif
+          output: trivy-retouch.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          limit-severities-for-sarif: true
+          exit-code: "1"
+      # The SARIF file is not readable in the log, so list the findings as a table.
+      - name: Show Trivy findings
+        if: failure() && steps.trivy.outcome == 'failure'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: fjolka-retouch:scan
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          skip-setup-trivy: true
+          exit-code: "0"
+      # Same conditions as in the image job (public repository, no fork pull request).
+      - name: Upload scan results to code scanning
+        if: >-
+          always() && !github.event.repository.private &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+          hashFiles('trivy-retouch.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-retouch.sarif
+          category: trivy-retouch
+      - name: Push multi-arch image
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: retouch
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=retouch
+
   # GitHub release for a version tag, published once the image is on GHCR.
   # The release notes are the matching section of CHANGELOG.md.
   release:
-    needs: [image]
+    needs: [image, retouch]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
