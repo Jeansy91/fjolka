@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/jeansy91/fjolka/internal/edition"
 	"github.com/jeansy91/fjolka/internal/release"
 )
 
@@ -89,6 +90,35 @@ func (s *Service) albumFormat(ctx context.Context, group string) (string, error)
 // again with this profile: the profile allows upgrades and the album is below its cutoff.
 func upgradeEligible(have string, p Profile) bool {
 	return p.Upgrade && release.BelowCutoff(have, p.release())
+}
+
+// albumClean says whether the album of a release group in the library is a
+// clean, edited or censored edition, judged by its title ("Album (Clean
+// Version)"). The scanner doesn't keep the MusicBrainz release or tags like
+// ITUNESADVISORY, so an edition that isn't named in the title isn't noticed.
+func (s *Service) albumClean(ctx context.Context, group string) (bool, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT a.title, ar.name FROM albums a JOIN artists ar ON ar.id = a.artist_id WHERE a.release_group_mbid = $1`, group)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var title, artist string
+		if err := rows.Scan(&title, &artist); err != nil {
+			return false, err
+		}
+		if edition.OfAlbumTitle(title, artist) == edition.Clean {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// editionUpgrade says whether a download of the given edition replaces a clean
+// album of the library: it has to be marked explicit and not be worse in format.
+func editionUpgrade(haveClean bool, haveFormat, newFormat string, newEdition edition.Kind) bool {
+	return haveClean && newEdition == edition.Explicit && !release.Better(haveFormat, newFormat)
 }
 
 // defaultProfileOf returns the profile an album uses: its own, else the default.
@@ -199,7 +229,14 @@ func (s *Service) queueUpgrades(ctx context.Context) (int, error) {
 			return started, err
 		}
 		if !upgradeEligible(have, *p) {
-			continue
+			if !p.PreferExplicit {
+				continue
+			}
+			if clean, err := s.albumClean(ctx, c.mbid); err != nil {
+				return started, err
+			} else if !clean {
+				continue
+			}
 		}
 		tag, err := s.pool.Exec(ctx, `
 			UPDATE wanted_albums SET status = 'wanted', upgrade = true, status_detail = '', search_attempts = 0, next_search_at = NULL,
@@ -308,7 +345,15 @@ func (s *Service) RequestUpgrade(ctx context.Context, who Actor, albumID int64) 
 		return err
 	}
 	if !release.BelowCutoff(have, p.release()) {
-		return ErrNotBelowCutoff
+		clean := false
+		if p.PreferExplicit {
+			if clean, err = s.albumClean(ctx, *group); err != nil {
+				return err
+			}
+		}
+		if !clean {
+			return ErrNotBelowCutoff
+		}
 	}
 	if exists {
 		if status != "imported" {
@@ -339,6 +384,9 @@ type UpgradeState struct {
 	Cutoff string `json:"cutoff"`
 	// Possible is true when RequestUpgrade would start a search.
 	Possible bool `json:"possible"`
+	// Clean is true when the album is a clean, edited or censored edition and
+	// the profile prefers explicit ones: an upgrade looks for the explicit edition.
+	Clean bool `json:"clean"`
 	// Searching is true while a better copy is searched or downloaded.
 	Searching bool `json:"searching"`
 }
@@ -376,7 +424,12 @@ func (s *Service) AlbumUpgrade(ctx context.Context, albumID int64) (UpgradeState
 	if st.Format != "" {
 		st.FormatLabel = release.Label(st.Format)
 	}
+	if p.PreferExplicit {
+		if st.Clean, err = s.albumClean(ctx, *group); err != nil {
+			return st, err
+		}
+	}
 	st.Searching = exists && upgrade && status != "imported"
-	st.Possible = st.Format != "" && release.BelowCutoff(st.Format, p.release()) && (!exists || status == "imported")
+	st.Possible = st.Format != "" && (release.BelowCutoff(st.Format, p.release()) || st.Clean) && (!exists || status == "imported")
 	return st, nil
 }
