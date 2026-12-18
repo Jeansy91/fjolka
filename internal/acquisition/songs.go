@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/jeansy91/fjolka/internal/edition"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
@@ -169,7 +170,8 @@ func releaseTier(r musicbrainz.Release) int {
 }
 
 // pickRelease chooses the release a song is shown with: the best tier, then
-// the earliest date (releases without a date come last), then MusicBrainz's order.
+// the explicit edition over an unmarked one over a clean, edited or censored
+// one, then the earliest date (releases without a date come last), then MusicBrainz's order.
 func pickRelease(rels []musicbrainz.Release) (musicbrainz.Release, bool) {
 	best := -1
 	for i, r := range rels {
@@ -183,6 +185,12 @@ func pickRelease(rels []musicbrainz.Release) (musicbrainz.Release, bool) {
 		b := rels[best]
 		if c := cmp.Compare(releaseTier(r), releaseTier(b)); c != 0 {
 			if c < 0 {
+				best = i
+			}
+			continue
+		}
+		if c := cmp.Compare(edition.OfDisambiguation(r.Disambiguation).Rank(), edition.OfDisambiguation(b.Disambiguation).Rank()); c != 0 {
+			if c > 0 {
 				best = i
 			}
 			continue

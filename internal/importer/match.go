@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jeansy91/fjolka/internal/artwork"
+	"github.com/jeansy91/fjolka/internal/edition"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
 
@@ -287,8 +287,9 @@ func fileDiscs(files []File) int {
 }
 
 // Prefer ranks releases that fit equally well. Earlier entries weigh more:
-// the release the files are tagged with, clean over unknown over explicit
-// (like the artwork), official, a medium people rip (CD, digital), worldwide
+// the release the files are tagged with, explicit over unknown over clean
+// (the audio edition; covers are chosen separately and stay logo-free),
+// official, a medium people rip (CD, digital), worldwide
 // releases, then the earliest.
 func Prefer(rel *musicbrainz.Release, files []File) []int {
 	tagged := 0
@@ -301,14 +302,7 @@ func Prefer(rel *musicbrainz.Release, files []File) []int {
 	if len(files) > 0 && tagged*2 > len(files) {
 		p[0] = 1
 	}
-	clean := 1
-	if c := artwork.CleanStatus(rel.Disambiguation); c != nil {
-		clean = 0
-		if *c {
-			clean = 2
-		}
-	}
-	p = append(p, clean)
+	p = append(p, edition.OfDisambiguation(rel.Disambiguation).Rank())
 	if strings.EqualFold(rel.Status, "Official") {
 		p = append(p, 1)
 	} else {

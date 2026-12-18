@@ -267,6 +267,33 @@ func TestScoring(t *testing.T) {
 			t.Errorf("clean %d <= noisy %d", clean, noisy)
 		}
 	})
+	t.Run("explicit editions", func(t *testing.T) {
+		p := lossless
+		p.PreferExplicit = true
+		plain := score("Radiohead - OK Computer (1997) FLAC", 300*mb, 5, p)
+		expl := score("Radiohead - OK Computer (1997) [Explicit] FLAC", 300*mb, 5, p)
+		clean := score("Radiohead - OK Computer (1997) [Clean] FLAC", 300*mb, 500, p)
+		edited := score("Radiohead - OK Computer (Edited Version) (1997) FLAC", 300*mb, 500, p)
+		mp3clean := score("Radiohead - OK Computer (1997) [Clean] MP3 V0", 80*mb, 500, p)
+		if expl <= plain || plain <= clean || plain <= edited {
+			t.Errorf("explicit %d, plain %d, clean %d, edited %d", expl, plain, clean, edited)
+		}
+		// Clean loses even against the worst allowed format, and against fewer seeders.
+		mp3 := score("Radiohead - OK Computer (1997) MP3 V0", 80*mb, 1, p)
+		if clean >= mp3 || mp3clean >= mp3 {
+			t.Errorf("clean flac %d, clean v0 %d, plain v0 %d", clean, mp3clean, mp3)
+		}
+		// Off: the title is not looked at.
+		p.PreferExplicit = false
+		if off := score("Radiohead - OK Computer (1997) [Clean] FLAC", 300*mb, 5, p); off < plain-100 {
+			t.Errorf("clean with the preference off: %d vs %d", off, plain)
+		}
+		// A clean release is not rejected.
+		r := Evaluate(okc, Candidate{Title: "Radiohead - OK Computer (1997) [Clean] FLAC", Size: 300 * mb, Torrent: true, Seeders: seeders(5)}, lossless)
+		if !r.Accepted() {
+			t.Errorf("clean release rejected: %+v", r.Rejections)
+		}
+	})
 	t.Run("usenet", func(t *testing.T) {
 		r := Evaluate(okc, Candidate{Title: "Radiohead-OK_Computer-1997-FLAC-GRP", Size: 300 * mb}, lossless)
 		if !r.Accepted() || r.Score < 3000 {

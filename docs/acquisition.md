@@ -131,6 +131,37 @@ The score of the rest: `(formats - rank) * 1000` where formats better than the c
 seeders `min(70, 10*log2(1+s))`; usenet +50; year exact +50, one off +20, two or more off -100; title with extra words
 0 +40, each extra word beyond one -30; preferred words +100 each (up to 3); source CD +30, WEB +20, vinyl -60, tape -100.
 
+### Explicit editions are preferred
+
+The owner's rule: always prefer the explicit (uncensored) edition of songs and albums over a clean, edited or
+censored one. It is about the **audio**; covers are a separate matter and stay free of the Parental Advisory logo
+(see the artwork preference "clean"). The shared reader is `internal/edition`: `OfTitle` (indexer results, library
+album titles), `OfDisambiguation` (MusicBrainz release disambiguation, built on `artwork.CleanStatus`) and
+`Kind.Rank` (explicit 2, unmarked 1, clean 0). A word like "Clean" only counts as a marker inside brackets, as a
+part between " - ", as a token of a scene name (`Artist-Album-CLEAN-WEB-2020-GRP`) or in phrases like "clean
+version" / "radio edit"; "Clean Bandit" and an album called "Clean" are no markers, and nothing is read from a title when the wanted
+artist or title contains a marker word itself. Titles with both an explicit and a clean marker count as unmarked.
+
+- **Search**: the profile switch **"Explicit-Versionen bevorzugen"** (`quality_profiles.prefer_explicit`, on by default
+  also for existing profiles, migration `0022`) subtracts 10000 from the score of a release marked clean/edited/censored
+  and adds 40 for one marked explicit. 10000 is more than all format steps together, so a clean release is
+  **not rejected** but only chosen when no other acceptable release exists (a lone clean release is still downloaded). The
+  manual search shows an "Explicit" / "Clean" tag.
+- **Import**: among releases of a release group that fit the files equally, `importer.Prefer` ranks explicit before
+  unmarked before clean (after "the release the files are tagged with", which still wins: the files are what they are).
+  `metadata.BestRelease` (matching library albums) does the same for releases of one group whose scores differ by less than 0.005.
+  A clean release never wins over an explicit one at equal fit; a clearly better fit still wins.
+- **Songs**: `pickRelease` (the album a song is shown with) picks the explicit release after the tier, before the date.
+- **Upgrades**: with the profile switch on, a library album whose **title** says clean/edited/censored
+  ("Album (Clean Version)") counts as an upgrade candidate even when it meets the cutoff (it still needs "Look for upgrades" for
+  the automatic hourly round; admins can always ask by hand). Only a result marked explicit, in the same or a better
+  format, replaces it (the import accepts it for the same reason). The album page says "Clean-Version: eine Explicit-Version wird gesucht".
+- **Not affected**: new releases, the radar and the catalog work with release groups, where there is no edition to choose.
+
+Limits: the scanner keeps neither the MusicBrainz release nor tags such as `ITUNESADVISORY`/`rtng`, so a clean album is
+only recognized by its title. Reading those tags (and storing the result per album) would be the next step. The
+whole-library upgrade round (`upgrades.library`) does not look for clean albums.
+
 ### The job
 
 `Service.Run` (started from `cmd/fjolka`) loops: poll downloads, then search one due album.
