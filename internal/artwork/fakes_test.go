@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
@@ -47,6 +48,10 @@ type fakes struct {
 	hits map[string]int
 	// failCAA makes Cover Art Archive lookups answer 500.
 	failCAA bool
+	// failMB makes MusicBrainz answer 503 (busy).
+	failMB bool
+	// failApple makes the Apple Music search answer 500.
+	failApple bool
 }
 
 func (f *fakes) count(prefix string) int {
@@ -80,6 +85,31 @@ func newFakes(t *testing.T) *fakes {
 		f.mu.Unlock()
 		path := r.URL.Path
 		switch {
+		case path == "/ws/2/release" && f.failMB:
+			http.Error(w, "server busy", http.StatusServiceUnavailable)
+		case strings.HasPrefix(path, "/release-group/"):
+			if f.failCAA {
+				http.Error(w, "boom", http.StatusInternalServerError)
+				return
+			}
+			if strings.TrimPrefix(path, "/release-group/") != rgDamn {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(f.caaJSON(rgDamn, "group")))
+		case path == "/search":
+			if f.failApple {
+				http.Error(w, "boom", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			_, _ = fmt.Fprintf(w, `{"resultCount":3,"results":[
+			 {"wrapperType":"collection","collectionType":"Album","collectionId":1,"collectionName":"A (Deluxe Edition)","artistName":"Artist A",
+			  "artworkUrl100":"%[1]s/img/apple1/100x100bb.jpg","collectionExplicitness":"cleaned","releaseDate":"2014-03-04T08:00:00Z"},
+			 {"wrapperType":"collection","collectionType":"Album","collectionId":2,"collectionName":"Other","artistName":"Artist A",
+			  "artworkUrl100":"%[1]s/img/apple2/100x100bb.jpg","collectionExplicitness":"notExplicit","releaseDate":"2015-01-01T08:00:00Z"},
+			 {"wrapperType":"collection","collectionType":"Album","collectionId":3,"collectionName":"A","artistName":"Artist A",
+			  "artworkUrl100":"%[1]s/img/apple3/100x100bb.jpg","collectionExplicitness":"explicit","releaseDate":"2014-03-04T08:00:00Z"}]}`, f.URL)
 		case path == "/ws/2/release":
 			switch r.URL.Query().Get("release-group") {
 			case rgDamn:
@@ -138,7 +168,7 @@ func newFakes(t *testing.T) *fakes {
 
 func (f *fakes) finder(key string) *Finder {
 	return &Finder{
-		MB:     musicbrainz.New(musicbrainz.Options{BaseURL: f.URL}),
+		MB:     musicbrainz.New(musicbrainz.Options{BaseURL: f.URL, Retries: 1, Backoff: time.Millisecond}),
 		CAA:    NewCAA(f.URL, "test"),
 		Fanart: NewFanart(f.URL, key, "test"),
 	}

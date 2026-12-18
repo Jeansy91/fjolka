@@ -9,6 +9,7 @@ import (
 
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/logsafe"
+	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
 
 // artFail maps errors of the artwork service to HTTP answers.
@@ -25,14 +26,33 @@ func (s *Server) artFail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, artwork.ErrNoCache), errors.Is(err, artwork.ErrNotImage):
 		s.log.Warn("artwork failed", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
 		writeError(w, http.StatusBadGateway, "the cover could not be stored")
+	case errors.Is(err, artwork.ErrBadSource):
+		writeError(w, http.StatusBadRequest, "unknown cover source")
 	default:
 		if r.Context().Err() != nil {
 			return // client went away
 		}
-		// Network trouble with MusicBrainz, the Cover Art Archive or fanart.tv.
+		// Network trouble with MusicBrainz, the Cover Art Archive, Apple Music or fanart.tv.
 		s.log.Warn("artwork lookup failed", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
-		writeError(w, http.StatusBadGateway, "online cover lookup failed")
+		status, code, msg := lookupError(err)
+		writeCode(w, status, code, msg, nil)
 	}
+}
+
+// Codes of failed online lookups, read by the web app.
+const (
+	// codeMusicBrainzBusy: MusicBrainz stayed busy (503/429) through all retries.
+	codeMusicBrainzBusy = "musicbrainz_busy"
+	// codeLookupFailed: any other network trouble with a cover source.
+	codeLookupFailed = "lookup_failed"
+)
+
+// lookupError maps the error of an online cover lookup to a status, code and message.
+func lookupError(err error) (int, string, string) {
+	if errors.Is(err, musicbrainz.ErrUnavailable) {
+		return http.StatusServiceUnavailable, codeMusicBrainzBusy, "musicbrainz is busy, try again later"
+	}
+	return http.StatusBadGateway, codeLookupFailed, "online cover lookup failed"
 }
 
 type candidateJSON struct {
@@ -41,14 +61,35 @@ type candidateJSON struct {
 	Preview string `json:"previewUrl"`
 }
 
+type failedSource struct {
+	Source string `json:"source"`
+	Code   string `json:"code"`
+}
+
 // coverCandidates lists the covers an album could have, fetched live.
+//
+//	GET /api/albums/{id}/cover/candidates[?source=local|caa|apple|fanart]
+//	→ {"mode", "online", "fanart", "apple", "source", "available", "reason", "candidates", "failed"}
+//
+// With ?source only that source is asked: "available" is false with a
+// "reason" ("offline", "no_release_group", "no_key", "disabled") when it can't
+// be, and a failing lookup answers with an error whose "code" is
+// "musicbrainz_busy" or "lookup_failed", so the other sources are not
+// affected. Without ?source all sources are asked; a failing one is listed
+// in "failed" ([{"source", "code"}]) and the rest is returned.
 func (s *Server) coverCandidates(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok || s.art == nil {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	l, err := s.art.Candidates(r.Context(), id)
+	var l artwork.List
+	var err error
+	if src := r.URL.Query().Get("source"); src != "" {
+		l, err = s.art.SourceCandidates(r.Context(), id, src)
+	} else {
+		l, err = s.art.Candidates(r.Context(), id)
+	}
 	if err != nil {
 		s.artFail(w, r, err)
 		return
@@ -57,8 +98,21 @@ func (s *Server) coverCandidates(w http.ResponseWriter, r *http.Request) {
 		Mode       string          `json:"mode"`
 		Online     bool            `json:"online"`
 		Fanart     bool            `json:"fanart"`
+		Apple      bool            `json:"apple"`
+		Source     string          `json:"source"`
+		Available  bool            `json:"available"`
+		Reason     string          `json:"reason"`
+		Failed     []failedSource  `json:"failed"`
 		Candidates []candidateJSON `json:"candidates"`
-	}{Mode: l.Mode, Online: l.Online, Fanart: l.Fanart, Candidates: make([]candidateJSON, 0, len(l.Candidates))}
+	}{
+		Mode: l.Mode, Online: l.Online, Fanart: l.Fanart, Apple: l.Apple, Source: l.Source, Available: l.Available, Reason: l.Reason,
+		Failed: []failedSource{}, Candidates: make([]candidateJSON, 0, len(l.Candidates)),
+	}
+	for _, f := range l.Failed {
+		s.log.Warn("cover lookup failed", "source", f.Source, "err", logsafe.Err(f.Err))
+		_, code, _ := lookupError(f.Err)
+		out.Failed = append(out.Failed, failedSource{Source: f.Source, Code: code})
+	}
 	base := "/api/albums/" + strconv.FormatInt(id, 10) + "/cover/candidates/"
 	for _, c := range l.Candidates {
 		out.Candidates = append(out.Candidates, candidateJSON{Candidate: c, Preview: base + c.ID + "/preview"})

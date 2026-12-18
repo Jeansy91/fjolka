@@ -24,6 +24,8 @@ type Finder struct {
 	CAA *CAA
 	// Fanart is optional; without a key it finds nothing.
 	Fanart *Fanart
+	// Apple is optional (nil = off); only the manual picker uses it.
+	Apple *Apple
 	// MaxReleases defaults to DefaultMaxReleases.
 	MaxReleases int
 	Log         *slog.Logger
@@ -35,27 +37,77 @@ type Query struct {
 	ReleaseGroup string
 	// Release is the release the album is matched to; its images win ties.
 	Release string
+	// Artist and Title name the album for sources that search by name
+	// (Apple Music).
+	Artist, Title string
 }
 
-// Find returns the candidates for a release group, best first (see Rank).
-// It lists the releases of the group at MusicBrainz, asks the Cover Art
-// Archive for the front images of the best-ranked ones (one request after
-// the other, at most MaxReleases) and adds fanart.tv covers when a key is set.
+// Find returns the candidates of the automatic job for a release group, best
+// first (see Rank): the Cover Art Archive (FindCAA) and, with a key,
+// fanart.tv (FindFanart). Apple Music is deliberately not asked here: it
+// matches by name only and is offered in the manual picker (FindApple).
+//
+// A failed source doesn't hide the others; only when nothing was found and a
+// lookup failed is that error returned, so the album is tried again instead
+// of being remembered as "no art".
 func (f *Finder) Find(ctx context.Context, q Query) ([]Candidate, error) {
+	out, firstErr := f.FindCAA(ctx, q)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	fan, err := f.FindFanart(ctx, q)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	out = append(out, fan...)
+	if firstErr == nil {
+		firstErr = err
+	}
+	if len(out) == 0 && firstErr != nil {
+		return nil, firstErr
+	}
+	Rank(out)
+	return out, nil
+}
+
+// FindCAA lists the releases of the group at MusicBrainz and asks the Cover
+// Art Archive for the front images of the best-ranked ones (one request after
+// the other, at most MaxReleases). When MusicBrainz fails (other than not
+// knowing the group), the front image the Cover Art Archive has chosen for
+// the whole release group is returned instead, without release information;
+// only if that fails too, the MusicBrainz error is returned.
+func (f *Finder) FindCAA(ctx context.Context, q Query) ([]Candidate, error) {
 	var out []Candidate
 	var firstErr error
-	fail := func(err error) {
-		if firstErr == nil {
-			firstErr = err
-		}
-	}
 
 	rels, err := f.MB.ReleasesOfGroup(ctx, q.ReleaseGroup)
 	switch {
 	case errors.Is(err, musicbrainz.ErrNotFound):
 		rels = nil
 	case err != nil:
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if f.Log != nil {
+			f.Log.Warn("musicbrainz release list failed, trying the cover art archive by release group", "err", err)
+		}
+		fronts, gerr := f.CAA.GroupFronts(ctx, q.ReleaseGroup)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if gerr != nil || len(fronts) == 0 {
+			// Nothing known about the group's art; the MusicBrainz error is the
+			// real reason, and the album must be tried again later.
+			return nil, err
+		}
+		for i, im := range fronts {
+			if i >= maxPerRelease {
+				break
+			}
+			out = append(out, caaCandidate(im, musicbrainz.Release{}, q))
+		}
+		Rank(out)
+		return out, nil
 	}
 	for _, rel := range pickReleases(rels, q.Release, f.maxReleases()) {
 		fronts, err := f.CAA.Fronts(ctx, rel.ID)
@@ -67,7 +119,9 @@ func (f *Finder) Find(ctx context.Context, q Query) ([]Candidate, error) {
 				if f.Log != nil {
 					f.Log.Warn("cover art archive lookup failed", "release", rel.ID, "err", err)
 				}
-				fail(err)
+				if firstErr == nil {
+					firstErr = err
+				}
 				continue
 			}
 		}
@@ -75,37 +129,59 @@ func (f *Finder) Find(ctx context.Context, q Query) ([]Candidate, error) {
 			if i >= maxPerRelease {
 				break
 			}
-			out = append(out, Candidate{
-				ID: MakeID(SourceCAA, im.URL), Source: SourceCAA, URL: im.URL, PreviewURL: im.Preview,
-				Width: im.Width, Height: im.Width,
-				ReleaseMBID: rel.ID, Country: rel.Country, Date: rel.Date, Disambiguation: rel.Disambiguation, Status: rel.Status,
-				Comment: im.Comment, Approved: im.Approved,
-				Clean: CleanOf(rel.Disambiguation, im.Comment), Mine: strings.EqualFold(rel.ID, q.Release),
-			})
+			out = append(out, caaCandidate(im, rel, q))
 		}
 	}
-
-	if f.Fanart.Enabled() {
-		covers, err := f.Fanart.AlbumCovers(ctx, q.ReleaseGroup)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if f.Log != nil {
-				f.Log.Warn("fanart.tv lookup failed", "err", err)
-			}
-			fail(err)
-		}
-		for _, c := range covers {
-			out = append(out, Candidate{
-				ID: MakeID(SourceFanart, c.URL), Source: SourceFanart, URL: c.URL, PreviewURL: fanartPreview(c.URL), Likes: c.Likes,
-			})
-		}
-	}
-	// A failed lookup that left us with nothing is an error, so the album is
-	// tried again instead of being remembered as "no art".
 	if len(out) == 0 && firstErr != nil {
 		return nil, firstErr
+	}
+	Rank(out)
+	return out, nil
+}
+
+func caaCandidate(im Image, rel musicbrainz.Release, q Query) Candidate {
+	return Candidate{
+		ID: MakeID(SourceCAA, im.URL), Source: SourceCAA, URL: im.URL, PreviewURL: im.Preview,
+		Width: im.Width, Height: im.Width,
+		ReleaseMBID: rel.ID, Country: rel.Country, Date: rel.Date, Disambiguation: rel.Disambiguation, Status: rel.Status,
+		Comment: im.Comment, Approved: im.Approved,
+		Clean: CleanOf(rel.Disambiguation, im.Comment), Mine: rel.ID != "" && strings.EqualFold(rel.ID, q.Release),
+	}
+}
+
+// FindFanart returns the fanart.tv covers of the release group, ranked. It
+// finds nothing without a key.
+func (f *Finder) FindFanart(ctx context.Context, q Query) ([]Candidate, error) {
+	if !f.Fanart.Enabled() {
+		return nil, nil
+	}
+	covers, err := f.Fanart.AlbumCovers(ctx, q.ReleaseGroup)
+	if err != nil {
+		if ctx.Err() == nil && f.Log != nil {
+			f.Log.Warn("fanart.tv lookup failed", "err", err)
+		}
+		return nil, err
+	}
+	var out []Candidate
+	for _, c := range covers {
+		out = append(out, Candidate{
+			ID: MakeID(SourceFanart, c.URL), Source: SourceFanart, URL: c.URL, PreviewURL: fanartPreview(c.URL), Likes: c.Likes,
+		})
+	}
+	Rank(out)
+	return out, nil
+}
+
+// FindApple searches Apple Music by artist and album title (Query.Artist and
+// Query.Title), ranked. It needs no release group and finds nothing when the
+// source is switched off.
+func (f *Finder) FindApple(ctx context.Context, q Query) ([]Candidate, error) {
+	out, err := f.Apple.Albums(ctx, q.Artist, q.Title)
+	if err != nil {
+		if ctx.Err() == nil && f.Log != nil {
+			f.Log.Warn("apple music lookup failed", "err", err)
+		}
+		return nil, err
 	}
 	Rank(out)
 	return out, nil

@@ -310,3 +310,98 @@ func TestArtworkPermissions(t *testing.T) {
 		t.Errorf("run while offline: %d", res.StatusCode)
 	}
 }
+
+func TestArtworkCandidatesPerSource(t *testing.T) {
+	// MusicBrainz and the Cover Art Archive are busy; Apple Music works.
+	var fake *httptest.Server
+	fake = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/ws/2/release":
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+		case strings.HasPrefix(r.URL.Path, "/release"):
+			http.Error(w, "boom", http.StatusInternalServerError)
+		case r.URL.Path == "/search":
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			_, _ = fmt.Fprintf(w, `{"resultCount":1,"results":[{"wrapperType":"collection","collectionType":"Album","collectionName":"Album 3",
+			 "artistName":"Sigur Rós","artworkUrl100":"%s/img/apple/100x100bb.jpg","collectionExplicitness":"notExplicit","releaseDate":"2012-05-01T07:00:00Z"}]}`, fake.URL)
+		case strings.HasPrefix(r.URL.Path, imgPrefix):
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(testPNG(90))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer fake.Close()
+	srv, pool := setupWith(t, func(d *Deps, pool *pgxpool.Pool, log *slog.Logger) {
+		d.Artwork = artwork.New(artwork.Options{
+			Pool: pool, Settings: settings.New(pool), Dir: t.TempDir(), Online: true, Log: log,
+			Finder: &artwork.Finder{
+				MB:     musicbrainz.New(musicbrainz.Options{BaseURL: fake.URL, Retries: 1, Backoff: time.Millisecond}),
+				CAA:    artwork.NewCAA(fake.URL, "test"),
+				Fanart: artwork.NewFanart("", "", "test"),
+				Apple:  artwork.NewApple(fake.URL, "de", "test"),
+			},
+		})
+	})
+	loginAdmin(t, srv)
+	ctx := context.Background()
+	var id int64
+	if err := pool.QueryRow(ctx, `SELECT id FROM albums WHERE title = 'Album 3'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE albums SET release_group_mbid = $2 WHERE id = $1`, id, testRG); err != nil {
+		t.Fatal(err)
+	}
+	base := fmt.Sprintf("%s/api/albums/%d/cover/candidates", srv.URL, id)
+
+	type listJSON struct {
+		Mode, Source, Reason string
+		Online, Fanart       bool
+		Apple, Available     bool
+		Failed               []struct{ Source, Code string }
+		Candidates           []struct {
+			ID, Source, PreviewURL, Country string
+			Clean                           *bool
+		}
+	}
+	var l listJSON
+	getJSON(t, base+"?source=local", &l)
+	if l.Source != "local" || !l.Available || len(l.Candidates) != 1 || l.Candidates[0].ID != "local" || !l.Apple || l.Fanart {
+		t.Errorf("local: %+v", l)
+	}
+
+	// The failing source answers with a code the web app can read.
+	res := get(t, base+"?source=caa", nil)
+	var e struct{ Error, Code string }
+	if err := jsonBody(res, &e); err != nil || res.StatusCode != http.StatusServiceUnavailable || e.Code != "musicbrainz_busy" {
+		t.Errorf("caa: %d %+v %v", res.StatusCode, e, err)
+	}
+
+	l = listJSON{}
+	getJSON(t, base+"?source=apple", &l)
+	if l.Source != "apple" || !l.Available || len(l.Candidates) != 1 || l.Candidates[0].Country != "DE" || !strings.HasPrefix(l.Candidates[0].ID, "apple-") {
+		t.Fatalf("apple: %+v", l)
+	}
+	if pv := get(t, srv.URL+l.Candidates[0].PreviewURL, nil); pv.StatusCode != 200 || !strings.HasPrefix(pv.Header.Get("Content-Type"), "image/") {
+		t.Errorf("apple preview: %d", pv.StatusCode)
+	}
+
+	l = listJSON{}
+	getJSON(t, base+"?source=fanart", &l)
+	if l.Available || l.Reason != "no_key" || len(l.Candidates) != 0 {
+		t.Errorf("fanart: %+v", l)
+	}
+	if res := get(t, base+"?source=bogus", nil); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("bogus source: %d", res.StatusCode)
+	}
+
+	// Without ?source: what worked, plus the failed source.
+	l = listJSON{}
+	getJSON(t, base, &l)
+	if len(l.Failed) != 1 || l.Failed[0].Source != "caa" || l.Failed[0].Code != "musicbrainz_busy" {
+		t.Errorf("failed: %+v", l.Failed)
+	}
+	if len(l.Candidates) != 2 {
+		t.Errorf("combined list: %+v", l.Candidates)
+	}
+}

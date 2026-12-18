@@ -1,9 +1,10 @@
 <script lang="ts">
   // Admin dialog to choose an album's cover: the cover from the music folder
-  // and online candidates (clean editions first), or "Automatic".
+  // and the online sources (clean editions first), or "Automatic". Every
+  // source is asked on its own, so a slow or failing one doesn't hide the rest.
   import { onMount } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
-  import { api, type CoverCandidate, type CoverCandidates } from "../lib/api";
+  import { api, ApiError, type CoverCandidate, type CoverCandidates, type CoverSource } from "../lib/api";
   import { covers } from "../lib/covers.svelte";
   import { toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
@@ -11,41 +12,68 @@
   let {
     albumId,
     title,
-    hasRelease,
     onclose,
     onchanged,
   }: {
     albumId: number;
     title: string;
-    /** Whether the album has a MusicBrainz release group (otherwise only the local cover exists). */
-    hasRelease: boolean;
+    /** Kept for callers that still pass it; the server says per source whether a release group is needed. */
+    hasRelease?: boolean;
     onclose: () => void;
     onchanged: (change: { coverRev: number; hasCover: boolean }) => void;
   } = $props();
 
+  /** The order of the sections. */
+  const SOURCES: CoverSource[] = ["local", "caa", "apple", "fanart"];
+
+  type Section = { status: "loading" | "done" | "error"; data?: CoverCandidates; code?: string };
+
   let dialog: HTMLDialogElement;
-  let data = $state<CoverCandidates | null>(null);
-  let failed = $state(false);
+  let sections = $state<Record<CoverSource, Section>>({
+    local: { status: "loading" },
+    caa: { status: "loading" },
+    apple: { status: "loading" },
+    fanart: { status: "loading" },
+  });
   let busy = $state(false);
+  /** Preview state by candidate ID: absent while loading. */
+  let previews = $state<Record<string, "ok" | "error">>({});
+  const controllers: Partial<Record<CoverSource, AbortController>> = {};
+
+  function load(source: CoverSource) {
+    controllers[source]?.abort();
+    const ctrl = new AbortController();
+    controllers[source] = ctrl;
+    sections[source] = { status: "loading" };
+    api
+      .coverCandidates(albumId, source, ctrl.signal)
+      .then((data) => (sections[source] = { status: "done", data }))
+      .catch((e) => {
+        if (e?.name === "AbortError") return;
+        sections[source] = { status: "error", code: e instanceof ApiError ? e.code : undefined };
+      });
+  }
 
   onMount(() => {
     dialog.showModal();
-    const ctrl = new AbortController();
-    api
-      .coverCandidates(albumId, ctrl.signal)
-      .then((d) => (data = d))
-      .catch((e) => {
-        if (e.name !== "AbortError") failed = true;
-      });
-    return () => ctrl.abort();
+    for (const s of SOURCES) load(s);
+    return () => {
+      for (const c of Object.values(controllers)) c?.abort();
+    };
   });
 
-  const sourceName = (c: CoverCandidate) =>
-    c.source === "local" ? m.cover_source_local() : c.source === "caa" ? m.cover_source_caa() : m.cover_source_fanart();
+  const sourceName = (s: CoverSource) =>
+    s === "local"
+      ? m.cover_source_local()
+      : s === "caa"
+        ? m.cover_source_caa()
+        : s === "apple"
+          ? m.cover_source_apple()
+          : m.cover_source_fanart();
 
   function caption(c: CoverCandidate): string {
     const place = [c.country, c.date?.slice(0, 4)].filter(Boolean).join(" ");
-    return [sourceName(c), place].filter(Boolean).join(" · ");
+    return [sourceName(c.source), place].filter(Boolean).join(" · ");
   }
 
   async function choose(pick: { candidate: string } | { source: "local" | "auto" }) {
@@ -63,14 +91,42 @@
     }
   }
 
-  const online = $derived(data?.candidates.filter((c) => c.source !== "local") ?? []);
-  const note = $derived(
-    !data ? "" : !data.online ? m.cover_offline() : !hasRelease ? m.cover_no_group() : online.length === 0 ? m.cover_none_online() : "",
-  );
+  // What the first answer says about the album and the server.
+  const meta = $derived(SOURCES.map((s) => sections[s].data).find((d) => d !== undefined));
+  const offline = $derived(meta !== undefined && !meta.online);
+
+  function visible(s: CoverSource): boolean {
+    if (s === "local") return true;
+    if (offline) return false;
+    const sec = sections[s];
+    if (s === "fanart") return sec.status === "error" || (meta?.fanart ?? false);
+    if (s === "apple") return meta ? meta.apple : true;
+    return true;
+  }
+
+  const shown = $derived(SOURCES.filter(visible));
+  const searching = $derived(shown.filter((s) => s !== "local" && sections[s].status === "loading").map(sourceName));
+
+  function errorText(code: string | undefined): string {
+    return code === "musicbrainz_busy" ? m.cover_busy() : m.cover_lookup_failed();
+  }
+
+  function reasonText(reason: string): string {
+    return reason === "no_release_group" ? m.cover_no_group() : reason === "offline" ? m.cover_offline() : "";
+  }
+
+  const count = (n: number) => (n === 1 ? m.cover_count_one() : m.cover_count_other({ count: String(n) }));
 
   // Close when the backdrop is clicked.
   function backdrop(e: MouseEvent) {
     if (e.target === dialog) dialog.close();
+  }
+
+  // An image that was cached may be complete before the load handler is attached.
+  function track(id: string) {
+    return (img: HTMLImageElement) => {
+      if (img.complete && img.naturalWidth > 0) previews[id] = "ok";
+    };
   }
 </script>
 
@@ -87,44 +143,98 @@
   <div class="body">
     <p class="muted hint">{m.cover_picker_hint()}</p>
 
-    <button type="button" class="auto" class:on={data?.mode === "auto"} aria-pressed={data?.mode === "auto"} disabled={busy || !data} onclick={() => choose({ source: "auto" })}>
+    <div class="progress muted" class:on={searching.length > 0} role="status" aria-live="polite">
+      {#if searching.length}
+        <span class="spinner" aria-hidden="true"></span>
+        <span>{m.cover_progress({ sources: searching.join(", ") })}</span>
+      {/if}
+    </div>
+
+    <button type="button" class="auto" class:on={meta?.mode === "auto"} aria-pressed={meta?.mode === "auto"} disabled={busy || !meta} onclick={() => choose({ source: "auto" })}>
       <strong>{m.cover_auto()}</strong>
       <span class="muted">{m.cover_auto_hint()}</span>
     </button>
 
-    {#if failed}
-      <p class="note" role="alert">{m.cover_error()}</p>
-    {:else if !data}
-      <p class="muted" role="status">{m.cover_loading()}</p>
-    {:else}
-      {#if note}<p class="muted" role="status">{note}</p>{/if}
-      <ul class="grid">
-        {#each data.candidates as c (c.id)}
-          {@const text = caption(c)}
-          <li>
-            <button
-              type="button"
-              class="pick"
-              class:current={c.current}
-              aria-pressed={c.current}
-              aria-label={m.cover_pick({ caption: text })}
-              disabled={busy}
-              onclick={() => choose(c.source === "local" ? { source: "local" } : { candidate: c.id })}
-            >
-              <span class="art">
-                <img src={c.previewUrl} alt="" loading="lazy" decoding="async" />
-                {#if c.clean === true}<span class="badge clean">{m.cover_badge_clean()}</span>{/if}
-                {#if c.clean === false}<span class="badge explicit">{m.cover_badge_explicit()}</span>{/if}
-                {#if c.current}<span class="badge now">{m.cover_current()}</span>{/if}
-              </span>
-              <span class="cap">{text}</span>
-              {#if c.disambiguation}<span class="cap muted">{c.disambiguation}</span>{/if}
-              {#if c.width && c.height}<span class="cap muted num">{m.cover_size({ width: String(c.width), height: String(c.height) })}</span>{/if}
-            </button>
-          </li>
-        {/each}
-      </ul>
-    {/if}
+    {#if offline}<p class="note" role="status">{m.cover_offline()}</p>{/if}
+
+    {#each shown as source (source)}
+      {@const sec = sections[source]}
+      {@const list = sec.data?.candidates ?? []}
+      {@const unavailable = sec.data && !sec.data.available}
+      <section class="source" aria-labelledby="cover-src-{source}" aria-busy={sec.status === "loading"}>
+        <div class="sec-head">
+          <h3 id="cover-src-{source}">{sourceName(source)}</h3>
+          <span class="status muted">
+            {#if sec.status === "loading"}
+              <span class="spinner" aria-hidden="true"></span>{m.cover_searching()}
+            {:else if sec.status === "done" && !unavailable && list.length > 0}
+              {count(list.length)}
+            {/if}
+          </span>
+        </div>
+
+        {#if sec.status === "error"}
+          <div class="fail" role="alert">
+            <span>{errorText(sec.code)}</span>
+            <button type="button" class="retry" onclick={() => load(source)}>{m.cover_retry()}</button>
+          </div>
+        {:else if sec.status === "loading"}
+          <ul class="grid" aria-hidden="true">
+            {#each [0, 1, 2, 3] as n (n)}
+              <li class="skeleton">
+                <span class="art ph"></span>
+                <span class="bar ph"></span>
+                <span class="bar short ph"></span>
+              </li>
+            {/each}
+          </ul>
+        {:else if unavailable}
+          <p class="muted line">{reasonText(sec.data?.reason ?? "")}</p>
+        {:else if list.length === 0}
+          <p class="muted line">{m.cover_nothing()}</p>
+        {:else}
+          <ul class="grid">
+            {#each list as c (c.id)}
+              {@const text = caption(c)}
+              <li>
+                <button
+                  type="button"
+                  class="pick"
+                  class:current={c.current}
+                  aria-pressed={c.current}
+                  aria-label={m.cover_pick({ caption: text })}
+                  disabled={busy}
+                  onclick={() => choose(c.source === "local" ? { source: "local" } : { candidate: c.id })}
+                >
+                  <span class="art" class:ph={!previews[c.id]}>
+                    {#if previews[c.id] === "error"}
+                      <span class="missing muted">{m.cover_preview_missing()}</span>
+                    {:else}
+                      <img
+                        src={c.previewUrl}
+                        alt=""
+                        class:on={previews[c.id] === "ok"}
+                        loading="lazy"
+                        decoding="async"
+                        onload={() => (previews[c.id] = "ok")}
+                        onerror={() => (previews[c.id] = "error")}
+                        {@attach track(c.id)}
+                      />
+                    {/if}
+                    {#if c.clean === true}<span class="badge clean">{m.cover_badge_clean()}</span>{/if}
+                    {#if c.clean === false}<span class="badge explicit">{m.cover_badge_explicit()}</span>{/if}
+                    {#if c.current}<span class="badge now">{m.cover_current()}</span>{/if}
+                  </span>
+                  <span class="cap">{text}</span>
+                  {#if c.disambiguation}<span class="cap muted">{c.disambiguation}</span>{/if}
+                  {#if c.width && c.height}<span class="cap muted num">{m.cover_size({ width: String(c.width), height: String(c.height) })}</span>{/if}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+    {/each}
   </div>
 </dialog>
 
@@ -181,9 +291,91 @@
     flex-direction: column;
     gap: 14px;
   }
+  .body > * {
+    flex-shrink: 0;
+  }
   .hint,
   .body > p {
     margin: 0;
+  }
+  .progress {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+  }
+  /* The live region stays in the page when empty, without taking room. */
+  .progress:not(.on) {
+    margin-top: -14px;
+  }
+  .spinner {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid var(--fj-track);
+    border-top-color: var(--fj-text);
+    animation: spin 0.9s linear infinite;
+    flex-shrink: 0;
+    display: inline-block;
+    vertical-align: -2px;
+    margin-right: 6px;
+  }
+  .progress .spinner {
+    margin-right: 0;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .source {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  h3 {
+    font-size: 17px;
+    font-weight: 700;
+    margin: 0;
+  }
+  .status {
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .line {
+    margin: 0;
+    font-size: 14px;
+  }
+  .fail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    background: var(--fj-tint);
+    padding: 8px 8px 8px 14px;
+    border-radius: 12px;
+    font-size: 14px;
+  }
+  .retry {
+    min-height: 36px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 18px;
+    background: var(--fj-surface);
+    color: var(--fj-text);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .retry:hover,
+  .retry:focus-visible {
+    background: var(--fj-bg);
   }
   .note {
     background: var(--fj-tint);
@@ -200,14 +392,12 @@
     padding: 10px 18px;
     border: 0;
     border-radius: 16px;
-    background: transparent;
-    box-shadow: 0 0 0 1px var(--fj-line);
+    background: var(--fj-bg);
     text-align: left;
     color: var(--fj-text);
   }
   .auto.on {
     background: var(--fj-tint);
-    box-shadow: 0 0 0 2px var(--fj-text);
   }
   .auto:disabled,
   .pick:disabled {
@@ -238,9 +428,14 @@
   .pick:focus-visible {
     background: var(--fj-bg);
   }
-  .pick.current {
+  /* The current cover: flat tint fill (plus the "Current" badge), no outline. */
+  .pick.current,
+  .pick.current:hover,
+  .pick.current:focus-visible {
     background: var(--fj-tint);
-    box-shadow: 0 0 0 2px var(--fj-text);
+  }
+  .pick.current .cap:first-of-type {
+    font-weight: 600;
   }
   .art {
     position: relative;
@@ -256,6 +451,68 @@
     height: 100%;
     object-fit: cover;
     display: block;
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+  .art img.on {
+    opacity: 1;
+  }
+  .missing {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    text-align: center;
+    font-size: 13px;
+  }
+  /* Flat placeholder with a soft light sweep while something loads. */
+  .ph {
+    position: relative;
+    overflow: hidden;
+    background: var(--fj-track);
+  }
+  .ph::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--fj-text) 9%, transparent), transparent);
+    transform: translateX(-100%);
+    animation: shimmer 1.4s ease-in-out infinite;
+    pointer-events: none;
+  }
+  @keyframes shimmer {
+    to {
+      transform: translateX(100%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ph::after {
+      animation: none;
+      display: none;
+    }
+    .spinner {
+      animation: none;
+    }
+  }
+  .skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px;
+  }
+  .skeleton .art {
+    margin-bottom: 2px;
+  }
+  .bar {
+    display: block;
+    height: 12px;
+    width: 80%;
+    border-radius: 6px;
+  }
+  .bar.short {
+    width: 50%;
   }
   .badge {
     position: absolute;
@@ -275,7 +532,6 @@
     top: 8px;
     background: var(--fj-surface);
     color: var(--fj-text);
-    box-shadow: 0 0 0 1px var(--fj-line);
   }
   .badge.now {
     bottom: 8px;

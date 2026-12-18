@@ -84,7 +84,7 @@ type Service struct {
 	mu      sync.Mutex
 	st      Status
 	after   func(context.Context)
-	cache   map[int64]cached
+	cache   map[cacheKey]cached
 
 	processed, queued, chosen, clean, failed atomic.Int64
 }
@@ -108,7 +108,7 @@ func New(o Options) *Service {
 		}
 	}
 	return &Service{pool: o.Pool, finder: o.Finder, set: o.Settings, dir: o.Dir, online: o.Online, log: o.Log, http: hc, ua: userAgent(o.Version),
-		cache: map[int64]cached{}}
+		cache: map[cacheKey]cached{}}
 }
 
 // OnFinish sets a function that Start calls in the background after every

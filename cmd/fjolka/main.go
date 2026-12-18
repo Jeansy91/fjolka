@@ -122,9 +122,13 @@ func run(log *slog.Logger) error {
 	mb := musicbrainz.New(musicbrainz.Options{BaseURL: cfg.MusicBrainzURL, Interval: interval, Version: version})
 	matcher := metadata.New(pool, mb, cfg.MetadataOnline, log)
 	fanart := artwork.NewFanart("", cfg.FanartKey, version)
+	var apple *artwork.Apple // manual cover picker only; nil = off
+	if cfg.AppleMusic {
+		apple = artwork.NewApple(cfg.AppleMusicURL, cfg.AppleMusicCountry, version)
+	}
 	art := artwork.New(artwork.Options{
 		Pool: pool, Settings: settings.New(pool), Dir: subdir(cfg.CacheDir, "artwork"), Online: cfg.MetadataOnline, Log: log, Version: version,
-		Finder: &artwork.Finder{MB: mb, CAA: artwork.NewCAA(cfg.CoverArtURL, version), Fanart: fanart, Log: log},
+		Finder: &artwork.Finder{MB: mb, CAA: artwork.NewCAA(cfg.CoverArtURL, version), Fanart: fanart, Apple: apple, Log: log},
 	})
 	info := artistinfo.New(artistinfo.Options{
 		Pool: pool, MB: mb, Fanart: fanart, Dir: subdir(cfg.CacheDir, "artists"), Online: cfg.MetadataOnline, Log: log,
