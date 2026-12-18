@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import io
+
+import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
@@ -78,3 +81,60 @@ def paste_logo(bg: np.ndarray, logo: Image.Image, corner: str, margin_frac: floa
     out = bg.copy()
     out[y : y + lh, x : x + lw] = np.asarray(logo)
     return out, (x, y, lw, lh)
+
+
+def _stretched_text(text: str, w: int, h: int, fill: int, bg: int, ink: float = 0.8) -> Image.Image:
+    """Bold letters in equal cells across w x h, like the monospaced-looking lettering of the real logo.
+
+    Every glyph is cropped to its ink and stretched to `ink` of its cell width, so the letters
+    repeat at a regular pitch with a gap between them (the trait the detector relies on).
+    """
+    font = ImageFont.load_default(size=160)
+    out = Image.new("L", (w, h), bg)
+    cell = w / len(text)
+    for i, ch in enumerate(text):
+        if ch == " ":
+            continue
+        probe = Image.new("L", (400, 400), bg)
+        ImageDraw.Draw(probe).text((40, 40), ch, font=font, fill=fill, stroke_width=3, stroke_fill=fill)
+        ys, xs = np.nonzero(np.asarray(probe) != bg)
+        glyph = probe.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
+        gw = max(2, min(int(cell * ink), int(glyph.width * h / glyph.height * 1.25)))  # an "I" stays narrow
+        out.paste(glyph.resize((gw, h), Image.LANCZOS), (int(i * cell + (cell - gw) / 2), 0))
+    return out
+
+
+def render_real_logo(width: int, aspect: float = 1.45, inverted: bool = False, blur: float = 0.7) -> Image.Image:
+    """A logo that resembles the real, small, soft one (not a copy of the artwork).
+
+    A black box without an inner border line; a white band across (almost) the full width
+    holds big condensed black "ADVISORY", a black band above holds spaced white "PARENTAL",
+    one below holds condensed white "EXPLICIT CONTENT". Slightly blurred, like a cover that
+    was scaled down to a few hundred pixels.
+    """
+    ss = 6
+    w = width * ss
+    h = int(w / aspect)
+    im = Image.new("L", (w, h), 0)
+    ins = int(0.035 * w)
+    ImageDraw.Draw(im).rectangle([ins, int(0.28 * h), w - ins - 1, int(0.69 * h)], fill=255)
+
+    def put(text, x0, x1, y0, y1, fill, bg, ink=0.8):
+        im.paste(_stretched_text(text, int((x1 - x0) * w), int((y1 - y0) * h), fill, bg, ink), (int(x0 * w), int(y0 * h)))
+
+    put("ADVISORY", 0.07, 0.93, 0.32, 0.65, 0, 255)
+    put("PARENTAL", 0.12, 0.88, 0.075, 0.215, 255, 0, 0.55)
+    put("EXPLICIT CONTENT", 0.08, 0.92, 0.76, 0.915, 255, 0, 0.8)
+    a = np.asarray(im.resize((width, int(round(width / aspect))), Image.LANCZOS), np.float32)
+    if blur > 0:
+        a = cv2.GaussianBlur(a, (0, 0), blur)
+    if inverted:
+        a = 255.0 - a
+    return Image.fromarray(np.repeat(np.clip(a, 0, 255).astype(np.uint8)[..., None], 3, axis=2))
+
+
+def jpeg(img: np.ndarray, quality: int = 60) -> np.ndarray:
+    """Round-trip an RGB array through JPEG."""
+    buf = io.BytesIO()
+    Image.fromarray(img).save(buf, "JPEG", quality=quality)
+    return np.asarray(Image.open(buf).convert("RGB"))

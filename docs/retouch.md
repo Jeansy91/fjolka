@@ -16,12 +16,15 @@ confirmation.
 
 ## What the service does
 
-- `POST /detect`: finds the logo by multi-scale template matching with a synthetic
-  template (both black and inverted logos), snaps the box to the real rectangle edges and
-  verifies its structure. Plain covers return no box.
+- `POST /detect`: finds the logo in two ways and keeps the better box. A multi-scale template
+  match with a synthetic template (black and inverted logos) snaps the box to the real rectangle
+  edges and verifies its structure. For the small, soft logo of real covers (no thin inner
+  border, blurred text) a second path looks for the dark / bright / dark band layout and the
+  regular rhythm of the lettering anywhere in the image, then fits the box to the white band.
+  Plain covers return no box.
 - `POST /inpaint?x&y&w&h`: removes the box with LaMa (ONNX Runtime, CPU only). To stay
   sharp it never shrinks the cover: it cuts a context window around the logo at native
-  resolution (scaled down only if the window is larger than 512 px), fills it, and pastes
+  resolution (scaled to 512 px if it is smaller or larger; small windows are scaled up, never padded, so no mirrored copy of the logo appears), fills it, and pastes
   back only the masked pixels with a 3 px feather. Every pixel outside the mask is
   byte-identical to the original.
 - `GET /health`: `ready` is false while the model is downloading.
@@ -98,9 +101,13 @@ a few seconds on a modern desktop CPU and roughly 5-10 s on a Raspberry Pi 5. Me
 - Anything hidden under the logo (text, a face, a pattern) can only be invented, not
   recovered. Complex or noisy backgrounds may look slightly smoother than the
   original grain.
-- Detection is tuned for the standard rectangular logo, black or inverted, usually in a
-  corner. Unusual redesigns or heavily recoloured logos may be missed, and you can
-  always decline a suggestion.
+- Detection is tuned for the standard rectangular logo, black or inverted, anywhere on the
+  cover. Unusual redesigns, heavily recoloured logos, logos cut off by the cover edge and very
+  small or very blurry ones (under about 35 px wide, or a grey, low-contrast mark) may be missed,
+  and you can always decline a suggestion. The box is fitted to the logo but can be a few pixels
+  loose on small covers.
+- To check detection on your own library run `python retouch/tools/evaluate.py covers/
+  --labels labels.json` (labels: `{"file.jpg": [x, y, w, h]}`, files not listed count as clean).
 
 ## Trying it by hand
 
