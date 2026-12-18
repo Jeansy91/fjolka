@@ -10,6 +10,10 @@ Pipeline:
 3. The refined box is verified structurally (aspect ratio, dark outer frame,
    bright inner border, dark/bright/dark band profile). The final score mixes
    the correlation and the structural checks.
+4. Real covers carry a small, soft logo without that inner border line, which this
+   template path cannot see. `bands.find` looks for it separately (band layout plus the
+   regular rhythm of the lettering, anywhere in the image). Its boxes are added when they do
+   not overlap a box from steps 1-3.
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from . import template
+from . import bands, template
 
 WORK_SIZE = 720  # longest side of the search image
 MIN_WIDTH_FRAC = 0.06
@@ -375,6 +379,16 @@ def detect(rgb_or_gray: np.ndarray, threshold: float = 0.6) -> list[Box]:
         x0, y0 = max(0, x), max(0, y)
         w, h = min(W, x + w) - x0, min(H, y + h) - y0
         b = Box(x0, y0, w, h, score)
+        if all(iou((b.x, b.y, b.w, b.h), (r.x, r.y, r.w, r.h)) < 0.3 for r in results):
+            results.append(b)
+    bscale = min(1.0, bands.WORK_SIZE / max(H, W))
+    bsmall = gray if bscale == 1.0 else cv2.resize(gray, (round(W * bscale), round(H * bscale)), interpolation=cv2.INTER_AREA)
+    for (bx, by, bw, bh), bscore in bands.find(bsmall.astype(np.float32)):
+        if bscore < threshold:
+            continue
+        x0, y0 = max(0, round(bx / bscale)), max(0, round(by / bscale))
+        x1, y1 = min(W, round((bx + bw) / bscale)), min(H, round((by + bh) / bscale))
+        b = Box(x0, y0, x1 - x0, y1 - y0, bscore)
         if all(iou((b.x, b.y, b.w, b.h), (r.x, r.y, r.w, r.h)) < 0.3 for r in results):
             results.append(b)
     results.sort(key=lambda b: -b.score)

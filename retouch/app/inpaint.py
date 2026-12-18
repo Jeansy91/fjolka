@@ -2,7 +2,7 @@
 
 The model works on 512x512 only. To keep sharpness we never shrink the whole
 cover: a square context window around the mask is cut at native resolution
-(padded to 512 when smaller, scaled down only when larger), and only the
+(scaled up to 512 when smaller, down only when larger), and only the
 masked pixels are pasted back into the untouched original.
 """
 
@@ -194,24 +194,35 @@ def _smooth_fix(rgb: np.ndarray, filled: np.ndarray, mask, off, side: int) -> np
     return out
 
 
+def _to_model_size(crop: np.ndarray, cm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Resize a square crop and its mask to the model size (down with AREA, up with CUBIC).
+
+    Small windows are scaled up instead of padded. Padding (reflect) puts a mirrored copy of the
+    logo next to the hole and LaMa copies it back as a ghost; edge padding leaves vertical streaks.
+    """
+    side = crop.shape[0]
+    interp = cv2.INTER_AREA if side > MODEL_SIZE else cv2.INTER_CUBIC
+    small = np.clip(cv2.resize(crop, (MODEL_SIZE, MODEL_SIZE), interpolation=interp), 0, 255).astype(np.uint8)
+    sm = cv2.resize(cm, (MODEL_SIZE, MODEL_SIZE), interpolation=cv2.INTER_NEAREST)
+    # Make sure the resized mask still covers the whole logo.
+    return small, cv2.dilate(sm, np.ones((3, 3), np.uint8))
+
+
 def _fill_window(engine, crop: np.ndarray, cm: np.ndarray) -> np.ndarray:
     """Run LaMa on a square crop (uint8 HxWx3) with mask `cm` (0/1). Returns float32 crop-sized fill."""
     side = crop.shape[0]
-    if side > MODEL_SIZE:
-        small = cv2.resize(crop, (MODEL_SIZE, MODEL_SIZE), interpolation=cv2.INTER_AREA)
-        sm = cv2.resize(cm, (MODEL_SIZE, MODEL_SIZE), interpolation=cv2.INTER_NEAREST)
-        # Make sure the downscaled mask still covers the whole logo.
-        sm = cv2.dilate(sm, np.ones((3, 3), np.uint8))
+    if side == MODEL_SIZE:
+        small, sm = crop, cm
     else:
-        pad = MODEL_SIZE - side
-        small = np.pad(crop, ((0, pad), (0, pad), (0, 0)), mode="reflect")
-        sm = np.pad(cm, ((0, pad), (0, pad)), mode="constant")
+        small, sm = _to_model_size(crop, cm)
     inp = np.ascontiguousarray(small.transpose(2, 0, 1)[None].astype(np.float32) / 255.0)
     out = engine.run(inp, sm[None, None].astype(np.float32))[0]
     out = np.clip(out.transpose(1, 2, 0), 0, 255)
+    if side == MODEL_SIZE:
+        return out
     if side > MODEL_SIZE:
         return _unsharp(cv2.resize(out, (side, side), interpolation=cv2.INTER_LANCZOS4))
-    return out[:side, :side]
+    return cv2.resize(out, (side, side), interpolation=cv2.INTER_AREA)
 
 
 def _remnant_sides(rgb: np.ndarray, mask) -> list[str]:
