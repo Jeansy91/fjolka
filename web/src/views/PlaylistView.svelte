@@ -27,6 +27,7 @@
   let reload = $state(0);
 
   let menuOpen = $state(false);
+  let tip = $state<"blend" | "share" | null>(null);
   let renaming = $state(false);
   let deleting = $state(false);
   let menuRoot = $state<HTMLDivElement>();
@@ -251,7 +252,19 @@
   function onfocusout(e: FocusEvent) {
     if (menuRoot && !menuRoot.contains(e.relatedTarget as Node | null)) menuOpen = false;
   }
+
+  function tipFocusout(e: FocusEvent) {
+    const root = (e.currentTarget as HTMLElement).querySelector(".opt:has(.tip)");
+    const to = e.relatedTarget as Node | null;
+    if (to && !root?.contains(to)) tip = null;
+  }
+
+  function outside(e: PointerEvent) {
+    if (tip && !(e.target as HTMLElement).closest(".opt")) tip = null;
+  }
 </script>
+
+<svelte:window onpointerdown={outside} />
 
 {#if status === "missing"}
   <div class="page gone">
@@ -325,49 +338,68 @@
             </div>
           {/if}
         </div>
+        {#if own}
+          <!-- svelte-ignore a11y_no_static_element_interactions (focus tracking only) -->
+          <div class="opts" onfocusout={tipFocusout} onkeydown={(e) => e.key === "Escape" && (tip = null)}>
+            <div class="opt" data-tip-root>
+              <span class="opt-icon" aria-hidden="true"><Icon name="sparkle" size={18} /></span>
+              <span class="opt-title" id="blend-label">{m.playlist_blend()}</span>
+              <button
+                type="button"
+                class="tip-btn"
+                aria-label={m.playlist_more_about({ name: m.playlist_blend() })}
+                aria-expanded={tip === "blend"}
+                onclick={() => (tip = tip === "blend" ? null : "blend")}
+              >
+                <Icon name="info" size={16} />
+              </button>
+              <button
+                type="button"
+                class="switch"
+                role="switch"
+                aria-checked={playlist.blend && every > 0}
+                aria-labelledby="blend-label"
+                disabled={every === 0}
+                onclick={toggleBlend}
+              >
+                <span class="knob"></span>
+              </button>
+              {#if tip === "blend"}
+                <div class="tip card" role="note">
+                  {#if every === 0}
+                    {m.playlist_blend_off_setting()} <a href="/settings/playback">{m.playlist_blend_change()}</a>
+                  {:else}
+                    {m.playlist_blend_hint()}
+                  {/if}
+                </div>
+              {/if}
+            </div>
+            <div class="opt" data-tip-root>
+              <span class="opt-icon" aria-hidden="true"><Icon name="people" size={18} /></span>
+              <span class="opt-title" id="share-label">{m.playlist_share()}</span>
+              <button
+                type="button"
+                class="tip-btn"
+                aria-label={m.playlist_more_about({ name: m.playlist_share() })}
+                aria-expanded={tip === "share"}
+                onclick={() => (tip = tip === "share" ? null : "share")}
+              >
+                <Icon name="info" size={16} />
+              </button>
+              <button type="button" class="switch" role="switch" aria-checked={playlist.public} aria-labelledby="share-label" onclick={togglePublic}>
+                <span class="knob"></span>
+              </button>
+              {#if tip === "share"}
+                <div class="tip card" role="note">{m.playlist_share_hint()}</div>
+              {/if}
+            </div>
+          </div>
+          {#if suggestionsFailed && active}
+            <p class="muted opt-note">{m.playlist_suggestions_failed()}</p>
+          {/if}
+        {/if}
       </div>
     </header>
-
-    {#if own}
-      <section class="options card">
-        <div class="opt" class:on={active}>
-          <span class="spark" aria-hidden="true"><Icon name="sparkle" size={20} /></span>
-          <div class="opt-text">
-            <span class="opt-title" id="blend-label">{m.playlist_blend()}</span>
-            <span class="muted opt-hint">
-              {#if every === 0}
-                {m.playlist_blend_off_setting()} <a href="/settings/playback">{m.playlist_blend_change()}</a>
-              {:else if suggestionsFailed && active}
-                {m.playlist_suggestions_failed()}
-              {:else}
-                {m.playlist_blend_hint()}
-              {/if}
-            </span>
-          </div>
-          <button
-            type="button"
-            class="switch"
-            role="switch"
-            aria-checked={playlist.blend && every > 0}
-            aria-labelledby="blend-label"
-            disabled={every === 0}
-            onclick={toggleBlend}
-          >
-            <span class="knob"></span>
-          </button>
-        </div>
-        <div class="opt" class:on={playlist.public}>
-          <span class="spark" aria-hidden="true"><Icon name="people" size={20} /></span>
-          <div class="opt-text">
-            <span class="opt-title" id="share-label">{m.playlist_share()}</span>
-            <span class="muted opt-hint">{m.playlist_share_hint()}</span>
-          </div>
-          <button type="button" class="switch" role="switch" aria-checked={playlist.public} aria-labelledby="share-label" onclick={togglePublic}>
-            <span class="knob"></span>
-          </button>
-        </div>
-      </section>
-    {/if}
 
     {#if tracks.length === 0}
       <section class="card empty">
@@ -484,24 +516,6 @@
     background: var(--fj-tint);
   }
 
-  .options {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 6px;
-    margin-bottom: 20px;
-    border-radius: 22px;
-  }
-  .opt {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 8px 12px;
-    border-radius: 16px;
-  }
-  .opt.on {
-    background: color-mix(in srgb, var(--fj-alt-tint) 70%, var(--fj-surface));
-  }
   .chip {
     display: inline-flex;
     align-items: center;
@@ -515,47 +529,95 @@
     font-size: 13px;
     vertical-align: middle;
   }
-  .spark {
-    width: 40px;
-    height: 40px;
+  .opts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 22px;
+    margin-top: -2px;
+    color: var(--fj-muted, inherit);
+  }
+  .opt {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .opt-icon {
+    display: flex;
     flex-shrink: 0;
-    border-radius: 20px;
-    background: var(--fj-alt-tint);
+  }
+  .opt-title {
+    min-width: 0;
+  }
+  .tip-btn {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
+    width: 24px;
+    height: 24px;
+    margin-left: -4px;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: inherit;
   }
-  .opt-text {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+  .tip-btn::after {
+    content: "";
+    position: absolute;
+    inset: -10px -6px;
   }
-  .opt-title {
-    font-weight: 700;
-    font-size: 16px;
+  .tip-btn:hover,
+  .tip-btn[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--fj-text) 10%, transparent);
   }
-  .opt-hint {
+  .tip-btn:focus-visible {
+    outline: 3px solid var(--fj-text);
+    outline-offset: 1px;
+  }
+  .tip {
+    position: absolute;
+    left: 0;
+    top: 100%;
+    z-index: 20;
+    width: max-content;
+    max-width: min(300px, calc(100vw - 72px));
+    padding: 12px 14px;
+    border-radius: 16px;
     font-size: 14px;
-    line-height: 1.35;
-  }
-  .opt-hint a {
+    font-weight: 400;
+    line-height: 1.4;
     color: var(--fj-text);
+    box-shadow: 0 16px 40px -16px rgb(0 0 0 / 0.35);
+  }
+  .tip a {
     font-weight: 600;
     text-decoration: underline;
     text-underline-offset: 3px;
   }
+  .opt-note {
+    margin: 0;
+    font-size: 14px;
+  }
   .switch {
     position: relative;
-    width: 52px;
-    height: 32px;
+    width: 32px;
+    height: 20px;
     flex-shrink: 0;
     border: 0;
-    border-radius: 16px;
+    border-radius: 10px;
     background: var(--fj-track);
     padding: 0;
     transition: background 0.15s;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    inset: -12px -6px;
   }
   .switch[aria-checked="true"] {
     background: var(--fj-block);
@@ -565,17 +627,17 @@
   }
   .knob {
     position: absolute;
-    top: 4px;
-    left: 4px;
-    width: 24px;
-    height: 24px;
-    border-radius: 12px;
+    top: 3px;
+    left: 3px;
+    width: 14px;
+    height: 14px;
+    border-radius: 7px;
     background: var(--fj-surface);
     box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
     transition: transform 0.15s;
   }
   .switch[aria-checked="true"] .knob {
-    transform: translateX(20px);
+    transform: translateX(12px);
   }
   .switch:focus-visible {
     outline: 3px solid var(--fj-text);
@@ -620,12 +682,14 @@
     .page-title {
       font-size: 30px;
     }
-    .opt {
-      padding: 8px 8px;
-      gap: 12px;
+    .opts {
+      flex-direction: column;
     }
-    .spark {
-      display: none;
+    .opt {
+      width: 100%;
+    }
+    .opt .switch {
+      margin-left: auto;
     }
     :global(.playlist-list) {
       padding: 6px;

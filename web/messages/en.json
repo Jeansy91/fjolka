@@ -1076,6 +1076,7 @@
   "playlist_to_all": "All playlists",
   "playlist_by": "By {name}",
   "playlist_share": "Share with others",
+  "playlist_more_about": "More about “{name}”",
   "playlist_share_hint": "Everyone with a profile on this server can see and play the playlist, but not change it.",
   "playlist_shared_on": "The playlist is now visible to others.",
   "playlist_shared_off": "The playlist is private again.",
