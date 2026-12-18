@@ -7,11 +7,13 @@
   import { toast } from "../lib/toast.svelte";
   import Icon from "../components/Icon.svelte";
   import PlaylistCard from "../components/PlaylistCard.svelte";
+  import PlaylistImportDialog from "../components/PlaylistImportDialog.svelte";
   import PlaylistNameDialog from "../components/PlaylistNameDialog.svelte";
 
   let items = $state<Playlist[] | null>(null);
   let failed = $state(false);
   let creating = $state(false);
+  let importing = $state(false);
   let playing = $state<number | null>(null);
   let reload = $state(0);
 
@@ -39,6 +41,12 @@
     }
   }
 
+  function imported(id: number, name: string) {
+    importing = false;
+    toast.show(m.pimport_started({ name }));
+    router.go(`/playlists/${id}`);
+  }
+
   function created(p: Playlist) {
     creating = false;
     toast.show(m.playlist_created({ name: p.name }));
@@ -49,10 +57,16 @@
 <div class="page">
   <header class="head">
     <h1 class="page-title">{m.playlists_title()}</h1>
-    <button type="button" class="btn btn-primary" onclick={() => (creating = true)}>
-      <Icon name="plus" size={16} />
-      {m.playlists_new()}
-    </button>
+    <div class="head-actions">
+      <button type="button" class="btn btn-secondary" onclick={() => (importing = true)}>
+        <Icon name="download" size={16} />
+        {m.pimport_button()}
+      </button>
+      <button type="button" class="btn btn-primary" onclick={() => (creating = true)}>
+        <Icon name="plus" size={16} />
+        {m.playlists_new()}
+      </button>
+    </div>
   </header>
 
   {#if failed && items === null}
@@ -69,7 +83,13 @@
       <span class="spark" aria-hidden="true"><Icon name="sparkle" size={22} /></span>
       <h2>{m.playlists_empty_title()}</h2>
       <p class="muted">{m.playlists_empty_body()}</p>
-      <button type="button" class="btn btn-secondary" onclick={() => (creating = true)}>{m.playlists_new()}</button>
+      <div class="head-actions">
+        <button type="button" class="btn btn-secondary" onclick={() => (creating = true)}>{m.playlists_new()}</button>
+        <button type="button" class="btn btn-secondary" onclick={() => (importing = true)}>
+          <Icon name="download" size={16} />
+          {m.pimport_button()}
+        </button>
+      </div>
     </section>
   {:else}
     <div class="grid">
@@ -84,7 +104,17 @@
   <PlaylistNameDialog onclose={() => (creating = false)} ondone={created} />
 {/if}
 
+{#if importing}
+  <PlaylistImportDialog onclose={() => (importing = false)} ondone={imported} />
+{/if}
+
 <style>
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
   .head {
     display: flex;
     align-items: center;
@@ -132,6 +162,9 @@
     }
     .page-title {
       font-size: 30px;
+    }
+    .head {
+      flex-wrap: wrap;
     }
   }
 </style>

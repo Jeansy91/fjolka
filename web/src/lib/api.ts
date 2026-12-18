@@ -320,6 +320,70 @@ export interface Playlist {
   albums: { id: number; hasCover: boolean; coverRev: number }[];
   createdAt: string;
   updatedAt: string;
+  /** Set for the owner of a playlist taken over from another service. */
+  import?: PlaylistImport;
+}
+
+/** A service playlists can be taken over from. */
+export interface ImportProvider {
+  id: string;
+  name: string;
+  example: string;
+  /** The CSV upload. */
+  file: boolean;
+}
+
+export interface ImportPreview {
+  provider: string;
+  providerName: string;
+  name: string;
+  description: string;
+  imageUrl: string;
+  url: string;
+  trackCount: number;
+  /** The service shows only the first part of a long playlist. */
+  truncated: boolean;
+}
+
+export type ImportTrackStatus = "pending" | "matched" | "missing" | "queued" | "not_found" | "removed";
+
+/** A playlist taken over from another service and what became of its songs. */
+export interface PlaylistImport {
+  id: number;
+  playlistId: number;
+  provider: string;
+  providerName: string;
+  sourceUrl: string;
+  sourceName: string;
+  imageUrl: string;
+  sync: boolean;
+  fetchMissing: boolean;
+  truncated: boolean;
+  createdAt: string;
+  lastSyncedAt: string | null;
+  lastError: string;
+  total: number;
+  counts: { pending: number; matched: number; missing: number; queued: number; notFound: number; removed: number };
+  /** Songs are still being looked up or synced. */
+  working: boolean;
+  /** Missing albums are loaded automatically for this person. */
+  canFetch: boolean;
+  queuedAlbums: number;
+  missingAlbums: number;
+}
+
+export interface ImportTrack {
+  position: number;
+  title: string;
+  artists: string[];
+  album: string;
+  isrc: string;
+  durationMs: number;
+  explicit: boolean;
+  status: ImportTrackStatus;
+  songId: number | null;
+  inserted: boolean;
+  releaseGroup?: { mbid: string; title: string; artist: string; type: string } | null;
 }
 
 export interface PlaylistDetail extends Playlist {
@@ -1095,8 +1159,9 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   const res = await fetch(path, {
     method,
     signal,
-    headers: { Accept: "application/json", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    // A form (file upload) sets its own Content-Type with the boundary.
+    headers: { Accept: "application/json", ...(body !== undefined && !(body instanceof FormData) ? { "Content-Type": "application/json" } : {}) },
+    body: body === undefined || body instanceof FormData ? (body as FormData | undefined) : JSON.stringify(body),
   });
   if (!res.ok) {
     let message = `${res.status} ${path}`;
@@ -1180,6 +1245,26 @@ export const api = {
   /** Removes the entry at `position`; `trackId` guards against a list that changed meanwhile. */
   removeFromPlaylist: (id: number, position: number, trackId: number) =>
     request<void>("DELETE", `/api/playlists/${id}/tracks/${position}${qs({ trackId })}`),
+  importProviders: (signal?: AbortSignal) =>
+    get<{ items: ImportProvider[]; canFetch: boolean; online: boolean }>("/api/playlist-import/providers", signal),
+  importPreview: (url: string, signal?: AbortSignal) => request<ImportPreview>("POST", "/api/playlist-import/preview", { url }, signal),
+  /** Takes a playlist over from a link, or from a CSV file when `file` is set. */
+  importPlaylist: (o: { url?: string; file?: File; name?: string; sync?: boolean; fetchMissing?: boolean }) => {
+    if (!o.file) return request<{ import: PlaylistImport; playlistId: number }>("POST", "/api/playlist-import", o);
+    const form = new FormData();
+    form.set("file", o.file);
+    form.set("name", o.name ?? "");
+    form.set("sync", String(!!o.sync));
+    form.set("fetchMissing", String(o.fetchMissing ?? true));
+    return request<{ import: PlaylistImport; playlistId: number }>("POST", "/api/playlist-import", form);
+  },
+  playlistImport: (id: number, o: { status?: string; limit?: number; offset?: number } = {}, signal?: AbortSignal) =>
+    get<{ import: PlaylistImport; tracks: { items: ImportTrack[]; total: number } }>(`/api/playlist-import/${id}${qs(o)}`, signal),
+  updateImport: (id: number, changes: { sync?: boolean; fetchMissing?: boolean }) =>
+    request<PlaylistImport>("PATCH", `/api/playlist-import/${id}`, changes),
+  syncImport: (id: number) => request<PlaylistImport>("POST", `/api/playlist-import/${id}/sync`),
+  /** Forgets the source; the playlist stays. */
+  forgetImport: (id: number) => request<void>("DELETE", `/api/playlist-import/${id}`),
   playlistSuggestions: (id: number, count: number, exclude: number[], signal?: AbortSignal) =>
     get<{ items: Suggestion[] }>(`/api/playlists/${id}/suggestions${qs({ count, exclude: exclude.join(",") || undefined })}`, signal).then(
       (r) => r.items,
