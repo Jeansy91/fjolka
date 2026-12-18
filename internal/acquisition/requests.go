@@ -88,7 +88,7 @@ func (s *Service) RequestsPage(ctx context.Context, o ListOptions) (Paged[Reques
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+requestCols+`, count(*) OVER() FROM `+requestFrom+`
-		 WHERE ($1 = 0 OR r.user_id = $1) AND ($2 = '' OR r.status = $2)
+		 WHERE r.removed_at IS NULL AND ($1 = 0 OR r.user_id = $1) AND ($2 = '' OR r.status = $2)
 		 ORDER BY r.created_at DESC, r.id DESC LIMIT $3 OFFSET $4`, o.UserID, o.Status, p.sqlLimit(), p.offset)
 	if err != nil {
 		return Paged[Request]{}, err
@@ -353,27 +353,92 @@ func apply(ctx context.Context, tx pgx.Tx, id int64) error {
 	return err
 }
 
-// Cancel withdraws a person's own pending request. ErrNotFound for requests
-// that don't exist or belong to somebody else, ErrNotPending for those that
-// were decided already.
-func (s *Service) Cancel(ctx context.Context, userID, id int64) error {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE requests SET status = 'cancelled' WHERE id = $1 AND user_id = $2 AND status = 'pending'`, id, userID)
+// Remove takes a wish off the list: the owner's own, or anybody's for an admin
+// (who.Admin). ErrNotFound for wishes that don't exist (or were removed
+// already) and, for members, those of somebody else.
+//
+// Pending (withdrawing) and cancelled wishes are deleted. Approved and
+// rejected ones are hidden but kept until they leave the quota window, so
+// removing them doesn't give the quota back. Removing an approved album wish
+// also drops the album from the wanted list when nobody else's approved wish
+// holds it and it was added for this wish only (not by monitoring or an
+// upgrade) and has not reached the library or a download client (status
+// wanted, searching or failed). A running download is left alone, an imported
+// album stays in the library, and artist monitoring stays as it is.
+func (s *Service) Remove(ctx context.Context, who Actor, id int64) error {
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 1 {
-		return nil
-	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	var owner int64
-	err = s.pool.QueryRow(ctx, `SELECT user_id FROM requests WHERE id = $1`, id).Scan(&owner)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && owner != userID) {
+	var kind, status string
+	var group *string
+	err = tx.QueryRow(ctx, `
+		SELECT user_id, kind, status, release_group_mbid::text FROM requests
+		 WHERE id = $1 AND removed_at IS NULL FOR UPDATE`, id).Scan(&owner, &kind, &status, &group)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && owner != who.ID && !who.Admin) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	return ErrNotPending
+	if status == RequestPending || status == RequestCancelled {
+		if _, err := tx.Exec(ctx, `DELETE FROM requests WHERE id = $1`, id); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `UPDATE requests SET removed_at = $2 WHERE id = $1`, id, s.now()); err != nil {
+			return err
+		}
+	}
+	if status == RequestApproved && kind == KindAlbum && group != nil {
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM wanted_albums w
+			 WHERE w.release_group_mbid = $1::uuid AND w.source = 'request' AND NOT w.upgrade
+			   AND w.status IN ('wanted', 'searching', 'failed') AND w.requested_by = $2
+			   AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.kind = 'album' AND r.status = 'approved'
+			                    AND r.removed_at IS NULL AND r.release_group_mbid = w.release_group_mbid)`, *group, owner); err != nil {
+			return err
+		}
+	}
+	// Hidden wishes that no longer count towards any quota can go.
+	if _, err := tx.Exec(ctx, `DELETE FROM requests WHERE removed_at IS NOT NULL AND created_at <= $1`, s.now().Add(-QuotaWindow)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// RemoveDone removes the person's finished wishes: rejected and cancelled
+// ones, approved artists and approved albums that are in the library or not
+// on the wanted list any more. It returns how many there were. Wishes of
+// albums still wanted or downloading stay.
+func (s *Service) RemoveDone(ctx context.Context, userID int64) (int, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	const done = `
+		user_id = $1 AND removed_at IS NULL AND (
+		  status IN ('rejected', 'cancelled')
+		  OR (status = 'approved' AND kind = 'artist')
+		  OR (status = 'approved' AND kind = 'album' AND NOT EXISTS (
+		        SELECT 1 FROM wanted_albums w WHERE w.release_group_mbid = requests.release_group_mbid AND w.status <> 'imported')))`
+	tag, err := tx.Exec(ctx, `UPDATE requests SET removed_at = $2 WHERE status IN ('approved', 'rejected') AND `+done, userID, s.now())
+	if err != nil {
+		return 0, err
+	}
+	n := int(tag.RowsAffected())
+	tag, err = tx.Exec(ctx, `DELETE FROM requests WHERE status = 'cancelled' AND `+done, userID)
+	if err != nil {
+		return 0, err
+	}
+	n += int(tag.RowsAffected())
+	if _, err := tx.Exec(ctx, `DELETE FROM requests WHERE removed_at IS NOT NULL AND created_at <= $1`, s.now().Add(-QuotaWindow)); err != nil {
+		return 0, err
+	}
+	return n, tx.Commit(ctx)
 }
 
 // Decide approves or rejects a pending request (admins only; the caller

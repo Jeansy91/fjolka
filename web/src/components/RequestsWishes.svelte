@@ -54,14 +54,38 @@
   };
 
   async function guarded(fn: () => Promise<unknown>) {
+    let ok = true;
     try {
       await fn();
     } catch (e) {
+      ok = false;
       toast.show(requests.errorText(e));
     }
     reload();
+    return ok;
   }
-  const cancel = (r: AcqRequest) => guarded(() => api.cancelRequest(r.id));
+  // Removing: a pending wish is withdrawn right away, anything else asks first.
+  let confirmRemove = $state<number | "done" | null>(null);
+  const withdraw = (r: AcqRequest) => guarded(() => api.removeRequest(r.id));
+  async function remove(r: AcqRequest) {
+    confirmRemove = null;
+    if (await guarded(() => api.removeRequest(r.id))) toast.show(m.req_removed());
+  }
+  async function removeDone() {
+    confirmRemove = null;
+    if (await guarded(() => api.removeDoneRequests())) toast.show(m.req_removed_many());
+  }
+  const removeText = (r: AcqRequest) =>
+    r.status === "approved" ? (r.kind === "album" ? m.req_remove_confirm_album() : m.req_remove_confirm_artist()) : m.req_remove_confirm_plain();
+  // Wishes the bulk action removes: everything but open ones and albums still on their way.
+  const hasDone = $derived(
+    !!mine.items?.some(
+      (r) =>
+        r.status === "rejected" ||
+        r.status === "cancelled" ||
+        (r.status === "approved" && (r.kind === "artist" || !r.releaseGroupMbid || !wantedByMbid.has(r.releaseGroupMbid) || wantedByMbid.get(r.releaseGroupMbid)!.status === "imported")),
+    ),
+  );
   const approve = (r: AcqRequest) => guarded(() => api.approveRequest(r.id));
   let rejecting = $state<number | null>(null);
   let reason = $state("");
@@ -156,6 +180,13 @@
                 {r.kind === "album" ? `${r.artist} · ` : `${m.req_kind_artist()} · `}{dateFmt.format(new Date(r.createdAt))}{r.decidedBy && r.status !== "pending" ? ` · ${m.req_by({ name: r.decidedBy.name })}` : ""}
               </span>
               {#if r.note}<span class="meta quote">{m.req_note({ note: r.note })}</span>{/if}
+              {#if confirmRemove === r.id}
+                <div class="confirm">
+                  <span>{removeText(r)}</span>
+                  <button type="button" class="btn btn-secondary" onclick={() => remove(r)}>{m.req_remove_yes()}</button>
+                  <button type="button" class="btn btn-quiet" onclick={() => (confirmRemove = null)}>{m.cancel()}</button>
+                </div>
+              {/if}
             </div>
             <div class="side">
               {#if r.status === "approved" && r.kind === "album" && r.releaseGroupMbid && wantedByMbid.get(r.releaseGroupMbid)}
@@ -165,13 +196,26 @@
                 <StatusChip tone={statusTone[r.status]} label={statusText[r.status]()} />
               {/if}
               {#if r.status === "pending"}
-                <button type="button" class="btn btn-quiet" onclick={() => cancel(r)}>{m.req_cancel()}</button>
+                <button type="button" class="btn btn-quiet" onclick={() => withdraw(r)}>{m.req_cancel()}</button>
+              {:else if confirmRemove !== r.id}
+                <button type="button" class="btn btn-quiet" aria-label={m.req_remove_aria_wish({ title: r.title })} onclick={() => (confirmRemove = r.id)}>{m.req_remove()}</button>
               {/if}
             </div>
           </li>
         {/each}
       </ul>
       <MoreRows list={mine} />
+      {#if hasDone}
+        {#if confirmRemove === "done"}
+          <div class="confirm">
+            <span>{m.req_remove_done_confirm()}</span>
+            <button type="button" class="btn btn-secondary" onclick={removeDone}>{m.req_remove_done_yes()}</button>
+            <button type="button" class="btn btn-quiet" onclick={() => (confirmRemove = null)}>{m.cancel()}</button>
+          </div>
+        {:else}
+          <button type="button" class="btn btn-quiet bulk" onclick={() => (confirmRemove = "done")}>{m.req_remove_done()}</button>
+        {/if}
+      {/if}
     {:else}
       <p class="muted">{m.req_mine_empty()}</p>
     {/if}
