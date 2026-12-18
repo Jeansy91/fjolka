@@ -733,6 +733,8 @@ export interface AcqAlbum {
   title: string;
   artist: string;
   artistMbid: string | null;
+  /** The library artist with `artistMbid`, when there is one. */
+  artistLibraryId?: number | null;
   primaryType: string;
   secondaryTypes: string[];
   firstReleaseDate: string;

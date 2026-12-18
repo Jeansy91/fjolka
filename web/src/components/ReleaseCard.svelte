@@ -29,7 +29,12 @@
   // Something to tell the placeholder shapes apart.
   const seed = $derived([...album.mbid].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 1000003, 7));
   const types = $derived([album.primaryType, ...album.secondaryTypes].filter(Boolean).join(" · "));
-  const meta = $derived([showArtist ? album.artist : "", album.year ? String(album.year) : "", types].filter(Boolean).join(" · "));
+  const rest = $derived([album.year ? String(album.year) : "", types].filter(Boolean).join(" · "));
+  const artistName = $derived(showArtist ? album.artist : "");
+  const meta = $derived([artistName, rest].filter(Boolean).join(" · "));
+  const artistHref = $derived(
+    !artistName ? null : album.artistLibraryId ? `/artists/${album.artistLibraryId}` : album.artistMbid ? `/requests/artist/${album.artistMbid}` : null,
+  );
 
   async function request() {
     if (busy) return;
@@ -97,7 +102,9 @@
     {:else}
       <span class="title" title={album.title}>{album.title}</span>
     {/if}
-    <span class="meta" title={meta}>{meta}</span>
+    <span class="meta" title={meta}>
+      {#if artistHref}<a class="artist" href={artistHref}>{artistName}</a>{rest ? " · " + rest : ""}{:else}{meta}{/if}
+    </span>
   </div>
 </div>
 
@@ -261,6 +268,10 @@
     white-space: nowrap;
   }
   a.title:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .meta a:hover {
     text-decoration: underline;
     text-underline-offset: 3px;
   }

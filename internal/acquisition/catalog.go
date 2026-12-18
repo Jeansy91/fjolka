@@ -42,6 +42,9 @@ type Album struct {
 	// pipeline) or requested (waiting for approval).
 	Status  string        `json:"status"`
 	Library *LibraryAlbum `json:"library,omitempty"`
+	// ArtistLibraryID is the library artist with the album's artist MBID,
+	// when there is one (set by markAlbums).
+	ArtistLibraryID *int64 `json:"artistLibraryId,omitempty"`
 	// Score is the search ranking, 0 to 100; only set in search results.
 	Score int `json:"score,omitempty"`
 }
@@ -285,12 +288,21 @@ func (s *Service) markAlbums(ctx context.Context, albums []Album, byTitle []libr
 	if err != nil {
 		return err
 	}
+	artistIDs, err := s.libraryArtistIDs(ctx, albums)
+	if err != nil {
+		return err
+	}
 	titles := map[string]LibraryAlbum{}
 	for _, t := range byTitle {
 		titles[t.key] = t.LibraryAlbum
 	}
 	for i := range albums {
 		a := &albums[i]
+		if a.ArtistMBID != nil {
+			if id, ok := artistIDs[strings.ToLower(*a.ArtistMBID)]; ok {
+				a.ArtistLibraryID = &id
+			}
+		}
 		if l, ok := lib[a.MBID]; ok {
 			a.Status, a.Library = StatusLibrary, &l
 		} else if l, ok := titles[titleKey(a.Title)]; ok && len(titles) > 0 {
@@ -302,6 +314,35 @@ func (s *Service) markAlbums(ctx context.Context, albums []Album, byTitle []libr
 		}
 	}
 	return nil
+}
+
+// libraryArtistIDs maps the artist MBIDs of albums (lowercase) to the IDs of
+// library artists, in one query.
+func (s *Service) libraryArtistIDs(ctx context.Context, albums []Album) (map[string]int64, error) {
+	var mbids []string
+	for _, a := range albums {
+		if a.ArtistMBID != nil && *a.ArtistMBID != "" {
+			mbids = append(mbids, *a.ArtistMBID)
+		}
+	}
+	out := map[string]int64{}
+	if len(mbids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT mbid::text, min(id) FROM artists WHERE mbid = ANY($1::uuid[]) GROUP BY mbid`, mbids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m string
+		var id int64
+		if err := rows.Scan(&m, &id); err != nil {
+			return nil, err
+		}
+		out[strings.ToLower(m)] = id
+	}
+	return out, rows.Err()
 }
 
 // titleKey folds a title for comparing: case, accents, spacing, and
