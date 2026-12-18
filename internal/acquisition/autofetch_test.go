@@ -3,6 +3,7 @@ package acquisition
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 )
@@ -233,5 +234,64 @@ func TestArrivalsIncludeLoadedMusic(t *testing.T) {
 	got, err := e.svc.Arrivals(context.Background(), e.anna.ID)
 	if err != nil || len(got) != 1 || got[0].Source != SourceDiscovery {
 		t.Errorf("arrivals: %+v %v", got, err)
+	}
+}
+
+func TestCanFetchAndQueueAlbumsForPlaylists(t *testing.T) {
+	d := newDLEnv(t)
+	ctx := context.Background()
+	can := func(id int64) bool {
+		t.Helper()
+		ok, err := d.svc.CanFetch(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	// Nothing is set up: nobody can load albums on their own.
+	if can(d.anna.ID) || can(d.admin.ID) || can(99999) {
+		t.Fatal("not configured")
+	}
+	d.configure(t)
+	// Default rules (approval needed): members can't, admins can.
+	if can(d.anna.ID) || !can(d.admin.ID) || can(99999) {
+		t.Fatalf("limits: anna %v admin %v", can(d.anna.ID), can(d.admin.ID))
+	}
+	d.freeAnna(t)
+	if !can(d.anna.ID) {
+		t.Fatal("no limits")
+	}
+
+	a := Album{MBID: pickID(1), Title: "One", Artist: "Band", PrimaryType: "Album", FirstReleaseDate: "2001"}
+	b := Album{MBID: pickID(2), Title: "Two", Artist: "Band", PrimaryType: "Album"}
+	c := Album{MBID: pickID(3), Title: "Three", Artist: "Band", PrimaryType: "Album"}
+	d.libraryAlbum(t, "Band", "", "Two", b.MBID)                                                                                                       // in the library
+	d.exec(t, `INSERT INTO wanted_albums (release_group_mbid, title, artist_name, requested_by) VALUES ($1, 'Three', 'Band', $2)`, c.MBID, d.admin.ID) // wanted by somebody
+	got, err := d.svc.QueueAlbums(ctx, d.anna.ID, []Album{a, b, c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	if fmt.Sprint(got) != fmt.Sprint([]string{a.MBID, c.MBID}) {
+		t.Errorf("wanted now: %v", got)
+	}
+	var source string
+	var by int64
+	if err := d.pool.QueryRow(ctx, `SELECT source, requested_by FROM wanted_albums WHERE release_group_mbid = $1`, a.MBID).Scan(&source, &by); err != nil || source != SourcePlaylist || by != d.anna.ID {
+		t.Errorf("row: %q %d %v", source, by, err)
+	}
+	var n int
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM wanted_albums WHERE release_group_mbid = $1`, b.MBID).Scan(&n); err != nil || n != 0 {
+		t.Errorf("an album in the library was wanted: %d %v", n, err)
+	}
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM requests`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("requests made: %d", n)
+	}
+	// The catalog knows the album now, so a request needs no MusicBrainz call.
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM catalog_release_groups WHERE mbid = $1`, a.MBID).Scan(&n); err != nil || n != 1 {
+		t.Errorf("catalog: %d %v", n, err)
+	}
+	if got, err := d.svc.QueueAlbums(ctx, d.anna.ID, nil); err != nil || got != nil {
+		t.Errorf("empty: %v %v", got, err)
 	}
 }

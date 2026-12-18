@@ -183,7 +183,7 @@ func (k *Keys) find(id string) (secretKey, bool) {
 }
 
 // secretTables are the tables with a key_id column next to encrypted values.
-var secretTables = []string{"subsonic_app_passwords", "prowlarr_config", "download_clients"}
+var secretTables = []string{"subsonic_app_passwords", "prowlarr_config", "download_clients", "spotify_accounts"}
 
 // RemoveDBKeyIfUnused deletes the key kept in the settings table after
 // FJOLKA_SECRET_KEY replaced it, but only when no encrypted value (app

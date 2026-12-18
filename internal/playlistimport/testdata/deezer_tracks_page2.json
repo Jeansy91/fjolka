@@ -1,0 +1,7 @@
+{
+  "data": [
+    {"id": 1109731, "readable": true, "title": "Don't Stop Me Now (Remastered 2011)", "title_short": "Don't Stop Me Now", "title_version": "(Remastered 2011)", "duration": 209, "explicit_lyrics": false, "artist": {"id": 412, "name": "Queen"}, "album": {"id": 119606, "title": "Jazz (2011 Remaster)"}, "type": "track"},
+    {"id": 0, "readable": false, "title": "", "duration": 0, "artist": {"name": ""}, "album": {"title": ""}}
+  ],
+  "total": 4
+}

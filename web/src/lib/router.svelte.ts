@@ -1,8 +1,8 @@
 // A tiny History API router. Fjolka has few routes, so a dependency
 // would cost more than it saves.
 
-export type SettingsSection = "profile" | "appearance" | "playback" | "password" | "apps" | "library" | "covers" | "cleanup" | "requests" | "downloads" | "people";
-const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "password", "apps", "library", "covers", "cleanup", "requests", "downloads", "people"];
+export type SettingsSection = "profile" | "appearance" | "playback" | "password" | "apps" | "library" | "covers" | "cleanup" | "requests" | "downloads" | "people" | "spotify";
+const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "password", "apps", "library", "covers", "cleanup", "requests", "downloads", "people", "spotify"];
 export type LibraryTab = "albums" | "artists" | "liked" | "history";
 const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history"];
 
@@ -29,6 +29,8 @@ export type Route =
   | { name: "radio" }
   | { name: "playlists" }
   | { name: "playlist"; id: number }
+  | { name: "imports" }
+  | { name: "importDetail"; id: number }
   | { name: "requests"; q: string; tab: RequestsTab }
   | { name: "requestArtist"; mbid: string }
   | { name: "settings"; section: SettingsSection }
@@ -75,6 +77,11 @@ function parse(url: URL): Route {
       return { name: parts[0] };
     case "playlists":
       if (parts.length === 1) return { name: "playlists" };
+      if (parts[1] === "imports") {
+        if (parts.length === 2) return { name: "imports" };
+        const iid = Number(parts[2]);
+        return parts.length === 3 && Number.isInteger(iid) && iid > 0 ? { name: "importDetail", id: iid } : { name: "notfound" };
+      }
       return Number.isInteger(id) && id > 0 && parts.length === 2 ? { name: "playlist", id } : { name: "notfound" };
     case "settings":
       return {

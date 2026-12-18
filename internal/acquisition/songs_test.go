@@ -82,3 +82,15 @@ func TestDedupeSongs(t *testing.T) {
 		t.Errorf("first: %+v", got[0])
 	}
 }
+
+func TestOnImportedHook(t *testing.T) {
+	s := &Service{}
+	s.notifyImported() // no hook: nothing happens
+	n := 0
+	s.SetOnImported(func() { n++ })
+	s.notifyImported()
+	s.notifyImported()
+	if n != 2 {
+		t.Errorf("hook called %d times", n)
+	}
+}

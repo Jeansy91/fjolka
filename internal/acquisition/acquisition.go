@@ -143,6 +143,7 @@ type Service struct {
 	releaseFail     map[string]time.Time
 	lastUpgradeScan time.Time
 	radarQueue      map[int64]bool
+	onImported      func()
 }
 
 // Options configure a Service.

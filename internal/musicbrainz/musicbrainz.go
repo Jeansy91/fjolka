@@ -286,6 +286,27 @@ func (c *Client) SearchRecordings(ctx context.Context, query string, limit int) 
 	return out.Recordings, nil
 }
 
+// ErrBadISRC means a string is no ISRC (12 letters and digits).
+var ErrBadISRC = errors.New("musicbrainz: invalid ISRC")
+
+// RecordingsByISRC finds the recordings that carry an ISRC, each with the
+// releases (and release groups) it appears on. It asks the search index
+// (field "isrc") instead of the /ws/2/isrc/{isrc} lookup, because only the
+// search answer lists releases with their release groups in one request.
+// Dashes and case are ignored; an unknown ISRC gives an empty list.
+func (c *Client) RecordingsByISRC(ctx context.Context, isrc string) ([]Recording, error) {
+	isrc = strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(isrc), "-", ""))
+	if len(isrc) != 12 {
+		return nil, ErrBadISRC
+	}
+	for _, r := range isrc {
+		if (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+			return nil, ErrBadISRC
+		}
+	}
+	return c.SearchRecordings(ctx, "isrc:"+isrc, 25)
+}
+
 // SearchArtists runs a Lucene query against the artist index.
 func (c *Client) SearchArtists(ctx context.Context, query string, limit int) ([]Artist, error) {
 	var out struct {

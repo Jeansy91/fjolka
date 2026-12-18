@@ -4,14 +4,17 @@
   // "+" makes one a real entry at its place, "×" drops it. Suggestions are never saved by themselves.
   import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
-  import { api, ApiError, type Playlist, type Suggestion, type Track } from "../lib/api";
+  import { api, ApiError, type Playlist, type PlaylistImport, type Suggestion, type Track } from "../lib/api";
   import { duration } from "../lib/format";
   import { blendedEntries, blendEvery, interleave, playEntries, suggestionCount, type Entry, type Placed } from "../lib/playlists";
+  import { importErrorText } from "../lib/playlistImport";
   import { reasonText } from "../lib/reasons";
   import { router } from "../lib/router.svelte";
   import { session } from "../lib/session.svelte";
   import { toast } from "../lib/toast.svelte";
   import Icon from "../components/Icon.svelte";
+  import ImportMissing from "../components/ImportMissing.svelte";
+  import ImportSource from "../components/ImportSource.svelte";
   import MixCover from "../components/MixCover.svelte";
   import Modal from "../components/Modal.svelte";
   import PlaylistNameDialog from "../components/PlaylistNameDialog.svelte";
@@ -32,6 +35,10 @@
   let deleting = $state(false);
   let menuRoot = $state<HTMLDivElement>();
 
+  // The import this playlist came from (only the owner gets it), kept fresh while it works.
+  let imp = $state<PlaylistImport | null>(null);
+  let unlinking = $state(false);
+
   $effect(() => {
     reload;
     const ctrl = new AbortController();
@@ -42,6 +49,7 @@
         const { tracks: list, ...meta } = d;
         playlist = meta;
         tracks = list;
+        imp = meta.import ?? null;
         status = "ok";
       })
       .catch((e) => {
@@ -50,6 +58,77 @@
       });
     return () => ctrl.abort();
   });
+
+  // --- Import ------------------------------------------------------------------------------
+
+  // Matching is going on: look often. Albums on their way: look now and then, a song may have arrived.
+  const pollMs = $derived(!imp ? 0 : imp.working ? 3000 : imp.counts.queued > 0 ? 30000 : 0);
+
+  $effect(() => {
+    const every = pollMs;
+    if (!every) return;
+    const timer = setInterval(refreshImport, every);
+    return () => clearInterval(timer);
+  });
+
+  /** Songs and numbers again, without the loading state. */
+  async function refreshTracks() {
+    try {
+      const { tracks: list, ...meta } = await api.playlist(id);
+      playlist = meta;
+      tracks = list;
+    } catch {
+      /* the next round tries again */
+    }
+  }
+
+  async function refreshImport() {
+    const before = imp;
+    if (!before) return;
+    try {
+      const now = (await api.playlistImport(before.id, { limit: 1 })).import;
+      if (imp?.id !== before.id) return;
+      imp = now;
+      if (now.counts.matched !== before.counts.matched || (before.working && !now.working)) await refreshTracks();
+    } catch {
+      /* the next round tries again */
+    }
+  }
+
+  async function changeImport(changes: { sync?: boolean; fetchMissing?: boolean }) {
+    const cur = imp;
+    if (!cur) return;
+    imp = { ...cur, ...changes };
+    try {
+      imp = await api.updateImport(cur.id, changes);
+    } catch (e) {
+      imp = cur;
+      toast.show(importErrorText(e));
+    }
+  }
+
+  async function syncNow() {
+    if (!imp) return;
+    try {
+      imp = await api.syncImport(imp.id);
+      toast.show(m.pimport_now_started());
+    } catch (e) {
+      toast.show(importErrorText(e));
+    }
+  }
+
+  async function unlink() {
+    const cur = imp;
+    unlinking = false;
+    if (!cur) return;
+    try {
+      await api.forgetImport(cur.id);
+      imp = null;
+      toast.show(m.pimport_forgotten());
+    } catch (e) {
+      toast.show(importErrorText(e));
+    }
+  }
 
   // --- Suggestions -------------------------------------------------------------------------
 
@@ -287,6 +366,7 @@
         <span class="kind muted">{m.playlist_kind()}{#if !own}{" · "}{m.playlist_by({ name: playlist.owner })}{/if}{#if own && playlist.public}<span class="chip"><Icon name="people" size={14} />{m.playlist_shared_chip()}</span>{/if}</span>
         <h1 class="page-title">{playlist.name}</h1>
         <p class="muted meta num">{m.track_count({ count: String(playlist.songCount) })} · {duration(playlist.durationMs)}</p>
+        {#if imp}<ImportSource {imp} />{/if}
         <div class="actions">
           <button type="button" class="btn btn-primary" disabled={entries.length === 0} onclick={() => play()}>
             <Icon name="play" size={16} />
@@ -333,6 +413,38 @@
                       deleting = true;
                     }}><Icon name="close" />{m.playlist_delete()}</button
                   >
+                  {#if imp}
+                    <hr />
+                    {#if imp.refreshable}
+                      <button role="menuitemcheckbox" aria-checked={imp.sync} type="button" onclick={() => changeImport({ sync: !imp!.sync })}>
+                        <span class="tick" aria-hidden="true">{#if imp.sync}<Icon name="check" size={16} />{/if}</span>{m.pimport_menu_sync()}
+                      </button>
+                    {/if}
+                    {#if imp.canFetch}
+                      <button role="menuitemcheckbox" aria-checked={imp.fetchMissing} type="button" onclick={() => changeImport({ fetchMissing: !imp!.fetchMissing })}>
+                        <span class="tick" aria-hidden="true">{#if imp.fetchMissing}<Icon name="check" size={16} />{/if}</span>{m.pimport_menu_fetch()}
+                      </button>
+                    {/if}
+                    {#if imp.refreshable}
+                      <button
+                        role="menuitem"
+                        type="button"
+                        disabled={imp.working}
+                        onclick={() => {
+                          menuOpen = false;
+                          syncNow();
+                        }}><Icon name="restore" />{m.pimport_menu_now()}</button
+                      >
+                    {/if}
+                    <button
+                      role="menuitem"
+                      type="button"
+                      onclick={() => {
+                        menuOpen = false;
+                        unlinking = true;
+                      }}><Icon name="close" />{m.pimport_menu_forget()}</button
+                    >
+                  {/if}
                 </div>
               {/if}
             </div>
@@ -425,7 +537,19 @@
         {/snippet}
       </VirtualList>
     {/if}
+
+    {#if imp}<ImportMissing {imp} />{/if}
   </div>
+
+  {#if unlinking && imp}
+    <Modal title={m.pimport_forget_title({ provider: imp.providerName })} width={440} onclose={() => (unlinking = false)}>
+      <p class="muted body">{m.pimport_forget_body()}</p>
+      {#snippet footer()}
+        <button type="button" class="btn btn-secondary" onclick={() => (unlinking = false)}>{m.cancel()}</button>
+        <button type="button" class="btn btn-primary" onclick={unlink}>{m.pimport_forget_confirm()}</button>
+      {/snippet}
+    </Modal>
+  {/if}
 
   {#if renaming}
     <PlaylistNameDialog
@@ -492,6 +616,7 @@
     left: 0;
     top: 48px;
     min-width: 220px;
+    max-width: calc(100vw - 48px);
     padding: 6px;
     display: flex;
     flex-direction: column;
@@ -511,9 +636,26 @@
     gap: 12px;
     white-space: nowrap;
   }
-  .menu button:hover,
+  .menu button:hover:not(:disabled),
   .menu button:focus-visible {
     background: var(--fj-tint);
+  }
+  .menu button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .menu hr {
+    width: calc(100% - 24px);
+    height: 1px;
+    margin: 6px 12px;
+    border: 0;
+    background: var(--fj-line);
+  }
+  .tick {
+    width: 24px;
+    flex-shrink: 0;
+    display: inline-flex;
+    justify-content: center;
   }
 
   .chip {

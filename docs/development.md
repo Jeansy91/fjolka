@@ -19,6 +19,7 @@
 | `internal/lastfm` | Last.fm client: similar artists and tracks (needs an API key) |
 | `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
 | `internal/discovery` | Radio engine: candidates, scoring by discovery range, sequencing, reasons; radio stations; daily mixes; fresh finds |
+| `internal/playlistimport` | Playlist import from Spotify, Deezer, YouTube Music and CSV files: providers, matching, loading of missing albums, background job (see [playlist-import.md](playlist-import.md)) |
 | `internal/playlists` | Playlists of a person (songs, name, visibility, suggestions switch), shared by the JSON API and the Subsonic API |
 | `internal/acquisition` | Wishes and downloads: MusicBrainz catalog cache, requests, approval and quota, monitored artists, wanted albums, Prowlarr search, download clients, quality profiles, the search and poll job, the release job, upgrades, the release radar and weekly discovery, see [acquisition.md](acquisition.md) |
 | `internal/prowlarr` | Prowlarr client: search, indexer list, release fetch (rate limit) |
@@ -85,6 +86,10 @@ cd web && npm install && npm run dev
 | `FJOLKA_APPLE_MUSIC` | `true` | Offer Apple Music (iTunes Search API, no key) as a cover source in the manual cover picker; sends artist and album title; follows `FJOLKA_METADATA_ONLINE` |
 | `FJOLKA_APPLE_MUSIC_COUNTRY` | `us` | Two-letter Apple Music store searched for covers |
 | `FJOLKA_APPLE_MUSIC_URL` | `https://itunes.apple.com` | iTunes Search API, for mirrors and testing |
+| `FJOLKA_DEEZER_URL` | `https://api.deezer.com` | Deezer API for the playlist import, for mirrors and testing |
+| `FJOLKA_SPOTIFY_URL` | `https://open.spotify.com` | Spotify web player (embed pages) for the playlist import |
+| `FJOLKA_YTMUSIC_URL` | `https://music.youtube.com` | YouTube Music (InnerTube) for the playlist import |
+| `FJOLKA_IMPORT_MAX_UPLOAD` | `200M` | Largest export (YouTube Takeout ZIP) a person may upload to the playlist import |
 | `FJOLKA_WIKIDATA_URL` | `https://www.wikidata.org` | Wikidata, for artist information (follows `FJOLKA_METADATA_ONLINE`) |
 | `FJOLKA_WIKIPEDIA_URL` | `https://{lang}.wikipedia.org` | Wikipedia; `{lang}` becomes `de` or `en` |
 | `FJOLKA_LISTENBRAINZ_URL` | `https://api.listenbrainz.org` | ListenBrainz API (top recordings; follows `FJOLKA_METADATA_ONLINE`) |

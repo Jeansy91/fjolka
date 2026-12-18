@@ -84,3 +84,21 @@ func TestAppleMusicSettings(t *testing.T) {
 		t.Error("a country name must be refused")
 	}
 }
+
+func TestPlaylistImportURLs(t *testing.T) {
+	c, err := Load()
+	if err != nil || c.DeezerURL != "https://api.deezer.com" || c.SpotifyURL != "https://open.spotify.com" || c.YTMusicURL != "https://music.youtube.com" {
+		t.Fatalf("defaults %v %+v", err, c)
+	}
+	t.Setenv("FJOLKA_DEEZER_URL", "http://deezer:1")
+	t.Setenv("FJOLKA_SPOTIFY_URL", "http://spotify:1")
+	t.Setenv("FJOLKA_YTMUSIC_URL", "http://ytm:1")
+	if c.SpotifyAccountsURL != "https://accounts.spotify.com" || c.SpotifyAPIURL != "https://api.spotify.com" {
+		t.Errorf("Spotify account defaults %+v", c)
+	}
+	t.Setenv("FJOLKA_SPOTIFY_ACCOUNTS_URL", "http://acc:1")
+	t.Setenv("FJOLKA_SPOTIFY_API_URL", "http://api:1")
+	if c, err = Load(); err != nil || c.DeezerURL != "http://deezer:1" || c.SpotifyURL != "http://spotify:1" || c.YTMusicURL != "http://ytm:1" || c.SpotifyAccountsURL != "http://acc:1" || c.SpotifyAPIURL != "http://api:1" {
+		t.Errorf("overrides %v %+v", err, c)
+	}
+}

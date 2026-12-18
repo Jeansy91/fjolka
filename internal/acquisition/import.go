@@ -239,6 +239,7 @@ func (s *Service) importNext(ctx context.Context) (bool, error) {
 			return true, err
 		}
 		s.log.Info("imported", "album", j.Album, "artist", j.Artist, "to", out.albumDir, "mode", out.mode)
+		s.notifyImported()
 	case out.blocked != nil:
 		s.blockImport(fctx, j, out.blocked)
 		codes := make([]string, 0, len(out.blocked.Reasons))

@@ -67,6 +67,19 @@ type Config struct {
 	AppleMusicURL string
 	// AppleMusicCountry is the two-letter store searched for covers.
 	AppleMusicCountry string
+	// DeezerURL, SpotifyURL and YTMusicURL are the services playlists are
+	// imported from (for mirrors and tests): the Deezer API, the Spotify web
+	// player (embed pages) and YouTube Music (InnerTube).
+	DeezerURL  string
+	SpotifyURL string
+	// SpotifyAccountsURL and SpotifyAPIURL are Spotify's login and Web API
+	// hosts, used for the accounts people connect (for mirrors and tests).
+	SpotifyAccountsURL string
+	SpotifyAPIURL      string
+	YTMusicURL         string
+	// ImportMaxUpload is the largest export (YouTube Takeout ZIP) a person may
+	// upload to the playlist import, in bytes (default 200 MB).
+	ImportMaxUpload int64
 	// WikidataURL is the Wikidata site, used for artist information.
 	WikidataURL string
 	// WikipediaURL is the Wikipedia address with a {lang} placeholder.
@@ -125,6 +138,11 @@ func Load() (Config, error) {
 		AppleMusic:         true,
 		AppleMusicURL:      env("FJOLKA_APPLE_MUSIC_URL", "https://itunes.apple.com"),
 		AppleMusicCountry:  strings.ToLower(strings.TrimSpace(env("FJOLKA_APPLE_MUSIC_COUNTRY", "us"))),
+		DeezerURL:          env("FJOLKA_DEEZER_URL", "https://api.deezer.com"),
+		SpotifyURL:         env("FJOLKA_SPOTIFY_URL", "https://open.spotify.com"),
+		SpotifyAccountsURL: env("FJOLKA_SPOTIFY_ACCOUNTS_URL", "https://accounts.spotify.com"),
+		SpotifyAPIURL:      env("FJOLKA_SPOTIFY_API_URL", "https://api.spotify.com"),
+		YTMusicURL:         env("FJOLKA_YTMUSIC_URL", "https://music.youtube.com"),
 		WikidataURL:        env("FJOLKA_WIKIDATA_URL", "https://www.wikidata.org"),
 		WikipediaURL:       env("FJOLKA_WIKIPEDIA_URL", "https://{lang}.wikipedia.org"),
 		FanartKey:          os.Getenv("FJOLKA_FANARTTV_KEY"),
@@ -190,6 +208,12 @@ func Load() (Config, error) {
 	if v := os.Getenv("FJOLKA_TRANSCODE_CACHE_SIZE"); v != "" {
 		if c.TranscodeCacheSize, err = parseSize(v); err != nil {
 			return c, fmt.Errorf("FJOLKA_TRANSCODE_CACHE_SIZE: %w", err)
+		}
+	}
+	c.ImportMaxUpload = 200 << 20
+	if v := os.Getenv("FJOLKA_IMPORT_MAX_UPLOAD"); v != "" {
+		if c.ImportMaxUpload, err = parseSize(v); err != nil || c.ImportMaxUpload < 1<<20 {
+			return c, fmt.Errorf("FJOLKA_IMPORT_MAX_UPLOAD: must be a size of at least 1M, e.g. 500M")
 		}
 	}
 	if v := os.Getenv("FJOLKA_TRANSCODE_WORKERS"); v != "" {

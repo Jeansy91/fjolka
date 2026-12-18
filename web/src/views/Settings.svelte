@@ -12,6 +12,7 @@
   import CleanupSection from "../components/CleanupSection.svelte";
   import CoverCheckSection from "../components/CoverCheckSection.svelte";
   import DownloadsSettings from "../components/DownloadsSettings.svelte";
+  import SpotifySettings from "../components/SpotifySettings.svelte";
   import RetouchCard from "../components/RetouchCard.svelte";
 
   let { section }: { section: SettingsSection } = $props();
@@ -23,6 +24,7 @@
       { id: "playback", label: m.playback_section(), icon: "headphones", admin: false },
       { id: "password", label: m.password_section(), icon: "lock", admin: false },
       { id: "apps", label: m.apps_section(), icon: "phone", admin: false },
+      { id: "spotify", label: m.sp_section(), icon: "link", admin: false },
       { id: "library", label: m.library_section(), icon: "disc", admin: true },
       { id: "covers", label: m.covercheck_section(), icon: "imagecheck", admin: true },
       { id: "cleanup", label: m.cl_section(), icon: "broom", admin: true },
@@ -574,6 +576,8 @@
             </div>
           </form>
         </section>
+      {:else if active === "spotify"}
+        <SpotifySettings />
       {:else if active === "apps" && session.user}
         <section class="card">
           <h2>{m.apps_section()}</h2>

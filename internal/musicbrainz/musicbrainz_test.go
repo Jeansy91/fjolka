@@ -372,6 +372,28 @@ func TestSearchRecordings(t *testing.T) {
 	}
 }
 
+func TestRecordingsByISRC(t *testing.T) {
+	var query string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.Query().Get("query")
+		_, _ = w.Write([]byte(`{"recordings":[{"id":"22222222-0000-4000-8000-000000000001","title":"Airbag","length":284000,"score":100}]}`))
+	}))
+	defer srv.Close()
+	c := New(Options{BaseURL: srv.URL})
+	recs, err := c.RecordingsByISRC(context.Background(), "gb-aye-97-00001")
+	if err != nil || len(recs) != 1 || recs[0].Title != "Airbag" {
+		t.Fatalf("%v %+v", err, recs)
+	}
+	if query != "isrc:GBAYE9700001" {
+		t.Errorf("query %q", query)
+	}
+	for _, bad := range []string{"", "short", `GBAYE97000" OR x`, "GBAYE970000!"} {
+		if _, err := c.RecordingsByISRC(context.Background(), bad); !errors.Is(err, ErrBadISRC) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
 func TestArtistGenres(t *testing.T) {
 	const withGenres = "a74b1b7f-71a5-4011-9441-d0b5e4122711"
 	const onlyTags = "b74b1b7f-71a5-4011-9441-d0b5e4122711"

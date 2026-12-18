@@ -33,10 +33,12 @@ import (
 	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
+	"github.com/jeansy91/fjolka/internal/playlistimport"
 	"github.com/jeansy91/fjolka/internal/playlists"
 	"github.com/jeansy91/fjolka/internal/retouch"
 	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/similarity"
+	"github.com/jeansy91/fjolka/internal/spotifyaccount"
 	"github.com/jeansy91/fjolka/internal/subsonic"
 	"github.com/jeansy91/fjolka/internal/transcode"
 )
@@ -53,6 +55,10 @@ type Server struct {
 	acq     *acquisition.Service
 	// playlists is nil without a store; the playlist endpoints answer 404.
 	playlists *playlists.Store
+	// pimport is nil without the playlist import; its endpoints answer 404.
+	pimport *playlistimport.Service
+	// spotify is nil without Spotify accounts; its endpoints answer 404.
+	spotify *spotifyaccount.Service
 	// covercheck is nil when there is no cover check; its endpoints answer 404.
 	covercheck *covercheck.Service
 	// cleanup is nil when the library cleanup is off; its endpoints answer 404.
@@ -104,6 +110,10 @@ type Deps struct {
 	Acquisition *acquisition.Service
 	// Playlists is optional; without it the playlist endpoints answer 404.
 	Playlists *playlists.Store
+	// PlaylistImport is optional; without it the playlist import endpoints answer 404.
+	PlaylistImport *playlistimport.Service
+	// Spotify is optional; without it the Spotify endpoints answer 404.
+	Spotify *spotifyaccount.Service
 	// Transcoder is optional; without it only original files are served.
 	Transcoder *transcode.Service
 	// Images is optional; without it covers are served at full size.
@@ -133,7 +143,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	srv := &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, cleanup: d.Cleanup, disc: d.Discovery, playlists: d.Playlists, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, cleanup: d.Cleanup, disc: d.Discovery, playlists: d.Playlists, pimport: d.PlaylistImport, spotify: d.Spotify, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords,
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
@@ -216,6 +226,26 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/playlists/{id}/tracks", s.authed(s.playlistRoute(s.addPlaylistTracks)))
 	api.HandleFunc("DELETE /api/playlists/{id}/tracks/{position}", s.authed(s.playlistRoute(s.removePlaylistTrack)))
 	api.HandleFunc("GET /api/playlists/{id}/suggestions", s.authed(s.playlistRoute(s.playlistSuggestions)))
+	api.HandleFunc("GET /api/playlists/{id}/import", s.authed(s.pimportRoute(s.playlistImportOf)))
+	api.HandleFunc("GET /api/spotify/connection", s.authed(s.spotifyRoute(s.spotifyConnection)))
+	api.HandleFunc("PUT /api/spotify/app", s.authed(s.spotifyRoute(s.setSpotifyApp)))
+	api.HandleFunc("POST /api/spotify/connect", s.authed(s.spotifyRoute(s.spotifyConnect)))
+	api.HandleFunc("POST /api/spotify/callback", s.authed(s.spotifyRoute(s.spotifyCallback)))
+	api.HandleFunc("GET /api/spotify/callback", s.spotifyRedirect)
+	api.HandleFunc("DELETE /api/spotify/connection", s.authed(s.spotifyRoute(s.spotifyDisconnect)))
+	api.HandleFunc("GET /api/spotify/playlists", s.authed(s.spotifyRoute(s.spotifyPlaylists)))
+	api.HandleFunc("GET /api/playlist-import/providers", s.authed(s.pimportRoute(s.importProviders)))
+	api.HandleFunc("POST /api/playlist-import/preview", s.authed(s.pimportRoute(s.importPreview)))
+	api.HandleFunc("GET /api/playlist-import/library/{provider}", s.authed(s.pimportRoute(s.importLibrary)))
+	api.HandleFunc("PUT /api/playlist-import/library/{provider}", s.authed(s.pimportRoute(s.setImportProfile)))
+	api.HandleFunc("DELETE /api/playlist-import/library/{provider}", s.authed(s.pimportRoute(s.forgetImportLibrary)))
+	api.HandleFunc("POST /api/playlist-import/library/{provider}/upload", s.authed(s.pimportRoute(s.uploadImportLibrary)))
+	api.HandleFunc("GET /api/playlist-import", s.authed(s.pimportRoute(s.listImports)))
+	api.HandleFunc("POST /api/playlist-import", s.authed(s.pimportRoute(s.createImport)))
+	api.HandleFunc("GET /api/playlist-import/{id}", s.authed(s.pimportRoute(s.getImport)))
+	api.HandleFunc("PATCH /api/playlist-import/{id}", s.authed(s.pimportRoute(s.updateImport)))
+	api.HandleFunc("DELETE /api/playlist-import/{id}", s.authed(s.pimportRoute(s.detachImport)))
+	api.HandleFunc("POST /api/playlist-import/{id}/sync", s.authed(s.pimportRoute(s.syncImport)))
 	api.HandleFunc("GET /api/albums/{id}/cover/candidates", s.admin(s.coverCandidates))
 	api.HandleFunc("GET /api/tracks/{id}/lyrics", s.authed(s.trackLyrics))
 	api.HandleFunc("POST /api/plays", s.authed(s.recordPlay))
@@ -360,10 +390,11 @@ func (s *Server) Handler() http.Handler {
 }
 
 // contentSecurityPolicy fits the built web app: everything comes from the
-// same origin. Svelte sets inline style attributes, hence 'unsafe-inline'
+// same origin, except pictures: the preview of a playlist import shows the
+// cover of the other service (https only). Svelte sets inline style attributes, hence 'unsafe-inline'
 // for styles (but not for scripts).
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-	"img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; " +
+	"img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; " +
 	"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 // permissionsPolicy switches off browser features the app never uses.

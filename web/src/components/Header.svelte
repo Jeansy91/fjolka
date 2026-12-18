@@ -15,7 +15,7 @@
       active: ["library", "album", "artist"].includes(router.route.name),
     },
     { href: "/radio", label: m.nav_radio(), active: router.route.name === "radio" },
-    { href: "/playlists", label: m.nav_playlists(), active: router.route.name === "playlists" || router.route.name === "playlist" },
+    { href: "/playlists", label: m.nav_playlists(), active: router.route.name === "playlists" || router.route.name === "playlist" || router.route.name === "imports" || router.route.name === "importDetail" },
     { href: "/requests", label: m.nav_requests(), active: ["requests", "requestArtist"].includes(router.route.name) },
   ]);
 
