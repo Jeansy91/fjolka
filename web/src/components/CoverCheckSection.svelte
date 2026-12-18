@@ -1,6 +1,7 @@
 <script lang="ts">
   // Admin: review queue of album covers that are not clean. The background
   // job only flags; every change is made here by an explicit action.
+  import Select from "./Select.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, coverSrcset, coverUrl, type CoverCheckQuery, type CoverCheckStatus, type CoverFlag, type CoverIssue, type CoverIssueCode } from "../lib/api";
   import { covers } from "../lib/covers.svelte";
@@ -167,8 +168,8 @@
     status = await api.coverCheckStatus().catch(() => status);
   }
 
-  async function setMinSize(e: Event) {
-    const v = Number((e.currentTarget as HTMLSelectElement).value);
+  async function setMinSize(value: string) {
+    const v = Number(value);
     try {
       const r = await api.setCoverCheckMinSize(v);
       if (status) status = { ...status, settings: { minSize: r.minSize } };
@@ -259,11 +260,12 @@
     <div class="controls">
       <label class="size">
         <span>{m.cc_min_size()}</span>
-        <select value={String(status.settings.minSize)} onchange={setMinSize}>
-          {#each minSizes as px (px)}
-            <option value={String(px)}>{m.cc_min_size_px({ px: n(px) })}</option>
-          {/each}
-        </select>
+        <Select
+          value={String(status.settings.minSize)}
+          onchange={setMinSize}
+          label={m.cc_min_size()}
+          options={minSizes.map((px) => ({ value: String(px), label: m.cc_min_size_px({ px: n(px) }) }))}
+        />
       </label>
       <button type="button" class="btn btn-primary" disabled={status.running} onclick={run}>{m.cc_run()}</button>
     </div>
@@ -442,7 +444,7 @@
     font-weight: 600;
     font-size: 14px;
   }
-  .size select {
+  .size :global(.fj-select) {
     width: 160px;
   }
   .btn-quiet {
@@ -633,7 +635,7 @@
       padding: 12px 14px;
     }
     .size,
-    .size select,
+    .size :global(.fj-select),
     .controls .btn {
       width: 100%;
     }

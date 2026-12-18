@@ -1,6 +1,7 @@
 <script lang="ts">
   // Admin dialog for a manual search: every release Prowlarr found for the
   // album with its score and, when it doesn't qualify, the reasons why.
+  import Select from "./Select.svelte";
   import { onMount } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type QualityProfile, type ReleaseCandidate, type ReleaseSearch } from "../lib/api";
@@ -72,8 +73,7 @@
     return () => ctrl?.abort();
   });
 
-  async function pickProfile(e: Event) {
-    const v = (e.currentTarget as HTMLSelectElement).value;
+  async function pickProfile(v: string) {
     chosen = v === "" ? null : Number(v);
     try {
       await api.setWantedProfile(mbid, chosen);
@@ -105,12 +105,16 @@
   <div class="bar">
     <label class="profile">
       <span class="muted">{m.dl_search_profile()}</span>
-      <select value={chosen === null ? "" : String(chosen)} onchange={pickProfile} disabled={!profiles.length}>
-        <option value="">{m.dl_search_profile_default({ name: defaultName })}</option>
-        {#each profiles.filter((p) => !p.default) as p (p.id)}
-          <option value={String(p.id)}>{p.name}</option>
-        {/each}
-      </select>
+      <Select
+        value={chosen === null ? "" : String(chosen)}
+        onchange={pickProfile}
+        disabled={!profiles.length}
+        label={m.dl_search_profile()}
+        options={[
+          { value: "", label: m.dl_search_profile_default({ name: defaultName }) },
+          ...profiles.filter((p) => !p.default).map((p) => ({ value: String(p.id), label: p.name })),
+        ]}
+      />
     </label>
     {#if result}
       <label class="check">
@@ -200,7 +204,7 @@
   .profile span {
     flex-shrink: 0;
   }
-  .profile select {
+  .profile :global(.fj-select) {
     min-width: 0;
     max-width: 320px;
   }
@@ -389,7 +393,7 @@
       align-items: stretch;
       gap: 4px;
     }
-    .profile select {
+    .profile :global(.fj-select) {
       max-width: none;
     }
   }

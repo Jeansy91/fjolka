@@ -1,5 +1,6 @@
 <script lang="ts">
   // Settings → Downloads → New releases and upgrades (admin).
+  import Select from "./Select.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type ReleaseSettings } from "../lib/api";
   import { toast } from "../lib/toast.svelte";
@@ -54,11 +55,7 @@
   <form onsubmit={save}>
     <label>
       <span>{m.rel_interval()}</span>
-      <select bind:value={hours}>
-        {#each options as [value, label] (value)}
-          <option {value}>{label()}</option>
-        {/each}
-      </select>
+      <Select bind:value={hours} options={options.map(([value, label]) => ({ value, label: label() }))} label={m.rel_interval()} />
     </label>
     <label class="check">
       <input type="checkbox" bind:checked={autoEps} />
@@ -109,7 +106,7 @@
     font-weight: 600;
     font-size: 14px;
   }
-  select {
+  label :global(.fj-select) {
     max-width: 320px;
   }
   small {

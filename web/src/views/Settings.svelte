@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Select from "../components/Select.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, accountError, ApiError, type AppPassword, COVER_MAX_SIZES, type ArtworkSettings, type CoverPreference, type DiscoverySettings, type DiscoveryStatus, type MetadataStatus, type RequestOverride, type RequestSettings, type Role, type ScanStatus, type Stats, type User } from "../lib/api";
   import { number } from "../lib/format";
@@ -212,8 +213,8 @@
   $effect(() => {
     if (active === "library") api.coverCheckStatus().then((c) => (coverCheckMin = c.settings.minSize)).catch(() => {});
   });
-  async function setMaxSize(e: Event) {
-    const v = Number((e.currentTarget as HTMLSelectElement).value);
+  async function setMaxSize(value: string) {
+    const v = Number(value);
     try {
       artSettings = await api.setArtworkMaxSize(v);
       toast.show(m.saved());
@@ -353,12 +354,10 @@
       usersMsg = m.error_generic();
     }
   }
-  function pickApproval(u: User, e: Event) {
-    const v = (e.currentTarget as HTMLSelectElement).value;
+  function pickApproval(u: User, v: string) {
     saveOverride(u, { ...ovr(u.id), approval: v === "default" ? null : (v as "always" | "never") });
   }
-  function pickQuota(u: User, e: Event) {
-    const v = (e.currentTarget as HTMLSelectElement).value;
+  function pickQuota(u: User, v: string) {
     const n = v === "default" ? null : v === "unlimited" ? 0 : Math.max(defaults?.weeklyQuota ?? 0, 5);
     saveOverride(u, { ...ovr(u.id), weeklyQuota: n });
   }
@@ -738,11 +737,15 @@
             </fieldset>
             <label class="maxsize">
               <span>{m.cover_max_size_label()}</span>
-              <select value={String(artSettings.maxSize)} onchange={setMaxSize}>
-                {#each COVER_MAX_SIZES as px (px)}
-                  <option value={String(px)}>{px === 0 ? m.cover_max_size_original() : m.cover_max_size_px({ px: number(px, prefs.locale) })}</option>
-                {/each}
-              </select>
+              <Select
+                value={String(artSettings.maxSize)}
+                onchange={setMaxSize}
+                label={m.cover_max_size_label()}
+                options={COVER_MAX_SIZES.map((px) => ({
+                  value: String(px),
+                  label: px === 0 ? m.cover_max_size_original() : m.cover_max_size_px({ px: number(px, prefs.locale) }),
+                }))}
+              />
               <small class="muted">{m.cover_max_size_hint()}</small>
             </label>
             {#if artSettings.maxSize > 0 && coverCheckMin > artSettings.maxSize}
@@ -891,10 +894,14 @@
                 <label><span>{m.password()}</span><input type="password" bind:value={nu.password} minlength="8" required autocomplete="new-password" /></label>
                 <label>
                   <span>{m.role()}</span>
-                  <select bind:value={nu.role}>
-                    <option value="user">{m.role_user()}</option>
-                    <option value="admin">{m.role_admin()}</option>
-                  </select>
+                  <Select
+                    bind:value={nu.role}
+                    label={m.role()}
+                    options={[
+                      { value: "user", label: m.role_user() },
+                      { value: "admin", label: m.role_admin() },
+                    ]}
+                  />
                 </label>
               </div>
               <div class="row">
@@ -951,20 +958,30 @@
                       {@const o = ovr(u.id)}
                       <label>
                         <span class="small">{m.user_req_approval()}</span>
-                        <select value={o.approval ?? "default"} onchange={(e) => pickApproval(u, e)}>
-                          <option value="default">{m.user_req_default({ value: defaultApprovalText(defaults) })}</option>
-                          <option value="always">{m.user_req_yes()}</option>
-                          <option value="never">{m.user_req_no()}</option>
-                        </select>
+                        <Select
+                          value={o.approval ?? "default"}
+                          onchange={(v) => pickApproval(u, v)}
+                          label={m.user_req_approval()}
+                          options={[
+                            { value: "default", label: m.user_req_default({ value: defaultApprovalText(defaults) }) },
+                            { value: "always", label: m.user_req_yes() },
+                            { value: "never", label: m.user_req_no() },
+                          ]}
+                        />
                       </label>
                       <label>
                         <span class="small">{m.user_req_quota()}</span>
                         <span class="pair">
-                          <select value={quotaMode(o)} onchange={(e) => pickQuota(u, e)}>
-                            <option value="default">{m.user_req_default({ value: defaultQuotaText(defaults) })}</option>
-                            <option value="unlimited">{m.user_req_unlimited()}</option>
-                            <option value="number">{m.user_req_number()}</option>
-                          </select>
+                          <Select
+                            value={quotaMode(o)}
+                            onchange={(v) => pickQuota(u, v)}
+                            label={m.user_req_quota()}
+                            options={[
+                              { value: "default", label: m.user_req_default({ value: defaultQuotaText(defaults) }) },
+                              { value: "unlimited", label: m.user_req_unlimited() },
+                              { value: "number", label: m.user_req_number() },
+                            ]}
+                          />
                           {#if o.weeklyQuota !== null && o.weeklyQuota > 0}
                             <input type="number" inputmode="numeric" min="1" max="1000" step="1" value={o.weeklyQuota} aria-label={m.user_req_quota()} onchange={(e) => typeQuota(u, e)} />
                             <span class="muted small">{m.user_req_per_week()}</span>
@@ -1132,7 +1149,7 @@
   .btn.shrinkbtn {
     background: var(--fj-bg);
   }
-  .maxsize select {
+  .maxsize :global(.fj-select) {
     width: 160px;
   }
   .choices {
@@ -1244,7 +1261,7 @@
     gap: 14px;
   }
   .add input,
-  .add select {
+  .add :global(.fj-select-trigger) {
     background: var(--fj-surface);
   }
   .btn-quiet {
@@ -1328,7 +1345,7 @@
     min-width: 0;
     flex: 1 1 200px;
   }
-  .rules select,
+  .rules :global(.fj-select-trigger),
   .rules input {
     height: 44px;
     min-width: 0;
@@ -1338,7 +1355,7 @@
     align-items: center;
     gap: 8px;
   }
-  .rules .pair select {
+  .rules .pair :global(.fj-select) {
     flex: 1 1 0;
   }
   .rules .pair input {

@@ -62,8 +62,7 @@ h3 {
 }
 
 /* Text inputs */
-input:not([type="range"]):not([type="search"]):not([type="checkbox"]):not([type="radio"]),
-select {
+input:not([type="range"]):not([type="search"]):not([type="checkbox"]):not([type="radio"]) {
   height: 44px;
   padding: 0 14px;
   border-radius: 12px;
@@ -74,8 +73,7 @@ select {
   font-weight: 400;
   width: 100%;
 }
-input:focus-visible,
-select:focus-visible {
+input:focus-visible {
   outline: 2px solid var(--fj-text);
   outline-offset: 0;
   border-color: transparent;
