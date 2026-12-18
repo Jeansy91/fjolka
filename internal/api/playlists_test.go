@@ -222,6 +222,11 @@ func TestPlaylistsOwnership(t *testing.T) {
 	if len(l.Items) != 0 {
 		t.Errorf("anna lists %d playlists", len(l.Items))
 	}
+	// The shared list has the public playlist of the other person only.
+	getJSON(t, base+"/shared", &l)
+	if len(l.Items) != 1 || l.Items[0].ID != public || l.Items[0].Own || l.Items[0].Owner != "jens" || !l.Items[0].Public {
+		t.Errorf("anna's shared list: %+v", l.Items)
+	}
 	// A private playlist doesn't exist for others, a public one can be read.
 	priv, pub := fmt.Sprintf("%s/%d", base, private), fmt.Sprintf("%s/%d", base, public)
 	for _, u := range []string{priv, priv + "/suggestions"} {
@@ -257,6 +262,23 @@ func TestPlaylistsOwnership(t *testing.T) {
 		}
 	}
 	client = main
+	// The owner doesn't see their own playlists in the shared list, and
+	// toggling public takes the playlist out of it.
+	getJSON(t, base+"/shared", &l)
+	if len(l.Items) != 0 {
+		t.Errorf("jens's shared list: %+v", l.Items)
+	}
+	if res := send(t, client, "PATCH", pub, map[string]any{"public": false}); res.StatusCode != http.StatusOK {
+		t.Fatalf("unshare: %d", res.StatusCode)
+	}
+	client = newClient(t)
+	send(t, client, "POST", srv.URL+"/api/auth/login", map[string]string{"username": "anna", "password": "anna-password"})
+	getJSON(t, base+"/shared", &l)
+	if len(l.Items) != 0 {
+		t.Errorf("anna's shared list after unsharing: %+v", l.Items)
+	}
+	client = main
+	send(t, client, "PATCH", pub, map[string]any{"public": true})
 	getJSON(t, pub, &d)
 	if d.Name != "Shared" || len(d.Tracks) != 2 {
 		t.Errorf("the owner's playlist changed: %+v", d)
