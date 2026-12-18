@@ -24,6 +24,10 @@ const DefaultAppleCountry = "us"
 
 const (
 	appleSearchLimit = 25
+	// appleArtistLimit is how many artists the artist search asks for.
+	appleArtistLimit = 5
+	// appleLookupLimit is how many albums one artist lookup asks for.
+	appleLookupLimit = 200
 	// maxApple is how many candidates one search yields.
 	maxApple = 6
 )
@@ -58,6 +62,8 @@ func NewApple(baseURL, country, version string) *Apple {
 func (a *Apple) Enabled() bool { return a != nil }
 
 type appleResult struct {
+	WrapperType    string `json:"wrapperType"`
+	ArtistID       int64  `json:"artistId"`
 	CollectionName string `json:"collectionName"`
 	ArtistName     string `json:"artistName"`
 	ArtworkURL100  string `json:"artworkUrl100"`
@@ -81,39 +87,87 @@ func appleImage(u string, edge int) string {
 	return u
 }
 
-// maxAppleSearches caps the requests one lookup makes.
-const maxAppleSearches = 3
+// maxAppleSearches caps the HTTP requests one lookup makes.
+const maxAppleSearches = 5
 
 // Albums searches the catalogue for an album and returns the covers of the
 // results that match the artist (or its MusicBrainz sort name, "" if unknown)
-// and title, in the order Apple ranks them (at most six). Several search terms
-// are tried one after another (see appleTerms) until one has matching
-// results. It returns nothing when nothing matches.
+// and title, in the order Apple ranks them (at most six). Several steps are
+// tried one after another (see appleSteps) until one has matching results.
+// It returns nothing when nothing matches.
 func (a *Apple) Albums(ctx context.Context, artist, sortName, title string) ([]Candidate, error) {
 	return a.albums(ctx, artist, sortName, title, nil)
+}
+
+type appleResponse struct {
+	ResultCount int           `json:"resultCount"`
+	Results     []appleResult `json:"results"`
+}
+
+func (a *Apple) get(ctx context.Context, path string, q url.Values) (appleResponse, error) {
+	var r appleResponse
+	// The endpoint may answer as text/javascript; getJSON decodes regardless.
+	err := getJSON(ctx, a.http, a.ua, a.base+path+"?"+q.Encode(), &r)
+	return r, err
 }
 
 func (a *Apple) albums(ctx context.Context, artist, sortName, title string, log *slog.Logger) ([]Candidate, error) {
 	if !a.Enabled() || strings.TrimSpace(title) == "" {
 		return nil, nil
 	}
-	for _, term := range appleTerms(artist, sortName, title) {
-		q := url.Values{
-			"term": {term}, "media": {"music"}, "entity": {"album"},
-			"limit": {strconv.Itoa(appleSearchLimit)}, "country": {a.country},
+	info := func(step, key, val string, r appleResponse, matched int) {
+		if log != nil {
+			log.Info("apple music search", "step", step, key, logsafe.Clean(val), "resultCount", r.ResultCount, "results", len(r.Results), "matched", matched)
 		}
-		var r struct {
-			ResultCount int           `json:"resultCount"`
-			Results     []appleResult `json:"results"`
+	}
+	requests := 0
+	for _, st := range appleSteps(artist, sortName, title) {
+		cost := 1
+		if st.artist {
+			cost = 2
 		}
-		// The endpoint may answer as text/javascript; getJSON decodes regardless.
-		if err := getJSON(ctx, a.http, a.ua, a.base+"/search?"+q.Encode(), &r); err != nil {
+		if requests+cost > maxAppleSearches {
+			continue
+		}
+		if !st.artist {
+			requests++
+			r, err := a.get(ctx, "/search", url.Values{
+				"term": {st.term}, "media": {"music"}, "entity": {"album"},
+				"limit": {strconv.Itoa(appleSearchLimit)}, "country": {a.country},
+			})
+			if err != nil {
+				return nil, err
+			}
+			out := a.candidates(r.Results, artist, sortName, title)
+			info("search", "term", st.term, r, len(out))
+			if len(out) > 0 {
+				return out, nil
+			}
+			continue
+		}
+		requests++
+		r, err := a.get(ctx, "/search", url.Values{
+			"term": {st.term}, "media": {"music"}, "entity": {"musicArtist"},
+			"limit": {strconv.Itoa(appleArtistLimit)}, "country": {a.country},
+		})
+		if err != nil {
+			return nil, err
+		}
+		id := appleArtistID(r.Results, artist, sortName)
+		info("artist", "term", st.term, r, int(min(id, 1)))
+		if id == 0 {
+			continue
+		}
+		requests++
+		idStr := strconv.FormatInt(id, 10)
+		r, err = a.get(ctx, "/lookup", url.Values{
+			"id": {idStr}, "entity": {"album"}, "limit": {strconv.Itoa(appleLookupLimit)}, "country": {a.country},
+		})
+		if err != nil {
 			return nil, err
 		}
 		out := a.candidates(r.Results, artist, sortName, title)
-		if log != nil {
-			log.Info("apple music search", "term", logsafe.Clean(term), "resultCount", r.ResultCount, "results", len(r.Results), "matched", len(out))
-		}
+		info("lookup", "id", idStr, r, len(out))
 		if len(out) > 0 {
 			return out, nil
 		}
@@ -121,11 +175,51 @@ func (a *Apple) albums(ctx context.Context, artist, sortName, title string, log 
 	return nil, nil
 }
 
+// appleArtistID picks the artist to look up from an artist search: the first
+// artist whose name matches exactly (equal, or equal to the part in
+// parentheses, "††† (Crosses)" for "Crosses"). Names that merely contain the
+// name ("Three Crosses") are rejected. It returns 0 when none fits.
+func appleArtistID(results []appleResult, artist, sortName string) int64 {
+	var names []string
+	for _, n := range []string{artist, sortName} {
+		if hasWords(n) {
+			names = append(names, n)
+		}
+	}
+	isArtist := func(r appleResult) bool {
+		return (r.WrapperType == "" || r.WrapperType == "artist") && r.ArtistID != 0
+	}
+	// The library's own name wins, also when it is only symbols: "†††"
+	// picks "††† (Crosses)" over a plain "Crosses" listed by the search.
+	if strings.TrimSpace(artist) != "" {
+		same := func(r appleResult) bool {
+			return strings.TrimSpace(r.ArtistName) == strings.TrimSpace(artist) ||
+				hasWords(artist) && nameKey(r.ArtistName) == nameKey(artist)
+		}
+		paren := func(r appleResult) bool { return appleParenMatches(r.ArtistName, artist) }
+		for _, match := range []func(appleResult) bool{same, paren} {
+			for _, r := range results {
+				if isArtist(r) && match(r) {
+					return r.ArtistID
+				}
+			}
+		}
+	}
+	for _, n := range names {
+		for _, r := range results {
+			if isArtist(r) && (nameKey(r.ArtistName) == nameKey(n) || appleParenMatches(r.ArtistName, n)) {
+				return r.ArtistID
+			}
+		}
+	}
+	return 0
+}
+
 func (a *Apple) candidates(results []appleResult, artist, sortName, title string) []Candidate {
 	var out []Candidate
 	seen := map[string]bool{}
 	for _, res := range results {
-		if res.ArtworkURL100 == "" || !appleMatches(res, artist, sortName, title) {
+		if res.WrapperType == "artist" || res.ArtworkURL100 == "" || !appleMatches(res, artist, sortName, title) {
 			continue
 		}
 		key := appleSize.ReplaceAllLiteralString(res.ArtworkURL100, "")
@@ -221,27 +315,38 @@ func plainWords(s string) string {
 	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), " ")
 }
 
-// appleTerms lists the search terms to try, in order, at most
-// maxAppleSearches and without repeats: artist and title (skipped when the
-// artist has no letters or digits, which Apple's search can't use), sort name
-// and title (when known and different), the title alone with punctuation
-// turned into spaces, and that title without edition qualifiers.
-func appleTerms(artist, sortName, title string) []string {
-	var out []string
+// appleStep is one way to look for an album: a text search for term, or (artist
+// set) an artist search for term followed by a lookup of that artist's albums.
+type appleStep struct {
+	term   string
+	artist bool
+}
+
+// appleSteps lists the steps to try, in order and without repeated search
+// terms: artist and title (skipped when the artist has no letters or digits,
+// which Apple's search can't use), the artist lookup (searched by the artist,
+// or by the sort name when the artist has no words), sort name and title (when
+// known and different), the title alone with punctuation turned into spaces,
+// and that title without edition qualifiers.
+func appleSteps(artist, sortName, title string) []appleStep {
+	var out []appleStep
+	seen := map[string]bool{}
 	add := func(t string) {
 		t = strings.TrimSpace(t)
-		if t == "" || len(out) >= maxAppleSearches {
+		if t == "" || seen[strings.ToLower(t)] {
 			return
 		}
-		for _, o := range out {
-			if strings.EqualFold(o, t) {
-				return
-			}
-		}
-		out = append(out, t)
+		seen[strings.ToLower(t)] = true
+		out = append(out, appleStep{term: t})
 	}
 	if hasWords(artist) {
 		add(artist + " " + title)
+	}
+	switch {
+	case hasWords(artist):
+		out = append(out, appleStep{term: strings.TrimSpace(artist), artist: true})
+	case hasWords(sortName):
+		out = append(out, appleStep{term: strings.TrimSpace(sortName), artist: true})
 	}
 	if hasWords(sortName) && nameKey(sortName) != nameKey(artist) {
 		add(sortName + " " + title)
