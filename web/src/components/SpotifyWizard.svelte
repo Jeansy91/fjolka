@@ -191,7 +191,7 @@
           <span class="grow">
             {m.sp_w2_s3()}
             <span class="copyfield">
-              <code class="value num">{redirect || "…"}</code>
+              <code class="value num">{#each (redirect || "…").split("/") as part, i}{#if i > 0}/<wbr />{/if}{part}{/each}</code>
               <button type="button" class="btn btn-quiet" disabled={!redirectOk} onclick={() => copy(redirect)}><Icon name="copy" size={18} />{m.apps_copy()}</button>
             </span>
             <button type="button" class="btn btn-quiet other" aria-pressed={useOther} onclick={() => (useOther = !useOther)}>
@@ -395,7 +395,7 @@
   .copyfield .value {
     flex: 1;
     min-width: 0;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
     user-select: all;
     font-size: 14.5px;
   }
