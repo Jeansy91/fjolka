@@ -1277,7 +1277,7 @@
   "tk_choose": "Datei auswählen",
   "tk_uploaded": "Hochgeladen am {date}",
   "tk_is_fav": "Das sind meine Lieblingssongs",
-  "tk_skipped": "{count} Dateien wurden nicht erkannt und übersprungen (unbekannt): {names}",
+  "tk_skipped": "Nicht erkannt und übersprungen (unbekannt, {count}): {names}",
   "tk_truncated": "Der Export hat sehr viele Einträge. Es wurden nur die ersten gelesen.",
   "tk_nosync": "Ein Export lässt sich nicht erneut lesen. Lade später einen neuen hoch: Fjolka ergänzt dann nur neue Songs.",
   "tk_guide_title": "YouTube-Music-Export anfordern",
@@ -1311,5 +1311,6 @@
   "ovw_failed": "Abgleich gescheitert",
   "ovw_forget_hint": "„Verknüpfung lösen“ behält alle Herzen und Playlists, nur die Verbindung zur Quelle ist weg.",
   "pimport_err_profile_private": "Dein Profil zeigt anderen keine Playlists oder Favoriten. Falls es privat ist, stelle es in den Deezer-Einstellungen unter „Privatsphäre“ auf öffentlich.",
-  "pimport_err_profile_missing": "Dieses Profil gibt es nicht. Prüfe den Link."
+  "pimport_err_profile_missing": "Dieses Profil gibt es nicht. Prüfe den Link.",
+  "lib_private": "Privat"
 }

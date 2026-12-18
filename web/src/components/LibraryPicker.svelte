@@ -323,7 +323,7 @@
           <span class="ptext">
             <span class="pname">{rowName(s)}</span>
             <span class="muted pmeta num">{m.track_count({ count: String(s.trackCount) })}</span>
-            {#if s.imported && s.updatable}<StatusChip tone="info" label={m.lib_update()} />{:else if s.imported}<StatusChip tone="ok" label={m.sp_already()} />{:else if !s.importable}<StatusChip tone="wait" label={m.sp_foreign()} />{/if}
+            {#if s.imported && s.updatable}<StatusChip tone="info" label={m.lib_update()} />{:else if s.imported}<StatusChip tone="ok" label={m.sp_already()} />{:else if !s.importable}<StatusChip tone="wait" label={mode === "account" ? m.sp_foreign() : m.lib_private()} />{/if}
           </span>
         </label>
         {#if on && mode === "archive" && s.kind !== "library"}
@@ -337,7 +337,7 @@
       <li class="muted note plain">{empty}</li>
     {/each}
   </ul>
-  {#if hasForeign}<p class="muted note plain">{m.sp_foreign_hint()}</p>{/if}
+  {#if hasForeign && mode === "account"}<p class="muted note plain">{m.sp_foreign_hint()}</p>{/if}
   {#if lib.skippedCount > 0}
     <p class="muted note plain">{m.tk_skipped({ count: String(lib.skippedCount), names: lib.skipped.join(", ") })}</p>
   {/if}

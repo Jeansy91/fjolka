@@ -1277,7 +1277,7 @@
   "tk_choose": "Choose file",
   "tk_uploaded": "Uploaded on {date}",
   "tk_is_fav": "These are my liked songs",
-  "tk_skipped": "{count} files were not recognised and skipped (unknown): {names}",
+  "tk_skipped": "Not recognised and skipped (unknown, {count}): {names}",
   "tk_truncated": "The export has a very large number of entries. Only the first ones were read.",
   "tk_nosync": "An export can't be read again. Upload a new one later: Fjolka then only adds new songs.",
   "tk_guide_title": "Request a YouTube Music export",
@@ -1311,5 +1311,6 @@
   "ovw_failed": "Sync failed",
   "ovw_forget_hint": "“Unlink” keeps all hearts and playlists, only the connection to the source is removed.",
   "pimport_err_profile_private": "Your profile shows no playlists or favorites to others. If it is private, make it public in the Deezer settings under “Privacy”.",
-  "pimport_err_profile_missing": "There is no such profile. Check the link."
+  "pimport_err_profile_missing": "There is no such profile. Check the link.",
+  "lib_private": "Private"
 }
