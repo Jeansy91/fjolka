@@ -1,6 +1,8 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
+  import { cast } from "../lib/cast.svelte";
   import { player } from "../lib/player.svelte";
+  import { toast } from "../lib/toast.svelte";
   import { duration } from "../lib/format";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
@@ -17,6 +19,14 @@
 
   const track = $derived(player.current);
   const progress = $derived(player.duration > 0 ? (player.currentTime / player.duration) * 100 : 0);
+
+  const device = $derived(cast.deviceName || m.cast_device_fallback());
+
+  // The Chromecast can't reach an address that only this computer knows.
+  function castClick() {
+    if (!cast.connected && cast.localAddress) toast.show(m.cast_local_toast());
+    cast.toggleSession();
+  }
 
   // Space toggles playback unless the user is typing or on a control.
   function onKeydown(e: KeyboardEvent) {
@@ -79,6 +89,31 @@
       oninput={(e) => player.seek(Number(e.currentTarget.value))}
     />
     <span class="time num">{duration(player.duration * 1000)}</span>
+    {#if cast.showButton}
+      <button
+        type="button"
+        class="queue-btn mobile-only"
+        class:on={cast.connected}
+        aria-label={cast.connected ? m.cast_stop() : m.cast_label()}
+        title={cast.connected ? m.cast_stop() : m.cast_label()}
+        aria-pressed={cast.connected}
+        onclick={castClick}
+      >
+        <Icon name="cast" />
+      </button>
+    {/if}
+    {#if player.airplayAvailable}
+      <button
+        type="button"
+        class="queue-btn mobile-only"
+        class:on={player.airplayActive}
+        aria-label={m.airplay_label()}
+        title={m.airplay_label()}
+        onclick={() => player.showAirplayPicker()}
+      >
+        <Icon name="airplay" />
+      </button>
+    {/if}
     <button
       type="button"
       class="queue-btn mobile-only"
@@ -104,6 +139,11 @@
   </div>
 
   <div class="side">
+    {#if player.casting}
+      <span class="output " title={m.cast_playing_on({ device })}><Icon name="cast" size={13} /><span>{m.cast_playing_on({ device })}</span></span>
+    {:else if player.airplayActive}
+      <span class="output " title={m.airplay_playing()}><Icon name="airplay" size={13} /><span>{m.airplay_playing()}</span></span>
+    {/if}
     <button
       type="button"
       class="queue-btn "
@@ -126,9 +166,34 @@
     >
       <Icon name="queue" />
     </button>
+    {#if cast.showButton}
+      <button
+        type="button"
+        class="queue-btn"
+        class:on={cast.connected}
+        aria-label={cast.connected ? m.cast_stop() : m.cast_label()}
+        title={cast.connected ? m.cast_stop() : m.cast_label()}
+        aria-pressed={cast.connected}
+        onclick={castClick}
+      >
+        <Icon name="cast" />
+      </button>
+    {/if}
+    {#if player.airplayAvailable}
+      <button
+        type="button"
+        class="queue-btn"
+        class:on={player.airplayActive}
+        aria-label={m.airplay_label()}
+        title={m.airplay_label()}
+        onclick={() => player.showAirplayPicker()}
+      >
+        <Icon name="airplay" />
+      </button>
+    {/if}
     {#if player.radio}
       <RadioChip compact />
-    {:else}
+    {:else if !player.casting && !player.airplayActive}
       <span class="status">{m.radio_off()}</span>
     {/if}
     <label class="vol">
@@ -145,6 +210,11 @@
       />
     </label>
   </div>
+  {#if player.casting}
+      <span class="output strip" title={m.cast_playing_on({ device })}><Icon name="cast" size={13} /><span>{m.cast_playing_on({ device })}</span></span>
+    {:else if player.airplayActive}
+      <span class="output strip" title={m.airplay_playing()}><Icon name="airplay" size={13} /><span>{m.airplay_playing()}</span></span>
+    {/if}
 </footer>
 
 {#if queueOpen}
@@ -163,7 +233,7 @@
     z-index: 20;
     height: var(--fj-player-h);
     display: grid;
-    grid-template-columns: minmax(0, 280px) minmax(0, 1fr) minmax(0, 440px);
+    grid-template-columns: minmax(0, 280px) minmax(0, 1fr) minmax(0, 520px);
     align-items: center;
     gap: 32px;
     padding: 0 var(--fj-gutter);
@@ -193,6 +263,32 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
+  }
+  /* Where the sound goes: a flat tint, no outline. */
+  .output {
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 10px 0 8px;
+    border-radius: 12px;
+    background: var(--fj-tint);
+    color: var(--fj-text);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .output :global(svg) {
+    flex-shrink: 0;
+  }
+  .strip {
+    display: none;
+  }
+  .output span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .title,
   .artist {
@@ -349,6 +445,21 @@
     }
     .mobile-only {
       display: flex;
+    }
+    .transport {
+      gap: 4px;
+    }
+    /* A flat strip on top of the bar: the narrow bar has no room for the text. */
+    .strip {
+      display: flex;
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 100%;
+      height: 24px;
+      justify-content: center;
+      border-radius: 0;
+      background: var(--fj-tint);
     }
     .side,
     .time,

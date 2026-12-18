@@ -43,6 +43,7 @@ The screenshots show a made-up demo library.
   outside your library
 - Library cleanup (names, tags, covers, orphaned lyrics) and a cover check
 - Subsonic/OpenSubsonic API with per-app passwords
+- Play on Chromecast and AirPlay devices (see [docs/casting.md](docs/casting.md))
 - German and English interface, three themes in light and dark
 - Images for amd64 and arm64, including Raspberry Pi 5
 
@@ -148,6 +149,7 @@ by default and each one sends only what it needs:
 | LRCLIB | Lyrics (title, artist, album, length) | `FJOLKA_LYRICS_ONLINE=false` |
 | Prowlarr, qBittorrent, SABnzbd | Searches and downloads, only the services you set up (album and artist names) | leave them unconfigured |
 | fanart.tv, Last.fm | Only with your API key | leave the key unset |
+| Google Cast sender script (gstatic.com) | Chromecast in Chrome and Edge, loaded by the browser, nothing is sent from the server | Settings, Playback, Chromecast switch (per device) |
 
 The Subsonic apps and your browser talk only to your server. There is no telemetry.
 Details are in the [configuration table](docs/development.md#configuration).
@@ -165,6 +167,7 @@ Details are in the [configuration table](docs/development.md#configuration).
 - [Roadmap](docs/roadmap.md)
 - [Development](docs/development.md)
 - [Subsonic API](docs/subsonic.md) (connect Symfonium, DSub and other apps)
+- [Chromecast and AirPlay](docs/casting.md)
 - [Cover retouch](docs/retouch.md)
 - [Requests, downloads and import](docs/acquisition.md)
 - [Cover check](docs/covercheck.md)

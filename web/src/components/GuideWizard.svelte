@@ -16,6 +16,7 @@
   // A short step by step guide for something that has to be done outside Fjolka (look up an address at
   // Deezer, export a Google Takeout). Same look as the Spotify guide. The last step can ask for what the
   // guide was about: an address to paste, or a file to upload; `onsubmit` returns an error text or null.
+  // Without `field` the guide is only steps, and the last one closes it.
   import { m } from "../lib/paraglide/messages.js";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -30,13 +31,13 @@
     title: string;
     steps: Step[];
     /** The last step also asks for this. */
-    field: { kind: "text" | "file"; label: string; placeholder?: string; accept?: string; submit: string; busy: string; hint?: string };
-    onsubmit: (value: string | File) => Promise<string | null>;
+    field?: { kind: "text" | "file"; label: string; placeholder?: string; accept?: string; submit: string; busy: string; hint?: string };
+    onsubmit?: (value: string | File) => Promise<string | null>;
     onclose: () => void;
   } = $props();
 
   // One step more than the guide has: the last is the input.
-  const total = $derived(steps.length + 1);
+  const total = $derived(steps.length + (field ? 1 : 0));
   let step = $state(1);
   let text = $state("");
   let file = $state<File | null>(null);
@@ -45,11 +46,12 @@
   let error = $state("");
 
   const current = $derived(step <= steps.length ? steps[step - 1] : null);
-  const ready = $derived(field.kind === "text" ? !!text.trim() : !!file);
+  const last = $derived(step === total);
+  const ready = $derived(field?.kind === "text" ? !!text.trim() : !!file);
 
   async function submit(e?: SubmitEvent) {
     e?.preventDefault();
-    if (!ready || busy) return;
+    if (!field || !onsubmit || !ready || busy) return;
     busy = true;
     error = "";
     const err = await onsubmit(field.kind === "text" ? text.trim() : file!);
@@ -82,7 +84,7 @@
     {#if current.hint}
       <p class="expect"><Icon name="clock" size={20} /><span>{current.hint}</span></p>
     {/if}
-  {:else}
+  {:else if field}
     <h3>{field.label}</h3>
     <form id="guide-form" onsubmit={submit}>
       {#if field.kind === "text"}
@@ -123,9 +125,11 @@
     {:else}
       <button type="button" class="btn btn-secondary" disabled={busy} onclick={() => (step -= 1)}>{m.sp_w_back()}</button>
     {/if}
-    {#if current}
+    {#if current && !(last && !field)}
       <button type="button" class="btn btn-primary" onclick={() => (step += 1)}>{m.next()}</button>
-    {:else}
+    {:else if current}
+      <button type="button" class="btn btn-primary" onclick={onclose}>{m.sp_w_done()}</button>
+    {:else if field}
       <button type="submit" form="guide-form" class="btn btn-primary" disabled={!ready || busy}>{busy ? field.busy : field.submit}</button>
     {/if}
   {/snippet}

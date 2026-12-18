@@ -54,6 +54,20 @@ function codec(): Codec {
   return bestCodec;
 }
 
+// What a Chromecast plays as it is: MP3, FLAC, AAC, Ogg (Vorbis, Opus) and WAV.
+// Other formats (ALAC, WMA, AIFF, ...) are transcoded for it.
+const castContentTypes: Record<string, string> = {
+  mp3: "audio/mpeg",
+  flac: "audio/flac",
+  m4a: "audio/mp4",
+  mp4: "audio/mp4",
+  aac: "audio/aac",
+  ogg: "audio/ogg",
+  oga: "audio/ogg",
+  opus: "audio/ogg",
+  wav: "audio/wav",
+};
+
 class Streaming {
   /** Set by the server: whether ffmpeg is available. */
   available = $state(false);
@@ -82,6 +96,25 @@ class Streaming {
     const params = new URLSearchParams({ format: c, bitrate: String(bitrates[q][c]) });
     if (start > 0) params.set("start", start.toFixed(1));
     return { url: `${base}?${params}`, transcoded: true };
+  }
+
+  /**
+   * Like `source`, for a Chromecast: the path below the Cast token's address
+   * (`/tracks/{id}/stream...`) and the content type. The original goes out when
+   * the listener wants original quality and the receiver can play the format;
+   * otherwise an MP3 (the safest format for a stream of unknown length) at the
+   * bitrate of the chosen quality, at most 320 kbit/s.
+   */
+  castSource(track: Track, start = 0, force = false): { path: string; contentType: string; transcoded: boolean } {
+    const base = `/tracks/${track.id}/stream`;
+    const original = castContentTypes[track.format];
+    if ((this.quality === "original" && original && !force) || !this.available) {
+      return { path: base, contentType: original ?? "audio/mpeg", transcoded: false };
+    }
+    const q = this.quality === "original" ? "max" : this.quality;
+    const params = new URLSearchParams({ format: "mp3", bitrate: String(bitrates[q].mp3) });
+    if (start > 0) params.set("start", start.toFixed(1));
+    return { path: `${base}?${params}`, contentType: "audio/mpeg", transcoded: true };
   }
 }
 

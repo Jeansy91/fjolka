@@ -1554,6 +1554,8 @@ export const api = {
     get<Page<HistoryItem>>(`/api/plays${qs({ cursor, limit })}`, signal),
   recentlyPlayedAlbums: (limit: number, signal?: AbortSignal) =>
     get<{ items: Album[] }>(`/api/plays/albums${qs({ limit })}`, signal).then((r) => r.items),
+  /** A short-lived token for a Chromecast, which fetches songs and covers without our cookie. */
+  castSession: () => request<{ token: string; expiresAt: string }>("POST", "/api/cast/session"),
   recordPlay: (p: PlayReport) => request<void>("POST", "/api/plays", p),
 
   authStatus: () => get<AuthStatus>("/api/auth/status"),
