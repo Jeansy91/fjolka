@@ -312,6 +312,30 @@ func (s *Server) getImport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, map[string]any{"import": imp, "tracks": page})
 }
 
+// importGaps lists the songs of the source list that are not in the playlist
+// (yet), in source order, with their state and the songs they sit between.
+//
+//	GET /api/playlist-import/gaps/{id} → {"items": [gap, ...], "total": 12}
+//
+// A gap: position, title, artists, album, durationMs, explicit, status (of the
+// row), state (matching, missing, requested, wanted, searching, downloading,
+// importing, failed, not_found), progress (downloading only), releaseGroup,
+// afterSong and beforeSong (ids of the neighbours in the playlist, or null).
+func (s *Server) importGaps(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	page, err := s.pimport.Gaps(r.Context(), currentUser(r).ID, id)
+	if err != nil {
+		s.importFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, page)
+}
+
 // playlistImportOf returns the import of a playlist of the person, 404 if the playlist wasn't imported.
 //
 //	GET /api/playlists/{id}/import → the import (same shape as "import" above)
