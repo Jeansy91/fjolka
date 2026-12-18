@@ -11,6 +11,10 @@ All names are made up; any resemblance to real acts is coincidence.
 import json, math, os, random, subprocess, sys
 from PIL import Image, ImageDraw, ImageFilter
 
+KIDS = (["Kleiner", "Bunter", "Lustiger", "Fröhlicher", "Müder", "Singender", "Tanzender", "Kleine"],
+        ["Igel", "Regenbogen", "Traktor", "Mond", "Dackel", "Schmetterling", "Wolkenschaf", "Bär", "Pinguin", "Hase"])
+XMAS = (["Silent", "Weihnachts", "Winter", "Jingle", "Christmas", "Frohe", "Schnee", "Stille"],
+        ["Night", "Glocken", "Bells", "Morgen", "Stern", "Tannenbaum", "Lichter", "Wunsch", "Kerzen"])
 # name, genre, (hue palette index), fictional bio
 ARTISTS = [
     ("Marlow Quist", "Indie Folk", "Fictional singer-songwriter from a made-up fishing town. Quiet guitars, long winters."),
@@ -25,6 +29,20 @@ ARTISTS = [
     ("Saffron Avenue", "Soul", "Fictional soul band with brass section and a very patient drummer."),
     ("Bluebell Engine", "Rock", "Fictional garage rock band. Loud, short, and entirely made up."),
     ("Tove Lindqvist-Ray", "Classical", "Fictional pianist and composer of small, sunlit pieces."),
+    # Theme playlists need genres with enough tracks: the extra fields are the
+    # number of albums, an optional per-album genre list and optional title words.
+    ("Iron Lantern", "Heavy Metal", "Fictional heavy metal band that lives in a cardboard amplifier.", 3,
+     ["Heavy Metal", "Heavy Metal", "Metal; Doom Metal"], None),
+    ("Grave Orchard", "Thrash Metal", "Fictional thrash metal quartet, fast and entirely harmless.", 3,
+     ["Thrash Metal", "Thrash Metal", "Thrash Metal"], None),
+    ("Kunterbunt Kapelle", "Kinderlieder", "Fiktive Kindermusik-Gruppe mit Liedern zum Mitsingen.", 4, None, KIDS),
+    ("Tannenglanz Ensemble", "Christmas", "Fictional seasonal ensemble that only exists in December.", 1, ["Christmas"], XMAS),
+    ("Rustbelt Riot", "Rock", "Fictional rock band with a rehearsal room and no tour bus.", 3, None, None),
+    ("Pale Meridian", "Electronic", "Fictional electronic producer with a soft spot for arpeggios.", 3, None, None),
+    ("Wanderlust Strings", "Folk", "Fictional folk duo with a van full of instruments.", 2, None, None),
+    ("Obsidian Hammer", "Metal", "Fictional metal band, louder in the biography than on disk.", 3, None, None),
+    ("Die Wolkenschafe", "Kinderlieder", "Fiktive Kinderliedergruppe, die nur in dieser Demo singt.", 3, None, KIDS),
+    ("Mimi und die Mondmäuse", "Children's Music", "Fiktives Kinderlieder-Trio für Autofahrten und Kindergeburtstage.", 3, None, KIDS),
 ]
 PALETTES = [
     [(255, 94, 98), (255, 195, 113)], [(67, 206, 162), (24, 90, 157)], [(142, 45, 226), (74, 0, 224)],
@@ -79,23 +97,24 @@ def main(out):
     used, bios = set(), {}
     scale = [220, 246.94, 277.18, 293.66, 329.63, 369.99, 415.3, 440, 493.88, 554.37]
     albums = 0
-    for i, (name, genre, bio) in enumerate(ARTISTS):
+    for i, (name, genre, bio, *extra) in enumerate(ARTISTS):
+        nalb, genres, words = (extra + [None, None, None])[:3] if extra else (None, None, None)
+        wa, wb = words if words else (WORDS_A, WORDS_B)
         pal = PALETTES[i % len(PALETTES)]
         portrait(os.path.join(arts, f"{i + 1}.jpg"), pal, i)
         bios[name] = bio
-        for j in range(2 if i % 3 else 1 + (i % 2) + 1):
-            if albums >= 21: break
+        for j in range(nalb or (2 if i % 3 else 1 + (i % 2) + 1)):
             while True:
-                title = f"{random.choice(WORDS_A)} {random.choice(WORDS_B)}"
+                title = f"{random.choice(wa)} {random.choice(wb)}"
                 if title not in used: used.add(title); break
             year = random.randint(2003, 2024)
             d = os.path.join(music, name, f"{title} ({year})"); os.makedirs(d, exist_ok=True)
             cover(os.path.join(d, "cover.jpg"), PALETTES[(i + j * 5) % len(PALETTES)], i * 10 + j)
             ntr = random.randint(6, 9)
             for n in range(1, ntr + 1):
-                t = f"{random.choice(WORDS_A)} {random.choice(WORDS_B).rstrip('s')}"
-                tone(os.path.join(d, f"{n:02d} {t.replace('/', '-')}.mp3"), t, name, title, n, year, genre,
-                     random.choice(scale) * random.choice([0.5, 1, 1, 2]), random.randint(20, 32))
+                t = f"{random.choice(wa)} {random.choice(wb).rstrip('s') if not words else random.choice(wb)}"
+                tone(os.path.join(d, f"{n:02d} {t.replace('/', '-')}.mp3"), t, name, title, n, year, genres[j] if genres else genre,
+                     random.choice(scale) * random.choice([0.5, 1, 1, 2]), random.randint(10, 16))
             albums += 1
     json.dump(bios, open(os.path.join(out, "artists.json"), "w"), indent=1)
     print("albums:", albums)

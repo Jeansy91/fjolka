@@ -151,6 +151,15 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/discovery/status` | Similarity job: `online`, `lastfm` (key set), running state, progress, `counts` (artists checked and total, artist and track links, popular tracks) |
 | `POST /api/discovery/sync` | Admin: run the similarity job now |
 | `GET/PUT /api/settings/discovery` | Admin: `{"lastfmKey": "<key>"}` stores the Last.fm key (`""` removes it, a missing field changes nothing); answers `{"lastfm": bool, "online": bool}`, never the key |
+| `GET /api/themes` | `{forYou: [Theme], mine: [Theme], suggestions: [{key, name, nameDe, nameEn}]}`. `forYou` are the ready-made genre playlists (made first when they are not from today or were made with another range), `mine` the person's own themes (newest first), `suggestions` up to 12 catalogue themes with at least 15 tracks in the library (Metal and Kinderlieder first). `Theme` is `{id, kind: "custom"\|"genre", name, query, terms: [genre], albums: [{id, hasCover, coverRev}], trackCount, durationMs, palette: 0..5, rangeUsed, refreshedAt}`. Names follow `?lang=de\|en`, else `Accept-Language`. Never cached |
+| `GET /api/themes/preview?q=metal` | What a typed theme matches: `{query, name, themeKey, terms: [{label, tracks}], trackCount, artistCount}`; counts 0 for nothing. 400 without text |
+| `POST /api/themes` | `{query, name?}` makes a theme of the person's own: 201 with the theme and `tracks: [{track, reason}]`. 422 `{"error": "no_match"}` when nothing matches, 409 `{"error": "too_many_themes"}` at 30 themes |
+| `GET /api/themes/{id}` | A theme with its tracks; made anew first when it is not from today or was made with another range. 404 for other people's themes |
+| `POST /api/themes/{id}/refresh` | Make the theme anew now; answers like `GET` |
+| `PATCH /api/themes/{id}` | `{name}` renames a custom theme and answers the theme. 409 `{"error": "not_custom"}` for a ready-made one |
+| `DELETE /api/themes/{id}` | Removes a custom theme (204); 409 `not_custom` for a ready-made one |
+| `POST /api/themes/{id}/keep` | Turns a ready-made playlist into a custom theme (a copy) and answers it |
+| `POST /api/themes/{id}/playlist` | `{name?}` saves the tracks a theme has now as a normal playlist: 201 `{playlistId}` |
 | `GET /api/mixes` | The person's mixes `{items: [{id, kind: "daily"\|"discovery", position, artists: [{id, name}], genre, albums: [{id, hasCover, coverRev}], trackCount, durationMs, palette, rangeUsed}]}`, daily mixes first, the discovery mix last. Regenerates first when the stored mixes are not from today (server time) or were made with another range. Empty list with little history. Never cached |
 | `GET /api/mixes/{id}` | A mix with `tracks: [{track, reason}]`; 404 for unknown mixes and for mixes of other people |
 | `POST /api/mixes/refresh` | Regenerate the mixes now; answers like `GET /api/mixes` |
@@ -405,6 +414,56 @@ has 6.
 **Range per profile.** `users.discovery_range` (0..4, default 2) is part of `/api/me`. The web app saves
 a change after 400 ms and reloads the mixes; a value in local storage from earlier versions is moved to
 the profile once, if the profile is still at 2. Play context of a mix is `mix:<id>`.
+
+### Theme playlists
+
+`internal/discovery/themes*.go`. A person names a theme ("Metal", "Kinderlieder", "Weihnachten") and gets a
+dynamic playlist of 50 songs; Fjolka also offers up to eight ready-made ones, "For you", picked from the
+genres of the library.
+
+**Resolving.** The typed text is normalised (lower case, no accents, "-" is a space, "&" is "and", "hiphop",
+"rnb", "lofi" and friends are unified) and looked up among the names and aliases (German and English) of a
+catalogue of about 35 themes (`themes_catalog.go`; from four letters on the start of a name counts). A
+catalogue theme has genre terms, optional title keywords (Christmas), exclusions and, for the 80s and 90s, a
+range of years. Any other text is a free-text theme: its words are the terms (the whole phrase first, its
+single words if the phrase matches nothing). Terms match whole words with word prefix: `metal` matches "death
+metal" and "metalcore", `rap` does not match "trap", `ska$` needs the whole word.
+
+**Genre data.** Genre tags of tracks and albums are split on `; , / |` and NUL (not on `&`). Artists get
+genres from MusicBrainz (`artist?inc=genres+tags`, tags only when there are no genres) and, with a Last.fm
+key, from `artist.getTopTags`, stored in `artist_genres` (lower case, weight relative to the top tag, at most
+15 per source; noise tags like "seen live" are dropped). The similarity job fetches them in a second pass
+(`artists.genres_checked_at`, asked again after 90 days, nothing is stored when a request fails). A track
+matches with score 1.0 by its own or its album's genre, with the weight of an artist genre (from 0.5 on), 0.8
+by a title keyword, 0.9 by year. "Various Artists" genres don't count.
+
+**Matching in SQL, cheaply.** The distinct genre tags of the library (a few hundred, from two grouped scans and
+the artist genres) are matched against the terms in memory, then one query selects the tracks that carry a
+matching tag (expression indexes on `lower(genre)` of tracks and albums, `artist_genres(name)`). The
+vocabulary is cached for 30 seconds for previews and suggestions.
+
+**Ranking.** Candidates are split into the tracks the person knows (liked or played) and the others. The
+discovery range sets the share of the others: 10, 25, 40, 55 and 70 % of 50. Known tracks rank by likes, the
+decayed play count of the track, how much the person plays and likes the artist, and the fit to the theme;
+the others by the fit to the theme, a similarity bonus (the best similarity to one of the person's ten top
+artists of the theme, from the similarity graph), a lift for artists the person knows (low ranges) or for
+never played artists (high ranges). Skipped songs and songs played in the last two hours sink, tracks of the
+previous playlist lose a little, and jitter changes the choice every day. At most 3 songs per artist and 2 per
+album (relaxed to 6 and 4 for small themes, a pool that is too small gives its places to the other), then
+the radio's sequencer keeps an artist from appearing twice in a row. Reasons: `liked`, `often_played`,
+`similar_artist`, `genre` (with the matched genre), `new_to_you`.
+
+**Ready-made playlists.** The candidates are the catalogue themes (without occasions and moods) with at least
+25 tracks and the genre tags of the library that no catalogue theme covers (at least 25 tracks). They are
+scored by the share of the person's listening in the genre plus the size of the genre; the first ten are built
+and the first eight with at least 15 songs are kept. A genre that stays keeps its playlist ID. The person can't
+delete them, but keep one (a custom copy).
+
+**Storage and timing.** Migration `0023`: `theme_playlists` (kind `custom` or `genre`, name, query, catalogue
+key, matched genres, collage albums, range used, refreshed at) and `theme_tracks`. A person can have 30 custom
+themes. A theme is made anew when it is not from today (server time) or was made with another range, when
+opened or listed, on request, and at about 04:00 for people who played something in the last 14 days (the
+nightly job that prepares the mixes).
 
 ### Similarity
 

@@ -143,3 +143,25 @@ func TestKeyNeverInErrors(t *testing.T) {
 		t.Errorf("error should exist and not leak the key: %v", err)
 	}
 }
+
+func TestTopTags(t *testing.T) {
+	var queries []string
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
+		if strings.Contains(r.URL.RawQuery, "mbid=") {
+			_, _ = w.Write([]byte(`{"error":6,"message":"The artist you supplied could not be found"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"toptags":{"tag":[{"count":100,"name":"metal","url":"x"},{"count":"41","name":"Thrash Metal"},{"count":3,"name":" "}]}}`))
+	})
+	got, err := c.TopTags(context.Background(), "k", "87c5dedd-371d-4a53-9f7f-80522fb7f3cb", "Slayer")
+	if err != nil || len(got) != 2 || got[0] != (Tag{Name: "metal", Count: 100}) || got[1] != (Tag{Name: "Thrash Metal", Count: 41}) {
+		t.Errorf("got %+v %v", got, err)
+	}
+	if len(queries) != 2 || !strings.Contains(queries[0], "method=artist.gettoptags") || !strings.Contains(queries[1], "artist=Slayer") {
+		t.Errorf("the name is the fallback for an unknown MBID: %v", queries)
+	}
+	if got, err := c.TopTags(context.Background(), "k", "", ""); err != nil || got != nil {
+		t.Errorf("no ID and no name: %v %v", got, err)
+	}
+}

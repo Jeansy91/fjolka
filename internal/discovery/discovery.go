@@ -111,10 +111,19 @@ type Engine struct {
 	// mixLocks serialise the generation of mixes per person.
 	mixMu    sync.Mutex
 	mixLocks map[int64]*sync.Mutex
+	// themeMu guards themeLocks (one generation per person at a time),
+	// forYouEmpty (people for whom no ready-made theme playlist could be made
+	// today) and vocabCache (the genre vocabulary of the library).
+	themeMu     sync.Mutex
+	themeLocks  map[int64]*sync.Mutex
+	forYouEmpty map[int64]forYouMark
+	vocabMu     sync.Mutex
+	vocabCache  *vocab
 }
 
 func New(pool *pgxpool.Pool, lib *library.Library) *Engine {
-	return &Engine{pool: pool, lib: lib, jitter: rand.Float64, now: time.Now, mixLocks: map[int64]*sync.Mutex{}}
+	return &Engine{pool: pool, lib: lib, jitter: rand.Float64, now: time.Now, mixLocks: map[int64]*sync.Mutex{},
+		themeLocks: map[int64]*sync.Mutex{}, forYouEmpty: map[int64]forYouMark{}}
 }
 
 // SetJitter replaces the source of randomness (tests use a constant).

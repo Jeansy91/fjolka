@@ -25,6 +25,7 @@ export type Route =
   | { name: "artistAlbums"; id: number }
   | { name: "search"; q: string; type: SearchType }
   | { name: "mix"; id: number }
+  | { name: "theme"; id: number }
   | { name: "radio" }
   | { name: "playlists" }
   | { name: "playlist"; id: number }
@@ -53,6 +54,8 @@ function parse(url: URL): Route {
       return parts.length > 2 ? { name: "notfound" } : { name: "artist", id };
     case "mixes":
       return Number.isInteger(id) && id > 0 ? { name: "mix", id } : { name: "notfound" };
+    case "themes":
+      return Number.isInteger(id) && id > 0 && parts.length === 2 ? { name: "theme", id } : { name: "notfound" };
     case "search":
       {
         const type = url.searchParams.get("type") as SearchType;

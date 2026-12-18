@@ -10,6 +10,7 @@
   import ReleaseRadar from "../components/ReleaseRadar.svelte";
   import WeeklyDiscovery from "../components/WeeklyDiscovery.svelte";
   import MixCard from "../components/MixCard.svelte";
+  import ThemesRow from "../components/ThemesRow.svelte";
   import UpNext from "../components/UpNext.svelte";
   import { session } from "../lib/session.svelte";
 
@@ -203,6 +204,8 @@
           {#if dailyCount < 3}<p class="muted hint">{m.mixes_few_hint()}</p>{/if}
         {/if}
       </section>
+
+      <ThemesRow />
 
       <ReleaseRadar />
 

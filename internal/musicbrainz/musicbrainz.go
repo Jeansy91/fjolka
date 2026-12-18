@@ -1,6 +1,6 @@
 // Package musicbrainz is a small client for the MusicBrainz web service (WS/2).
 //
-// It only offers what Fjolka needs: release, release group, recording and artist search,
+// It only offers what Fjolka needs: release, release group, recording and artist search, the genres of an artist,
 // a release lookup with its tracks, and the release groups of an artist. Requests are paced to the configured rate (one per
 // second on the public server) and retried with a back-off when the server
 // answers 503 or 429. A local mirror can be used by changing the base URL
@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -379,6 +380,42 @@ func (c *Client) ArtistWithLinks(ctx context.Context, mbid string) (*Artist, err
 		return nil, err
 	}
 	return &a, nil
+}
+
+// Genre is a genre or tag of an artist; Count is how many people voted for it.
+type Genre struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// maxArtistGenres is how many genres ArtistGenres returns.
+const maxArtistGenres = 15
+
+// ArtistGenres looks up the genres of an artist, most voted first (at most
+// 15). When MusicBrainz has no genres for the artist, its tags with at least
+// one vote stand in. It returns ErrNotFound for unknown IDs.
+func (c *Client) ArtistGenres(ctx context.Context, mbid string) ([]Genre, error) {
+	q := url.Values{"inc": {"genres+tags"}}
+	var a struct {
+		Genres []Genre `json:"genres"`
+		Tags   []Genre `json:"tags"`
+	}
+	if err := c.get(ctx, "/ws/2/artist/"+url.PathEscape(mbid), q, &a); err != nil {
+		return nil, err
+	}
+	list := a.Genres
+	if len(list) == 0 {
+		for _, t := range a.Tags {
+			if t.Count >= 1 {
+				list = append(list, t)
+			}
+		}
+	}
+	sort.SliceStable(list, func(i, j int) bool { return list[i].Count > list[j].Count })
+	if len(list) > maxArtistGenres {
+		list = list[:maxArtistGenres]
+	}
+	return list, nil
 }
 
 // maxGroupPages limits paging through the releases of one release group.

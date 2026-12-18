@@ -135,7 +135,7 @@ func run(log *slog.Logger) error {
 		Wiki: artistinfo.NewWiki(artistinfo.WikiOptions{WikidataURL: cfg.WikidataURL, WikipediaURL: cfg.WikipediaURL, UserAgent: mb.UserAgent()}),
 	})
 	sim := similarity.New(similarity.Options{
-		Pool: pool, Settings: settings.New(pool), Online: cfg.MetadataOnline, Log: log, LastfmKey: cfg.LastfmKey,
+		Pool: pool, Settings: settings.New(pool), Online: cfg.MetadataOnline, Log: log, LastfmKey: cfg.LastfmKey, MusicBrainz: mb,
 		ListenBrainz: listenbrainz.New(listenbrainz.Options{
 			BaseURL: cfg.ListenBrainzURL, LabsURL: cfg.ListenBrainzLabsURL, Token: cfg.ListenBrainzToken, Version: version,
 		}),
@@ -343,9 +343,11 @@ func similarityLoop(ctx context.Context, sim *similarity.Service, log *slog.Logg
 	}
 }
 
-// mixLoop prepares the daily mixes of everybody who listened lately at about
-// 04:00 local time, so the first visit of the day finds them ready. Mixes
-// are also made on demand, so a missed night costs nothing.
+// mixLoop prepares the daily mixes and the theme playlists (the ready-made
+// "For you" ones and the stale themes of the person) of everybody who
+// listened lately at about 04:00 local time, so the first visit of the day
+// finds them ready. They are also made on demand, so a missed night costs
+// nothing.
 func mixLoop(ctx context.Context, disc *discovery.Engine, log *slog.Logger) {
 	for {
 		now := time.Now()
@@ -362,9 +364,16 @@ func mixLoop(ctx context.Context, disc *discovery.Engine, log *slog.Logger) {
 		n, err := disc.PregenerateMixes(ctx)
 		if err != nil && ctx.Err() == nil {
 			log.Warn("generate daily mixes", "err", err)
-			continue
+		} else if err == nil {
+			log.Info("daily mixes ready", "people", n, "took", time.Since(start).Round(time.Millisecond))
 		}
-		log.Info("daily mixes ready", "people", n, "took", time.Since(start).Round(time.Millisecond))
+		start = time.Now()
+		n, err = disc.PregenerateThemes(ctx)
+		if err != nil && ctx.Err() == nil {
+			log.Warn("generate theme playlists", "err", err)
+		} else if err == nil {
+			log.Info("theme playlists ready", "people", n, "took", time.Since(start).Round(time.Millisecond))
+		}
 	}
 }
 

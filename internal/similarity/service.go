@@ -5,7 +5,9 @@
 //
 // The job walks the artists that are due (never checked, or not for 30
 // days), asks the online sources, stores the answers, and always ends with
-// the local co-listening source, which needs no network.
+// the local co-listening source, which needs no network. A second pass
+// collects the genres of artists (MusicBrainz, Last.fm top tags) that theme
+// playlists match on.
 package similarity
 
 import (
@@ -21,6 +23,7 @@ import (
 
 	"github.com/jeansy91/fjolka/internal/lastfm"
 	"github.com/jeansy91/fjolka/internal/listenbrainz"
+	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/settings"
 )
 
@@ -60,6 +63,8 @@ type Options struct {
 	// ListenBrainz and Lastfm may be nil. Lastfm is only used with a key.
 	ListenBrainz *listenbrainz.Client
 	Lastfm       *lastfm.Client
+	// MusicBrainz is asked for the genres of artists; may be nil.
+	MusicBrainz *musicbrainz.Client
 	// LastfmKey is the key from the environment; an admin can store another
 	// one with SetLastfmKey, which wins.
 	LastfmKey string
@@ -75,6 +80,7 @@ type Service struct {
 	pool      *pgxpool.Pool
 	lb        *listenbrainz.Client
 	lf        *lastfm.Client
+	mb        *musicbrainz.Client
 	envKey    string
 	set       *settings.Store
 	online    bool
@@ -89,7 +95,7 @@ type Service struct {
 
 // New creates the service.
 func New(o Options) *Service {
-	return &Service{pool: o.Pool, lb: o.ListenBrainz, lf: o.Lastfm, envKey: o.LastfmKey, set: o.Settings,
+	return &Service{pool: o.Pool, lb: o.ListenBrainz, lf: o.Lastfm, mb: o.MusicBrainz, envKey: o.LastfmKey, set: o.Settings,
 		online: o.Online, log: o.Log}
 }
 
@@ -258,6 +264,14 @@ func (s *Service) run(ctx context.Context) (err error) {
 				return ctx.Err()
 			}
 			errs = append(errs, oerr)
+		}
+		// The genres of artists (for theme playlists) are collected after the
+		// similar artists, with their own due list.
+		if gerr := s.runGenres(ctx, key); gerr != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			errs = append(errs, fmt.Errorf("artist genres: %w", gerr))
 		}
 	}
 	s.setCurrent("")
