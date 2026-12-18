@@ -26,8 +26,6 @@
 
   const dirty = $derived(JSON.stringify($state.snapshot(draft)) !== JSON.stringify(value));
 
-  const codepoints = (t: string) =>
-    [...t].map((c) => "U+" + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")).join(" ");
   const add = () => (draft.table = [...draft.table, { from: "", to: "" }]);
   const drop = (i: number) => (draft.table = draft.table.filter((_, j) => j !== i));
   const reset = () => (draft = copy(defaults));
@@ -57,13 +55,12 @@
       </span>
     </label>
     <div class="rows" class:off={!draft.windows}>
-      <div class="rowhead" aria-hidden="true"><span>{m.imp_repl_from()}</span><span>{m.imp_repl_to()}</span><span></span><span></span></div>
+      <div class="rowhead" aria-hidden="true"><span>{m.imp_repl_from()}</span><span>{m.imp_repl_to()}</span><span></span></div>
       {#each draft.table as row, i (i)}
         <div class="rrow">
           <input class="mono ch" bind:value={row.from} maxlength="2" aria-label={m.imp_repl_from()} autocomplete="off" spellcheck="false" />
           <input class="mono ch" bind:value={row.to} maxlength="8" aria-label={m.imp_repl_to()} autocomplete="off" spellcheck="false" />
           <button type="button" class="icon-btn" aria-label={m.imp_repl_remove({ char: row.from || "?" })} onclick={() => drop(i)}><Icon name="close" /></button>
-          <span class="muted small mono cp">{codepoints(row.from)}{row.to ? " → " + codepoints(row.to) : ""}</span>
         </div>
       {/each}
     </div>
@@ -164,7 +161,7 @@
   .rowhead,
   .rrow {
     display: grid;
-    grid-template-columns: 90px minmax(0, 160px) 44px minmax(0, 1fr);
+    grid-template-columns: 90px minmax(0, 200px) 44px;
     gap: 8px;
     align-items: center;
   }
@@ -194,9 +191,6 @@
     .rowhead,
     .rrow {
       grid-template-columns: 72px minmax(0, 1fr) 44px;
-    }
-    .cp {
-      display: none;
     }
   }
 </style>
