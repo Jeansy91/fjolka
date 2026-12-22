@@ -14,6 +14,7 @@
   import GuideWizard, { type Step } from "../components/GuideWizard.svelte";
   import CleanupSection from "../components/CleanupSection.svelte";
   import CoverCheckSection from "../components/CoverCheckSection.svelte";
+  import ArtistFilesSection from "../components/ArtistFilesSection.svelte";
   import DownloadsSettings from "../components/DownloadsSettings.svelte";
   import SpotifySettings from "../components/SpotifySettings.svelte";
   import RetouchCard from "../components/RetouchCard.svelte";
@@ -760,6 +761,7 @@
             </div>
           {/if}
         </section>
+        <ArtistFilesSection />
         <section class="card">
           <h2>{m.cover_section()}</h2>
           {#if artSettings}

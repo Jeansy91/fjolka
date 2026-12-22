@@ -69,10 +69,14 @@ type ArtistDetail struct {
 	// it comes from (attribution).
 	Bio          Localized `json:"bio"`
 	WikipediaURL Localized `json:"wikipediaUrl"`
+	// NFOBio is a biography from the artist.nfo of the artist folder; it is
+	// shown instead of Bio.
+	NFOBio *string `json:"nfoBio"`
 	// Website is the official website.
 	Website *string `json:"website"`
-	// ImageSource is "fanart" or "wikipedia" and ImageCreditURL the page that
-	// credits the photo; both are null without a photo.
+	// ImageSource is "fanart", "wikipedia" or "local" (from the artist folder)
+	// and ImageCreditURL the page that credits the photo; both are null without
+	// a photo, and the credit also for a local one.
 	ImageSource    *string  `json:"imageSource"`
 	ImageCreditURL *string  `json:"imageCreditUrl"`
 	Albums         []Album  `json:"albums"`
@@ -285,9 +289,9 @@ func (l *Library) Artist(ctx context.Context, id, userID int64) (ArtistDetail, e
 	err = l.pool.QueryRow(ctx, `
 		SELECT bio_de, bio_en, wikipedia_de_url, wikipedia_en_url, website,
 		       CASE WHEN image_path IS NOT NULL THEN image_source END,
-		       CASE WHEN image_path IS NOT NULL THEN image_credit_url END
+		       CASE WHEN image_path IS NOT NULL THEN image_credit_url END, nfo_bio
 		  FROM artist_info WHERE artist_id = $1`, id).Scan(&d.Bio.DE, &d.Bio.EN, &d.WikipediaURL.DE, &d.WikipediaURL.EN,
-		&d.Website, &d.ImageSource, &d.ImageCreditURL)
+		&d.Website, &d.ImageSource, &d.ImageCreditURL, &d.NFOBio)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return d, err
 	}

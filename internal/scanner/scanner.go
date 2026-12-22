@@ -50,8 +50,10 @@ type Scanner struct {
 	log     *slog.Logger
 
 	running atomic.Bool
-	mu      sync.Mutex
-	status  Status
+	// after is called when a scan started with Start has ended.
+	after  func(context.Context)
+	mu     sync.Mutex
+	status Status
 
 	seen, added, updated, removed, failed atomic.Int64
 }
@@ -62,6 +64,10 @@ func New(pool *pgxpool.Pool, root string, workers int, log *slog.Logger) *Scanne
 	}
 	return &Scanner{pool: pool, root: root, workers: workers, log: log}
 }
+
+// OnFinish sets a function that Start calls in the background after every
+// scan that ended without error. Set it before the first Start.
+func (s *Scanner) OnFinish(fn func(context.Context)) { s.after = fn }
 
 // Status returns a snapshot of the scan progress.
 func (s *Scanner) Status() Status {
@@ -81,9 +87,12 @@ func (s *Scanner) Start(ctx context.Context, full bool) error {
 		return ErrRunning
 	}
 	go func() {
-		defer s.running.Store(false)
-		if err := s.run(ctx, full, ""); err != nil {
+		err := s.run(ctx, full, "")
+		s.running.Store(false)
+		if err != nil {
 			s.log.Error("library scan failed", "err", err)
+		} else if s.after != nil && ctx.Err() == nil {
+			s.after(ctx)
 		}
 	}()
 	return nil
@@ -99,6 +108,9 @@ func (s *Scanner) Hold() (release func(), err error) {
 	}
 	return func() { s.running.Store(false) }, nil
 }
+
+// Busy reports whether a scan is running or scans are held back with Hold.
+func (s *Scanner) Busy() bool { return s.running.Load() }
 
 // Run scans synchronously. It returns ErrRunning if a scan is active.
 func (s *Scanner) Run(ctx context.Context, full bool) error {
