@@ -370,7 +370,7 @@ var variousArtists = map[string]bool{
 	"various artists": true, "various": true, "va": true, "v a": true,
 	"verschiedene interpreten": true, "verschiedene": true, "verschiedene kunstler": true,
 	"multi interpretes": true, "artistes divers": true,
-	"varios artistas": true, // Spanish and, with accent, Portuguese
+	"varios artistas": true, //nolint:misspell // Spanish and, with accent, Portuguese
 	"artisti vari":    true, "diverse artiesten": true,
 }
 

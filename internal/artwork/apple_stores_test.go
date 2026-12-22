@@ -114,7 +114,7 @@ func TestAppleRequestCap(t *testing.T) {
 
 func TestAppleStoreErrors(t *testing.T) {
 	ctx := context.Background()
-	run := func(broken []string, hit string) ([]Candidate, error, []string) {
+	run := func(broken []string, hit string) ([]Candidate, []string, error) {
 		var log []string
 		url := storeFake(t, &log, func(country, req string) (string, bool) {
 			if slices.Contains(broken, country) {
@@ -126,28 +126,28 @@ func TestAppleStoreErrors(t *testing.T) {
 			return "", true
 		})
 		got, err := NewApple(url, "us,de,gb", "test").Albums(ctx, "Band", "", "Title")
-		return got, err, log
+		return got, log, err
 	}
 	// The first store fails: the others are still asked.
-	if got, err, log := run([]string{"us"}, "de"); err != nil || len(got) != 1 || got[0].Country != "DE" || len(log) != 2 {
+	if got, log, err := run([]string{"us"}, "de"); err != nil || len(got) != 1 || got[0].Country != "DE" || len(log) != 2 {
 		t.Errorf("first fails: %+v %v %q", got, err, log)
 	}
 	// A later store fails while another answered: empty, no error.
-	if got, err, _ := run([]string{"de"}, ""); err != nil || got != nil {
+	if got, _, err := run([]string{"de"}, ""); err != nil || got != nil {
 		t.Errorf("later fails: %+v %v", got, err)
 	}
-	if got, err, _ := run([]string{"us", "de"}, ""); err != nil || got != nil {
+	if got, _, err := run([]string{"us", "de"}, ""); err != nil || got != nil {
 		t.Errorf("only the last answers: %+v %v", got, err)
 	}
 	// Nobody answers: the error.
-	if _, err, log := run([]string{"us", "de", "gb"}, ""); err == nil || len(log) != 3 {
+	if _, log, err := run([]string{"us", "de", "gb"}, ""); err == nil || len(log) != 3 {
 		t.Errorf("all fail: %v %q", err, log)
 	}
 }
 
 func TestVariousArtists(t *testing.T) {
 	for _, n := range []string{"Various Artists", "various artists", "Verschiedene Interpreten", "Verschiedene", "VA", "V.A.",
-		"Multi-interprètes", "Artistes divers", "Varios artistas", "Artisti Vari", "Vários artistas"} {
+		"Multi-interprètes", "Artistes divers", "Varios artistas", "Artisti Vari", "Vários artistas"} { //nolint:misspell // Spanish and Portuguese
 		if !isVariousArtists(n) {
 			t.Errorf("%q is a various artists credit", n)
 		}
