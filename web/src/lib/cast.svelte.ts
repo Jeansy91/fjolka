@@ -112,10 +112,6 @@ class Cast {
   get supported(): boolean {
     return this.chromium && this.secure;
   }
-  /** The cast button shows when a device is there or a session runs. */
-  get showButton(): boolean {
-    return this.enabled && (this.active || this.state === "available" || this.state === "connecting" || this.state === "connected");
-  }
   /** A session with a receiver runs. */
   get connected(): boolean {
     return this.active;

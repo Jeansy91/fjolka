@@ -1,8 +1,7 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { cast } from "../lib/cast.svelte";
+  import DevicePicker from "./DevicePicker.svelte";
   import { player } from "../lib/player.svelte";
-  import { toast } from "../lib/toast.svelte";
   import { duration } from "../lib/format";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
@@ -16,23 +15,18 @@
   // Queue and lyrics share the space above the player; one at a time.
   let queueOpen = $state(false);
   let lyricsOpen = $state(false);
+  let pickerOpen = $state(false);
 
   const track = $derived(player.current);
   const progress = $derived(player.duration > 0 ? (player.currentTime / player.duration) * 100 : 0);
 
-  const device = $derived(cast.deviceName || m.cast_device_fallback());
-
-  // The Chromecast can't reach an address that only this computer knows.
-  function castClick() {
-    if (!cast.connected && cast.localAddress) toast.show(m.cast_local_toast());
-    cast.toggleSession();
-  }
+  const device = $derived(player.outputName || m.cast_device_fallback());
 
   // Space toggles playback unless the user is typing or on a control.
   function onKeydown(e: KeyboardEvent) {
     if (e.key === "Escape") queueOpen = lyricsOpen = false;
     const t = e.target as HTMLElement;
-    if (e.code !== "Space" || t.closest("input, textarea, button, a, [contenteditable]")) return;
+    if (e.code !== "Space" || t.closest("input, textarea, button, a, dialog, [contenteditable]")) return;
     e.preventDefault();
     player.toggle();
   }
@@ -103,19 +97,17 @@
       oninput={(e) => player.seek(Number(e.currentTarget.value))}
     />
     <span class="time num">{duration(player.duration * 1000)}</span>
-    {#if cast.showButton}
-      <button
-        type="button"
-        class="queue-btn mobile-only"
-        class:on={cast.connected}
-        aria-label={cast.connected ? m.cast_stop() : m.cast_label()}
-        title={cast.connected ? m.cast_stop() : m.cast_label()}
-        aria-pressed={cast.connected}
-        onclick={castClick}
-      >
-        <Icon name="cast" />
-      </button>
-    {/if}
+    <button
+      type="button"
+      class="queue-btn mobile-only"
+      class:on={player.casting}
+      aria-label={m.scast_open()}
+      title={m.scast_open()}
+      aria-haspopup="dialog"
+      onclick={() => (pickerOpen = true)}
+    >
+      <Icon name="cast" />
+    </button>
     {#if player.airplayAvailable}
       <button
         type="button"
@@ -180,19 +172,17 @@
     >
       <Icon name="queue" />
     </button>
-    {#if cast.showButton}
-      <button
-        type="button"
-        class="queue-btn"
-        class:on={cast.connected}
-        aria-label={cast.connected ? m.cast_stop() : m.cast_label()}
-        title={cast.connected ? m.cast_stop() : m.cast_label()}
-        aria-pressed={cast.connected}
-        onclick={castClick}
-      >
-        <Icon name="cast" />
-      </button>
-    {/if}
+    <button
+      type="button"
+      class="queue-btn"
+      class:on={player.casting}
+      aria-label={m.scast_open()}
+      title={m.scast_open()}
+      aria-haspopup="dialog"
+      onclick={() => (pickerOpen = true)}
+    >
+      <Icon name="cast" />
+    </button>
     {#if player.airplayAvailable}
       <button
         type="button"
@@ -236,6 +226,9 @@
 {/if}
 {#if lyricsOpen}
   <LyricsPanel onclose={() => (lyricsOpen = false)} />
+{/if}
+{#if pickerOpen}
+  <DevicePicker onclose={() => (pickerOpen = false)} />
 {/if}
 
 <style>
@@ -460,18 +453,9 @@
     color: var(--fj-text);
   }
 
-  @media (max-width: 900px) {
-    footer {
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 12px;
-    }
-    .mobile-only {
-      display: flex;
-    }
-    .transport {
-      gap: 4px;
-    }
-    /* A flat strip on top of the bar: the narrow bar has no room for the text. */
+  /* Below this width the side column has no room for text: where the sound goes
+     is a flat strip on top of the bar. */
+  @media (max-width: 1500px) {
     .strip {
       display: flex;
       position: absolute;
@@ -482,6 +466,71 @@
       justify-content: center;
       border-radius: 0;
       background: var(--fj-tint);
+    }
+    .side .output,
+    .status {
+      display: none;
+    }
+  }
+
+  /* Small desktop windows: the seek slider gets its own row below the buttons. */
+  @media (min-width: 901px) and (max-width: 1500px) {
+    footer {
+      grid-template-columns: minmax(0, 220px) minmax(0, 1fr) auto;
+      gap: 12px;
+      padding: 0 16px;
+    }
+    .transport {
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0 8px;
+    }
+    /* The row break. */
+    .transport::after {
+      content: "";
+      flex-basis: 100%;
+    }
+    .transport > .time,
+    .transport > .progress {
+      order: 1;
+    }
+    .play,
+    .ctl {
+      width: 40px;
+      height: 40px;
+    }
+    .side {
+      gap: 4px;
+    }
+    .side :global(.chip.compact) {
+      flex: 0 0 160px;
+    }
+    .vol {
+      width: 100px;
+    }
+  }
+
+  @media (min-width: 901px) and (max-width: 1100px) {
+    /* The radio chip is its icon and the stop button; the title names the seed. */
+    .side :global(.chip.compact) {
+      flex: none;
+      min-width: 0;
+    }
+    .side :global(.chip .label) {
+      display: none;
+    }
+  }
+
+  @media (max-width: 900px) {
+    footer {
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 12px;
+    }
+    .mobile-only {
+      display: flex;
+    }
+    .transport {
+      gap: 4px;
     }
     .side,
     .time,

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Cast through the server.** The cast button now always opens a device list: the Chromecasts the Fjolka server finds on its network, each once. It works in every browser, without HTTPS, and the music goes on with the browser closed; play, pause, skip, seek, volume and queue edits are sent to the server, and reopening Fjolka takes the running session over. Admins can add a device by IP address. Google's own chooser stays as "Other device".
 - **Playback survives a page reload.** The queue, position, shuffle and radio are kept in the browser. After reloading a playing tab the music goes on at the same spot (if the browser blocks autoplay, with the first click); a new tab or a later visit shows it paused. A running Chromecast session is taken over without restarting the song. Signing out forgets it, and a reload doesn't count as a second play or a skip.
 - **Shuffle while a playlist is running.** A button in the player bar and in "Up next" switches random order on and off; the current song keeps playing, and switching off brings the original order back.
 - **A better shuffle.** Artists and albums are spread evenly instead of playing in clumps, and songs you heard lately come later.
