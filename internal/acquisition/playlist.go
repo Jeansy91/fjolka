@@ -112,3 +112,7 @@ func (s *Service) notifyImported() {
 		f()
 	}
 }
+
+// SearchQuery builds a Lucene query in which every word of text has to match
+// one of the fields, with the special characters escaped.
+func SearchQuery(text string, fields ...string) string { return searchQuery(text, fields...) }

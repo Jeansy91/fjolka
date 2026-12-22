@@ -249,6 +249,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/playlist-import", s.authed(s.pimportRoute(s.createImport)))
 	api.HandleFunc("GET /api/playlist-import/{id}", s.authed(s.pimportRoute(s.getImport)))
 	api.HandleFunc("GET /api/playlist-import/gaps/{id}", s.authed(s.pimportRoute(s.importGaps)))
+	api.HandleFunc("GET /api/playlist-import/gaps/{id}/{position}/candidates", s.authed(s.pimportRoute(s.gapCandidates)))
+	api.HandleFunc("PUT /api/playlist-import/gaps/{id}/{position}", s.authed(s.pimportRoute(s.chooseGap)))
 	api.HandleFunc("PATCH /api/playlist-import/{id}", s.authed(s.pimportRoute(s.updateImport)))
 	api.HandleFunc("DELETE /api/playlist-import/{id}", s.authed(s.pimportRoute(s.detachImport)))
 	api.HandleFunc("POST /api/playlist-import/{id}/sync", s.authed(s.pimportRoute(s.syncImport)))

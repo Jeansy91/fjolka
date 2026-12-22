@@ -75,6 +75,18 @@ func (s *Server) importFail(w http.ResponseWriter, r *http.Request, err error) {
 		writeImportError(w, http.StatusRequestEntityTooLarge, "file_too_large", err.Error())
 	case errors.Is(err, playlistimport.ErrNoSync):
 		writeImportError(w, http.StatusBadRequest, "sync_unsupported", "this import has no source that can be read again")
+	case errors.Is(err, playlistimport.ErrOffline):
+		writeImportError(w, http.StatusServiceUnavailable, "offline", "online lookups are switched off")
+	case errors.Is(err, playlistimport.ErrMBBusy):
+		writeImportError(w, http.StatusServiceUnavailable, "musicbrainz_busy", "musicbrainz is busy, try again later")
+	case errors.Is(err, playlistimport.ErrLookupFailed):
+		writeImportError(w, http.StatusBadGateway, "lookup_failed", "the lookup at musicbrainz failed")
+	case errors.Is(err, playlistimport.ErrNotEditable):
+		writeImportError(w, http.StatusConflict, "not_editable", err.Error())
+	case errors.Is(err, playlistimport.ErrRecordingNotFound):
+		writeImportError(w, http.StatusNotFound, "recording_not_found", err.Error())
+	case errors.Is(err, playlistimport.ErrGroupMismatch):
+		writeImportError(w, http.StatusUnprocessableEntity, "release_group_mismatch", err.Error())
 	case errors.Is(err, playlists.ErrTooLong), errors.Is(err, playlists.ErrTooMany), errors.Is(err, playlists.ErrNameTooLong), errors.Is(err, playlists.ErrNameMissing):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
@@ -334,6 +346,74 @@ func (s *Server) importGaps(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, r, page)
+}
+
+// gapPosition reads the id and the position of a gap from the path.
+func gapPosition(w http.ResponseWriter, r *http.Request) (int64, int, bool) {
+	id, ok := pathID(r)
+	pos, err := strconv.Atoi(r.PathValue("position"))
+	if !ok || err != nil || pos < 0 {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return 0, 0, false
+	}
+	return id, pos, true
+}
+
+// gapCandidates searches for what a song of the source list may be, for
+// the manual search at a gap: songs of the library and MusicBrainz recordings
+// with the albums they are on. q empty takes the first artist and the title.
+//
+//	GET /api/playlist-import/gaps/{id}/{position}/candidates?q=... →
+//	  {"query": "...", "current": {mbid, title, artist, type, year, status} | null,
+//	   "library": [{songId, title, artist, album, albumId, durationMs, hasCover, coverRev}],
+//	   "musicbrainz": [{mbid, title, artist, lengthMs, groups: [{mbid, title, artist, primaryType,
+//	      secondaryTypes, year, explicit, clean, status (none|library|wanted|requested), albumId, current}]}]}
+//
+// Errors: 404 (not the person's import), 503 "offline" or "musicbrainz_busy", 502 "lookup_failed".
+func (s *Server) gapCandidates(w http.ResponseWriter, r *http.Request) {
+	id, pos, ok := gapPosition(w, r)
+	if !ok {
+		return
+	}
+	res, err := s.pimport.Candidates(r.Context(), currentUser(r).ID, id, pos, r.URL.Query().Get("q"))
+	if err != nil {
+		s.importFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, res)
+}
+
+// chooseGap assigns a song of the source list to a song of the library, or to
+// a MusicBrainz recording and one of its albums. The album data come from
+// MusicBrainz, not from the client.
+//
+//	PUT /api/playlist-import/gaps/{id}/{position}  {"songId": 12}
+//	                                         or    {"recordingMbid": "...", "releaseGroupMbid": "..."}
+//	→ 204; 409 "not_editable" for a song that is in the playlist, 422 "release_group_mismatch"
+func (s *Server) chooseGap(w http.ResponseWriter, r *http.Request) {
+	id, pos, ok := gapPosition(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		SongID           int64  `json:"songId"`
+		RecordingMBID    string `json:"recordingMbid"`
+		ReleaseGroupMBID string `json:"releaseGroupMbid"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	c := playlistimport.Choice{SongID: body.SongID, RecordingMBID: body.RecordingMBID, ReleaseGroupMBID: body.ReleaseGroupMBID}
+	if (c.SongID > 0) == (c.RecordingMBID != "" || c.ReleaseGroupMBID != "") || c.SongID < 0 {
+		writeError(w, http.StatusBadRequest, "give either songId or recordingMbid and releaseGroupMbid")
+		return
+	}
+	if err := s.pimport.Choose(r.Context(), currentUser(r).ID, id, pos, c); err != nil {
+		s.importFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // playlistImportOf returns the import of a playlist of the person, 404 if the playlist wasn't imported.
