@@ -501,7 +501,7 @@ func (s *Service) downloadFailed(ctx context.Context, a activeRef, reason string
 			return false
 		}
 	}
-	if !promoted && !(status == "failed" && upgrade) {
+	if !promoted && (status != "failed" || !upgrade) {
 		if _, err := tx.Exec(ctx, `
 			UPDATE wanted_albums SET status = $2, status_detail = $3, next_search_at = $4, status_changed_at = $4
 			 WHERE release_group_mbid = $1 AND status IN ('downloading', 'wanted', 'searching')`, a.mbid, status, detail, now); err != nil {

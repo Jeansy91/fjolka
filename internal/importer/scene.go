@@ -113,11 +113,8 @@ func technical(ws []word, i int) bool {
 
 // startsNoise reports whether the release noise may start at i.
 func startsNoise(ws []word, i int) bool {
-	switch k := ws[i].key; {
-	case k == "cd" || k == "vinyl" || k == "lp" || reYearWord.MatchString(k):
-		return true
-	}
-	return technical(ws, i)
+	k := ws[i].key
+	return k == "cd" || k == "vinyl" || k == "lp" || reYearWord.MatchString(k) || technical(ws, i)
 }
 
 // versionWords at the end of a name tell another version, they are no group tag.
@@ -157,7 +154,7 @@ func cleanTitles(s string, artists []string, album string, tracks map[string]boo
 		if n == 0 {
 			// The album stays when only noise follows it (then it is the title),
 			// or one word that is no track: the tag of a scene group.
-			if k := leadingName(rest, album); k > 0 && k < len(rest) && !(tech && startsNoise(ws, i+k)) &&
+			if k := leadingName(rest, album); k > 0 && k < len(rest) && (!tech || !startsNoise(ws, i+k)) &&
 				(!fileName || k < len(rest)-1 || tracks[rest[k].key]) {
 				n = k
 			}
