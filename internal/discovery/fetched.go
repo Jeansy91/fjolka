@@ -32,7 +32,8 @@ type freshTrack struct {
 
 // freshFetched returns the tracks of the library albums that were imported in
 // the last 30 days for the person (requests, new releases of monitored
-// artists and albums loaded for the mixes), by track id.
+// artists and albums loaded for the mixes), by track id. Older albums of
+// monitored artists (source catalog) are not new music and are left out.
 func (e *Engine) freshFetched(ctx context.Context, userID int64) (map[int64]freshTrack, error) {
 	out := map[int64]freshTrack{}
 	if userID == 0 {

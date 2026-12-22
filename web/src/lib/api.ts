@@ -803,6 +803,8 @@ export interface AcqArtist {
   libraryId: number | null;
   monitored: boolean;
   monitorNew: boolean;
+  /** The older albums are wanted too. */
+  monitorPast: boolean;
   requested: boolean;
 }
 
@@ -840,6 +842,8 @@ export interface AcqRequest {
   artistMbid: string | null;
   title: string;
   artist: string;
+  /** An artist request that includes the older albums. */
+  past: boolean;
   status: RequestStatus;
   user: Person;
   decidedBy: Person | null;
@@ -882,6 +886,9 @@ export interface MonitoredArtist {
   mbid: string;
   name: string;
   monitorNew: boolean;
+  monitorPast: boolean;
+  /** The older albums are not on the wanted list yet. */
+  pastPending: boolean;
   libraryId: number | null;
   addedBy: Person | null;
   addedAt: string;
@@ -905,8 +912,8 @@ export interface WantedAlbum {
   profileId: number | null;
   requestedBy: Person | null;
   addedAt: string;
-  /** request, new_release, discovery (loaded for the person's mixes), upgrade or upgrade_manual. */
-  source: "request" | "new_release" | "discovery" | "upgrade" | "upgrade_manual";
+  /** request, new_release, catalog (older albums of a monitored artist), discovery (loaded for the person's mixes), playlist, upgrade or upgrade_manual. */
+  source: "request" | "new_release" | "catalog" | "discovery" | "playlist" | "upgrade" | "upgrade_manual";
   /** True while a better copy of an album in the library is searched. */
   upgrade: boolean;
   download: WantedDownload | null;
@@ -1230,8 +1237,8 @@ export interface Arrival {
   importedAt: string;
   primaryType: string;
   library: { id: number; hasCover: boolean; coverRev: number };
-  /** request, new_release or discovery (loaded for the person's mixes). */
-  source: "request" | "new_release" | "discovery";
+  /** request, new_release, catalog (older albums of a monitored artist), discovery (loaded for the person's mixes) or playlist. */
+  source: "request" | "new_release" | "catalog" | "discovery" | "playlist";
 }
 
 export interface ReleaseSettings {
@@ -1501,7 +1508,7 @@ export const api = {
   requests: (o: { scope?: "all"; status?: RequestStatus; limit?: number; cursor?: string } = {}, signal?: AbortSignal) =>
     get<PagedList<AcqRequest>>(`/api/requests${qs(o)}`, signal),
   acqCounts: (signal?: AbortSignal) => get<AcqCounts>("/api/acquisition/counts", signal),
-  createRequest: (kind: "album" | "artist", mbid: string) => request<AcqRequest>("POST", "/api/requests", { kind, mbid }),
+  createRequest: (kind: "album" | "artist", mbid: string, past = false) => request<AcqRequest>("POST", "/api/requests", { kind, mbid, past: past || undefined }),
   /** Withdraws a pending wish or removes a decided one (members: their own; admins: anybody's). */
   removeRequest: (id: number) => request<void>("DELETE", `/api/requests/${id}`),
   /** Removes all finished wishes of the signed-in person. */
@@ -1510,6 +1517,7 @@ export const api = {
   rejectRequest: (id: number, note: string) => request<AcqRequest>("POST", `/api/requests/${id}/reject`, { note }),
   monitored: (limit?: number, cursor?: string, signal?: AbortSignal) => get<PagedList<MonitoredArtist>>(`/api/monitored${qs({ limit, cursor })}`, signal),
   setMonitorNew: (mbid: string, monitorNew: boolean) => request<void>("PATCH", `/api/monitored/${mbid}`, { monitorNew }),
+  setMonitorPast: (mbid: string, monitorPast: boolean) => request<void>("PATCH", `/api/monitored/${mbid}`, { monitorPast }),
   removeMonitored: (mbid: string) => request<void>("DELETE", `/api/monitored/${mbid}`),
   wanted: (o: { filter?: ListFilter; mbids?: string[]; limit?: number; cursor?: string } = {}, signal?: AbortSignal) =>
     get<PagedList<WantedAlbum>>(`/api/wanted${qs({ filter: o.filter, mbids: o.mbids?.join(","), limit: o.limit, cursor: o.cursor })}`, signal),
