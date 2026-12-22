@@ -60,7 +60,9 @@
     try {
       await serverCast.addDevice(String(value));
     } catch (e) {
-      return e instanceof ApiError && e.code === "too_many" ? m.scast_list_full() : m.scast_w_failed();
+      const code = e instanceof ApiError ? e.code : "";
+      if (code === "too_many_devices") return m.scast_list_full();
+      return code === "address_not_allowed" ? m.scast_w_address() : m.scast_w_failed();
     }
     adding = false;
     return null;
