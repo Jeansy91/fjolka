@@ -1,6 +1,6 @@
 # Library cleanup ("Bibliothek aufräumen")
 
-Settings, **Bibliothek aufräumen** (admin only) applies the rules of the importer to files that are in the library already: names, tags, lyrics, cover, stray files.
+Administration, **Bibliothek aufräumen** (admin only) applies the rules of the importer to files that are in the library already: names, tags, lyrics, cover, stray files.
 The principle is **preview first**: a scan only reads and writes a plan into the database; files change only when an admin clicks "Anwenden", and the last run can be undone.
 Code: `internal/cleanup`, API `internal/api/cleanup.go`, UI `web/src/components/CleanupSection.svelte`, tables from migration `0018_library_cleanup.sql`.
 The rules come from the import settings (template, replacement table, tag removal list, cover mode, see [acquisition.md](acquisition.md)), so the importer and the cleanup always agree.

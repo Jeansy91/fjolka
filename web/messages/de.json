@@ -1454,5 +1454,16 @@
   "pgap_hint_importing": "Das Album ist geladen und kommt in die Bibliothek.",
   "pgap_hint_failed": "Für das Album wurde kein brauchbarer Download gefunden.",
   "pgap_hint_not_found": "Das Lied ist weder in der Bibliothek noch bei MusicBrainz zu finden.",
-  "pgap_unavailable": "Noch nicht in der Bibliothek"
+  "pgap_unavailable": "Noch nicht in der Bibliothek",
+  "admin_title": "Verwaltung",
+  "avatar_upload": "Bild hochladen",
+  "avatar_change": "Bild ändern",
+  "avatar_remove": "Entfernen",
+  "avatar_title": "Profilbild",
+  "avatar_area": "Bildausschnitt, mit den Pfeiltasten verschieben, mit Plus und Minus zoomen",
+  "avatar_hint": "Ziehe das Bild an die richtige Stelle.",
+  "avatar_zoom": "Zoom",
+  "avatar_unreadable": "Diese Datei kann nicht als Bild gelesen werden. Wähle ein JPEG oder PNG; HEIC-Fotos öffnet nicht jeder Browser.",
+  "avatar_upload_failed": "Das Bild konnte nicht hochgeladen werden. Versuche es noch einmal.",
+  "avatar_remove_failed": "Das Bild konnte nicht entfernt werden. Versuche es noch einmal."
 }

@@ -39,7 +39,7 @@ services:
       # The folder your download client saves finished downloads in (FJOLKA_DOWNLOADS_DIR,
       # default /downloads). Fjolka reads downloads only below it. Best: one data folder with
       # music and downloads on the same filesystem (allows hardlinks) and the same /downloads path
-      # in the client. Otherwise set a path mapping on the client in Settings, Downloads, with
+      # in the client. Otherwise set a path mapping on the client in Administration, Downloads, with
       # the Fjolka side inside /downloads. Add :ro when the importer copies only.
       # - ${DOWNLOADS_DIR:-./downloads}:/downloads
       # Torrents and Usenet on different mounts: list both folders in the environment

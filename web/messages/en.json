@@ -1454,5 +1454,16 @@
   "pgap_hint_importing": "The album is downloaded and is being added to the library.",
   "pgap_hint_failed": "No usable download was found for the album.",
   "pgap_hint_not_found": "The song is neither in the library nor on MusicBrainz.",
-  "pgap_unavailable": "Not in the library yet"
+  "pgap_unavailable": "Not in the library yet",
+  "admin_title": "Administration",
+  "avatar_upload": "Upload picture",
+  "avatar_change": "Change picture",
+  "avatar_remove": "Remove",
+  "avatar_title": "Profile picture",
+  "avatar_area": "Picture section, move with the arrow keys, zoom with plus and minus",
+  "avatar_hint": "Drag the picture into place.",
+  "avatar_zoom": "Zoom",
+  "avatar_unreadable": "This file can't be read as a picture. Choose a JPEG or PNG; not every browser opens HEIC photos.",
+  "avatar_upload_failed": "The picture couldn't be uploaded. Please try again.",
+  "avatar_remove_failed": "The picture couldn't be removed. Please try again."
 }

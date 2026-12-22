@@ -40,7 +40,7 @@ With the `compose.yaml` of this repository the service is already defined:
 1. Add `FJOLKA_RETOUCH_URL=http://retouch:8091` to your `.env`.
 2. Optionally pin the image with `FJOLKA_RETOUCH_TAG` (default `latest`).
 3. Start it with `docker compose --profile retouch up -d`.
-4. Open Settings in Fjolka. When the card "Parental Advisory logos" shows
+4. Open Administration, Library in Fjolka. When the card "Parental Advisory logos" shows
    "Retusche-Dienst: bereit", press "Bibliothek prüfen".
 
 With the quick-start `compose.yaml` from the README, add this service and volume:
@@ -71,13 +71,13 @@ volumes:
 
 Merge the `FJOLKA_RETOUCH_URL` line into the existing `fjolka` service and the volume into
 your `volumes:`, then run `docker compose up -d`. Fjolka also has a step by step guide for
-this in Settings.
+this in Administration, Library.
 
 To build the image yourself: `docker build -t ghcr.io/jeansy91/fjolka-retouch:latest retouch`.
 
 The first start downloads `lama_fp32.onnx` (about 200 MB, Apache-2.0, from
 `Carve/LaMa-ONNX`) into the `retouch-models` volume and verifies its SHA-256. Until it is
-there, Settings shows the service as still loading. Override with
+there, Administration shows the service as still loading. Override with
 `FJOLKA_RETOUCH_MODEL_URL` (and `FJOLKA_RETOUCH_MODEL_SHA256` for a different file).
 
 | Variable | Default | |
