@@ -17,7 +17,8 @@ const (
 type Command struct {
 	Action     string `json:"action"`
 	PositionMS *int64 `json:"positionMs,omitempty"`
-	// From is the device whose queue is taken over (action "take").
+	// From is the device whose queue is taken over (action "take"), or the
+	// one that has just taken over this device's queue (action "pause").
 	From string `json:"from,omitempty"`
 }
 

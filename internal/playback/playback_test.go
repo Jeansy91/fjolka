@@ -256,6 +256,15 @@ func TestCommandGoesToOneStream(t *testing.T) {
 			}
 		}
 	}
+	// A pause may say who took over; other commands carry no sender.
+	for action, want := range map[string]string{"pause": "device-02", "next": ""} {
+		if err := s.Send(ctx, user, "device-01", Command{Action: action, From: "device-02"}); err != nil {
+			t.Fatal(err)
+		}
+		if c := <-owner.Commands(); c.From != want {
+			t.Errorf("%s from = %q, want %q", action, c.From, want)
+		}
+	}
 	send(owner)
 	owner.Close()
 	send(newer)

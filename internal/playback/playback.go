@@ -468,10 +468,17 @@ func (s *Service) Send(ctx context.Context, userID int64, id string, c Command) 
 	if c.PositionMS != nil && (*c.PositionMS < 0 || *c.PositionMS > maxPositionMS) {
 		return badRequest("invalid positionMs")
 	}
-	if c.Action != "take" {
+	switch c.Action {
+	case "take":
+		if c.From == "" || c.From == id {
+			return badRequest("take needs another device in from")
+		}
+	case "pause": // from says who took the queue over
+		if c.From != "" && !ValidID(c.From) {
+			return badRequest("invalid from")
+		}
+	default:
 		c.From = ""
-	} else if c.From == "" || c.From == id {
-		return badRequest("take needs another device in from")
 	}
 	var tab string
 	err := s.pool.QueryRow(ctx, `SELECT tab FROM playback_devices WHERE user_id = $1 AND device_id = $2`, userID, id).Scan(&tab)
