@@ -20,6 +20,7 @@
 | `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
 | `internal/discovery` | Radio engine: candidates, scoring by discovery range, sequencing, reasons; radio stations; daily mixes; fresh finds |
 | `internal/playlistimport` | Playlist import from Spotify, Deezer, YouTube Music and CSV files: providers, matching, loading of missing albums, background job (see [playlist-import.md](playlist-import.md)) |
+| `internal/playback` | Devices of a person: the last playback state of every browser, the event stream and commands between them |
 | `internal/playlists` | Playlists of a person (songs, name, visibility, suggestions switch), shared by the JSON API and the Subsonic API |
 | `internal/acquisition` | Wishes and downloads: MusicBrainz catalog cache, requests, approval and quota, monitored artists, wanted albums, Prowlarr search, download clients, quality profiles, the search and poll job, the release job, upgrades, the release radar and weekly discovery, see [acquisition.md](acquisition.md) |
 | `internal/prowlarr` | Prowlarr client: search, indexer list, release fetch (rate limit) |
