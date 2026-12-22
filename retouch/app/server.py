@@ -121,9 +121,12 @@ def make_handler(cfg: config.Config, engine: Engine):
                 box = tuple(int(q[k][0]) for k in ("x", "y", "w", "h"))
             except (KeyError, ValueError):
                 raise HTTPError(422, "x, y, w and h are required integers") from None
+            method = q.get("method", ["lama"])[0]
+            if method not in inpaint.METHODS:
+                raise HTTPError(422, f"method must be one of {', '.join(inpaint.METHODS)}")
             img = decode_image(self._body())
             try:
-                out = inpaint.inpaint(engine, img, box)
+                out = inpaint.inpaint(engine, img, box, method=method)
             except inpaint.BadBox as e:
                 raise HTTPError(422, str(e)) from e
             buf = io.BytesIO()
