@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The retouch service uses Python 3.14, and `compose.yaml` pulls the published image (`FJOLKA_RETOUCH_TAG`, default `latest`) instead of building it.
 - CI builds and tests the retouch image on every pull request and scans it with Trivy.
-- **The app uses the full window width.** Pages are no longer capped at 1600 px, and the cover rows on Discover and in search show as many tiles as fit. The mix and theme rows have previous and next buttons.
+- **The app uses the full window width.** Pages are no longer capped at 1600 px, and the cover rows on Discover and in search show as many tiles as fit. The mix and theme rows have previous and next buttons, and on Discover the range card is compact while the "Fresh find" card shows up to three finds side by side.
 - **Own scrollbars.** Slim bars in the theme colours replace the native ones with a mouse; phones keep their overlay bars.
 - **"Add to playlist" is a roomy dialog** with covers, song counts and a filter instead of a squeezed list inside the menu.
 - The MusicBrainz link moved from the album and artist page heads into an info dialog (album menu, info button on artist pages) that also explains what the match is for.

@@ -68,8 +68,17 @@
   });
 
   // Albums by artists you never played that fit your taste take turns as
-  // "fresh find"; without history they are random albums.
-  const find = $derived(finds[findIndex]);
+  // "fresh find"; without history they are random albums. The card shows as
+  // many side by side as it has room for, up to three.
+  const FIND_MIN = 380;
+  const FIND_GAP = 32;
+  let freshWidth = $state(0);
+  // clientWidth includes the padding of the card.
+  const findCols = $derived(Math.min(3, Math.max(1, fitColumns(freshWidth - (narrow ? 48 : 52), FIND_MIN, FIND_GAP))));
+  const findCount = $derived(Math.min(findCols, finds.length));
+  const shownFinds = $derived(Array.from({ length: findCount }, (_, i) => finds[(findIndex + i) % finds.length]));
+  // The two-column head (see the media query for .top).
+  const wide = $derived(windowWidth > 1280);
   const crate = $derived(picks.slice(0, shown));
 
   // The mixes. They are made for the stored range, so a change of the range
@@ -155,38 +164,44 @@
           <p class="hint muted">{m.range_hint()}</p>
         </section>
 
-        <section class="fresh" aria-labelledby="fresh-title">
+        <section class="fresh" aria-labelledby="fresh-title" bind:clientWidth={freshWidth}>
           <div class="fresh-head">
-            <span>{m.fresh_find()}</span>
-            {#if finds.length > 1}<span class="num">{findIndex + 1} / {finds.length}</span>{/if}
+            <h2 id="fresh-title">{m.fresh_find()}</h2>
+            {#if finds.length > findCount}
+              <span class="num">{findIndex + 1}{findCount > 1 ? `–${((findIndex + findCount - 1) % finds.length) + 1}` : ""} / {finds.length}</span>
+              <button
+                type="button"
+                class="next-find"
+                aria-label={m.next_find()}
+                onclick={() => (findIndex = (findIndex + findCount) % finds.length)}
+              >
+                <Icon name="arrow" />
+              </button>
+            {/if}
           </div>
-          {#if find}
-            <div class="fresh-album">
-              <Cover albumId={find.album.id} hasCover={find.album.hasCover} rev={find.album.coverRev} size="112px" />
-              <div class="fresh-meta">
-                <h2 id="fresh-title"><a href={`/albums/${find.album.id}`}>{find.album.title}</a></h2>
-                <div>
-                  <a href={`/artists/${find.album.artist.id}`}>{find.album.artist.name}</a>{find.album.year ? ` · ${find.album.year}` : ""}
+          {#if shownFinds.length}
+            <div class="finds" style:--finds={findCount}>
+              {#each shownFinds as find (find.album.id)}
+                <div class="find">
+                  <div class="fresh-album">
+                    <Cover albumId={find.album.id} hasCover={find.album.hasCover} rev={find.album.coverRev} size={wide ? "96px" : "112px"} />
+                    <div class="fresh-meta">
+                      <h3><a href={`/albums/${find.album.id}`}>{find.album.title}</a></h3>
+                      <div>
+                        <a href={`/artists/${find.album.artist.id}`}>{find.album.artist.name}</a>{find.album.year ? ` · ${find.album.year}` : ""}
+                      </div>
+                    </div>
+                  </div>
+                  <p class="why">
+                    <b>{m.fresh_why()}</b>
+                    {find.reason ? m.fresh_reason_similar({ artist: find.reason.artistName ?? "" }) : m.fresh_reason()}
+                  </p>
+                  <div class="fresh-actions">
+                    <button type="button" class="btn on-block" onclick={() => playAlbum(find.album.id)}>{m.play()}</button>
+                    <button type="button" class="btn on-block-outline" onclick={() => artistRadio(find.album.artist.id)}>{m.artist_radio()}</button>
+                  </div>
                 </div>
-              </div>
-            </div>
-            <p class="why">
-              <b>{m.fresh_why()}</b>
-              {find.reason ? m.fresh_reason_similar({ artist: find.reason.artistName ?? "" }) : m.fresh_reason()}
-            </p>
-            <div class="fresh-actions">
-              <button type="button" class="btn on-block" onclick={() => playAlbum(find.album.id)}>{m.play()}</button>
-              <button type="button" class="btn on-block-outline" onclick={() => artistRadio(find.album.artist.id)}>{m.artist_radio()}</button>
-              {#if finds.length > 1}
-                <button
-                  type="button"
-                  class="next-find"
-                  aria-label={m.next_find()}
-                  onclick={() => (findIndex = (findIndex + 1) % finds.length)}
-                >
-                  <Icon name="arrow" />
-                </button>
-              {/if}
+              {/each}
             </div>
           {:else}
             <div class="fresh-album skeleton" aria-hidden="true"></div>
@@ -288,7 +303,7 @@
   }
   .top {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, max(420px, 36%));
+    grid-template-columns: 500px minmax(0, 1fr);
     gap: 24px;
   }
   .intro {
@@ -316,9 +331,34 @@
   }
   .fresh-head {
     display: flex;
-    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    /* As high as the arrow, so it is the same with and without one. */
+    min-height: 44px;
+    margin-block: -10px;
     font-size: 14px;
     font-weight: 600;
+  }
+  .fresh-head h2 {
+    margin-right: auto;
+    font-size: inherit;
+    font-weight: inherit;
+    letter-spacing: normal;
+  }
+  .finds {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(var(--finds), minmax(0, 1fr));
+    grid-template-rows: auto 1fr auto;
+    column-gap: 32px;
+  }
+  /* The columns share their rows, so a long title moves all of them alike. */
+  .find {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    row-gap: 16px;
+    min-width: 0;
   }
   .fresh-album {
     display: flex;
@@ -333,12 +373,21 @@
     min-width: 0;
     font-size: 15px;
   }
-  .fresh-meta h2 {
-    font-size: 28px;
-    line-height: 1.05;
+  .fresh-meta h3 {
+    font-size: 26px;
+    line-height: 1.1;
     letter-spacing: -0.02em;
     margin-bottom: 4px;
     overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
+  /* Inside the clamp an outer ring would be cut off. */
+  .fresh-meta h3 a:focus-visible {
+    outline-offset: -3px;
   }
   .fresh a:hover {
     text-decoration: underline;
@@ -352,7 +401,6 @@
   .fresh-actions {
     display: flex;
     gap: 8px;
-    margin-top: auto;
     flex-wrap: wrap;
   }
   .on-block {
@@ -374,7 +422,6 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    margin-left: auto;
   }
   .row {
     display: flex;
@@ -458,6 +505,25 @@
     margin: 0;
   }
 
+  /* Beside the finds the range card stays small; any height to spare goes
+     between its parts. */
+  @media (min-width: 1281px) {
+    .intro {
+      padding: 22px 26px;
+      gap: 14px;
+      justify-content: space-between;
+    }
+    .intro .page-title {
+      font-size: 28px;
+    }
+    .fresh {
+      padding: 22px 26px;
+      gap: 14px;
+    }
+    .find {
+      row-gap: 14px;
+    }
+  }
   @media (max-width: 1280px) {
     .top {
       grid-template-columns: 1fr;
