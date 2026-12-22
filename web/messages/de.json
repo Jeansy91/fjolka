@@ -1454,5 +1454,12 @@
   "pgap_hint_importing": "Das Album ist geladen und kommt in die Bibliothek.",
   "pgap_hint_failed": "Für das Album wurde kein brauchbarer Download gefunden.",
   "pgap_hint_not_found": "Das Lied ist weder in der Bibliothek noch bei MusicBrainz zu finden.",
-  "pgap_unavailable": "Noch nicht in der Bibliothek"
+  "pgap_unavailable": "Noch nicht in der Bibliothek",
+  "queue_now_playing": "Läuft gerade",
+  "queue_played": "Bereits gespielt ({count})",
+  "queue_source_album": "Zum Album",
+  "queue_source_artist": "Zum Künstler",
+  "queue_source_playlist": "Zur Playlist",
+  "queue_source_mix": "Zum Mix",
+  "queue_source_theme": "Zum Thema"
 }
