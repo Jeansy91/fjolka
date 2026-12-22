@@ -150,6 +150,7 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/tracks/{id}/stream` | Original audio file, supports `Range` |
 | `GET /api/tracks/{id}/stream?format=opus\|aac\|mp3&bitrate=&start=` | Transcoded audio, see below |
 | `GET /api/tracks/{id}/lyrics` | Lyrics, see below |
+| `POST /api/tracks/lookup` | `{"ids": [1,2,3]}` (at most 5,000, else 400) answers `{"items": [Track]}` in that order, once per occurrence; unknown and deleted IDs are left out. The web player restores its queue with it |
 | `GET /api/search?q=&limit=` | Artists, albums and tracks; case- and accent-insensitive |
 | `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan (admin) |
 | `GET /api/metadata/status` | MusicBrainz matching: counts of matched, unmatched and pending albums and artists, running state, current item |
@@ -571,6 +572,11 @@ with `trackId`, `startedAt`, `playedMs`, `durationMs`, `skipped`, `context`). On
 actually listened counts, seeking doesn't. A play is `skipped` when the listener left before
 90 % of the track. Plays keep title, artist and album text, so history survives when a file
 is removed. These are the per-user signals for discovery later on.
+
+A second report with the same `trackId` and `startedAt` is the same play: it updates the
+listening time, duration and `skipped`, unless it has less listening time than the stored
+one. The web app relies on this when a page is reloaded during a song. A `startedAt` the
+server replaces (missing, in the future or older than a year) never matches.
 
 | Endpoint | |
 |----------|-|

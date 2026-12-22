@@ -254,6 +254,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/playlist-import/{id}/sync", s.authed(s.pimportRoute(s.syncImport)))
 	api.HandleFunc("GET /api/albums/{id}/cover/candidates", s.admin(s.coverCandidates))
 	api.HandleFunc("GET /api/tracks/{id}/lyrics", s.authed(s.trackLyrics))
+	api.HandleFunc("POST /api/tracks/lookup", s.authed(s.lookupTracks))
 	api.HandleFunc("POST /api/plays", s.authed(s.recordPlay))
 	api.HandleFunc("GET /api/plays", s.authed(s.history))
 	api.HandleFunc("GET /api/plays/albums", s.authed(s.recentAlbums))
