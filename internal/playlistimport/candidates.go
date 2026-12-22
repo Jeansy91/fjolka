@@ -297,7 +297,7 @@ type Candidates struct {
 }
 
 type gapRow struct {
-	status, album, group, rgTitle, rgArtist, rgType, rgDate string
+	status, group, rgTitle, rgArtist, rgType, rgDate string
 	inserted                                                bool
 	track                                                   SourceTrack
 }
