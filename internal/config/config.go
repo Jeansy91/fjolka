@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,7 +66,8 @@ type Config struct {
 	AppleMusic bool
 	// AppleMusicURL is the iTunes Search API (for mirrors and tests).
 	AppleMusicURL string
-	// AppleMusicCountry is the two-letter store searched for covers.
+	// AppleMusicCountry is the comma-separated list of two-letter stores
+	// searched for covers, in order.
 	AppleMusicCountry string
 	// DeezerURL, SpotifyURL and YTMusicURL are the services playlists are
 	// imported from (for mirrors and tests): the Deezer API, the Spotify web
@@ -137,7 +139,7 @@ func Load() (Config, error) {
 		CoverArtURL:        env("FJOLKA_COVERART_URL", "https://coverartarchive.org"),
 		AppleMusic:         true,
 		AppleMusicURL:      env("FJOLKA_APPLE_MUSIC_URL", "https://itunes.apple.com"),
-		AppleMusicCountry:  strings.ToLower(strings.TrimSpace(env("FJOLKA_APPLE_MUSIC_COUNTRY", "us"))),
+		AppleMusicCountry:  env("FJOLKA_APPLE_MUSIC_COUNTRY", "us,de,gb,fr"),
 		DeezerURL:          env("FJOLKA_DEEZER_URL", "https://api.deezer.com"),
 		SpotifyURL:         env("FJOLKA_SPOTIFY_URL", "https://open.spotify.com"),
 		SpotifyAccountsURL: env("FJOLKA_SPOTIFY_ACCOUNTS_URL", "https://accounts.spotify.com"),
@@ -197,8 +199,8 @@ func Load() (Config, error) {
 			return c, fmt.Errorf("FJOLKA_APPLE_MUSIC: %w", err)
 		}
 	}
-	if len(c.AppleMusicCountry) != 2 {
-		return c, fmt.Errorf("FJOLKA_APPLE_MUSIC_COUNTRY: must be a two-letter country code such as us or de")
+	if c.AppleMusicCountry, err = parseCountries(c.AppleMusicCountry); err != nil {
+		return c, fmt.Errorf("FJOLKA_APPLE_MUSIC_COUNTRY: %w", err)
 	}
 	if v := os.Getenv("FJOLKA_MUSICBRAINZ_RATE"); v != "" {
 		if c.MusicBrainzRate, err = strconv.ParseFloat(v, 64); err != nil || c.MusicBrainzRate < 0 {
@@ -222,6 +224,22 @@ func Load() (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// parseCountries reads a comma-separated list of two-letter country codes and
+// returns it lower case and without duplicates.
+func parseCountries(v string) (string, error) {
+	var out []string
+	for _, c := range strings.Split(v, ",") {
+		c = strings.ToLower(strings.TrimSpace(c))
+		if len(c) != 2 || strings.Trim(c, "abcdefghijklmnopqrstuvwxyz") != "" {
+			return "", fmt.Errorf("must be two-letter country codes separated by commas, such as us,de")
+		}
+		if !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	return strings.Join(out, ","), nil
 }
 
 // parseSize reads sizes like "500M", "2G" or "1073741824" (binary units).

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,8 +20,9 @@ import (
 // artwork without a key.
 const DefaultAppleURL = "https://itunes.apple.com"
 
-// DefaultAppleCountry is the store searched when none is configured.
-const DefaultAppleCountry = "us"
+// DefaultAppleCountry lists the stores searched when none are configured, in
+// order: many albums are only sold in some of them.
+const DefaultAppleCountry = "us,de,gb,fr"
 
 const (
 	appleSearchLimit = 25
@@ -39,23 +41,36 @@ const (
 //
 // A nil *Apple means the source is switched off.
 type Apple struct {
-	base    string
-	country string
-	ua      string
-	http    *http.Client
+	base      string
+	countries []string
+	ua        string
+	http      *http.Client
 }
 
-// NewApple creates the client; baseURL empty means the public service and
-// country empty means DefaultAppleCountry (a two-letter store code).
-func NewApple(baseURL, country, version string) *Apple {
+// NewApple creates the client; baseURL empty means the public service.
+// countries is a comma-separated list of two-letter store codes, searched in
+// order; empty means DefaultAppleCountry.
+func NewApple(baseURL, countries, version string) *Apple {
 	if baseURL == "" {
 		baseURL = DefaultAppleURL
 	}
-	country = strings.ToLower(strings.TrimSpace(country))
-	if country == "" {
-		country = DefaultAppleCountry
+	stores := appleStores(countries)
+	if len(stores) == 0 {
+		stores = appleStores(DefaultAppleCountry)
 	}
-	return &Apple{base: strings.TrimRight(baseURL, "/"), country: country, ua: userAgent(version), http: newHTTP(20 * time.Second)}
+	return &Apple{base: strings.TrimRight(baseURL, "/"), countries: stores, ua: userAgent(version), http: newHTTP(20 * time.Second)}
+}
+
+// appleStores splits a comma-separated store list, lower case, without
+// duplicates.
+func appleStores(list string) []string {
+	var out []string
+	for _, c := range strings.Split(list, ",") {
+		if c = strings.ToLower(strings.TrimSpace(c)); c != "" && !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // Enabled reports whether the source is switched on.
@@ -87,14 +102,23 @@ func appleImage(u string, edge int) string {
 	return u
 }
 
-// maxAppleSearches caps the HTTP requests one lookup makes.
-const maxAppleSearches = 5
+const (
+	// maxAppleSearches caps the HTTP requests made in the first store.
+	maxAppleSearches = 5
+	// maxAppleRequests caps the HTTP requests of one lookup over all stores
+	// (Apple allows about 20 per minute and IP address).
+	maxAppleRequests = 10
+)
 
 // Albums searches the catalogue for an album and returns the covers of the
 // results that match the artist (or its MusicBrainz sort name, "" if unknown)
-// and title, in the order Apple ranks them (at most six). Several steps are
-// tried one after another (see appleSteps) until one has matching results.
-// It returns nothing when nothing matches.
+// and title, in the order Apple ranks them (at most six). The stores are asked
+// one after another until one has matching results. In the first one several
+// steps are tried (see appleSteps); in the following ones only the artist's
+// album list when the artist's ID is known already (it is the same in every
+// store), else the first title search and the artist search.
+// It returns nothing when nothing matches, and an error only when no store
+// could be searched to the end.
 func (a *Apple) Albums(ctx context.Context, artist, sortName, title string) ([]Candidate, error) {
 	return a.albums(ctx, artist, sortName, title, nil)
 }
@@ -111,68 +135,143 @@ func (a *Apple) get(ctx context.Context, path string, q url.Values) (appleRespon
 	return r, err
 }
 
-func (a *Apple) albums(ctx context.Context, artist, sortName, title string, log *slog.Logger) ([]Candidate, error) {
-	if !a.Enabled() || strings.TrimSpace(title) == "" {
-		return nil, nil
+// appleLookup is the state of one lookup over the stores.
+type appleLookup struct {
+	a                       *Apple
+	artist, sortName, title string
+	log                     *slog.Logger
+	// artistID is the Apple ID of the artist once a store has found it.
+	artistID int64
+	requests int
+}
+
+func (l *appleLookup) info(store, step, key, val string, r appleResponse, matched int) {
+	if l.log != nil {
+		l.log.Info("apple music search", "country", store, "step", step, key, logsafe.Clean(val),
+			"resultCount", r.ResultCount, "results", len(r.Results), "matched", matched)
 	}
-	info := func(step, key, val string, r appleResponse, matched int) {
-		if log != nil {
-			log.Info("apple music search", "step", step, key, logsafe.Clean(val), "resultCount", r.ResultCount, "results", len(r.Results), "matched", matched)
-		}
+}
+
+// albumList asks for the known artist's albums in a store.
+func (l *appleLookup) albumList(ctx context.Context, store string) ([]Candidate, error) {
+	l.requests++
+	id := strconv.FormatInt(l.artistID, 10)
+	r, err := l.a.get(ctx, "/lookup", url.Values{
+		"id": {id}, "entity": {"album"}, "limit": {strconv.Itoa(appleLookupLimit)}, "country": {store},
+	})
+	if err != nil {
+		return nil, err
 	}
-	requests := 0
-	for _, st := range appleSteps(artist, sortName, title) {
+	out := appleCandidates(r.Results, l.artist, l.sortName, l.title, store)
+	l.info(store, "lookup", "id", id, r, len(out))
+	return out, nil
+}
+
+// search runs the steps in one store until one has matching results, without
+// going over limit requests in total.
+func (l *appleLookup) search(ctx context.Context, store string, steps []appleStep, limit int) ([]Candidate, error) {
+	for _, st := range steps {
 		cost := 1
 		if st.artist {
 			cost = 2
 		}
-		if requests+cost > maxAppleSearches {
+		if l.requests+cost > limit {
 			continue
 		}
+		l.requests++
 		if !st.artist {
-			requests++
-			r, err := a.get(ctx, "/search", url.Values{
+			r, err := l.a.get(ctx, "/search", url.Values{
 				"term": {st.term}, "media": {"music"}, "entity": {"album"},
-				"limit": {strconv.Itoa(appleSearchLimit)}, "country": {a.country},
+				"limit": {strconv.Itoa(appleSearchLimit)}, "country": {store},
 			})
 			if err != nil {
 				return nil, err
 			}
-			out := a.candidates(r.Results, artist, sortName, title)
-			info("search", "term", st.term, r, len(out))
+			out := appleCandidates(r.Results, l.artist, l.sortName, l.title, store)
+			l.info(store, "search", "term", st.term, r, len(out))
 			if len(out) > 0 {
 				return out, nil
 			}
 			continue
 		}
-		requests++
-		r, err := a.get(ctx, "/search", url.Values{
+		r, err := l.a.get(ctx, "/search", url.Values{
 			"term": {st.term}, "media": {"music"}, "entity": {"musicArtist"},
-			"limit": {strconv.Itoa(appleArtistLimit)}, "country": {a.country},
+			"limit": {strconv.Itoa(appleArtistLimit)}, "country": {store},
 		})
 		if err != nil {
 			return nil, err
 		}
-		id := appleArtistID(r.Results, artist, sortName)
-		info("artist", "term", st.term, r, int(min(id, 1)))
+		id := appleArtistID(r.Results, l.artist, l.sortName)
+		l.info(store, "artist", "term", st.term, r, int(min(id, 1)))
 		if id == 0 {
 			continue
 		}
-		requests++
-		idStr := strconv.FormatInt(id, 10)
-		r, err = a.get(ctx, "/lookup", url.Values{
-			"id": {idStr}, "entity": {"album"}, "limit": {strconv.Itoa(appleLookupLimit)}, "country": {a.country},
-		})
-		if err != nil {
-			return nil, err
-		}
-		out := a.candidates(r.Results, artist, sortName, title)
-		info("lookup", "id", idStr, r, len(out))
-		if len(out) > 0 {
-			return out, nil
+		l.artistID = id
+		out, err := l.albumList(ctx, store)
+		if err != nil || len(out) > 0 {
+			return out, err
 		}
 	}
 	return nil, nil
+}
+
+// followUpSteps are the steps of the stores after the first one while the
+// artist is unknown: the first title search and the artist search.
+func followUpSteps(steps []appleStep) []appleStep {
+	var out []appleStep
+	text := false
+	for _, st := range steps {
+		if st.artist {
+			out = append(out, st)
+		} else if !text {
+			out, text = append(out, st), true
+		}
+	}
+	return out
+}
+
+func (a *Apple) albums(ctx context.Context, artist, sortName, title string, log *slog.Logger) ([]Candidate, error) {
+	if !a.Enabled() || strings.TrimSpace(title) == "" {
+		return nil, nil
+	}
+	l := &appleLookup{a: a, artist: artist, sortName: sortName, title: title, log: log}
+	steps := appleSteps(artist, sortName, title)
+	answered := false
+	var firstErr error
+	for i, store := range a.countries {
+		before := l.requests
+		var out []Candidate
+		var err error
+		switch {
+		case i == 0:
+			out, err = l.search(ctx, store, steps, maxAppleSearches)
+		case l.requests >= maxAppleRequests:
+		case l.artistID != 0:
+			out, err = l.albumList(ctx, store)
+		default:
+			out, err = l.search(ctx, store, followUpSteps(steps), maxAppleRequests)
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			if log != nil {
+				log.Warn("apple music store failed", "country", store, "err", logsafe.Err(err))
+			}
+			continue
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
+		answered = answered || l.requests > before
+	}
+	if answered {
+		return nil, nil
+	}
+	return nil, firstErr
 }
 
 // appleArtistID picks the artist to look up from an artist search: the first
@@ -215,13 +314,24 @@ func appleArtistID(results []appleResult, artist, sortName string) int64 {
 	return 0
 }
 
-func (a *Apple) candidates(results []appleResult, artist, sortName, title string) []Candidate {
-	var out []Candidate
-	seen := map[string]bool{}
+// appleCandidates turns the matching results of a store into candidates. The
+// artist's own releases come before ones matched across a various artists
+// credit.
+func appleCandidates(results []appleResult, artist, sortName, title, store string) []Candidate {
+	var direct, other []appleResult
 	for _, res := range results {
 		if res.WrapperType == "artist" || res.ArtworkURL100 == "" || !appleMatches(res, artist, sortName, title) {
 			continue
 		}
+		if isVariousArtists(res.ArtistName) == isVariousArtists(artist) {
+			direct = append(direct, res)
+		} else {
+			other = append(other, res)
+		}
+	}
+	var out []Candidate
+	seen := map[string]bool{}
+	for _, res := range append(direct, other...) {
 		key := appleSize.ReplaceAllLiteralString(res.ArtworkURL100, "")
 		if seen[key] {
 			continue
@@ -229,7 +339,7 @@ func (a *Apple) candidates(results []appleResult, artist, sortName, title string
 		seen[key] = true
 		c := Candidate{
 			Source: SourceApple, URL: appleImage(res.ArtworkURL100, 3000), PreviewURL: appleImage(res.ArtworkURL100, 600),
-			Country: strings.ToUpper(a.country),
+			Country: strings.ToUpper(store),
 		}
 		c.ID = MakeID(SourceApple, c.URL)
 		if len(res.ReleaseDate) >= 10 {
@@ -252,6 +362,27 @@ func (a *Apple) candidates(results []appleResult, artist, sortName, title string
 		}
 	}
 	return out
+}
+
+// variousArtists are the names (as nameKey) that compilations are credited
+// to, in the library or in one of Apple's stores.
+var variousArtists = map[string]bool{
+	"various artists": true, "various": true, "va": true, "v a": true,
+	"verschiedene interpreten": true, "verschiedene": true, "verschiedene kunstler": true,
+	"multi interpretes": true, "artistes divers": true,
+	"varios artistas": true, // Spanish and, with accent, Portuguese
+	"artisti vari":    true, "diverse artiesten": true,
+}
+
+// isVariousArtists reports whether a name stands for "various artists". It is
+// false for an empty name.
+func isVariousArtists(name string) bool { return variousArtists[nameKey(name)] }
+
+// exactTitle reports whether two titles are the same apart from punctuation,
+// accents and edition qualifiers.
+func exactTitle(a, b string) bool {
+	k := nameKey(stripEdition(a))
+	return k != "" && k == nameKey(stripEdition(b))
 }
 
 // editionTail matches what stores append to a title: a trailing group in
@@ -327,7 +458,8 @@ type appleStep struct {
 // which Apple's search can't use), the artist lookup (searched by the artist,
 // or by the sort name when the artist has no words), sort name and title (when
 // known and different), the title alone with punctuation turned into spaces,
-// and that title without edition qualifiers.
+// and that title without edition qualifiers. A self-titled album is searched
+// by the name once; a compilation (various artists) by its title only.
 func appleSteps(artist, sortName, title string) []appleStep {
 	var out []appleStep
 	seen := map[string]bool{}
@@ -339,8 +471,20 @@ func appleSteps(artist, sortName, title string) []appleStep {
 		seen[strings.ToLower(t)] = true
 		out = append(out, appleStep{term: t})
 	}
+	if isVariousArtists(artist) {
+		add(plainWords(title))
+		add(plainWords(stripEdition(title)))
+		return out
+	}
+	// "Name Name" finds less than the name alone.
+	withTitle := func(name string) string {
+		if nameKey(name) == nameKey(title) {
+			return name
+		}
+		return name + " " + title
+	}
 	if hasWords(artist) {
-		add(artist + " " + title)
+		add(withTitle(artist))
 	}
 	switch {
 	case hasWords(artist):
@@ -349,7 +493,7 @@ func appleSteps(artist, sortName, title string) []appleStep {
 		out = append(out, appleStep{term: strings.TrimSpace(sortName), artist: true})
 	}
 	if hasWords(sortName) && nameKey(sortName) != nameKey(artist) {
-		add(sortName + " " + title)
+		add(withTitle(sortName))
 	}
 	add(plainWords(title))
 	add(plainWords(stripEdition(title)))
@@ -382,9 +526,18 @@ func appleParenMatches(apple, lib string) bool {
 }
 
 // appleMatches checks an Apple result against the library's artist (or its
-// sort name, "Crosses" for "†††") and the album title.
+// sort name, "Crosses" for "†††") and the album title. Compilations are
+// credited differently from store to store and may be filed under a DJ or
+// curator: there an exactly equal title is enough.
 func appleMatches(r appleResult, artist, sortName, title string) bool {
+	if isVariousArtists(artist) {
+		if isVariousArtists(r.ArtistName) {
+			return sameTitle(r.CollectionName, title)
+		}
+		return exactTitle(r.CollectionName, title)
+	}
 	artistOK := appleArtistMatches(r.ArtistName, artist) ||
 		hasWords(sortName) && (sameArtist(r.ArtistName, sortName) || appleParenMatches(r.ArtistName, sortName))
-	return artistOK && sameTitle(r.CollectionName, title)
+	return artistOK && sameTitle(r.CollectionName, title) ||
+		isVariousArtists(r.ArtistName) && exactTitle(r.CollectionName, title)
 }

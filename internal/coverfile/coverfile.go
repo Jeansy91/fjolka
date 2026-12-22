@@ -76,6 +76,16 @@ func (l Locator) LibraryPath(p string) (string, bool) {
 	return filepath.Join(l.MusicDir, rel), true
 }
 
+// IsImage reports whether a cover_path is an image file, not an audio file
+// with embedded art.
+func IsImage(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpg", ".jpeg", ".png", ".webp":
+		return true
+	}
+	return false
+}
+
 // Find returns the file the album's cover comes from, without reading it.
 // artPath is albums.art_path (a name in the cache dir), local is
 // albums.cover_path. It returns ErrNoCover when there is nothing to read.
@@ -97,8 +107,7 @@ func (l Locator) Find(artPath, local string) (File, error) {
 		return File{}, err
 	}
 	f := File{Kind: KindEmbedded, Path: p, Size: fi.Size(), ModTime: fi.ModTime()}
-	switch strings.ToLower(filepath.Ext(p)) {
-	case ".jpg", ".jpeg", ".png", ".webp":
+	if IsImage(p) {
 		f.Kind = KindLocal
 	}
 	return f, nil

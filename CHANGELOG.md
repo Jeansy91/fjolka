@@ -8,17 +8,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Upload your own cover.** The cover picker takes a JPEG, PNG or WebP file (up to 20 MB), also by drag and drop. It works offline and without a MusicBrainz match, respects the maximum cover size and turns phone photos upright. `POST /api/albums/{id}/cover/upload`, migration `0032`.
+- The cover check names the file a flagged cover comes from, so leftovers such as `Folder.jpg` are easy to recognise.
 - **Published retouch image and setup guide.** The optional cover retouch service is now published as `ghcr.io/jeansy91/fjolka-retouch` for amd64 and arm64 (Raspberry Pi 5 included), with the same tags as the main image (`latest`, `edge`, `0.x`). Settings, Parental Advisory logos has a step by step guide for adding it to your compose file. See [docs/retouch.md](docs/retouch.md).
 - **Chromecast and AirPlay.** The player bar gets a cast icon when a Chromecast is on the network (Chrome, Edge, Chrome on Android; needs HTTPS) and an AirPlay icon in Safari. On a Chromecast the current song moves over at its position, the queue, radio and listening history stay in the web app, and play, pause, seek, volume, next and previous work as usual; "Playing on <device>" shows in the player bar. The receiver gets the original when the format is MP3, FLAC, AAC, Ogg or WAV and the quality is "Original", else an MP3. The Cast sender script comes from Google (`gstatic.com`) and is loaded only with the new per-device switch Settings, Playback, Chromecast (on by default); on an `http://` address a step by step guide explains the HTTPS setup. New `POST /api/cast/session` and the token routes `GET /api/cast/{token}/tracks/{id}/stream` and `/albums/{id}/cover` (HMAC-signed, 12 hours, read-only, kept out of logs); the content security policy allows `https://www.gstatic.com` for scripts. See [docs/casting.md](docs/casting.md).
 
 ### Changed
 
+- Apple Music covers are searched in several stores one after another. `FJOLKA_APPLE_MUSIC_COUNTRY` takes a comma-separated list; the default is now `us,de,gb,fr` instead of `us`.
+- Database migrations that arrive after one with a higher number are applied too, instead of being skipped.
 - The retouch service uses Python 3.14, and `compose.yaml` pulls the published image (`FJOLKA_RETOUCH_TAG`, default `latest`) instead of building it.
 - CI builds and tests the retouch image on every pull request and scans it with Trivy.
 - The setup guides in Settings show commands, environment variables and image names as inline code that no longer breaks in the middle of an option such as `--profile`.
 
 ### Fixed
 
+- **Small `Folder.jpg` files replaced larger covers.** Windows Media Player leaves hidden 200x200 images in album folders, and Fjolka used them although the songs hold a larger cover. A folder image below 500 px now only wins if nothing larger is embedded or in the folder. The first scan after the update looks at the affected albums again (migration `0031`); no music file is changed.
+- **Albums missing in the US store had no Apple Music cover,** and compilations were not found when a store credits "Various Artists" in its own language.
+- **Wrong sizes in the cover picker.** Cover Art Archive images were listed as 1200x1200 even when smaller or not square. The picker now measures every image and also shows the size it is stored at when a maximum cover size is set.
 - **Ghost logo after retouching small covers.** On covers smaller than the 512 px model window (every 300 px cover) the fill padded the context with a mirrored copy of the logo, and the model painted that copy back next to the hole. Small windows are now scaled up to the model size instead of padded; only the masked pixels are pasted back, so everything outside the mask is still byte-identical.
 - **The retouch service found no logo on real covers.** Real logos on 300 px covers are small, soft and have no thin inner border line, so the template match and the structure check rejected them. Detection now has a second path that looks for the dark / bright / dark band layout and the regular rhythm of the lettering anywhere in the image. `retouch/tools/evaluate.py` runs the detector over a folder of covers and reports hits, misses and timing.
 
