@@ -185,13 +185,22 @@
       display: block;
       margin-top: 3px;
     }
-    .wish {
-      width: 44px;
-      padding: 0;
-      justify-content: center;
-    }
-    .wish-text {
+    /* The wish is offered in the search dialog on phones, so the title keeps its room. */
+    .wish,
+    .dim {
       display: none;
+    }
+    .track {
+      gap: 8px;
+      padding: 6px 4px 6px 8px;
+    }
+    .tile {
+      width: 40px;
+      height: 40px;
+    }
+    .search {
+      width: 40px;
+      height: 40px;
     }
   }
 </style>

@@ -30,6 +30,7 @@
   const source = $derived([gap.artists.join(", "), gap.title].filter(Boolean).join(" – "));
   const subtitle = $derived(m.gsearch_source({ song: gap.album ? `${source} (${gap.album})` : source }));
   const current = $derived(result?.current ?? null);
+  const canWish = $derived(!!current && current.status === "none");
   const canIndexers = $derived(session.isAdmin && (requests.info?.downloadsConfigured ?? false) && !!current && current.status !== "library");
 
   async function search(q: string) {
@@ -96,6 +97,18 @@
     indexers = true;
   }
 
+  /** Wish for the current album (same as in the playlist), then let the row update. */
+  async function wishCurrent() {
+    if (!current || preparing) return;
+    preparing = true;
+    try {
+      const req = await requests.submit("album", current.mbid, current.title);
+      if (req) onchosen();
+    } finally {
+      preparing = false;
+    }
+  }
+
   function grabbed() {
     indexers = false;
     onchosen();
@@ -130,10 +143,19 @@
             <span class="muted">{m.gsearch_current_none()}</span>
           {/if}
         </div>
-        {#if canIndexers && current}
-          <button type="button" class="pick" disabled={preparing} aria-label={m.gsearch_indexers_aria({ album: current.title })} onclick={openIndexers}>
-            <Icon name="search" size={16} />{m.gsearch_indexers()}
-          </button>
+        {#if current && (canWish || canIndexers)}
+          <div class="cur-actions">
+            {#if canWish}
+              <button type="button" class="pick" disabled={preparing} aria-label={m.pimport_wish_aria({ album: current.title })} onclick={wishCurrent}>
+                <Icon name="plus" size={16} />{m.pimport_wish()}
+              </button>
+            {/if}
+            {#if canIndexers}
+              <button type="button" class="pick" disabled={preparing} aria-label={m.gsearch_indexers_aria({ album: current.title })} onclick={openIndexers}>
+                <Icon name="search" size={16} />{m.gsearch_indexers()}
+              </button>
+            {/if}
+          </div>
         {/if}
       </div>
     </section>
@@ -393,6 +415,12 @@
     justify-content: flex-end;
     gap: 4px;
   }
+  .cur-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    flex-shrink: 0;
+  }
   @media (max-width: 720px) {
     .album {
       flex-wrap: wrap;
@@ -404,8 +432,29 @@
       flex: 1;
       justify-content: flex-start;
     }
+  }
+  @media (max-width: 560px) {
     .cur {
-      flex-wrap: wrap;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+    .cur-actions {
+      flex-shrink: 1;
+    }
+    .album {
+      gap: 8px;
+      padding: 8px 8px 8px 12px;
+    }
+    .chips {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    .chips:empty {
+      display: none;
+    }
+    .album > .pick {
+      margin-left: auto;
     }
   }
 </style>
