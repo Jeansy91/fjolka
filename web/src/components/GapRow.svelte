@@ -7,7 +7,7 @@
   import Icon from "./Icon.svelte";
   import StatusChip from "./StatusChip.svelte";
 
-  let { gap, busy = false, onwish }: { gap: ImportGap; busy?: boolean; onwish?: () => void } = $props();
+  let { gap, busy = false, onwish, onsearch }: { gap: ImportGap; busy?: boolean; onwish?: () => void; onsearch?: () => void } = $props();
 
   type Shown = { label: string; hint: string; tone: "info" | "wait" | "neutral"; progress?: number };
   const shown = $derived.by<Shown>(() => {
@@ -36,6 +36,7 @@
   });
   const rg = $derived(gap.releaseGroup);
   const canWish = $derived(gap.state === "missing" && !!rg && !!onwish);
+  const canSearch = $derived(!!onsearch && gap.state !== "matching" && gap.state !== "downloading" && gap.state !== "importing");
 </script>
 
 <li class="row" title={m.pgap_unavailable()}>
@@ -52,6 +53,11 @@
       <button type="button" class="wish" disabled={busy} aria-label={m.pimport_wish_aria({ album: rg?.title ?? gap.album })} title={m.pimport_wish()} onclick={onwish}>
         <Icon name="plus" size={16} />
         <span class="wish-text">{m.pimport_wish()}</span>
+      </button>
+    {/if}
+    {#if canSearch}
+      <button type="button" class="search" aria-label={m.pgap_search_aria({ title: gap.title })} title={m.pgap_search()} onclick={onsearch}>
+        <Icon name="search" size={16} />
       </button>
     {/if}
     {#if gap.durationMs > 0}<span class="dim muted small num">{duration(gap.durationMs)}</span>{/if}
@@ -148,6 +154,20 @@
     white-space: nowrap;
     flex-shrink: 0;
   }
+  .search {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 22px;
+    background: var(--fj-tint);
+    color: var(--fj-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .search:hover,
   .wish:hover:not(:disabled) {
     background: var(--fj-block);
     color: var(--fj-on-block);

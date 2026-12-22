@@ -14,6 +14,7 @@
   import { requests } from "../lib/requests.svelte";
   import { toast } from "../lib/toast.svelte";
   import GapRow from "../components/GapRow.svelte";
+  import GapSearchDialog from "../components/GapSearchDialog.svelte";
   import Icon from "../components/Icon.svelte";
     import ImportSource from "../components/ImportSource.svelte";
   import MixCover from "../components/MixCover.svelte";
@@ -79,6 +80,8 @@
   const importId = $derived(imp?.playlistId ? imp.id : 0);
   let gaps = $state<ImportGap[]>([]);
   let wishing = $state(false);
+  /** The gap whose manual search is open. */
+  let searchGap = $state<ImportGap | null>(null);
 
   // Soon again while the lookup or a download is going on, now and then while albums wait for their turn;
   // missing, failed and not found rows stay as they are until the person does something.
@@ -147,6 +150,14 @@
     } finally {
       wishing = false;
     }
+  }
+
+  /** After a manual choice: the row changed, and a matched song may be in the playlist soon. */
+  async function gapChosen() {
+    searchGap = null;
+    await refreshGaps();
+    await refreshTracks();
+    refreshImport();
   }
 
   /** Songs and numbers again, without the loading state. */
@@ -603,7 +614,7 @@
           {#if e.kind === "song"}
             <TrackRow track={e.track} number={e.index + 1} onplay={() => play(i)} onremove={own ? () => removeAt(e.index) : undefined} />
           {:else if e.kind === "gap"}
-            <GapRow gap={e.gap} busy={wishing} onwish={own ? () => wish(e.gap) : undefined} />
+            <GapRow gap={e.gap} busy={wishing} onwish={own ? () => wish(e.gap) : undefined} onsearch={own ? () => (searchGap = e.gap) : undefined} />
           {:else}
             {@const p = placed.find((q) => q.suggestion.track.id === e.track.id)}
             <SuggestionRow
@@ -651,6 +662,10 @@
   {/if}
 {:else}
   <div class="page" aria-busy="true"></div>
+{/if}
+
+{#if searchGap && importId}
+  <GapSearchDialog {importId} gap={searchGap} onclose={() => (searchGap = null)} onchosen={gapChosen} />
 {/if}
 
 <style>
