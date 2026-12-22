@@ -801,7 +801,7 @@
   "imp_template_default": "Standard wiederherstellen",
   "imp_preview": "Vorschau",
   "imp_preview_single": "Album mit einer CD",
-  "imp_preview_reissue": "Neuauflage",
+  "imp_preview_reissue": "Neuauflage von 2016",
   "imp_preview_multi": "Album mit zwei CDs",
   "imp_template_invalid": "Vorlage ungültig: {message}",
   "imp_remove": "Nach dem Import aus dem Client entfernen",

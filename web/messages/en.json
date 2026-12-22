@@ -801,7 +801,7 @@
   "imp_template_default": "Restore default",
   "imp_preview": "Preview",
   "imp_preview_single": "Album with one disc",
-  "imp_preview_reissue": "Reissue",
+  "imp_preview_reissue": "2016 reissue",
   "imp_preview_multi": "Album with two discs",
   "imp_template_invalid": "Template invalid: {message}",
   "imp_remove": "Remove from the client after the import",

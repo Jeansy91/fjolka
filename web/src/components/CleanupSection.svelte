@@ -373,14 +373,14 @@
                 <span class="mono path">{it.path}</span>
                 <ul class="chips">
                   {#each it.detail.added ?? [] as t (t.key)}
-                    <li class="chip mono" title={addedLabel(t)}>{addedLabel(t)}</li>
+                    <li class="chip added mono" title={addedLabel(t)}>{addedLabel(t)}</li>
                   {/each}
                 </ul>
               {:else if it.category === "tags"}
                 <span class="mono path">{it.path}</span>
                 <ul class="chips">
                   {#each it.detail.added ?? [] as t (t.key)}
-                    <li class="chip mono" title={addedLabel(t)}>{addedLabel(t)}</li>
+                    <li class="chip added mono" title={addedLabel(t)}>{addedLabel(t)}</li>
                   {/each}
                   {#each it.detail.removed ?? [] as t (t.key)}
                     <li class="chip mono" title={tagLabel(t)}>{tagLabel(t)}</li>
@@ -736,6 +736,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* The value is what matters here, so it wraps instead of being cut off. */
+  .chip.added {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-weight: 600;
   }
   .plain {
     margin: 0;
