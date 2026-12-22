@@ -26,6 +26,7 @@ import (
 // Categories of findings.
 const (
 	CatRename     = "rename"     // file or folder name differs from the template
+	CatFill       = "fill"       // tags that are missing but known
 	CatTags       = "tags"       // tags the removal list drops
 	CatContainers = "containers" // ID3v1, APE, stacked or old ID3v2, repeated values
 	CatLyrics     = "lyrics"     // lyrics in the tags that have no .lrc file
@@ -35,7 +36,7 @@ const (
 )
 
 // Categories lists them in the order the web app shows them.
-var Categories = []string{CatRename, CatTags, CatContainers, CatLyrics, CatCover, CatOrphans, CatFolders}
+var Categories = []string{CatRename, CatFill, CatTags, CatContainers, CatLyrics, CatCover, CatOrphans, CatFolders}
 
 func validCategory(c string) bool {
 	for _, k := range Categories {
@@ -89,6 +90,9 @@ type Options struct {
 	// ArtistName returns the present name of an artist by MusicBrainz ID (cached,
 	// looked up when online); nil leaves the credited names.
 	ArtistName func(ctx context.Context, mbid string, cachedOnly bool) (string, bool)
+	// OriginalDate returns the date a release group first came out (cached,
+	// looked up when online); nil leaves what the files say.
+	OriginalDate func(ctx context.Context, releaseGroupMBID string, cachedOnly bool) (string, bool)
 	// Scan reads a folder into the database (the library scanner); optional.
 	Scan func(ctx context.Context, dir string, reread bool) error
 	// Hold keeps the library scanner from running while files move; it returns
@@ -110,6 +114,7 @@ type Service struct {
 	root       string
 	cfg        func(ctx context.Context) (Config, error)
 	artistName func(ctx context.Context, mbid string, cachedOnly bool) (string, bool)
+	origDate   func(ctx context.Context, releaseGroupMBID string, cachedOnly bool) (string, bool)
 	scan       func(ctx context.Context, dir string, reread bool) error
 	hold       func() (func(), error)
 	images     importer.Encoder
@@ -148,7 +153,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		root = filepath.Clean(root)
 	}
 	s := &Service{
-		pool: o.Pool, root: root, cfg: o.Config, artistName: o.ArtistName, scan: o.Scan, hold: o.Hold, images: o.Images,
+		pool: o.Pool, root: root, cfg: o.Config, artistName: o.ArtistName, origDate: o.OriginalDate, scan: o.Scan, hold: o.Hold, images: o.Images,
 		log: o.Log, pause: pause, now: o.Now, baseCtx: ctx,
 	}
 	if _, err := o.Pool.Exec(ctx, `UPDATE cleanup_scans SET status = 'paused' WHERE status = 'scanning'`); err != nil {

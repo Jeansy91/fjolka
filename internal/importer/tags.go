@@ -33,6 +33,8 @@ func BuildTags(existing map[string][]string, rel *musicbrainz.Release, t Track, 
 }
 
 // ReleaseTags returns the tags MusicBrainz knows for a track of a release.
+// ORIGINALYEAR, DISCSUBTITLE, LABEL, CATALOGNUMBER, BARCODE, ISRC and
+// RELEASETYPE are not managed: without a value here the file keeps its own.
 func ReleaseTags(rel *musicbrainz.Release, t Track) map[string][]string {
 	out := make(map[string][]string, 24)
 	set := func(key string, vals ...string) {
@@ -73,10 +75,44 @@ func ReleaseTags(rel *musicbrainz.Release, t Track) map[string][]string {
 	set(taglib.MusicBrainzAlbumArtistID, ids(rel.ArtistCredit)...)
 	set(taglib.MusicBrainzTrackID, t.Recording)
 	set(taglib.MusicBrainzReleaseTrackID, t.ID)
+	if y := rel.ReleaseGroup.Year(); y > 0 {
+		set("ORIGINALYEAR", strconv.Itoa(y))
+	}
+	if len(rel.Media) > 0 {
+		set("DISCSUBTITLE", rel.Media[min(max(t.Disc, 1), len(rel.Media))-1].Title)
+	}
+	var labels, numbers []string
+	for _, l := range rel.LabelInfo {
+		if l.Label != nil {
+			labels = append(labels, known(l.Label.Name))
+		}
+		numbers = append(numbers, known(l.CatalogNumber))
+	}
+	set("LABEL", dedupe(labels)...)
+	set("CATALOGNUMBER", dedupe(numbers)...)
+	set("BARCODE", known(rel.Barcode))
+	set("ISRC", dedupe(t.ISRCs)...)
+	var types []string
+	if p := rel.ReleaseGroup.PrimaryType; p != "" {
+		types = append(types, strings.ToLower(p))
+	}
+	for _, s := range rel.ReleaseGroup.SecondaryTypes {
+		types = append(types, strings.ToLower(s))
+	}
+	set("RELEASETYPE", types...)
 	if slices.Contains(ids(rel.ArtistCredit), variousArtistsMBID) {
 		set(taglib.Compilation, "1")
 	}
 	return out
+}
+
+// known drops MusicBrainz's placeholders for "there is none".
+func known(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "[none]", "[no label]":
+		return ""
+	}
+	return v
 }
 
 func itoaPos(n int) string {

@@ -440,7 +440,9 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 	seen := map[string]bool{}
 	for _, p := range best.Pairs {
 		f, t := src.Files[p.File], best.Tracks[p.Track]
-		pl, err := importer.PlanRename(tpl, s.libraryDir, f.Path, importer.TrackData(rel, t, f.Ext))
+		data := importer.TrackData(rel, t, f.Ext)
+		data.BitDepth, data.SampleRate = f.BitDepth, f.SampleRate
+		pl, err := importer.PlanRename(tpl, s.libraryDir, f.Path, data)
 		if err != nil {
 			rep.Reasons = append(rep.Reasons, Reason{Code: ReasonBadTemplate, Detail: err.Error()})
 			return importOutcome{blocked: rep}

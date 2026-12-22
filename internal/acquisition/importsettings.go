@@ -321,6 +321,8 @@ type Preview struct {
 	Multi   string `json:"multi,omitempty"`
 	Many    string `json:"many,omitempty"`
 	Special string `json:"special,omitempty"`
+	// Reissue is an album that came out again years after the first release.
+	Reissue string `json:"reissue,omitempty"`
 }
 
 // PreviewTemplate renders a template for example data with the given
@@ -336,25 +338,31 @@ func PreviewTemplate(tpl string, repl *importer.Replacements) Preview {
 		}
 		t = t.With(*repl)
 	}
-	d := importer.Data{AlbumArtist: "Radiohead", AlbumArtistCurrent: "Radiohead", Artist: "Radiohead", Album: "OK Computer", Year: 1997, Title: "Paranoid Android", Track: 2, Disc: 1, Discs: 1, Ext: "flac"}
+	d := importer.Data{AlbumArtist: "Radiohead", AlbumArtistCurrent: "Radiohead", Artist: "Radiohead", Album: "OK Computer", Year: 1997, OriginalYear: 1997, BitDepth: 16, SampleRate: 44100, Title: "Paranoid Android", Track: 2, Disc: 1, Discs: 1, Ext: "flac"}
 	single, err := t.Render(d)
 	if err != nil {
 		return Preview{Error: err.Error()}
 	}
-	d.Album, d.Discs, d.Disc, d.Track, d.Title, d.Year = "OK Computer OKNOTOK", 2, 2, 3, "The Tourist", 2017
+	d.Year = 2016
+	reissue, err := t.Render(d)
+	if err != nil {
+		return Preview{Error: err.Error()}
+	}
+	d.Album, d.Discs, d.Disc, d.Track, d.Title, d.Year, d.OriginalYear = "OK Computer OKNOTOK", 2, 2, 3, "The Tourist", 2017, 2017
 	multi, err := t.Render(d)
 	if err != nil {
 		return Preview{Error: err.Error()}
 	}
 	d.Album, d.Discs, d.Disc, d.Track, d.Title, d.Year = "Complete Works", 12, 2, 3, "Allegro", 2010
+	d.OriginalYear = 2010
 	many, err := t.Render(d)
 	if err != nil {
 		return Preview{Error: err.Error()}
 	}
-	d = importer.Data{AlbumArtist: "AC/DC", AlbumArtistCurrent: "AC/DC", Artist: "AC/DC", Album: "Who Made Who", Year: 1986, Title: `Who Made Who? <live> "88" | a\b: 50*50 ∕ x`, Track: 7, Disc: 1, Discs: 1, Ext: "flac"}
+	d = importer.Data{AlbumArtist: "AC/DC", AlbumArtistCurrent: "AC/DC", Artist: "AC/DC", Album: "Who Made Who", Year: 1986, OriginalYear: 1986, BitDepth: 16, SampleRate: 44100, Title: `Who Made Who? <live> "88" | a\b: 50*50 ∕ x`, Track: 7, Disc: 1, Discs: 1, Ext: "flac"}
 	special, err := t.Render(d)
 	if err != nil {
 		return Preview{Error: err.Error()}
 	}
-	return Preview{OK: true, Single: single, Multi: multi, Many: many, Special: special}
+	return Preview{OK: true, Single: single, Multi: multi, Many: many, Special: special, Reissue: reissue}
 }

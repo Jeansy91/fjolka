@@ -304,11 +304,11 @@ With the NZB key Fjolka runs in add-only mode:
    comparison, and nothing is written. Equal releases are told apart by: the release the files are
    tagged with, clean over unknown over explicit (as for artwork), official, CD or digital over
    vinyl, worldwide release, earliest.
-5. **Name.** The template (default `{albumartist_current}/{album} ({year})/{disc-}{track:02} {title}.{ext}`) is applied to the release,
+5. **Name.** The template (default `{albumartist_current}/{album} ({original_year})/{disc-}{track:02} {title}.{ext}`) is applied to the release,
    which gives Picard's file names: `01 Airbag.flac`, with several discs `2-03 The Tourist.flac` (`02-03 ...` from ten discs).
    `{disc-}` is `1-` only for releases of several discs (`{disc:?}` is the older spelling of the same). The folder part of the template stays as set.
    Characters a file name can't hold are swapped for look-alikes from the **replacement table** (see below), not `_`. Trailing dots and spaces go, reserved names such as `CON` get a prefix,
-   names are cut on a character boundary (120 bytes for folders, 150 for files, 230 for the whole path). `{year}` is the release's year, else that of the release group.
+   names are cut on a character boundary (120 bytes for folders, 150 for files, 230 for the whole path). `{year}` is the release's year, else that of the release group; `{original_year}` is the year of the first release (the release group's), else `{year}`: a 2016 reissue of "OK Computer" is filed under 1997. `{bitdepth}` (e.g. 24; empty when unknown, as for MP3) and `{samplerate}` (kHz: 44.1, 48, 96) are measured from each file and therefore only allowed in the file name.
 
    *Which artist name goes into the folder?* `{albumartist_current}` is the artist's **current MusicBrainz name** (`Artist.Name` of the credit), so a band that renamed itself
    (Eskimo Callboy, now Electric Callboy, same MBID) always lands in one folder, whatever the release credited. `{albumartist}` is the name as **credited on this release** and `{artist}` the track artist.
@@ -330,13 +330,25 @@ Written from the chosen release, the audio stays untouched: title, artist, album
 `ORIGINALDATE` (release group), media, release country and status, `MUSICBRAINZ_ALBUMID`, `_RELEASEGROUPID`, `_ARTISTID`, `_ALBUMARTISTID`,
 `_TRACKID` (recording), `_RELEASETRACKID`, and `COMPILATION` for Various Artists. The source file is never modified: tags are written to the copy.
 
+**Release data.** Also written, but not managed, so a file keeps its own value when MusicBrainz has none: `ORIGINALYEAR`, `DISCSUBTITLE` (title of the medium), `LABEL`, `CATALOGNUMBER`, `BARCODE`, `ISRC` and `RELEASETYPE` (lower case primary type, then secondary types). MusicBrainz's placeholders `[none]` and `[no label]` are skipped.
+
+**Other spellings** are carried over to the standard tag instead of being lost, then dropped: `ORIGYEAR`, `ORIG YEAR`, `ORIG_YEAR`, `ORIGINAL YEAR`, `ORIGINAL_YEAR` to `ORIGINALYEAR`; `ORIGDATE`, `ORIGINAL DATE`, `ORIGINAL_DATE`, `ORIGINALRELEASEDATE`, `ORIGINAL RELEASE DATE` to `ORIGINALDATE`; `DISC`, `DISK`, `DISKNUMBER`, `DISC NUMBER`, `DISK NUMBER` to `DISCNUMBER` (`2/3` also fills a missing `DISCTOTAL`); `TOTALDISKS`, `DISKTOTAL` to `DISCTOTAL`. The release's data wins. A value that holds no year or number is treated like any other tag.
+
+### Where the values come from
+
+| Values | Source | Note |
+|--------|--------|------|
+| Bit depth, sample rate, bitrate, channels | The audio stream of the file | Measured from this file, not a property of the original release: a 24-bit file says nothing about the first release. Text tags claiming them are removed |
+| Label, catalog number, barcode, ISRC, disc and track numbers, disc title, date, country, media | The MusicBrainz release | The edition the files are matched to |
+| Original date and year, release type | The MusicBrainz release group | The album across all its editions |
+
 **Cleanup.** Every other tag is subject to the `TagPolicy` (`internal/importer/policy.go`), the one place that decides what stays:
 
 - **Protected** tags are never removed, whatever the list says (`importer.Protected`): `MUSICBRAINZ_*`, `ACOUSTID_*`, `REPLAYGAIN_*`, `R128_*`, `ISRC`, `LABEL`, `ORGANIZATION`, `PUBLISHER`,
   catalog number and barcode tags, `GENRE`, credits (`COMPOSER`, `LYRICIST`, `CONDUCTOR`, `PERFORMER*`, ...), sort tags, `RELEASETYPE`, `COMPILATION`/`TCMP`, totals and `METADATA_BLOCK_PICTURE` (the embedded picture).
   `ORGANIZATION` and `PUBLISHER` used to be removed; they are protected now because they hold the label for many taggers. The settings screen lists them.
 - The **removal list** (`import.tag_remove`, Settings, Downloads, Import, "Diese Tags entfernen") is edited as chips: add, remove, reset to defaults. Entries compare case-insensitively;
-  a trailing `*` matches a prefix (`COMMENT*`). The defaults are the former built-in removals plus all tags of the owner's Picard "Delete Comments" list (`DefaultRemove`, 72 entries).
+  a trailing `*` matches a prefix (`COMMENT*`). The defaults are the former built-in removals plus all tags of the owner's Picard "Delete Comments" list (`DefaultRemove`), plus audio properties stored as text (`BITDEPTH`, `SAMPLERATE`, `SAMPLINGRATE`, `BITRATE`, `CHANNELS`, `CODEC` and their spellings).
   Entries that name a protected tag are refused on save.
 - **Remove unknown tags** (`import.tag_remove_unknown`, off by default): drops every tag that is neither protected nor otherwise known. An explicit switch because it deletes things nobody listed.
 - Identical repeated values are collapsed ("ARTIST=A" twice); different values of a multi-valued tag (several artists, genres) stay.
@@ -417,7 +429,7 @@ Members see "Wird importiert" and then "In der Bibliothek" on their wishes, noth
 | Endpoint | |
 |----------|-|
 | `GET`/`PUT /api/settings/import` | `{modeTorrent, modeUsenet, template, removeFromClient, cover}` plus `library: {path, status: ok\|not_found\|not_writable\|not_set}` |
-| `POST /api/settings/import/preview` | `{template}` gives `{ok, error?, single, multi}`, example paths |
+| `POST /api/settings/import/preview` | `{template}` gives `{ok, error?, single, multi, many, special, reissue}`, example paths |
 | `GET /api/imports` | Blocked imports with `report: {reasons, files, candidates: [{mbid, confidence, rows ...}]}` |
 | `POST /api/downloads/{id}/import` | `{releaseMbid}`: import with this release |
 | `POST /api/downloads/{id}/recheck`, `.../discard` | See above; 409 `not_blocked` when no decision is pending |

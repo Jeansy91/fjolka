@@ -17,7 +17,7 @@ func TrackData(rel *musicbrainz.Release, t Track, ext string) Data {
 	}
 	return Data{
 		AlbumArtist: musicbrainz.CreditName(rel.ArtistCredit), AlbumArtistCurrent: CurrentCreditName(rel.ArtistCredit), Artist: musicbrainz.CreditName(t.Credit), Album: rel.Title,
-		Year: year, Title: t.Title, Track: t.Pos, Disc: t.Disc, Discs: len(rel.Media), Ext: strings.TrimPrefix(ext, "."),
+		Year: year, OriginalYear: rel.ReleaseGroup.Year(), Title: t.Title, Track: t.Pos, Disc: t.Disc, Discs: len(rel.Media), Ext: strings.TrimPrefix(ext, "."),
 	}
 }
 

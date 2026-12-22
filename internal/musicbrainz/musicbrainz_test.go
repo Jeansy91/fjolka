@@ -2,6 +2,7 @@ package musicbrainz
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -32,6 +33,20 @@ const releaseJSON = `{"id":"b4b0a0e5-1b2f-4a31-8d9d-1c1a8d9e0001","title":"OK Co
   {"id":"11111111-0000-4000-8000-000000000002","position":2,"number":"2","title":"Paranoid Android","length":383000,
    "recording":{"id":"22222222-0000-4000-8000-000000000002","title":"Paranoid Android"}}]}]}`
 
+func TestReleaseLabelsAndISRCs(t *testing.T) {
+	var r Release
+	err := json.Unmarshal([]byte(`{"barcode":"123","label-info":[{"catalog-number":"XL1","label":{"name":"XL"}},{"label":null}],
+	 "media":[{"title":"Live","tracks":[{"recording":{"isrcs":["GBAYE9700001"]}},{"recording":{"isrcs":[{"id":"GBAYE9700002"}]}}]}]}`), &r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := r.Media[0]
+	if r.Barcode != "123" || len(r.LabelInfo) != 2 || r.LabelInfo[0].Label.Name != "XL" || r.LabelInfo[0].CatalogNumber != "XL1" || m.Title != "Live" ||
+		m.Tracks[0].Recording.ISRCs[0] != "GBAYE9700001" || m.Tracks[1].Recording.ISRCs[0] != "GBAYE9700002" {
+		t.Errorf("release: %+v", r)
+	}
+}
+
 func TestClient(t *testing.T) {
 	var agent, query, inc string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +60,7 @@ func TestClient(t *testing.T) {
 			_, _ = w.Write([]byte(searchJSON))
 		case "/ws/2/release/b4b0a0e5-1b2f-4a31-8d9d-1c1a8d9e0001":
 			inc = r.URL.Query().Get("inc")
-			if !strings.Contains(r.URL.RawQuery, "inc=recordings+artist-credits+release-groups") {
+			if !strings.Contains(r.URL.RawQuery, "inc=recordings+artist-credits+release-groups+labels+isrcs") {
 				t.Errorf("inc not sent as plus-separated list: %s", r.URL.RawQuery)
 			}
 			_, _ = w.Write([]byte(releaseJSON))
@@ -86,7 +101,7 @@ func TestClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inc != "recordings artist-credits release-groups" || len(full.Media) != 1 || len(full.Media[0].Tracks) != 2 ||
+	if inc != "recordings artist-credits release-groups labels isrcs" || len(full.Media) != 1 || len(full.Media[0].Tracks) != 2 ||
 		full.Media[0].Tracks[1].Recording.ID != "22222222-0000-4000-8000-000000000002" || full.Tracks() != 2 {
 		t.Errorf("lookup: %+v", full)
 	}

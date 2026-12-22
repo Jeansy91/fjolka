@@ -29,6 +29,7 @@
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
   const catLabel: Record<CleanupCategory, () => string> = {
     rename: () => m.cl_cat_rename(),
+    fill: () => m.cl_cat_fill(),
     tags: () => m.cl_cat_tags(),
     containers: () => m.cl_cat_containers(),
     lyrics: () => m.cl_cat_lyrics(),
@@ -38,6 +39,7 @@
   };
   const catHint: Record<CleanupCategory, () => string> = {
     rename: () => m.cl_cat_rename_hint(),
+    fill: () => m.cl_cat_fill_hint(),
     tags: () => m.cl_cat_tags_hint(),
     containers: () => m.cl_cat_containers_hint(),
     lyrics: () => m.cl_cat_lyrics_hint(),
@@ -203,6 +205,7 @@
     return known || m.cl_err_other({ error: e });
   }
   const tagLabel = (t: { key: string; value: string }) => (t.value ? `${t.key} = ${t.value}` : t.key);
+  const addedLabel = (t: { key: string; value: string }) => `+${t.key} = ${t.value}`;
   const coverSource = (src: string) => (src === "folder" ? m.cl_cover_source_folder() : src);
 
   const lastRun = $derived(status?.run);
@@ -234,11 +237,12 @@
         {:else if scan.status === "scanning"}
           <strong>
             {#if scan.phase === "names"}{m.cl_scan_names({ done: n(scan.done), total: n(scan.total) })}
+            {:else if scan.phase === "years"}{m.cl_scan_years({ done: n(scan.done), total: n(scan.total) })}
             {:else if scan.phase === "tracks"}{m.cl_scan_tracks({ done: n(scan.done), total: n(scan.total) })}
             {:else}{m.cl_scan_folders({ n: n(scan.foldersSeen) })}{/if}
           </strong>
         {:else if scan.status === "paused"}
-          <span>{m.cl_scan_paused({ done: n(scan.done), total: n(scan.total) })}</span>
+          <span>{scan.phase === "names" || scan.phase === "years" ? m.cl_scan_paused_prep() : m.cl_scan_paused({ done: n(scan.done), total: n(scan.total) })}</span>
         {:else if scan.status === "failed"}
           <span>{m.cl_scan_failed({ error: scan.error ?? "" })}</span>
         {:else}
@@ -365,9 +369,19 @@
                 <div class="ba"><span class="tag">{m.cl_before()}</span><span class="mono">{it.detail.from}</span></div>
                 <div class="ba"><span class="tag after">{m.cl_after()}</span><span class="mono">{it.detail.to}</span></div>
                 {#if it.detail.conflict}<p class="warn">{m.cl_conflict()}</p>{/if}
+              {:else if it.category === "fill"}
+                <span class="mono path">{it.path}</span>
+                <ul class="chips">
+                  {#each it.detail.added ?? [] as t (t.key)}
+                    <li class="chip mono" title={addedLabel(t)}>{addedLabel(t)}</li>
+                  {/each}
+                </ul>
               {:else if it.category === "tags"}
                 <span class="mono path">{it.path}</span>
                 <ul class="chips">
+                  {#each it.detail.added ?? [] as t (t.key)}
+                    <li class="chip mono" title={addedLabel(t)}>{addedLabel(t)}</li>
+                  {/each}
                   {#each it.detail.removed ?? [] as t (t.key)}
                     <li class="chip mono" title={tagLabel(t)}>{tagLabel(t)}</li>
                   {/each}
