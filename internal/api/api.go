@@ -37,6 +37,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/playlists"
 	"github.com/jeansy91/fjolka/internal/retouch"
 	"github.com/jeansy91/fjolka/internal/scanner"
+	"github.com/jeansy91/fjolka/internal/settings"
 	"github.com/jeansy91/fjolka/internal/similarity"
 	"github.com/jeansy91/fjolka/internal/spotifyaccount"
 	"github.com/jeansy91/fjolka/internal/subsonic"
@@ -70,6 +71,8 @@ type Server struct {
 	apps    *auth.AppPasswords
 	// keys signs Cast tokens; nil turns Chromecast support off (404).
 	keys *auth.Keys
+	// settings holds admin settings kept by this package; nil without a pool.
+	settings *settings.Store
 	// subsonic serves /rest; nil when there is no database pool or app passwords.
 	subsonic http.Handler
 	// musicDir is the absolute library root; files outside it are never served.
@@ -151,6 +154,9 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords, keys: d.Keys,
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
+	if d.Pool != nil {
+		srv.settings = settings.New(d.Pool)
+	}
 	if d.Pool != nil && d.AppPasswords != nil {
 		deps := subsonic.Deps{
 			Pool: d.Pool, Library: d.Library, Auth: d.AppPasswords, Transcoder: d.Transcoder, Lyrics: d.Lyrics,
@@ -191,6 +197,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PATCH /api/me", s.authed(s.updateMe))
 	api.HandleFunc("POST /api/me/password", s.authed(s.changePassword))
 	api.HandleFunc("POST /api/cast/session", s.authed(s.castSession))
+	api.HandleFunc("GET /api/cast/config", s.authed(s.castConfig))
 	api.HandleFunc("GET /api/me/app-passwords", s.authed(s.listAppPasswords))
 	api.HandleFunc("POST /api/me/app-passwords", s.authed(s.createAppPassword))
 	api.HandleFunc("DELETE /api/me/app-passwords/{id}", s.authed(s.deleteAppPassword))
@@ -361,6 +368,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/discovery/sync", s.admin(s.syncDiscovery))
 	api.HandleFunc("GET /api/settings/discovery", s.admin(s.discoverySettings))
 	api.HandleFunc("PUT /api/settings/discovery", s.admin(s.setDiscoverySettings))
+	api.HandleFunc("PUT /api/settings/cast", s.admin(s.setCastSettings))
 	api.HandleFunc("GET /api/users", s.admin(s.listUsers))
 	api.HandleFunc("POST /api/users", s.admin(s.createUser))
 	api.HandleFunc("PATCH /api/users/{id}", s.admin(s.updateUser))

@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestCast(t *testing.T) {
@@ -152,6 +155,77 @@ func TestCast(t *testing.T) {
 	}
 }
 
+func TestCastConfig(t *testing.T) {
+	srv, _ := setupWith(t, func(d *Deps, pool *pgxpool.Pool, _ *slog.Logger) { d.Pool = pool })
+	loginAdmin(t, srv)
+
+	config := func(c *http.Client) string {
+		t.Helper()
+		res := send(t, c, "GET", srv.URL+"/api/cast/config", nil)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("config: %d", res.StatusCode)
+		}
+		var v struct {
+			AppID *string `json:"appId"`
+		}
+		decodeBody(t, res, &v)
+		if v.AppID == nil {
+			t.Fatal("config without appId")
+		}
+		return *v.AppID
+	}
+	set := func(c *http.Client, body any) int {
+		t.Helper()
+		return send(t, c, "PUT", srv.URL+"/api/settings/cast", body).StatusCode
+	}
+
+	if id := config(client); id != "" {
+		t.Errorf("default = %q", id)
+	}
+	if code := set(client, map[string]string{"appId": " 1a2b3c4d "}); code != http.StatusOK {
+		t.Fatalf("set: %d", code)
+	}
+	if id := config(client); id != "1A2B3C4D" {
+		t.Errorf("after set = %q", id)
+	}
+	for _, body := range []any{
+		map[string]string{"appId": "1234567"},
+		map[string]string{"appId": "123456789"},
+		map[string]string{"appId": "1234567G"},
+		map[string]any{"appId": 12345678},
+		map[string]string{},
+	} {
+		if code := set(client, body); code != http.StatusBadRequest {
+			t.Errorf("%v: %d, want 400", body, code)
+		}
+	}
+	if id := config(client); id != "1A2B3C4D" {
+		t.Errorf("after invalid = %q", id)
+	}
+
+	send(t, client, "POST", srv.URL+"/api/users", map[string]string{"username": "gast", "password": "correct horse 2"})
+	guest := newClient(t)
+	if res := send(t, guest, "POST", srv.URL+"/api/auth/login", map[string]string{"username": "gast", "password": "correct horse 2"}); res.StatusCode != http.StatusOK {
+		t.Fatalf("guest login: %d", res.StatusCode)
+	}
+	if id := config(guest); id != "1A2B3C4D" {
+		t.Errorf("guest sees %q", id)
+	}
+	if code := set(guest, map[string]string{"appId": ""}); code != http.StatusForbidden {
+		t.Errorf("guest set: %d, want 403", code)
+	}
+	if res := send(t, &http.Client{}, "GET", srv.URL+"/api/cast/config", nil); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("signed out: %d, want 401", res.StatusCode)
+	}
+
+	if code := set(client, map[string]string{"appId": ""}); code != http.StatusOK {
+		t.Fatalf("clear: %d", code)
+	}
+	if id := config(client); id != "" {
+		t.Errorf("after clear = %q", id)
+	}
+}
+
 func TestCastTokenNotLogged(t *testing.T) {
 	r, _ := http.NewRequest("GET", "/api/cast/SECRET.TOKEN/tracks/5/stream", nil)
 	if p := logPath(r); strings.Contains(p, "SECRET") || p != "/api/cast/-/tracks/5/stream" {
@@ -160,5 +234,11 @@ func TestCastTokenNotLogged(t *testing.T) {
 	r, _ = http.NewRequest("GET", "/api/albums/5/cover", nil)
 	if p := logPath(r); p != "/api/albums/5/cover" {
 		t.Errorf("logPath = %q", p)
+	}
+	for _, path := range []string{"/api/cast/config", "/api/cast/session"} {
+		r, _ = http.NewRequest("GET", path, nil)
+		if p := logPath(r); p != path {
+			t.Errorf("logPath = %q, want %q", p, path)
+		}
 	}
 }

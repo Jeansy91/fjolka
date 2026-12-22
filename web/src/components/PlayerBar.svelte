@@ -463,7 +463,6 @@
     }
     .side,
     .time,
-    .ctl,
     .progress {
       display: none;
     }
@@ -476,6 +475,62 @@
       height: 2px;
       width: var(--progress, 0%);
       background: var(--fj-text);
+    }
+  }
+
+  /* Phones: two rows. Song and panel buttons on top, transport and seek below. */
+  @media (max-width: 640px) {
+    footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-content: center;
+      gap: 4px;
+      padding: 0 12px;
+    }
+    /* The transport's children become items of the bar, so they can be split over both rows. */
+    .transport {
+      display: contents;
+    }
+    .transport > * {
+      order: 3;
+    }
+    .transport > .mobile-only {
+      order: 1;
+    }
+    .now {
+      flex: 1 1 0;
+      gap: 8px;
+    }
+    /* The row break. */
+    footer::after {
+      content: "";
+      order: 2;
+      flex-basis: 100%;
+      height: 0;
+    }
+    .queue-btn,
+    .ctl {
+      width: 40px;
+    }
+    .time {
+      display: block;
+    }
+    .progress {
+      display: block;
+    }
+    input.progress {
+      height: 44px;
+    }
+    /* No hover on touch: the thumb is always there. */
+    input.progress::-webkit-slider-thumb {
+      opacity: 1;
+    }
+    input.progress::-moz-range-thumb {
+      opacity: 1;
+    }
+    /* The slider shows the progress. */
+    footer::before {
+      display: none;
     }
   }
 </style>

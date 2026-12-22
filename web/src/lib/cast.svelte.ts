@@ -1,5 +1,6 @@
 // Chromecast through the Google Cast Web Sender SDK and its Default Media
-// Receiver. The SDK is loaded on demand, only in Chromium browsers, only on a
+// Receiver, or the server owner's own receiver ID (see docs/casting.md). The
+// SDK is loaded on demand, only in Chromium browsers, only on a
 // secure origin (the SDK refuses to work elsewhere) and only when the person
 // has not switched Chromecast off, because loading it contacts Google.
 //
@@ -107,6 +108,12 @@ class Cast {
   private controller: Sdk;
   private token: { value: string; expires: number } | null = null;
   private tokenPending: Promise<string> | null = null;
+  // The own receiver ID ("" = Google's default), and the one the SDK has.
+  private receiverId = "";
+  private appliedId = "";
+  // Resolves once the ID was read (or could not be); the SDK waits for it.
+  private configRead!: () => void;
+  private readonly configReady = new Promise<void>((resolve) => (this.configRead = resolve));
   // The media session whose end was already reported.
   private finishedId: number | null = null;
 
@@ -114,6 +121,39 @@ class Cast {
   attach(handlers: CastHandlers) {
     this.handlers = handlers;
     this.start();
+  }
+
+  /**
+   * Reads the receiver setting; call whenever someone signed in (it needs a session,
+   * and the player is created before that). On failure the default receiver is used.
+   */
+  async loadConfig() {
+    try {
+      this.useReceiver((await api.castConfig()).appId);
+    } catch {
+      /* keep what there is */
+    }
+    this.configRead();
+  }
+
+  /** A new receiver ID. During a session it applies from the next page load. */
+  useReceiver(appId: string) {
+    this.receiverId = appId;
+    this.applyOptions();
+  }
+
+  private applyOptions() {
+    const sdk = (window as unknown as CastWindow).chrome?.cast;
+    if (!this.ctx || !sdk || this.active || this.state === "connecting") return;
+    const id: string = this.receiverId || sdk.media.DEFAULT_MEDIA_RECEIVER_APP_ID;
+    if (id === this.appliedId) return;
+    this.appliedId = id;
+    this.ctx.setOptions({
+      receiverApplicationId: id,
+      autoJoinPolicy: sdk.AutoJoinPolicy.ORIGIN_SCOPED,
+      // After a reload the queue is gone, so there is nothing to continue.
+      resumeSavedSession: false,
+    });
   }
 
   setEnabled(on: boolean) {
@@ -145,19 +185,16 @@ class Cast {
     this.state = "off";
   }
 
-  private init() {
+  private async init() {
     const w = window as unknown as CastWindow;
     const fw = w.cast?.framework;
     const sdk = w.chrome?.cast;
     if (!fw || !sdk) return this.fail();
+    // `loading` stays set meanwhile, so start() does not run twice.
+    await this.configReady;
     this.loading = false;
     this.ctx = fw.CastContext.getInstance();
-    this.ctx.setOptions({
-      receiverApplicationId: sdk.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
-      autoJoinPolicy: sdk.AutoJoinPolicy.ORIGIN_SCOPED,
-      // After a reload the queue is gone, so there is nothing to continue.
-      resumeSavedSession: false,
-    });
+    this.applyOptions();
     this.remote = new fw.RemotePlayer();
     this.controller = new fw.RemotePlayerController(this.remote);
     const T = fw.RemotePlayerEventType;

@@ -1578,6 +1578,9 @@ export const api = {
     get<{ items: Album[] }>(`/api/plays/albums${qs({ limit })}`, signal).then((r) => r.items),
   /** A short-lived token for a Chromecast, which fetches songs and covers without our cookie. */
   castSession: () => request<{ token: string; expiresAt: string }>("POST", "/api/cast/session"),
+  /** The own Cast receiver ID; "" means Google's default receiver. */
+  castConfig: () => get<{ appId: string }>("/api/cast/config"),
+  setCastAppId: (appId: string) => request<{ appId: string }>("PUT", "/api/settings/cast", { appId }),
   recordPlay: (p: PlayReport) => request<void>("POST", "/api/plays", p),
 
   authStatus: () => get<AuthStatus>("/api/auth/status"),

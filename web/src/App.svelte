@@ -26,13 +26,16 @@
   import Login from "./views/Login.svelte";
   import { session } from "./lib/session.svelte";
   import { player } from "./lib/player.svelte";
+  import { cast } from "./lib/cast.svelte";
 
   const route = $derived(router.route);
 
   session.init();
-  // Signing out stops the music and forgets the queue.
+  // Signing out stops the music and forgets the queue. Signing in reads the
+  // Cast receiver setting, which needs a session.
   $effect(() => {
-    if (session.state !== "ready") untrack(() => player.reset());
+    const ready = session.state === "ready";
+    untrack(() => (ready ? cast.loadConfig() : player.reset()));
   });
 </script>
 
