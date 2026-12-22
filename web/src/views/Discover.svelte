@@ -10,12 +10,25 @@
   import ReleaseRadar from "../components/ReleaseRadar.svelte";
   import WeeklyDiscovery from "../components/WeeklyDiscovery.svelte";
   import MixCard from "../components/MixCard.svelte";
+  import RowArrows from "../components/RowArrows.svelte";
   import ThemesRow from "../components/ThemesRow.svelte";
   import UpNext from "../components/UpNext.svelte";
   import { session } from "../lib/session.svelte";
 
   import { discoveryRange } from "../lib/discoveryRange.svelte";
   import { toast } from "../lib/toast.svelte";
+  import { fitColumns } from "../lib/tiles";
+  import { RowScroll } from "../lib/rowScroll.svelte";
+
+  // The cover rows are one line: as many as fit the measured width (two
+  // columns and six covers on phones). The rest is not rendered at all.
+  const FETCH = 24;
+  let mainWidth = $state(0);
+  let windowWidth = $state(window.innerWidth);
+  const narrow = $derived(windowWidth <= 720);
+  const cols = $derived(narrow ? 2 : mainWidth ? Math.max(4, fitColumns(mainWidth)) : 6);
+  const shown = $derived(narrow ? 6 : cols);
+  const mixScroll = new RowScroll();
 
   let picks = $state<Album[]>([]);
   let finds = $state<FreshAlbum[]>([]);
@@ -34,10 +47,10 @@
     reload;
     const ctrl = new AbortController();
     Promise.all([
-      api.randomAlbums(6, ctrl.signal),
+      api.randomAlbums(FETCH, ctrl.signal),
       api.freshAlbums(7, ctrl.signal),
-      api.albums("recent", undefined, 6, ctrl.signal),
-      api.recentlyPlayedAlbums(6, ctrl.signal),
+      api.albums("recent", undefined, FETCH, ctrl.signal),
+      api.recentlyPlayedAlbums(FETCH, ctrl.signal),
     ])
       .then(([r, f, n, p]) => {
         picks = r;
@@ -57,7 +70,7 @@
   // Albums by artists you never played that fit your taste take turns as
   // "fresh find"; without history they are random albums.
   const find = $derived(finds[findIndex]);
-  const crate = $derived(picks.slice(0, 6));
+  const crate = $derived(picks.slice(0, shown));
 
   // The mixes. They are made for the stored range, so a change of the range
   // (once it has reached the server) loads them again.
@@ -120,8 +133,10 @@
   }
 </script>
 
+<svelte:window bind:innerWidth={windowWidth} />
+
 <div class="page discover">
-  <div class="main">
+  <div class="main" bind:clientWidth={mainWidth} style:--cols={cols}>
     {#if failed}
       <section class="card notice">
         <p>{m.load_error()}</p>
@@ -183,6 +198,7 @@
         <div class="row-head">
           <h2 class="section-title" id="mixes-title">{m.mixes_title()}</h2>
           <span class="muted updating" class:on={mixesBusy && mixes !== null} role="status">{mixesBusy && mixes !== null ? m.mix_loading() : ""}</span>
+          <RowArrows scroll={mixScroll} />
         </div>
         {#if mixesFailed && mixes === null}
           <p class="muted">{m.mixes_failed()}</p>
@@ -196,7 +212,7 @@
             <p class="muted">{m.mixes_empty_body()}</p>
           </div>
         {:else}
-          <div class="mix-row" class:busy={mixesBusy}>
+          <div class="mix-row" class:busy={mixesBusy} {@attach mixScroll.attach}>
             {#each mixes as mix (mix.id)}
               <MixCard {mix} busy={playingMix !== null} onplay={() => playMix(mix)} />
             {/each}
@@ -231,7 +247,7 @@
             <a class="muted see-all" href="/library/history">{m.see_all()}</a>
           </div>
           <div class="covers">
-            {#each played as album (album.id)}
+            {#each played.slice(0, shown) as album (album.id)}
               <AlbumCard {album} />
             {/each}
           </div>
@@ -245,7 +261,7 @@
             <a class="muted see-all" href="/library?sort=recent">{m.see_all()}</a>
           </div>
           <div class="covers">
-            {#each recent as album (album.id)}
+            {#each recent.slice(0, shown) as album (album.id)}
               <AlbumCard {album} />
             {/each}
           </div>
@@ -272,7 +288,7 @@
   }
   .top {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
+    grid-template-columns: minmax(0, 1fr) minmax(0, max(420px, 36%));
     gap: 24px;
   }
   .intro {
@@ -379,7 +395,7 @@
   }
   .covers {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
     gap: 16px;
   }
   .mix-row {
@@ -387,8 +403,10 @@
     gap: 16px;
     overflow-x: auto;
     scroll-snap-type: x proximity;
-    padding: 2px 2px 10px;
-    margin: -2px;
+    /* Room for focus rings, and a little air above the scrollbar. */
+    padding: 5px 5px 10px;
+    margin: -5px;
+    scroll-padding-inline: 5px;
     transition: opacity 0.2s;
   }
   .mix-row > :global(*) {
@@ -415,7 +433,12 @@
   .mix-empty p {
     margin: 0;
   }
+  .mixes .row-head {
+    justify-content: flex-start;
+    gap: 12px;
+  }
   .updating {
+    margin-left: auto;
     font-size: 13px;
     min-height: 1.2em;
     opacity: 0;
@@ -439,12 +462,6 @@
     .top {
       grid-template-columns: 1fr;
     }
-    .covers {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-    }
-    .covers > :global(:nth-child(n + 5)) {
-      display: none;
-    }
   }
   @media (max-width: 1000px) {
     .discover {
@@ -454,12 +471,6 @@
   @media (max-width: 720px) {
     .intro {
       padding: 22px 18px;
-    }
-    .covers {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .covers > :global(:nth-child(n + 5)) {
-      display: flex;
     }
     .mix-row {
       gap: 12px;

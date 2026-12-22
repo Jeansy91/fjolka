@@ -16,7 +16,7 @@
   import TrackMenu from "../components/TrackMenu.svelte";
   import LikeButton from "../components/LikeButton.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
-  import MusicBrainzLink from "../components/MusicBrainzLink.svelte";
+  import InfoDialog from "../components/InfoDialog.svelte";
   import NotFound from "./NotFound.svelte";
 
   let { id }: { id: number } = $props();
@@ -25,6 +25,7 @@
   let status = $state<"loading" | "ok" | "missing" | "error">("loading");
   let picking = $state(false);
   let retouching = $state(false);
+  let showInfo = $state(false);
 
   // Only admins can retouch; ask once whether the optional service is there.
   $effect(() => {
@@ -168,6 +169,41 @@
   function toggleDisc(no: number) {
     openDiscs = openDiscs.includes(no) ? openDiscs.filter((n) => n !== no) : [...openDiscs, no];
   }
+  // One line per format, with the bitrate (kbit/s) or its range where known.
+  const formats = $derived.by(() => {
+    const rates = new Map<string, number[]>();
+    for (const t of album?.tracks ?? []) {
+      const name = t.format.toUpperCase();
+      const list = rates.get(name) ?? [];
+      if (t.bitrate) list.push(t.bitrate);
+      rates.set(name, list);
+    }
+    return [...rates].map(([name, list]) => {
+      if (!list.length) return name;
+      const min = Math.min(...list);
+      const max = Math.max(...list);
+      return `${name}, ${min === max ? min : `${min}–${max}`} kbit/s`;
+    });
+  });
+
+  const infoRows = $derived(
+    album
+      ? [
+          { label: m.info_artist(), value: album.artist.name },
+          { label: m.info_year(), value: album.year ? String(album.year) : "" },
+          { label: m.info_genre(), value: album.genre ?? "" },
+          { label: m.info_songs(), value: String(album.trackCount) },
+          { label: m.info_discs(), value: groups.length > 1 ? String(groups.length) : "" },
+          { label: m.info_duration(), value: duration(album.durationMs) },
+          { label: m.info_format(), value: formats.join("\n") },
+        ]
+      : [],
+  );
+  const infoLinks = $derived([
+    ...(album?.mbid ? [{ label: m.info_mb_release(), href: `https://musicbrainz.org/release/${album.mbid}` }] : []),
+    ...(album?.releaseGroupMbid ? [{ label: m.info_mb_release_group(), href: `https://musicbrainz.org/release-group/${album.releaseGroupMbid}` }] : []),
+  ]);
+
   // Starts at the disc's first track and continues with the following discs.
   function playDisc(start: number) {
     if (album) player.playTracks(album.tracks, start, `album:${album.id}`);
@@ -215,7 +251,6 @@
           {#if album.year}<span class="muted"> · {album.year}</span>{/if}
           {#if album.genre}<span class="muted"> · {album.genre}</span>{/if}
           <span class="muted num"> · {m.track_count({ count: String(album.trackCount) })} · {duration(album.durationMs)}</span>
-          {#if album.mbid}<span class="muted"> ·&nbsp;</span><MusicBrainzLink kind="release" mbid={album.mbid} name={album.title} />{/if}
         </p>
         {#if upgrade?.clean}
           <span class="edition" title={m.album_upgrade_clean()}><StatusChip tone="info" label={upgrade.searching ? m.album_clean_chip_searching() : m.album_clean_chip()} /></span>
@@ -230,7 +265,7 @@
           {:else if upgrade?.searching}
             <span class="muted small" role="status">{m.album_upgrade_searching()}</span>
           {/if}
-          <TrackMenu tracks={album.tracks} label={album.title} />
+          <TrackMenu tracks={album.tracks} label={album.title} oninfo={() => (showInfo = true)} />
         </div>
       </div>
     </header>
@@ -305,6 +340,10 @@
       </section>
     {/if}
   </div>
+{/if}
+
+{#if showInfo && album}
+  <InfoDialog title={m.album_info()} subtitle={album.title} rows={infoRows} links={infoLinks} unmatched={m.info_mb_album_unmatched()} onclose={() => (showInfo = false)} />
 {/if}
 
 {#if picking && album}
@@ -629,6 +668,10 @@
       flex-direction: column;
       align-items: flex-start;
       gap: 20px;
+    }
+    /* Room for play, upgrade and the menu in one line. */
+    .actions .btn {
+      padding: 0 15px;
     }
     .fmt {
       display: none;

@@ -7,8 +7,8 @@
   import AlbumRow from "../components/AlbumRow.svelte";
   import ArtistAvatar from "../components/ArtistAvatar.svelte";
   import Icon from "../components/Icon.svelte";
+  import InfoDialog from "../components/InfoDialog.svelte";
   import MissingAlbums from "../components/MissingAlbums.svelte";
-  import MusicBrainzLink from "../components/MusicBrainzLink.svelte";
   import TrackRow from "../components/TrackRow.svelte";
   import NotFound from "./NotFound.svelte";
 
@@ -17,6 +17,7 @@
   let artist = $state<ArtistDetail | null>(null);
   let status = $state<"loading" | "ok" | "missing" | "error">("loading");
   let busy = $state(false);
+  let showInfo = $state(false);
 
   $effect(() => {
     const ctrl = new AbortController();
@@ -72,6 +73,19 @@
     artist?.firstYear ? (artist.firstYear === artist.lastYear ? `${artist.firstYear}` : `${artist.firstYear}–${artist.lastYear}`) : "",
   );
 
+  const infoRows = $derived(
+    artist
+      ? [
+          { label: m.info_albums(), value: String(artist.albums.length) },
+          { label: m.info_songs(), value: String(artist.trackCount) },
+          { label: m.info_duration(), value: longDuration(artist.durationMs) },
+          { label: m.info_years(), value: years },
+          { label: m.info_genres(), value: artist.genres.join(", ") },
+        ]
+      : [],
+  );
+  const infoLinks = $derived(artist?.mbid ? [{ label: m.info_mb_artist(), href: `https://musicbrainz.org/artist/${artist.mbid}` }] : []);
+
   const sourceLabel: Record<SimilaritySource, () => string> = {
     listenbrainz: () => "ListenBrainz",
     lastfm: () => "Last.fm",
@@ -119,7 +133,6 @@
             artist.durationMs,
           )}{years ? ` · ${years}` : ""}
           {#if artist.website}<span> ·&nbsp;</span><a class="ext muted" href={artist.website} target="_blank" rel="noopener noreferrer">{m.artist_website()}</a>{/if}
-          {#if artist.mbid}<span> ·&nbsp;</span><MusicBrainzLink kind="artist" mbid={artist.mbid} name={artist.name} />{/if}
         </p>
         {#if artist.genres.length}
           <ul class="genres">
@@ -135,6 +148,9 @@
           </button>
           <button type="button" class="btn btn-secondary" disabled={busy} onclick={artistRadio}>
             <Icon name="radio" size={16} />{m.artist_radio()}
+          </button>
+          <button type="button" class="icon-btn" aria-label={m.artist_info()} title={m.artist_info()} onclick={() => (showInfo = true)}>
+            <Icon name="info" />
           </button>
         </div>
       </div>
@@ -230,6 +246,10 @@
       </section>
     {/if}
   </div>
+{/if}
+
+{#if showInfo && artist}
+  <InfoDialog title={m.artist_info()} subtitle={artist.name} rows={infoRows} links={infoLinks} unmatched={m.info_mb_artist_unmatched()} onclose={() => (showInfo = false)} />
 {/if}
 
 <style>

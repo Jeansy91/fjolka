@@ -15,10 +15,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The retouch service uses Python 3.14, and `compose.yaml` pulls the published image (`FJOLKA_RETOUCH_TAG`, default `latest`) instead of building it.
 - CI builds and tests the retouch image on every pull request and scans it with Trivy.
+- **The app uses the full window width.** Pages are no longer capped at 1600 px, and the cover rows on Discover and in search show as many tiles as fit. The mix and theme rows have previous and next buttons.
+- **Own scrollbars.** Slim bars in the theme colours replace the native ones with a mouse; phones keep their overlay bars.
+- **"Add to playlist" is a roomy dialog** with covers, song counts and a filter instead of a squeezed list inside the menu.
+- The MusicBrainz link moved from the album and artist page heads into an info dialog (album menu, info button on artist pages) that also explains what the match is for.
 - The setup guides in Settings show commands, environment variables and image names as inline code that no longer breaks in the middle of an option such as `--profile`.
 
 ### Fixed
 
+- **Menus that left the screen.** The "⋯" menu opens to the side and direction that has room, and scroll areas no longer cut it off.
+- **Release search: quality profile cut off.** Styles of the download progress bar leaked into the dialog and squeezed the profile select to a thin strip.
+- Tidy up: the category buttons no longer wrap their labels or push large counts over the edge.
 - **Ghost logo after retouching small covers.** On covers smaller than the 512 px model window (every 300 px cover) the fill padded the context with a mirrored copy of the logo, and the model painted that copy back next to the hole. Small windows are now scaled up to the model size instead of padded; only the masked pixels are pasted back, so everything outside the mask is still byte-identical.
 - **The retouch service found no logo on real covers.** Real logos on 300 px covers are small, soft and have no thin inner border line, so the template match and the structure check rejected them. Detection now has a second path that looks for the dark / bright / dark band layout and the regular rhythm of the lettering anywhere in the image. `retouch/tools/evaluate.py` runs the detector over a folder of covers and reports hits, misses and timing.
 

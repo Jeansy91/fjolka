@@ -102,6 +102,54 @@ input:focus-visible {
   box-shadow: 0 0 0 1px var(--fj-line);
 }
 
+/* Our own scrollbars instead of the native grey ones. Phones keep their
+   overlay bars; `scrollbar-width: none` on an element still hides them (the
+   outer @supports leaves browsers that don't know it with their own bars). */
+@media (hover: hover) and (pointer: fine) {
+  @supports (scrollbar-width: none) {
+    ::-webkit-scrollbar {
+      width: 12px;
+      height: 12px;
+    }
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+    /* The transparent border keeps the thumb slim and off the edge. */
+    ::-webkit-scrollbar-thumb {
+      min-width: 44px;
+      min-height: 44px;
+      border: 3px solid transparent;
+      border-radius: 6px;
+      background: color-mix(in srgb, var(--fj-muted) 40%, transparent) padding-box;
+    }
+    ::-webkit-scrollbar-thumb:hover,
+    ::-webkit-scrollbar-thumb:active {
+      background: color-mix(in srgb, var(--fj-muted) 80%, transparent) padding-box;
+    }
+    ::-webkit-scrollbar-button {
+      display: none;
+    }
+    /* Keep the thumb out of rounded corners. */
+    .card::-webkit-scrollbar-track,
+    dialog ::-webkit-scrollbar-track,
+    [popover]::-webkit-scrollbar-track {
+      margin-block: 14px;
+    }
+    /* Chrome ignores the pseudo-elements once these are set, so only
+       browsers without them get the standard properties. */
+    @supports not selector(::-webkit-scrollbar) {
+      * {
+        scrollbar-width: thin;
+        scrollbar-color: color-mix(in srgb, var(--fj-muted) 40%, transparent) transparent;
+      }
+      *:not(html, body):hover {
+        scrollbar-color: color-mix(in srgb, var(--fj-muted) 70%, transparent) transparent;
+      }
+    }
+  }
+}
+
 /* Keep the page still behind an open modal: scrolling it makes mobile Safari
    collapse its toolbar, and the modal's fixed box lags behind. */
 html:has(dialog[open]) {
@@ -123,8 +171,6 @@ html:has(dialog[open]) {
 
 .page {
   padding: 28px var(--fj-gutter) 48px;
-  max-width: 1600px;
-  margin: 0 auto;
 }
 
 .page-title {
@@ -201,17 +247,12 @@ html:has(dialog[open]) {
   contain-intrinsic-size: auto 240px;
 }
 
-/* One row of covers or avatars for overviews: six across on wide screens,
-   a sideways scroll inside the row on phones. */
+/* One row of covers or avatars for overviews: as many as fit (the caller
+   sets --cols and renders no more), a sideways scroll inside the row on phones. */
 .tile-row {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--cols, 6), minmax(0, 1fr));
   gap: 24px 16px;
-}
-@media (min-width: 721px) {
-  .tile-row > :nth-child(n + 7) {
-    display: none !important;
-  }
 }
 
 @media (max-width: 720px) {

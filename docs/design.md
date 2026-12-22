@@ -114,3 +114,5 @@ Three themes, each with a light and a dark mode. Token names should become CSS c
 - **Buttons.** 44 px high, fully rounded. Primary: `onBlock` on `block` cards, `text` elsewhere.
   Secondary: 2 px outline.
 - **Cards.** `surface` background, 1 px `line` outline, 24 px radius, no drop shadows.
+- **Scrollbars.** Slim rounded thumb derived from `muted`, no track and no arrow buttons (mouse only; touch keeps the
+  system overlay bars). Sideways rows also get previous/next buttons in the row head.

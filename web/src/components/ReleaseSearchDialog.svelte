@@ -102,7 +102,7 @@
 </script>
 
 <Modal title={m.dl_search_title()} subtitle={`${artist} – ${title}`} {onclose} width={880}>
-  <div class="bar">
+  <div class="tools">
     <label class="profile">
       <span class="muted">{m.dl_search_profile()}</span>
       <Select
@@ -126,7 +126,7 @@
   </div>
 
   {#if error}
-    <p class="note bad" role="alert">{error}</p>
+    <p class="msg bad" role="alert">{error}</p>
     <div><button type="button" class="btn btn-secondary" onclick={search}>{m.retry()}</button></div>
   {:else if !result}
     <div class="loading" role="status" aria-live="polite">
@@ -139,15 +139,15 @@
       {#if result.queries.length} · {m.dl_search_queries({ queries: result.queries.map((q) => `“${q}”`).join(", ") })}{/if}
     </p>
     {#if !shown.length}
-      <p class="note">{result.results.length ? m.dl_search_none_good() : m.dl_search_none()}</p>
+      <p class="msg">{result.results.length ? m.dl_search_none_good() : m.dl_search_none()}</p>
     {:else}
       <div class="head" aria-hidden="true"><span>{m.dl_score_col()}</span></div>
       <ul class="results">
         {#each shown as c (c.indexerId + "/" + c.guid)}
           <li class:rejected={!c.accepted}>
-            <div class="main">
+            <div class="release">
               <span class="rtitle">{c.title}</span>
-              <span class="meta">
+              <span class="facts">
                 {#if c.formatLabel}<span class="fmt">{c.formatLabel}</span>{:else}<span class="fmt none">?</span>{/if}
                 {#if c.edition}<span class="fmt ed {c.edition}">{c.edition === "clean" ? m.dl_edition_clean() : m.dl_edition_explicit()}</span>{/if}
                 <span>{c.indexer}</span>
@@ -186,7 +186,7 @@
 </Modal>
 
 <style>
-  .bar {
+  .tools {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -235,13 +235,13 @@
   .small {
     font-size: 13px;
   }
-  .note {
+  .msg {
     background: var(--fj-tint);
     padding: 12px 16px;
     border-radius: 14px;
     font-size: 14px;
   }
-  .note.bad {
+  .msg.bad {
     background: var(--fj-alt-tint);
   }
   .loading {
@@ -279,10 +279,10 @@
     padding: 14px 0;
     border-top: 1px solid var(--fj-line);
   }
-  .results > li.rejected .main {
+  .results > li.rejected .release {
     opacity: 0.78;
   }
-  .main {
+  .release {
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -293,7 +293,7 @@
     font-size: 15px;
     overflow-wrap: anywhere;
   }
-  .meta {
+  .facts {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -377,7 +377,7 @@
     .results > li {
       grid-template-columns: 76px minmax(0, 1fr);
     }
-    .results > li .main {
+    .results > li .release {
       grid-column: 1 / -1;
     }
     .pts {

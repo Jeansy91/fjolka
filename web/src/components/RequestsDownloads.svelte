@@ -97,7 +97,7 @@
               {#if admin && d.title}<span class="meta rel">{d.title}{d.indexer ? ` · ${d.indexer}` : ""}</span>{/if}
               {#if isLive(d)}
                 {#if progressKnown(d)}
-                  <div class="bar" role="progressbar" aria-label={m.dl_progress_aria({ title: d.album })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent(d.progress)}>
+                  <div class="dl-progress" role="progressbar" aria-label={m.dl_progress_aria({ title: d.album })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent(d.progress)}>
                     <span style:width="{percent(d.progress)}%"></span>
                   </div>
                   <span class="meta small">{[`${percent(d.progress)} %`, speedText(d.speed), d.eta > 0 ? m.dl_eta({ time: etaText(d.eta) }) : ""].filter(Boolean).join(" · ")}</span>

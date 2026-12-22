@@ -92,7 +92,7 @@
               <span class="meta">{[w.artist, w.year, w.upgrade ? m.req_upgrade_tag() : "", w.source === "discovery" ? m.req_source_discovery() : "", w.requestedBy ? m.req_by({ name: w.requestedBy.name }) : ""].filter(Boolean).join(" · ")}</span>
               {#if d && (d.status === "downloading" || d.status === "queued")}
                 {#if progressKnown(d)}
-                  <div class="bar" role="progressbar" aria-label={m.dl_progress_aria({ title: w.title })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent(d.progress)}>
+                  <div class="dl-progress" role="progressbar" aria-label={m.dl_progress_aria({ title: w.title })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent(d.progress)}>
                     <span style:width="{percent(d.progress)}%"></span>
                   </div>
                   <span class="meta small">{[d.formatLabel, speedText(d.speed), d.eta > 0 ? m.dl_eta({ time: etaText(d.eta) }) : ""].filter(Boolean).join(" · ")}</span>
