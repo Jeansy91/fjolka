@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/settings"
 	"github.com/jeansy91/fjolka/internal/testdb"
@@ -294,6 +295,32 @@ func TestSearchMarksWhatIsThere(t *testing.T) {
 	e.mb.setDown(true)
 	if _, err := e.svc.Search(ctx, "radiohead", SearchOptions{Limit: 8}); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("down: %v", err)
+	}
+}
+
+// A search of one kind asks MusicBrainz once, by title only.
+func TestSearchOneKind(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+	for _, c := range []struct{ kind, call, query string }{
+		{library.SearchArtists, "artist-search", "(artist:ok OR alias:ok OR sortname:ok)"},
+		{library.SearchAlbums, "group-search", "(releasegroup:ok)"},
+		{library.SearchTracks, "recording-search", "(recording:ok)"},
+	} {
+		before := len(e.mb.queries)
+		res, err := e.svc.Search(ctx, "ok", SearchOptions{Limit: 8, Kind: c.kind})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := e.mb.queries[before:]; len(got) != 1 || got[0] != c.query || e.mb.count(c.call) != 1 {
+			t.Errorf("%s: queries %q", c.kind, got)
+		}
+		if res.Artists == nil || res.Albums == nil || res.Songs == nil ||
+			(len(res.Artists) > 0) != (c.kind == library.SearchArtists) ||
+			(len(res.Albums) > 0) != (c.kind == library.SearchAlbums) ||
+			(len(res.Songs) > 0) != (c.kind == library.SearchTracks) {
+			t.Errorf("%s: %+v", c.kind, res)
+		}
 	}
 }
 

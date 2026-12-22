@@ -179,6 +179,9 @@ func TestAcquisitionSearchAndDiscography(t *testing.T) {
 	if code, _ := call(t, anna, "GET", srv.URL+"/api/acquisition/search?q="+strings.Repeat("a", 300), nil); code != 400 {
 		t.Errorf("long query: %d", code)
 	}
+	if code, _ := call(t, anna, "GET", srv.URL+"/api/acquisition/search?q=radiohead&type=nope", nil); code != 400 {
+		t.Errorf("unknown type: %d", code)
+	}
 	if _, res := call(t, anna, "GET", srv.URL+"/api/acquisition/search?q=", nil); len(res["artists"].([]any)) != 0 {
 		t.Errorf("empty search: %v", res)
 	}

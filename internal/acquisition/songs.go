@@ -25,11 +25,11 @@ type SongHit struct {
 	LibraryTrackID *int64 `json:"libraryTrackId"`
 }
 
-// searchSongs looks up recordings, drops duplicates and marks the albums
-// and the songs that are in the library.
-func (s *Service) searchSongs(ctx context.Context, q string, limit int) ([]SongHit, error) {
+// searchSongs looks up recordings for a Lucene query, drops duplicates and
+// marks the albums and the songs that are in the library.
+func (s *Service) searchSongs(ctx context.Context, query string, limit int) ([]SongHit, error) {
 	// Ask for more than needed; duplicates are dropped afterwards.
-	recs, err := s.mb.SearchRecordings(ctx, searchQuery(q, "recording", "artist"), min(limit*2, 25))
+	recs, err := s.mb.SearchRecordings(ctx, query, min(limit*2, 25))
 	if err != nil {
 		return nil, s.mbError(ctx, err)
 	}

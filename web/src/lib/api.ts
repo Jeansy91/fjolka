@@ -1493,8 +1493,9 @@ export const api = {
   startMatching: (retryUnmatched = false) => request<void>("POST", "/api/metadata/match", { retryUnmatched }),
 
   requestsInfo: (signal?: AbortSignal) => get<RequestsInfo>("/api/acquisition/info", signal),
-  acqSearch: (q: string, limit = 8, opts: { songs?: boolean; signal?: AbortSignal } = {}) =>
-    get<AcqSearch>(`/api/acquisition/search${qs({ q, limit, songs: opts.songs ? 1 : undefined })}`, opts.signal),
+  /** With `type` only that kind is searched, albums and songs by title only. */
+  acqSearch: (q: string, limit = 8, opts: { songs?: boolean; type?: "artists" | "albums" | "tracks"; signal?: AbortSignal } = {}) =>
+    get<AcqSearch>(`/api/acquisition/search${qs({ q, limit, songs: opts.songs ? 1 : undefined, type: opts.type })}`, opts.signal),
   acqArtist: (mbid: string, signal?: AbortSignal) => get<Discography>(`/api/acquisition/artists/${mbid}`, signal),
   missingAlbums: (artistId: number, signal?: AbortSignal) => get<MissingAlbums>(`/api/artists/${artistId}/missing`, signal),
   /** `all` lists everybody's requests (admin). */
