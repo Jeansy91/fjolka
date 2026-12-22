@@ -45,7 +45,8 @@ after a reload.
 ### A device shows up twice
 
 The list of devices you pick from belongs to the browser and Google. Fjolka neither builds that list nor can
-filter it, so it cannot hide duplicate entries.
+filter it, so it cannot hide duplicate entries. The list of
+[devices found by the server](#devices-found-by-the-server) has each device once.
 
 ### Privacy
 
@@ -83,3 +84,61 @@ https://fjolka.example/api/cast/{token}/albums/{id}/cover
 
 The content security policy allows scripts from `https://www.gstatic.com` and from Chrome's built-in Cast
 extension for this; nothing else.
+
+## Devices found by the server
+
+Besides the browser route above, the Fjolka server can find and control Chromecasts itself. It then holds the
+queue, so **playback goes on with the browser closed**, records the listening history and sends title, artist,
+album and cover to the device. This is the API below; the browser route stays as it is.
+
+- **Finding devices.** When the list is asked for, the server sends one mDNS query (`_googlecast._tcp.local`) on
+  every network interface and listens for about two seconds. There is no permanent traffic. A device that
+  answers on several interfaces or addresses is listed once; one that stops answering drops out after a few
+  minutes. Speaker groups are listed too.
+- **Home network only.** The server can only reach devices in its own network. From outside (mobile data, a
+  friend's Wi-Fi) you can control what plays at home, but not find devices where you are; use the browser route
+  for those.
+- **Who sees what.** Everybody sees and controls only their own playback. A device somebody else uses is shown
+  as in use; starting on it takes it over. When another app takes a device over, Fjolka lets go of it without
+  stopping that app.
+- **Formats** are chosen as described under [Formats](#formats). A song the device refuses is retried once as
+  MP3 and then skipped; after three failed songs in a row playback stops.
+- **Radio** is not refilled by the server: it plays the queue it was given.
+- A server restart ends the playback.
+
+### Docker
+
+A container in Docker's default (bridge) network does not receive multicast, so the server finds no device.
+Either:
+
+- **Enter the device in Fjolka** (as an admin) by IP address or host name. Give the device a fixed address in
+  your router, or the entry goes stale. Only private network addresses are accepted. Or
+- **run Fjolka with host networking** (`network_mode: host`, without `ports`). The container then no longer
+  resolves `postgres`, so the database must be reachable via `localhost`: publish it with
+  `ports: ["127.0.0.1:5432:5432"]` and use `@localhost:5432` in `FJOLKA_DATABASE_URL`.
+
+### The address the device fetches from
+
+The device loads songs and covers from the address you started the playback with (scheme from a trusted proxy's
+`X-Forwarded-Proto`, host from the `Host` header, which the proxy must pass on; nginx:
+`proxy_set_header Host $host;`). That address must work for the device: `localhost` and loopback addresses are
+refused with the code `local_address`. If the device can't resolve or reach your address, set
+`FJOLKA_CAST_URL`, e.g. `http://192.168.1.10:8090`; it is then used for everybody. With HTTPS the certificate
+must be one the Chromecast trusts (a self-signed one does not work).
+
+### API
+
+All routes need a login.
+
+| Endpoint | |
+|----------|-|
+| `GET /api/cast/devices?refresh=1` | `{"items": [{"id", "name", "model", "kind": "video"\|"audio"\|"group", "manual", "inUse", "host" (admins only)}], "discovery": "ok"\|"none"}`; `none` means the query could not be sent or nothing ever answered |
+| `POST /api/cast/devices` | Admin: `{"host", "name"?}` adds a device by address |
+| `DELETE /api/cast/devices/{id}` | Admin: removes a device added by address |
+| `GET /api/cast/player?queue=1` | `{"session": null}` or `{"session": {"deviceId", "deviceName", "status": "connecting"\|"playing"\|"paused"\|"buffering"\|"ended"\|"error", "error", "index", "position", "duration", "volume", "muted", "queueVersion", "context", "updatedAt", "startedAt", "listenedMs"}}`; with `queue=1` also `tracks` and `keys` |
+| `PUT /api/cast/player` | `{"deviceId", "trackIds", "keys", "index", "position", "play", "quality", "context", "startedAt"?, "listenedMs"?}` starts or moves a session (at most 5000 tracks). `startedAt` and `listenedMs` continue a play that began in the browser |
+| `PUT /api/cast/player/queue` | `{"trackIds", "keys", "index", "version"}` replaces the queue; the current song goes on if its key stays. 409 `stale` for an old `version` |
+| `POST /api/cast/player/command` | `{"action": "play"\|"pause"\|"next"\|"previous"\|"jump"\|"seek"\|"volume"\|"stop", "value"?}`. `stop` answers `{"session": null, "last": {"trackId", "index", "position", "startedAt", "listenedMs", "playing"}}`; with `"value": 1` the client goes on with that play and the server does not record it |
+
+The session's `error` is `connect_failed`, `launch_failed`, `playback_failed` or `connection_lost`. Errors of a
+request carry a `code`, among them `too_many`, `local_address`, `device_unreachable` and `stale`.

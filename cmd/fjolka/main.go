@@ -253,19 +253,23 @@ func run(log *slog.Logger) error {
 	})
 	go scanLoop(ctx, sc, matcher, checkCovers, cfg, log)
 
+	app := api.New(ctx, api.Deps{
+		Library: library.New(pool), Playlists: playlistStore, PlaylistImport: imports, Spotify: spotify, Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Keys: keys, Pool: pool, Version: version,
+		TrustedProxies: proxies, SecureCookies: cfg.SecureCookies, SetupToken: setupToken,
+		CastURL:  cfg.CastURL,
+		MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
+		Lyrics: lyricsSvc,
+		Images: images,
+		Transcoder: transcode.New(transcode.Options{
+			FFmpeg: cfg.FFmpeg, CacheDir: subdir(cfg.CacheDir, "transcode"),
+			CacheSize: cfg.TranscodeCacheSize, Workers: cfg.TranscodeWorkers, Log: log,
+		}),
+	})
+	// Ends Cast sessions and records their plays, before the pool is closed.
+	defer app.Close()
 	srv := &http.Server{
-		Addr: cfg.Listen,
-		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Playlists: playlistStore, PlaylistImport: imports, Spotify: spotify, Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Keys: keys, Pool: pool, Version: version,
-			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies, SetupToken: setupToken,
-			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
-			Lyrics: lyricsSvc,
-			Images: images,
-			Transcoder: transcode.New(transcode.Options{
-				FFmpeg: cfg.FFmpeg, CacheDir: subdir(cfg.CacheDir, "transcode"),
-				CacheSize: cfg.TranscodeCacheSize, Workers: cfg.TranscodeWorkers, Log: log,
-			}),
-		}).Handler(),
+		Addr:              cfg.Listen,
+		Handler:           app.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}

@@ -25,6 +25,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/artistinfo"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/cast"
 	"github.com/jeansy91/fjolka/internal/cleanup"
 	"github.com/jeansy91/fjolka/internal/covercheck"
 	"github.com/jeansy91/fjolka/internal/discovery"
@@ -73,6 +74,10 @@ type Server struct {
 	keys *auth.Keys
 	// settings holds admin settings kept by this package; nil without a pool.
 	settings *settings.Store
+	// cast plays on Chromecasts from the server; nil turns it off (404).
+	cast *cast.Manager
+	// castURL, if set, is the address Chromecasts fetch from (FJOLKA_CAST_URL).
+	castURL string
 	// subsonic serves /rest; nil when there is no database pool or app passwords.
 	subsonic http.Handler
 	// musicDir is the absolute library root; files outside it are never served.
@@ -133,6 +138,11 @@ type Deps struct {
 	// Keys is optional; without it the Cast endpoints answer 404.
 	Keys *auth.Keys
 	Pool *pgxpool.Pool
+	// CastURL is the address Chromecasts fetch music from when the server
+	// controls them; empty uses the address of the request.
+	CastURL string
+	// CastTune changes the options of the server-side casting; for tests.
+	CastTune func(*cast.Options)
 	// Version is the server version Subsonic clients see.
 	Version string
 	// TrustedProxies limits who may set X-Forwarded-For and X-Forwarded-Proto;
@@ -154,9 +164,11 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords, keys: d.Keys,
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
+	srv.castURL = d.CastURL
 	if d.Pool != nil {
 		srv.settings = settings.New(d.Pool)
 	}
+	srv.cast = srv.newCastManager(ctx, d)
 	if d.Pool != nil && d.AppPasswords != nil {
 		deps := subsonic.Deps{
 			Pool: d.Pool, Library: d.Library, Auth: d.AppPasswords, Transcoder: d.Transcoder, Lyrics: d.Lyrics,
@@ -198,6 +210,13 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/me/password", s.authed(s.changePassword))
 	api.HandleFunc("POST /api/cast/session", s.authed(s.castSession))
 	api.HandleFunc("GET /api/cast/config", s.authed(s.castConfig))
+	api.HandleFunc("GET /api/cast/devices", s.authed(s.castRoute(s.castDevices)))
+	api.HandleFunc("POST /api/cast/devices", s.admin(s.castRoute(s.castAddDevice)))
+	api.HandleFunc("DELETE /api/cast/devices/{id}", s.admin(s.castRoute(s.castDeleteDevice)))
+	api.HandleFunc("GET /api/cast/player", s.authed(s.castRoute(s.castPlayer)))
+	api.HandleFunc("PUT /api/cast/player", s.authed(s.castRoute(s.castPlay)))
+	api.HandleFunc("PUT /api/cast/player/queue", s.authed(s.castRoute(s.castSetQueue)))
+	api.HandleFunc("POST /api/cast/player/command", s.authed(s.castRoute(s.castCommand)))
 	api.HandleFunc("GET /api/me/app-passwords", s.authed(s.listAppPasswords))
 	api.HandleFunc("POST /api/me/app-passwords", s.authed(s.createAppPassword))
 	api.HandleFunc("DELETE /api/me/app-passwords/{id}", s.authed(s.deleteAppPassword))
@@ -457,7 +476,8 @@ func (s *Server) timing(next http.Handler) http.Handler {
 // longRunning is true for paths that send audio, which takes as long as the
 // song plays or the transcode runs.
 func longRunning(p string) bool {
-	return strings.HasSuffix(p, "/stream") || strings.HasPrefix(p, "/rest/stream") || strings.HasPrefix(p, "/rest/download")
+	// Listing Cast devices waits for the network to answer.
+	return p == "/api/cast/devices" || strings.HasSuffix(p, "/stream") || strings.HasPrefix(p, "/rest/stream") || strings.HasPrefix(p, "/rest/download")
 }
 
 // writeJSON sends v with a weak ETag; clients revalidate and get 304 when

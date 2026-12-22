@@ -143,9 +143,10 @@ func (s *Server) handleCast(root *http.ServeMux) {
 func logPath(r *http.Request) string {
 	p := r.URL.Path
 	if rest, ok := strings.CutPrefix(p, castPrefix); ok {
-		// "session" and "config" are ordinary routes, not tokens.
-		if rest != "session" && rest != "config" {
-			_, after, _ := strings.Cut(rest, "/")
+		// These are ordinary routes; everything else is a token.
+		switch first, after, _ := strings.Cut(rest, "/"); first {
+		case "session", "config", "devices", "player":
+		default:
 			p = castPrefix + "-/" + after
 		}
 	}

@@ -431,5 +431,8 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 		s.authError(w, r, err)
 		return
 	}
+	if s.cast != nil {
+		s.cast.EndUser(id)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

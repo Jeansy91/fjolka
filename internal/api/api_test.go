@@ -86,7 +86,9 @@ func setupWith(t *testing.T, tweak func(d *Deps, pool *pgxpool.Pool, log *slog.L
 	if tweak != nil {
 		tweak(&deps, pool, log)
 	}
-	srv := httptest.NewServer(New(context.Background(), deps).Handler())
+	app := New(context.Background(), deps)
+	t.Cleanup(app.Close)
+	srv := httptest.NewServer(app.Handler())
 	t.Cleanup(srv.Close)
 	return srv, pool
 }
