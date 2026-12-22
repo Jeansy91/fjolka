@@ -33,6 +33,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
+	"github.com/jeansy91/fjolka/internal/playback"
 	"github.com/jeansy91/fjolka/internal/playlistimport"
 	"github.com/jeansy91/fjolka/internal/playlists"
 	"github.com/jeansy91/fjolka/internal/retouch"
@@ -59,6 +60,8 @@ type Server struct {
 	pimport *playlistimport.Service
 	// spotify is nil without Spotify accounts; its endpoints answer 404.
 	spotify *spotifyaccount.Service
+	// playback is nil without playback across devices; its endpoints answer 404.
+	playback *playback.Service
 	// covercheck is nil when there is no cover check; its endpoints answer 404.
 	covercheck *covercheck.Service
 	// cleanup is nil when the library cleanup is off; its endpoints answer 404.
@@ -116,6 +119,8 @@ type Deps struct {
 	PlaylistImport *playlistimport.Service
 	// Spotify is optional; without it the Spotify endpoints answer 404.
 	Spotify *spotifyaccount.Service
+	// Playback is optional; without it the playback device endpoints answer 404.
+	Playback *playback.Service
 	// Transcoder is optional; without it only original files are served.
 	Transcoder *transcode.Service
 	// Images is optional; without it covers are served at full size.
@@ -147,7 +152,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	srv := &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, cleanup: d.Cleanup, disc: d.Discovery, playlists: d.Playlists, pimport: d.PlaylistImport, spotify: d.Spotify, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, cleanup: d.Cleanup, disc: d.Discovery, playlists: d.Playlists, pimport: d.PlaylistImport, spotify: d.Spotify, playback: d.Playback, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords, keys: d.Keys,
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
@@ -260,6 +265,13 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/likes", s.authed(s.likedTracks))
 	api.HandleFunc("PUT /api/likes/{id}", s.authed(s.like))
 	api.HandleFunc("DELETE /api/likes/{id}", s.authed(s.unlike))
+
+	api.HandleFunc("GET /api/playback/devices", s.authed(s.playbackRoute(s.playbackDevices)))
+	api.HandleFunc("PUT /api/playback/devices/{id}", s.authed(s.playbackRoute(s.putPlaybackDevice)))
+	api.HandleFunc("PATCH /api/playback/devices/{id}", s.authed(s.playbackRoute(s.renamePlaybackDevice)))
+	api.HandleFunc("DELETE /api/playback/devices/{id}", s.authed(s.playbackRoute(s.deletePlaybackDevice)))
+	api.HandleFunc("GET /api/playback/devices/{id}/state", s.authed(s.playbackRoute(s.playbackState)))
+	api.HandleFunc("POST /api/playback/devices/{id}/commands", s.authed(s.playbackRoute(s.playbackCommand)))
 
 	api.HandleFunc("GET /api/acquisition/info", s.authed(s.acqRoute(s.acquisitionInfo)))
 	api.HandleFunc("GET /api/acquisition/search", s.authed(s.acqRoute(s.acquisitionSearch)))
@@ -375,6 +387,8 @@ func (s *Server) Handler() http.Handler {
 	root.HandleFunc("GET /api/tracks/{id}/stream", s.authed(s.stream))
 	root.HandleFunc("GET /api/albums/{id}/cover", s.authed(s.cover))
 	s.handleCast(root)
+	// Server-sent events must not be buffered by the gzip wrapper.
+	root.HandleFunc("GET "+playbackEvents, s.authed(s.playbackRoute(s.playbackStream)))
 	root.HandleFunc("GET /api/albums/{id}/retouch/image", s.admin(s.retouchImage))
 	root.HandleFunc("GET /api/artists/{id}/image", s.authed(s.artistImage))
 	root.HandleFunc("GET /api/acquisition/cover/{mbid}", s.authed(s.acquisitionCover))
@@ -447,9 +461,9 @@ func (s *Server) timing(next http.Handler) http.Handler {
 }
 
 // longRunning is true for paths that send audio, which takes as long as the
-// song plays or the transcode runs.
+// song plays or the transcode runs, and for the playback event stream.
 func longRunning(p string) bool {
-	return strings.HasSuffix(p, "/stream") || strings.HasPrefix(p, "/rest/stream") || strings.HasPrefix(p, "/rest/download")
+	return p == playbackEvents || strings.HasSuffix(p, "/stream") || strings.HasPrefix(p, "/rest/stream") || strings.HasPrefix(p, "/rest/download")
 }
 
 // writeJSON sends v with a weak ETag; clients revalidate and get 304 when
