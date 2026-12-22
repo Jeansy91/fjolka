@@ -138,7 +138,7 @@ func TestSmallFolderCovers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	migration, err := os.ReadFile("../db/migrations/0031_small_folder_covers.sql")
+	migration, err := os.ReadFile("../db/migrations/0032_covers.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

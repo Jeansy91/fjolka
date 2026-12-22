@@ -24,7 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- **Small `Folder.jpg` files replaced larger covers.** Windows Media Player leaves hidden 200x200 images in album folders, and Fjolka used them although the songs hold a larger cover. A folder image below 500 px now only wins if nothing larger is embedded or in the folder. The first scan after the update looks at the affected albums again (migration `0031`); no music file is changed.
+- **Small `Folder.jpg` files replaced larger covers.** Windows Media Player leaves hidden 200x200 images in album folders, and Fjolka used them although the songs hold a larger cover. A folder image below 500 px now only wins if nothing larger is embedded or in the folder. The first scan after the update looks at the affected albums again (migration `0032`); no music file is changed.
 - **Albums missing in the US store had no Apple Music cover,** and compilations were not found when a store credits "Various Artists" in its own language.
 - **Wrong sizes in the cover picker.** Cover Art Archive images were listed as 1200x1200 even when smaller or not square. The picker now measures every image and also shows the size it is stored at when a maximum cover size is set.
 - **Ghost logo after retouching small covers.** On covers smaller than the 512 px model window (every 300 px cover) the fill padded the context with a mirrored copy of the logo, and the model painted that copy back next to the hole. Small windows are now scaled up to the model size instead of padded; only the masked pixels are pasted back, so everything outside the mask is still byte-identical.

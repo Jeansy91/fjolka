@@ -14,7 +14,7 @@ func TestMigrateOutOfOrder(t *testing.T) {
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `
 		ALTER TABLE tracks DROP COLUMN cover_small;
-		DELETE FROM schema_migrations WHERE version = 31`); err != nil {
+		DELETE FROM schema_migrations WHERE version = 32`); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 { // the second run has nothing to do
