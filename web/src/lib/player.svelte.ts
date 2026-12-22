@@ -65,6 +65,9 @@ class Player {
     return cast.connected;
   }
 
+  /** Told after every save of the progress (queue changes arrive with one), for playback across devices. */
+  onSave: (() => void) | null = null;
+
   /** Where the queue came from, e.g. "album:12"; stored with plays. */
   context = "";
 
@@ -245,6 +248,11 @@ class Player {
       ms.setActionHandler("nexttrack", () => this.next());
       ms.setActionHandler("seekto", (d) => d.seekTime !== undefined && this.seek(d.seekTime));
     }
+  }
+
+  /** This tab is the one that plays for this browser. */
+  get owning(): boolean {
+    return this.owns;
   }
 
   get current(): Track | undefined {
@@ -536,6 +544,18 @@ class Player {
       this.playing = false;
       if (name === "NotAllowedError" && this.autoplaying) this.playOnFirstClick();
     });
+  }
+
+  /** Another device took the song over: pause, and close the play report so it isn't counted as skipped later. */
+  handOver() {
+    this.pause();
+    this.report(false);
+    this.saveProgress();
+  }
+
+  /** Call inside a click whose song only starts after a request: Safari then lets the element play. */
+  unlock() {
+    if (!this.audio.getAttribute("src")) this.audio.load();
   }
 
   /** Open the AirPlay picker (Safari). */
@@ -981,18 +1001,34 @@ class Player {
     return { v: PLAYBACK_VERSION, ...this.queueState(), ...this.progressState() };
   }
 
+  /** The progress now and, only when asked for, the queue; for playback across devices. */
+  share() {
+    const track = this.current;
+    if (!track || this.userId === null) return null;
+    return {
+      queueId: this.queueDirty ? "" : this.queueId,
+      trackId: track.id,
+      queueLength: this.queue.length,
+      progress: this.progressState(),
+      queue: () => this.queueState(),
+    };
+  }
+
   /**
    * Take over a stored state: its songs, position and play report. Does nothing
    * if the queue was replaced while the songs were looked up. Errors are thrown.
+   * `own`: the listener takes over another device's queue, so this tab plays it
+   * from now on, on the receiver if one is connected.
    */
-  async restore(state: PlaybackState, { autoplay }: { autoplay: boolean }) {
-    const before = this.replaced;
+  async restore(state: PlaybackState, { autoplay, own = false }: { autoplay: boolean; own?: boolean }): Promise<"restored" | "replaced" | "empty"> {
+    // A takeover also wins over a restore that is still under way.
+    const before = own ? ++this.replaced : this.replaced;
     const found = new Map<number, Track>();
     const ids = [...new Set(state.trackIds)];
     for (let i = 0; i < ids.length; i += LOOKUP_MAX) {
       for (const t of await api.lookupTracks(ids.slice(i, i + LOOKUP_MAX))) found.set(t.id, t);
     }
-    if (before !== this.replaced) return;
+    if (before !== this.replaced) return "replaced";
 
     // Songs deleted meanwhile drop out: old index -> new index.
     const at = new Map<number, number>();
@@ -1001,7 +1037,7 @@ class Player {
       const t = found.get(id);
       if (t) at.set(i, tracks.push(t) - 1);
     });
-    if (tracks.length === 0) return;
+    if (tracks.length === 0) return "empty";
     const same = at.has(state.index);
     // The current song is gone: the next one that is left, from its start.
     const index = at.get(state.index) ?? [...at].find(([old]) => old > state.index)?.[1] ?? tracks.length - 1;
@@ -1035,18 +1071,21 @@ class Player {
     this.currentTime = position;
     this.startedAt = same ? state.startedAt : new Date().toISOString();
     this.listenedMs = same ? state.listenedMs : 0;
-    this.owns = false;
+    if (own) this.takeOver();
+    else this.owns = false;
 
-    const castMayResume = state.casting && cast.enabled && cast.supported && !cast.connected;
+    const castMayResume = !own && state.casting && cast.enabled && cast.supported && !cast.connected;
     this.queueChanged();
-    if (cast.connected || castMayResume) {
+    // A takeover is a newly chosen song: nothing to wait for or adopt on the receiver.
+    const resume = !own && (cast.connected || castMayResume);
+    if (resume) {
       this.awaiting = {
         playing: state.casting ? state.playing : autoplay,
         savedAt: state.savedAt,
         timer: setTimeout(() => (this.stopAwaiting(), this.saveProgress()), CAST_RESUME_MS),
       };
     }
-    if (cast.connected) {
+    if (resume && cast.connected) {
       // The session was there before the queue: ask what the receiver plays.
       this.playing = this.wantPlay = this.castOwned = false;
       this.castResumed(await cast.running());
@@ -1056,6 +1095,7 @@ class Player {
       this.setSource(position, this.autoplaying);
     }
     this.refillRadio();
+    return "restored";
   }
 
   private stopAwaiting() {
@@ -1152,6 +1192,7 @@ class Player {
       saveQueue(store, this.queueId, this.queueState());
       saveProgress(store, this.queueId, progress);
     }
+    this.onSave?.();
   }
 
   /**
