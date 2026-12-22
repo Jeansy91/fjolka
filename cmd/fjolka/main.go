@@ -34,6 +34,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
+	"github.com/jeansy91/fjolka/internal/playback"
 	"github.com/jeansy91/fjolka/internal/playlistimport"
 	"github.com/jeansy91/fjolka/internal/playlists"
 	"github.com/jeansy91/fjolka/internal/retouch"
@@ -256,7 +257,7 @@ func run(log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Playlists: playlistStore, PlaylistImport: imports, Spotify: spotify, Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Keys: keys, Pool: pool, Version: version,
+			Library: library.New(pool), Playlists: playlistStore, PlaylistImport: imports, Spotify: spotify, Playback: playback.New(pool, library.New(pool)), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Keys: keys, Pool: pool, Version: version,
 			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies, SetupToken: setupToken,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyricsSvc,
