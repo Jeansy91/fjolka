@@ -30,9 +30,10 @@
   const route = $derived(router.route);
 
   session.init();
-  // Signing out stops the music and forgets the queue.
+  // Without a session the music stops; with one, what played before a reload comes back.
   $effect(() => {
     if (session.state !== "ready") untrack(() => player.reset());
+    else untrack(() => player.resume(session.user!.id));
   });
 </script>
 

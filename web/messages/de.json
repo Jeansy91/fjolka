@@ -1454,5 +1454,10 @@
   "pgap_hint_importing": "Das Album ist geladen und kommt in die Bibliothek.",
   "pgap_hint_failed": "Für das Album wurde kein brauchbarer Download gefunden.",
   "pgap_hint_not_found": "Das Lied ist weder in der Bibliothek noch bei MusicBrainz zu finden.",
-  "pgap_unavailable": "Noch nicht in der Bibliothek"
+  "pgap_unavailable": "Noch nicht in der Bibliothek",
+  "player_open_album": "Album „{name}“ öffnen",
+  "play_failed_next": "„{title}“ lässt sich nicht abspielen, weiter mit dem nächsten Titel",
+  "play_failed": "„{title}“ lässt sich nicht abspielen",
+  "shuffle_on": "Zufallswiedergabe einschalten",
+  "shuffle_off": "Zufallswiedergabe ausschalten"
 }

@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Playback survives a page reload.** The queue, position, shuffle and radio are kept in the browser. After reloading a playing tab the music goes on at the same spot (if the browser blocks autoplay, with the first click); a new tab or a later visit shows it paused. A running Chromecast session is taken over without restarting the song. Signing out forgets it, and a reload doesn't count as a second play or a skip.
+- **Shuffle while a playlist is running.** A button in the player bar and in "Up next" switches random order on and off; the current song keeps playing, and switching off brings the original order back.
+- **A better shuffle.** Artists and albums are spread evenly instead of playing in clumps, and songs you heard lately come later.
+- The cover in the player bar leads to the album.
 - **Published retouch image and setup guide.** The optional cover retouch service is now published as `ghcr.io/jeansy91/fjolka-retouch` for amd64 and arm64 (Raspberry Pi 5 included), with the same tags as the main image (`latest`, `edge`, `0.x`). Settings, Parental Advisory logos has a step by step guide for adding it to your compose file. See [docs/retouch.md](docs/retouch.md).
 - **Chromecast and AirPlay.** The player bar gets a cast icon when a Chromecast is on the network (Chrome, Edge, Chrome on Android; needs HTTPS) and an AirPlay icon in Safari. On a Chromecast the current song moves over at its position, the queue, radio and listening history stay in the web app, and play, pause, seek, volume, next and previous work as usual; "Playing on <device>" shows in the player bar. The receiver gets the original when the format is MP3, FLAC, AAC, Ogg or WAV and the quality is "Original", else an MP3. The Cast sender script comes from Google (`gstatic.com`) and is loaded only with the new per-device switch Settings, Playback, Chromecast (on by default); on an `http://` address a step by step guide explains the HTTPS setup. New `POST /api/cast/session` and the token routes `GET /api/cast/{token}/tracks/{id}/stream` and `/albums/{id}/cover` (HMAC-signed, 12 hours, read-only, kept out of logs); the content security policy allows `https://www.gstatic.com` for scripts. See [docs/casting.md](docs/casting.md).
 
@@ -19,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Playback stopping after one song.** On a Chromecast the end of a song was not noticed. A song that can't be played (missing or broken file) is now skipped with a note instead of stopping the queue, and skipping quickly no longer shows the player as paused.
 - **Ghost logo after retouching small covers.** On covers smaller than the 512 px model window (every 300 px cover) the fill padded the context with a mirrored copy of the logo, and the model painted that copy back next to the hole. Small windows are now scaled up to the model size instead of padded; only the masked pixels are pasted back, so everything outside the mask is still byte-identical.
 - **The retouch service found no logo on real covers.** Real logos on 300 px covers are small, soft and have no thin inner border line, so the template match and the structure check rejected them. Detection now has a second path that looks for the dark / bright / dark band layout and the regular rhythm of the lettering anywhere in the image. `retouch/tools/evaluate.py` runs the detector over a folder of covers and reports hits, misses and timing.
 

@@ -1579,6 +1579,8 @@ export const api = {
   /** A short-lived token for a Chromecast, which fetches songs and covers without our cookie. */
   castSession: () => request<{ token: string; expiresAt: string }>("POST", "/api/cast/session"),
   recordPlay: (p: PlayReport) => request<void>("POST", "/api/plays", p),
+  /** The songs of these IDs (at most 5000); unknown ones are left out. */
+  lookupTracks: (ids: number[]) => request<{ items: Track[] }>("POST", "/api/tracks/lookup", { ids }).then((r) => r.items),
 
   authStatus: () => get<AuthStatus>("/api/auth/status"),
   lyrics: (trackId: number) => get<Lyrics>(`/api/tracks/${trackId}/lyrics`),

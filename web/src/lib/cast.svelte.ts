@@ -10,6 +10,10 @@ import { api, coverUrl } from "./api";
 
 const SDK = "https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1";
 const KEY = "fjolka.cast";
+// How long a resumed session may take to tell what it plays.
+const MEDIA_WAIT_MS = 2000;
+// A media that stops this close to its end has finished.
+const END_SLACK_S = 3;
 // A token is renewed when less than this is left of its lifetime.
 const TOKEN_MARGIN_MS = 60 * 60 * 1000;
 
@@ -27,6 +31,8 @@ interface CastWindow {
 export interface CastHandlers {
   /** A session started; the player moves the current song over. */
   connected(): void;
+  /** A session came back (reload, network dropout); `info` is what the receiver plays, null if nothing. */
+  resumed(info: CastRunning | null): void;
   /** The session ended; the player continues locally. */
   disconnected(): void;
   /** The receiver's position in the loaded media, in seconds. */
@@ -54,7 +60,23 @@ export interface CastMedia {
   duration: number;
   /** Where to begin in the media. */
   start: number;
+  /** The position in the media at which the song is over, in seconds. */
+  end: number;
   autoplay: boolean;
+}
+
+/** The media a resumed session is playing. */
+export interface CastRunning {
+  /** From the media's address; null if it is not a song of ours. */
+  trackId: number | null;
+  /** A transcode that begins `start` seconds into the song. */
+  transcoded: boolean;
+  start: number;
+  /** Position in the media, in seconds. */
+  time: number;
+  state: string | null;
+  /** It played to its end. */
+  ended: boolean;
 }
 
 /** off: switched off or not possible here, loading, none: no device in sight, available: a device is there. */
@@ -107,8 +129,14 @@ class Cast {
   private controller: Sdk;
   private token: { value: string; expires: number } | null = null;
   private tokenPending: Promise<string> | null = null;
-  // The media session whose end was already reported.
-  private finishedId: number | null = null;
+  // The loaded media and what is known about its end. Every load and stop
+  // bumps the generation, so late events of an older media don't count.
+  private media: Sdk = null;
+  private mediaGen = 0;
+  private mediaLoading = false;
+  private mediaDone = true;
+  private position = 0;
+  private end = 0;
 
   /** Connects the player; call once. Starts the SDK if the person wants Chromecast. */
   attach(handlers: CastHandlers) {
@@ -155,14 +183,17 @@ class Cast {
     this.ctx.setOptions({
       receiverApplicationId: sdk.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
       autoJoinPolicy: sdk.AutoJoinPolicy.ORIGIN_SCOPED,
-      // After a reload the queue is gone, so there is nothing to continue.
-      resumeSavedSession: false,
+      // After a reload the player takes the running song over.
+      resumeSavedSession: true,
     });
     this.remote = new fw.RemotePlayer();
     this.controller = new fw.RemotePlayerController(this.remote);
     const T = fw.RemotePlayerEventType;
     this.controller.addEventListener(T.CURRENT_TIME_CHANGED, (e: { value: number }) => {
-      if (this.connected && typeof e.value === "number") this.handlers?.time(e.value);
+      if (!this.connected || typeof e.value !== "number") return;
+      // Kept to tell a finished song from a stopped one; the SDK goes back to 0 at the end.
+      if (e.value > 0 && !this.mediaLoading) this.position = e.value;
+      this.handlers?.time(e.value);
     });
     this.controller.addEventListener(T.PLAYER_STATE_CHANGED, () => this.onPlayerState());
     this.controller.addEventListener(T.VOLUME_LEVEL_CHANGED, (e: { value: number }) => {
@@ -171,7 +202,8 @@ class Cast {
     this.ctx.addEventListener(fw.CastContextEventType.CAST_STATE_CHANGED, (e: { castState: string }) => this.onCastState(e.castState));
     this.ctx.addEventListener(fw.CastContextEventType.SESSION_STATE_CHANGED, (e: { sessionState: string }) => {
       const S = fw.SessionState;
-      if (e.sessionState === S.SESSION_STARTED || e.sessionState === S.SESSION_RESUMED) this.onConnected();
+      if (e.sessionState === S.SESSION_STARTED) this.onConnected();
+      else if (e.sessionState === S.SESSION_RESUMED) this.onResumed();
       else if (e.sessionState === S.SESSION_ENDING || e.sessionState === S.SESSION_ENDED) this.onDisconnected();
     });
     this.onCastState(this.ctx.getCastState());
@@ -186,14 +218,91 @@ class Cast {
   }
 
   private onConnected() {
-    const session = this.ctx.getCurrentSession();
-    this.deviceName = session?.getCastDevice?.()?.friendlyName ?? "";
+    this.begin();
+    this.forgetMedia();
+    this.handlers?.connected();
+    this.reportVolume();
+  }
+
+  private async onResumed() {
+    this.begin();
+    const info = await this.running();
+    if (!this.connected || info === undefined) return;
+    this.handlers?.resumed(info);
+    this.reportVolume();
+  }
+
+  private begin() {
+    this.deviceName = this.ctx.getCurrentSession()?.getCastDevice?.()?.friendlyName ?? "";
     this.state = "connected";
     this.active = true;
-    this.finishedId = null;
-    this.handlers?.connected();
-    const v = session?.getVolume?.();
+  }
+
+  private reportVolume() {
+    const v = this.ctx.getCurrentSession()?.getVolume?.();
     if (typeof v === "number") this.handlers?.volume(v);
+  }
+
+  private currentMedia(): Sdk {
+    const session = this.ctx?.getCurrentSession();
+    return session?.getMediaSession?.() ?? session?.getSessionObj?.()?.media?.[0] ?? null;
+  }
+
+  private forgetMedia() {
+    this.mediaGen++;
+    this.media = null;
+    this.mediaLoading = false;
+    this.mediaDone = true;
+    this.position = 0;
+  }
+
+  // Follows one media to its end. getMediaSession() forgets a media once it has
+  // an idleReason, so the object itself is asked.
+  private watch(media: Sdk, end: number) {
+    const gen = this.mediaGen;
+    this.media = media;
+    this.end = end;
+    this.mediaDone = false;
+    media?.addUpdateListener?.(() => gen === this.mediaGen && this.checkEnd(media));
+    if (media) this.checkEnd(media);
+  }
+
+  private checkEnd(media: Sdk) {
+    const reason: string | null | undefined = media.idleReason;
+    if (this.mediaDone || !this.connected || !reason) return;
+    this.mediaDone = true;
+    if (reason === "FINISHED") this.handlers?.finished();
+    else if (reason === "ERROR") this.handlers?.failed();
+  }
+
+  /**
+   * What a session we didn't load ourselves plays; follows its media from then
+   * on. Null if it plays nothing, undefined if a load of our own took over.
+   */
+  async running(): Promise<CastRunning | null | undefined> {
+    // Our own load follows its media itself.
+    if (this.mediaLoading) return undefined;
+    const gen = this.mediaGen;
+    let media = this.currentMedia();
+    // After a reload the SDK learns about the media a moment after the session.
+    for (let waited = 0; !media && this.connected && waited < MEDIA_WAIT_MS; waited += 100) {
+      await new Promise((r) => setTimeout(r, 100));
+      media = this.currentMedia();
+    }
+    if (gen !== this.mediaGen) return undefined;
+    if (!media?.media) return null;
+    const url = new URL(media.media.contentId, location.origin);
+    const id = /\/tracks\/(\d+)\/stream$/.exec(url.pathname)?.[1];
+    const start = Number(url.searchParams.get("start") ?? 0);
+    const time: number = media.getEstimatedTime?.() ?? media.currentTime ?? 0;
+    const ended = media.idleReason === "FINISHED";
+    this.forgetMedia();
+    // An end that already happened is the caller's to act on.
+    if (!media.idleReason) {
+      this.watch(media, (media.media.duration ?? 0) - start);
+      this.position = time;
+    }
+    return { trackId: id ? Number(id) : null, transcoded: url.searchParams.has("format"), start, time, state: media.playerState ?? null, ended };
   }
 
   private onDisconnected() {
@@ -210,15 +319,17 @@ class Cast {
     const s: string | null = this.remote.playerState;
     if (!s) return;
     if (s !== "IDLE") return this.handlers?.playing(s === "PLAYING" || s === "BUFFERING");
+    // A load interrupts the old media; that is not the new one going idle.
+    if (this.mediaLoading) return;
     this.handlers?.playing(false);
-    const media = this.ctx.getCurrentSession()?.getMediaSession?.();
-    if (!media || media.mediaSessionId === this.finishedId) return;
-    if (media.idleReason === "FINISHED") {
-      this.finishedId = media.mediaSessionId;
+    if (this.mediaDone) return;
+    const current = this.ctx.getCurrentSession()?.getMediaSession?.();
+    const media = current && current.mediaSessionId === this.media?.mediaSessionId ? current : this.media;
+    if (media) this.checkEnd(media);
+    // No reason given and the media gone: it finished if it was about to.
+    if (!current && !this.mediaDone && !media?.idleReason && this.position > 0 && this.end > 0 && this.position >= this.end - END_SLACK_S) {
+      this.mediaDone = true;
       this.handlers?.finished();
-    } else if (media.idleReason === "ERROR") {
-      this.finishedId = media.mediaSessionId;
-      this.handlers?.failed();
     }
   }
 
@@ -247,11 +358,14 @@ class Cast {
     return this.tokenPending;
   }
 
-  /** Plays one song on the receiver. Resolves to false if it could not be started. */
+  /** Plays one song on the receiver. Resolves to false if it could not be started (and no newer load took over). */
   async load(media: CastMedia): Promise<boolean> {
     const session = this.ctx?.getCurrentSession();
     const sdk = (window as unknown as CastWindow).chrome?.cast;
     if (!session || !sdk) return false;
+    this.forgetMedia();
+    const gen = this.mediaGen;
+    this.mediaLoading = true;
     try {
       const base = `${location.origin}/api/cast/${await this.tokenValue()}`;
       const info = new sdk.media.MediaInfo(base + media.path, media.contentType);
@@ -270,9 +384,16 @@ class Cast {
       const req = new sdk.media.LoadRequest(info);
       req.autoplay = media.autoplay;
       req.currentTime = media.start;
+      if (gen !== this.mediaGen) return true;
       const err = await session.loadMedia(req);
-      return !err;
+      if (gen !== this.mediaGen) return true;
+      this.mediaLoading = false;
+      if (err) return false;
+      this.watch(this.currentMedia(), media.end);
+      return true;
     } catch {
+      if (gen !== this.mediaGen) return true;
+      this.mediaLoading = false;
       return false;
     }
   }
@@ -299,6 +420,7 @@ class Cast {
 
   /** Stops what the receiver plays; the session stays. */
   stop() {
+    this.forgetMedia();
     if (this.connected && this.remote.isMediaLoaded) this.controller.stop();
   }
 }

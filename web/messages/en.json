@@ -1454,5 +1454,10 @@
   "pgap_hint_importing": "The album is downloaded and is being added to the library.",
   "pgap_hint_failed": "No usable download was found for the album.",
   "pgap_hint_not_found": "The song is neither in the library nor on MusicBrainz.",
-  "pgap_unavailable": "Not in the library yet"
+  "pgap_unavailable": "Not in the library yet",
+  "player_open_album": "Open album “{name}”",
+  "play_failed_next": "“{title}” can't be played, continuing with the next song",
+  "play_failed": "“{title}” can't be played",
+  "shuffle_on": "Turn shuffle on",
+  "shuffle_off": "Turn shuffle off"
 }

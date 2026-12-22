@@ -1,5 +1,6 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
+  import { player } from "../lib/player.svelte";
   import { session } from "../lib/session.svelte";
 
   let open = $state(false);
@@ -30,7 +31,7 @@
         <span class="muted">{user.username} · {user.role === "admin" ? m.role_admin() : m.role_user()}</span>
       </div>
       <a role="menuitem" href="/settings" onclick={() => (open = false)}>{m.settings()}</a>
-      <button role="menuitem" type="button" onclick={() => session.logout()}>{m.logout()}</button>
+      <button role="menuitem" type="button" onclick={() => (player.signOut(), session.logout())}>{m.logout()}</button>
     </div>
   {/if}
 </div>

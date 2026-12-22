@@ -107,7 +107,7 @@ Tests of the acquisition package use fake Prowlarr, qBittorrent and SABnzbd serv
 createdb fjolka_test   # a dedicated database: tests wipe it
 FJOLKA_TEST_DATABASE_URL=postgres://fjolka:fjolka@localhost:5432/fjolka_test \
   go test -p 1 ./...
-cd web && npm run check && npm run build
+cd web && npm run check && npm test && npm run build
 ```
 
 `-p 1` is needed because the database tests share one database.

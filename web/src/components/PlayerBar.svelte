@@ -43,7 +43,9 @@
 <footer aria-label={m.player()} style:--progress={`${progress}%`}>
   <div class="now">
     {#if track}
-      <Cover albumId={track.album.id} hasCover={track.hasCover} rev={track.coverRev} size="44px" radius="10px" />
+      <a class="cover-link" href={`/albums/${track.album.id}`} aria-label={m.player_open_album({ name: track.album.name })}>
+        <Cover albumId={track.album.id} hasCover={track.hasCover} rev={track.coverRev} size="44px" radius="10px" />
+      </a>
       <div class="meta">
         <a class="title" href={`/albums/${track.album.id}`}>{track.title}</a>
         <span class="by">
@@ -59,6 +61,18 @@
   </div>
 
   <div class="transport">
+    <button
+      type="button"
+      class="ctl"
+      class:on={player.shuffled}
+      aria-label={m.shuffle()}
+      title={player.shuffled ? m.shuffle_off() : m.shuffle_on()}
+      aria-pressed={player.shuffled}
+      disabled={!track || !!player.radio}
+      onclick={() => player.toggleShuffle()}
+    >
+      <Icon name="shuffle" size={18} />
+    </button>
     <button type="button" class="ctl" aria-label={m.previous()} disabled={!track} onclick={() => player.previous()}>
       <Icon name="prev" size={16} />
     </button>
@@ -253,6 +267,11 @@
     background: var(--fj-track);
     flex-shrink: 0;
   }
+  .cover-link {
+    display: flex;
+    flex-shrink: 0;
+    border-radius: 10px;
+  }
   .meta {
     min-width: 0;
     display: flex;
@@ -336,6 +355,9 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+  }
+  .ctl.on {
+    background: var(--fj-tint);
   }
   button:disabled {
     opacity: 0.4;

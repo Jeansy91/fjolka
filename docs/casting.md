@@ -20,7 +20,21 @@ In Chromium on an `http://` address, Settings, Playback shows a short guide for 
 
 While casting, the player bar says "Playing on <device>". Play, pause, seek, volume, next and previous work
 from the web app. The queue stays in the web app and the receiver gets one song at a time, so the web page
-has to stay open. When you stop casting, playback continues on the device at the same position.
+has to stay open. When you stop casting, playback continues on the device at the same position. A song the
+receiver can't load or play is tried once more as a transcode, then skipped.
+
+### Reloading the page
+
+The receiver keeps playing while the page reloads. The web app brings back the queue it stored in the
+browser and resumes the Cast session (`resumeSavedSession`): if the receiver plays the current song or
+another one of the queue, the app takes it over without loading it again; if the song ended meanwhile, the
+next one starts. The device itself stays silent while the session comes back; if none does within 8 seconds,
+the queue is left paused. A short network dropout only re-syncs the state; if the receiver has nothing left
+and the song had time to end, the next one starts.
+
+Only one tab drives the receiver (Web Locks, lock `fjolka.cast`). Another tab that joins the session stays
+paused and leaves the receiver alone; pressing play or choosing a song there takes the receiver over, and the
+first tab falls silent.
 
 ### Privacy
 

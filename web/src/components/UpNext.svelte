@@ -79,6 +79,18 @@
       {:else if !player.radio}
         <span class="muted small">{m.radio_off()}</span>
       {/if}
+      <button
+        type="button"
+        class="icon-btn shuffle"
+        class:on={player.shuffled}
+        aria-label={m.shuffle()}
+        title={player.shuffled ? m.shuffle_off() : m.shuffle_on()}
+        aria-pressed={player.shuffled}
+        disabled={!player.current || !!player.radio}
+        onclick={() => player.toggleShuffle()}
+      >
+        <Icon name="shuffle" />
+      </button>
       {#if onclose}
         <button type="button" class="icon-btn" aria-label={m.close()} onclick={onclose}><Icon name="close" /></button>
       {/if}
@@ -159,6 +171,13 @@
     display: flex;
     align-items: center;
     gap: 8px;
+  }
+  .shuffle.on {
+    background: var(--fj-tint);
+  }
+  .shuffle:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   h2 {
     font-size: 18px;
