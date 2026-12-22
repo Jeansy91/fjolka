@@ -42,9 +42,11 @@ type Download struct {
 	Progress    float64 `json:"progress"`
 	Speed       int64   `json:"speed"`
 	// ETA in seconds, -1 when unknown.
-	ETA         int        `json:"eta"`
-	Error       string     `json:"error,omitempty"`
-	Manual      bool       `json:"manual"`
+	ETA    int    `json:"eta"`
+	Error  string `json:"error,omitempty"`
+	Manual bool   `json:"manual"`
+	// AlbumID is the album of the release group in the library; set once imported.
+	AlbumID     int64      `json:"albumId,omitempty"`
 	CreatedAt   time.Time  `json:"createdAt"`
 	UpdatedAt   time.Time  `json:"updatedAt"`
 	CompletedAt *time.Time `json:"completedAt"`
@@ -61,7 +63,9 @@ func (d Download) Redact() Download {
 }
 
 const downloadCols = `d.id, d.release_group_mbid::text, w.title, w.artist_name, d.title, d.indexer, d.protocol, d.format, d.score, d.size,
-	d.client_name, d.status, d.progress, d.speed, d.eta, d.error, d.manual, d.created_at, d.updated_at, d.completed_at, d.client_path, d.import_summary`
+	d.client_name, d.status, d.progress, d.speed, d.eta, d.error, d.manual, d.created_at, d.updated_at, d.completed_at, d.client_path, d.import_summary,
+	CASE WHEN d.status = 'imported' THEN coalesce((SELECT a.id FROM albums a WHERE a.release_group_mbid = d.release_group_mbid
+		 ORDER BY EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id AND d.import_dir <> '' AND starts_with(t.path, d.import_dir || '/')) DESC, a.id LIMIT 1), 0) ELSE 0 END`
 
 const downloadFrom = `downloads d JOIN wanted_albums w ON w.release_group_mbid = d.release_group_mbid`
 
@@ -76,7 +80,7 @@ func scanDownloadWith(row pgx.Row, extra ...any) (Download, error) {
 	var d Download
 	var summary []byte
 	err := row.Scan(append([]any{&d.ID, &d.MBID, &d.Album, &d.Artist, &d.Title, &d.Indexer, &d.Protocol, &d.Format, &d.Score, &d.Size,
-		&d.Client, &d.Status, &d.Progress, &d.Speed, &d.ETA, &d.Error, &d.Manual, &d.CreatedAt, &d.UpdatedAt, &d.CompletedAt, &d.Path, &summary}, extra...)...)
+		&d.Client, &d.Status, &d.Progress, &d.Speed, &d.ETA, &d.Error, &d.Manual, &d.CreatedAt, &d.UpdatedAt, &d.CompletedAt, &d.Path, &summary, &d.AlbumID}, extra...)...)
 	if len(summary) > 0 {
 		d.Summary = &ImportSummary{}
 		if json.Unmarshal(summary, d.Summary) != nil {
@@ -123,7 +127,7 @@ func downloadStatuses(filter string) ([]string, bool) {
 	case "":
 		return nil, true
 	case "active":
-		return []string{"queued", "downloading", "completed", "importing", "import_blocked"}, true
+		return []string{"queued", "downloading", "completed", "importing", "import_blocked", "set_aside"}, true
 	case "failed":
 		return []string{"failed"}, true
 	case "done":
@@ -146,9 +150,9 @@ func (s *Service) DownloadsPage(ctx context.Context, o DownloadOptions) (Paged[D
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+downloadCols+`, count(*) OVER() FROM `+downloadFrom+`
 		 WHERE ($1 = 0 OR w.requested_by = $1)
-		   AND (d.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked') OR d.updated_at > $2)
+		   AND (d.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked', 'set_aside') OR d.updated_at > $2)
 		   AND ($5::text[] IS NULL OR d.status = ANY($5))
-		 ORDER BY (d.status IN ('queued', 'downloading')) DESC, (d.status IN ('completed', 'importing', 'import_blocked')) DESC, d.updated_at DESC, d.id DESC
+		 ORDER BY (d.status IN ('queued', 'downloading')) DESC, (d.status IN ('completed', 'importing', 'import_blocked', 'set_aside')) DESC, d.updated_at DESC, d.id DESC
 		 LIMIT $3 OFFSET $4`, o.UserID, s.now().Add(-7*24*time.Hour), p.sqlLimit(), p.offset, statuses)
 	if err != nil {
 		return Paged[Download]{}, err
@@ -176,7 +180,8 @@ const maxFailures = 3
 
 // CancelDownload stops a download: it is removed from its client (with the files
 // if deleteFiles is set), the release is blocklisted for the album and the
-// album waits (status failed) until an admin retries.
+// album waits (status failed) until an admin retries; releases set aside for it
+// are dropped. Cancelling a set aside release only drops that one.
 func (s *Service) CancelDownload(ctx context.Context, id int64, deleteFiles bool) error {
 	d, ref, clientID, err := s.downloadRef(ctx, id)
 	if err != nil {
@@ -188,21 +193,41 @@ func (s *Service) CancelDownload(ctx context.Context, id int64, deleteFiles bool
 	if d.Status == DownloadFailed {
 		return nil
 	}
-	s.removeFromClient(ctx, clientID, ref, deleteFiles)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
-	if _, err := tx.Exec(ctx, `UPDATE downloads SET status = 'failed', error = 'cancelled', speed = 0, eta = -1, updated_at = $2 WHERE id = $1`, id, s.now()); err != nil {
+	aside := d.Status == DownloadSetAside
+	reason, from := "cancelled", []string{DownloadQueued, DownloadDownloading, DownloadCompleted, DownloadImportBlocked}
+	if aside {
+		reason, from = errMisfit, []string{DownloadSetAside}
+	}
+	tag, err := tx.Exec(ctx, `UPDATE downloads SET status = 'failed', error = $3, speed = 0, eta = -1, updated_at = $2 WHERE id = $1 AND status = ANY($4)`,
+		id, s.now(), reason, from)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE wanted_albums SET status = 'failed', status_detail = 'cancelled', status_changed_at = $2
-		 WHERE release_group_mbid = $1 AND status IN ('downloading', 'searching', 'wanted')`, d.MBID, s.now()); err != nil {
+	if tag.RowsAffected() == 0 { // it moved on meanwhile
+		return ErrNotCancellable
+	}
+	var dropped []clientItem
+	if !aside {
+		if _, err := tx.Exec(ctx, `
+			UPDATE wanted_albums SET status = 'failed', status_detail = 'cancelled', status_changed_at = $2
+			 WHERE release_group_mbid = $1 AND status IN ('downloading', 'searching', 'wanted')`, d.MBID, s.now()); err != nil {
+			return err
+		}
+		if dropped, err = s.dropSetAside(ctx, tx, d.MBID); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	s.removeFromClient(ctx, clientID, ref, deleteFiles)
+	s.removeDropped(ctx, dropped)
+	return nil
 }
 
 // downloadRef loads a download with its client reference.
@@ -238,7 +263,8 @@ func (s *Service) removeFromClient(ctx context.Context, clientID *int64, ref str
 }
 
 // Retry searches a wanted album again right away. With clearBlocklist the
-// releases that failed before may be picked again.
+// releases that failed before may be picked again; those that didn't fit or
+// were discarded stay blocked (an admin can still take them by hand).
 func (s *Service) Retry(ctx context.Context, mbid string, clearBlocklist bool) error {
 	mbid, err := NormalizeID(mbid)
 	if err != nil {
@@ -263,7 +289,7 @@ func (s *Service) Retry(ctx context.Context, mbid string, clearBlocklist bool) e
 		return ErrActiveDownload
 	}
 	if clearBlocklist {
-		if _, err := tx.Exec(ctx, `DELETE FROM downloads WHERE release_group_mbid = $1 AND status = 'failed'`, mbid); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM downloads WHERE release_group_mbid = $1 AND status = 'failed' AND error NOT IN ($2, $3)`, mbid, errMisfit, errDiscarded); err != nil {
 			return err
 		}
 	}
@@ -405,7 +431,7 @@ func (s *Service) pollClient(ctx context.Context, clientID int64, items []active
 			eta := int(min(it.ETA, 1<<30))
 			if _, err := s.pool.Exec(ctx, `
 				UPDATE downloads SET status = $2, progress = $3, speed = $4, eta = $5, client_ref = CASE WHEN client_ref = '' THEN $6 ELSE client_ref END, updated_at = $7
-				 WHERE id = $1`, a.id, status, float32(it.Progress), it.Speed, eta, it.Ref, s.now()); err != nil {
+				 WHERE id = $1 AND status IN ('queued', 'downloading')`, a.id, status, float32(it.Progress), it.Speed, eta, it.Ref, s.now()); err != nil {
 				return open, err
 			}
 		}
@@ -418,7 +444,7 @@ func tagFor(id int64) string { return "fjolka-" + strconv.FormatInt(id, 10) }
 func (s *Service) downloadCompleted(ctx context.Context, a activeRef, it downloadclient.Item) {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE downloads SET status = 'completed', progress = 1, speed = 0, eta = 0, client_path = $2,
-		       client_ref = CASE WHEN client_ref = '' THEN $3 ELSE client_ref END, completed_at = $4, updated_at = $4 WHERE id = $1`,
+		       client_ref = CASE WHEN client_ref = '' THEN $3 ELSE client_ref END, completed_at = $4, updated_at = $4 WHERE id = $1 AND status IN ('queued', 'downloading')`,
 		a.id, it.Path, it.Ref, s.now())
 	if err != nil {
 		s.log.Warn("record finished download", "err", err)
@@ -428,20 +454,25 @@ func (s *Service) downloadCompleted(ctx context.Context, a activeRef, it downloa
 }
 
 // downloadFailed blocklists the release and sends the album back to the
-// search, unless it failed too often already.
-func (s *Service) downloadFailed(ctx context.Context, a activeRef, reason string) {
+// search, unless it failed too often already; then a release set aside goes to
+// an admin. Releases that didn't fit or were discarded don't count as failures.
+// It reports whether the download was still unfinished and is failed now.
+func (s *Service) downloadFailed(ctx context.Context, a activeRef, reason string) bool {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return
+		return false
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	now := s.now()
-	if _, err := tx.Exec(ctx, `UPDATE downloads SET status = 'failed', error = $2, speed = 0, eta = -1, updated_at = $3 WHERE id = $1`, a.id, reason, now); err != nil {
-		return
+	tag, err := tx.Exec(ctx, `UPDATE downloads SET status = 'failed', error = $2, speed = 0, eta = -1, updated_at = $3
+		 WHERE id = $1 AND status IN ('queued', 'downloading', 'import_blocked')`, a.id, reason, now)
+	if err != nil || tag.RowsAffected() == 0 {
+		return false
 	}
 	var failures int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM downloads WHERE release_group_mbid = $1 AND status = 'failed' AND error <> 'cancelled'`, a.mbid).Scan(&failures); err != nil {
-		return
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM downloads WHERE release_group_mbid = $1 AND status = 'failed' AND error NOT IN ('cancelled', $2, $3)`,
+		a.mbid, errMisfit, errDiscarded).Scan(&failures); err != nil {
+		return false
 	}
 	status, detail := "wanted", "download_failed"
 	if failures >= maxFailures {
@@ -449,25 +480,41 @@ func (s *Service) downloadFailed(ctx context.Context, a activeRef, reason string
 	}
 	var upgrade bool
 	if err := tx.QueryRow(ctx, `SELECT upgrade FROM wanted_albums WHERE release_group_mbid = $1`, a.mbid).Scan(&upgrade); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return
+		return false
 	}
-	if upgrade && status == "failed" {
+	var dropped []clientItem
+	promoted := false
+	switch {
+	case status == "failed" && upgrade:
 		// The album is in the library; a failed upgrade is no reason to show it as failed.
 		if _, err := tx.Exec(ctx, `
 			UPDATE wanted_albums SET status = 'imported', upgrade = false, status_detail = 'upgrade_none', search_attempts = 0, next_search_at = NULL,
 			       upgrade_retry_at = $2, status_changed_at = $3
 			 WHERE release_group_mbid = $1 AND status IN ('downloading', 'wanted', 'searching')`, a.mbid, now.Add(upgradeRest), now); err != nil {
-			return
+			return false
 		}
-	} else if _, err := tx.Exec(ctx, `
-		UPDATE wanted_albums SET status = $2, status_detail = $3, next_search_at = $4, status_changed_at = $4
-		 WHERE release_group_mbid = $1 AND status IN ('downloading', 'wanted', 'searching')`, a.mbid, status, detail, now); err != nil {
-		return
+		if dropped, err = s.dropSetAside(ctx, tx, a.mbid); err != nil {
+			return false
+		}
+	case status == "failed":
+		if promoted, dropped, err = s.promoteSetAside(ctx, tx, a.mbid); err != nil {
+			return false
+		}
+	}
+	if !promoted && !(status == "failed" && upgrade) {
+		if _, err := tx.Exec(ctx, `
+			UPDATE wanted_albums SET status = $2, status_detail = $3, next_search_at = $4, status_changed_at = $4
+			 WHERE release_group_mbid = $1 AND status IN ('downloading', 'wanted', 'searching')`, a.mbid, status, detail, now); err != nil {
+			return false
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return
+		return false
 	}
+	s.removeDropped(ctx, dropped)
+	s.wakeSearch()
 	s.log.Warn("download failed", "id", a.id, "reason", reason, "failures", failures)
+	return true
 }
 
 func (s *Service) noteClientDown(id int64, err error) {
@@ -491,10 +538,10 @@ func (s *Service) noteClientUp(id int64) {
 	}
 }
 
-// removeActiveAtClients takes an album's unfinished downloads out of their
-// clients, with the partial files; used when an album leaves the wanted list.
+// removeActiveAtClients takes an album's unfinished and set aside downloads out
+// of their clients, with their files; used when an album leaves the wanted list.
 func (s *Service) removeActiveAtClients(ctx context.Context, mbid string) {
-	rows, err := s.pool.Query(ctx, `SELECT client_id, client_ref FROM downloads WHERE release_group_mbid = $1 AND status IN ('queued', 'downloading')`, mbid)
+	rows, err := s.pool.Query(ctx, `SELECT client_id, client_ref FROM downloads WHERE release_group_mbid = $1 AND status IN ('queued', 'downloading', 'set_aside')`, mbid)
 	if err != nil {
 		return
 	}

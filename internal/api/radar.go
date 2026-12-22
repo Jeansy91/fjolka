@@ -72,7 +72,7 @@ func (s *Server) arrivals(w http.ResponseWriter, r *http.Request) {
 
 // releaseSettings are the settings for the release check and upgrades (admin).
 //
-//	GET /api/settings/releases → {"checkHours", "autoEps", "upgradeLibrary"}
+//	GET /api/settings/releases → {"checkHours", "autoEps", "upgradeLibrary", "parallelSearches"}
 func (s *Server) releaseSettings(w http.ResponseWriter, r *http.Request) {
 	cfg, err := s.acq.ReleaseSettings(r.Context())
 	if err != nil {
@@ -85,7 +85,7 @@ func (s *Server) releaseSettings(w http.ResponseWriter, r *http.Request) {
 
 // setReleaseSettings changes them; fields that are missing stay as they are.
 //
-//	PUT /api/settings/releases {"checkHours", "autoEps", "upgradeLibrary"}
+//	PUT /api/settings/releases {"checkHours", "autoEps", "upgradeLibrary", "parallelSearches"}
 func (s *Server) setReleaseSettings(w http.ResponseWriter, r *http.Request) {
 	var in acquisition.ReleaseInput
 	if !decode(w, r, &in) {

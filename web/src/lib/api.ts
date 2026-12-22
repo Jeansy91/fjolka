@@ -920,10 +920,11 @@ export type WantedDetail =
   | "send_failed"
   | "not_configured"
   | "download_failed"
+  | "trying_next"
   | "upgrade_none"
   | "cancelled";
 
-export type DownloadStatus = "queued" | "downloading" | "completed" | "importing" | "import_blocked" | "failed" | "imported";
+export type DownloadStatus = "queued" | "downloading" | "completed" | "importing" | "import_blocked" | "set_aside" | "failed" | "imported";
 
 /** The current download of a wanted album, as everybody sees it. */
 export interface WantedDownload {
@@ -945,6 +946,8 @@ export interface Download {
   mbid: string;
   album: string;
   artist: string;
+  /** The library album of the release group (imported downloads only). */
+  albumId?: number;
   title?: string;
   indexer?: string;
   protocol: "torrent" | "usenet";
@@ -1238,6 +1241,8 @@ export interface ReleaseSettings {
   checkHours: number;
   autoEps: boolean;
   upgradeLibrary: boolean;
+  /** How many wished albums are searched at the same time (1 to 10). */
+  parallelSearches: number;
 }
 
 export interface UpgradeState {

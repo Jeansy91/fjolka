@@ -392,21 +392,35 @@ func (s *Service) Remove(ctx context.Context, who Actor, id int64) error {
 			return err
 		}
 	}
+	var aside []clientItem
 	if status == RequestApproved && kind == KindAlbum && group != nil {
-		if _, err := tx.Exec(ctx, `
+		// Releases set aside go with the album, out of their clients too.
+		items, err := clientItems(tx.Query(ctx, `SELECT client_id, client_ref FROM downloads WHERE release_group_mbid = $1::uuid AND status = 'set_aside'`, *group))
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `
 			DELETE FROM wanted_albums w
 			 WHERE w.release_group_mbid = $1::uuid AND w.source = 'request' AND NOT w.upgrade
 			   AND w.status IN ('wanted', 'searching', 'failed') AND w.requested_by = $2
 			   AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.kind = 'album' AND r.status = 'approved'
-			                    AND r.removed_at IS NULL AND r.release_group_mbid = w.release_group_mbid)`, *group, owner); err != nil {
+			                    AND r.removed_at IS NULL AND r.release_group_mbid = w.release_group_mbid)`, *group, owner)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() > 0 {
+			aside = items
 		}
 	}
 	// Hidden wishes that no longer count towards any quota can go.
 	if _, err := tx.Exec(ctx, `DELETE FROM requests WHERE removed_at IS NOT NULL AND created_at <= $1`, s.now().Add(-QuotaWindow)); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.removeDropped(ctx, aside)
+	return nil
 }
 
 // RemoveDone removes the person's finished wishes: rejected and cancelled

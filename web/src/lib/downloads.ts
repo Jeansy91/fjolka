@@ -86,6 +86,7 @@ export const downloadStatusText: Record<DownloadStatus, () => string> = {
   completed: () => m.dl_s_completed(),
   importing: () => m.dl_s_importing(),
   import_blocked: () => m.dl_s_import_blocked(),
+  set_aside: () => m.dl_s_set_aside(),
   failed: () => m.dl_s_failed(),
   imported: () => m.dl_s_imported(),
 };
@@ -95,6 +96,10 @@ export type Tone = "ok" | "info" | "wait" | "muted";
 /** The chip of a wanted album: what is happening with it. Admins see that an import needs them; members only that it is being imported. */
 export function wantedChip(w: WantedAlbum, admin = false): { tone: Tone; label: string } {
   const d = w.download;
+  // A release didn't fit: say so rather than that the wish is merely open.
+  if (w.detail === "trying_next" && (w.status === "wanted" || w.status === "searching") && (!d || d.status === "set_aside" || d.status === "failed")) {
+    return { tone: "wait", label: m.dl_s_trying_next() };
+  }
   if (w.upgrade && w.status === "wanted" && !d) return { tone: "info", label: m.dl_s_upgrade() };
   if (d && w.status !== "failed") {
     switch (d.status) {
@@ -193,6 +198,10 @@ export function importReasonText(r: ImportReason): string {
       return m.imp_r_wrong_release();
     case "bad_template":
       return m.imp_r_bad_template({ detail: r.detail ?? "" });
+    case "fewer_tracks": {
+      const [old = "?", now = "?"] = (r.detail ?? "").split(">");
+      return m.imp_r_fewer_tracks({ old, new: now });
+    }
     case "not_better":
       return m.imp_r_not_better({ detail: (r.detail ?? "").split(">").map(formatLabel).join(" → ") });
     case "upgrade_unsafe":

@@ -15,10 +15,14 @@ const (
 	SettingReleaseHours   = "releases.check_hours"
 	SettingReleaseEPs     = "releases.auto_eps"
 	SettingUpgradeLibrary = "upgrades.library"
+	SettingParallel       = "search.parallel"
 
 	DefaultReleaseHours = 24
 	MinReleaseHours     = 6
 	MaxReleaseHours     = 168
+
+	DefaultParallelSearches = 3
+	MaxParallelSearches     = 10
 )
 
 // ReleaseSettings are the admin's settings for new releases and upgrades.
@@ -30,11 +34,14 @@ type ReleaseSettings struct {
 	// UpgradeLibrary also looks for better copies of albums that were in the
 	// library before Fjolka imported anything (needs a profile with upgrades on).
 	UpgradeLibrary bool `json:"upgradeLibrary"`
+	// ParallelSearches is how many wanted albums are searched at Prowlarr at
+	// the same time (1 to MaxParallelSearches).
+	ParallelSearches int `json:"parallelSearches"`
 }
 
 // ReleaseSettings reads the settings; missing ones have their defaults.
 func (s *Service) ReleaseSettings(ctx context.Context) (ReleaseSettings, error) {
-	out := ReleaseSettings{CheckHours: DefaultReleaseHours}
+	out := ReleaseSettings{CheckHours: DefaultReleaseHours, ParallelSearches: DefaultParallelSearches}
 	h, err := s.settings.Get(ctx, SettingReleaseHours, strconv.Itoa(DefaultReleaseHours))
 	if err != nil {
 		return out, err
@@ -51,14 +58,22 @@ func (s *Service) ReleaseSettings(ctx context.Context) (ReleaseSettings, error) 
 		return out, err
 	}
 	out.AutoEPs, out.UpgradeLibrary = eps == "1", lib == "1"
+	par, err := s.settings.Get(ctx, SettingParallel, strconv.Itoa(DefaultParallelSearches))
+	if err != nil {
+		return out, err
+	}
+	if n, err := strconv.Atoi(par); err == nil && n >= 1 && n <= MaxParallelSearches {
+		out.ParallelSearches = n
+	}
 	return out, nil
 }
 
 // ReleaseInput changes the settings; nil fields stay as they are.
 type ReleaseInput struct {
-	CheckHours     *int  `json:"checkHours"`
-	AutoEPs        *bool `json:"autoEps"`
-	UpgradeLibrary *bool `json:"upgradeLibrary"`
+	CheckHours       *int  `json:"checkHours"`
+	AutoEPs          *bool `json:"autoEps"`
+	UpgradeLibrary   *bool `json:"upgradeLibrary"`
+	ParallelSearches *int  `json:"parallelSearches"`
 }
 
 func flag(b bool) string {
@@ -73,6 +88,9 @@ func (s *Service) SetReleaseSettings(ctx context.Context, in ReleaseInput) (Rele
 	if in.CheckHours != nil && (*in.CheckHours < MinReleaseHours || *in.CheckHours > MaxReleaseHours) {
 		return ReleaseSettings{}, ErrBadSettings
 	}
+	if in.ParallelSearches != nil && (*in.ParallelSearches < 1 || *in.ParallelSearches > MaxParallelSearches) {
+		return ReleaseSettings{}, ErrBadSettings
+	}
 	var err error
 	if in.CheckHours != nil {
 		err = errors.Join(err, s.settings.Set(ctx, SettingReleaseHours, strconv.Itoa(*in.CheckHours)))
@@ -83,9 +101,13 @@ func (s *Service) SetReleaseSettings(ctx context.Context, in ReleaseInput) (Rele
 	if in.UpgradeLibrary != nil {
 		err = errors.Join(err, s.settings.Set(ctx, SettingUpgradeLibrary, flag(*in.UpgradeLibrary)))
 	}
+	if in.ParallelSearches != nil {
+		err = errors.Join(err, s.settings.Set(ctx, SettingParallel, strconv.Itoa(*in.ParallelSearches)))
+	}
 	if err != nil {
 		return ReleaseSettings{}, err
 	}
+	s.wakeSearch()
 	s.KickReleases()
 	return s.ReleaseSettings(ctx)
 }
