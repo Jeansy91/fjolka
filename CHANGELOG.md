@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **The search filters match the field itself.** On the search page, Albums only finds album titles and Songs only song titles (Artists already matched names only), in the library and in the search on MusicBrainz below it. "All", the search box and the Subsonic API still match title, artist and album, with title matches first; "Show all" appears only when the filter has more to show. Migration `0026` adds the title keys, which are filled for existing libraries on the first start. `GET /api/acquisition/search` has a new `type` parameter.
 - The retouch service uses Python 3.14, and `compose.yaml` pulls the published image (`FJOLKA_RETOUCH_TAG`, default `latest`) instead of building it.
 - CI builds and tests the retouch image on every pull request and scans it with Trivy.
 - Image builds in CI fetch current system packages at least once a day. The build cache used to keep old Alpine and Debian packages, so security fixes did not reach the images until the base image changed.

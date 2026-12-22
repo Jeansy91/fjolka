@@ -2,6 +2,7 @@
   import { m } from "../lib/paraglide/messages.js";
   import { api, releaseCoverUrl, type AcqRequest, type AcqSearch, type AcqSongHit } from "../lib/api";
   import { duration } from "../lib/format";
+  import { matchesTitle } from "../lib/match";
   import { requests } from "../lib/requests.svelte";
   import { session } from "../lib/session.svelte";
   import { searchPath, type SearchType } from "../lib/router.svelte";
@@ -45,6 +46,7 @@
   const online = $derived(requests.info?.online ?? true);
 
   let result = $state<AcqSearch | null>(null);
+  const apiType = { artists: "artists", albums: "albums", songs: "tracks" } as const;
   let loading = $state(false);
 
   $effect(() => {
@@ -58,7 +60,7 @@
     result = null;
     loading = true;
     api
-      .acqSearch(text, type === "all" ? 8 : 10, { songs: true, signal: ctrl.signal })
+      .acqSearch(text, type === "all" ? 8 : 10, type === "all" ? { songs: true, signal: ctrl.signal } : { type: apiType[type], signal: ctrl.signal })
       .then((r) => {
         result = r;
         loading = false;
@@ -82,6 +84,10 @@
   const albums = $derived(type === "all" || type === "albums" ? (overview ? foundAlbums.slice(0, 6) : foundAlbums) : []);
   const songs = $derived(type === "all" || type === "songs" ? (overview ? foundSongs.slice(0, 5) : foundSongs) : []);
   const total = $derived(artists.length + albums.length + songs.length);
+
+  // The albums and songs chips only match titles, so "Show all" needs more
+  // title matches than the overview shows.
+  const titleMatches = (list: { title: string }[]) => list.filter((x) => matchesTitle(q, x.title)).length;
 
   $effect(() => {
     busy = !ready || loading;
@@ -167,7 +173,7 @@
 
       {#if albums.length}
         <section>
-          {@render sub("albums", m.search_albums(), foundAlbums.length > albums.length)}
+          {@render sub("albums", m.search_albums(), titleMatches(foundAlbums) > albums.length)}
           <div class={overview ? "tile-row" : "album-grid"}>
             {#each albums as album (album.mbid)}
               <ReleaseCard {album} showArtist {online} onchange={(s) => (album.status = s)} />
@@ -178,7 +184,7 @@
 
       {#if songs.length}
         <section>
-          {@render sub("songs", m.search_tracks(), foundSongs.length > songs.length)}
+          {@render sub("songs", m.search_tracks(), titleMatches(foundSongs) > songs.length)}
           <ul class="card rows">
             {#each songs as s (s.mbid)}
               {@const album = s.album}

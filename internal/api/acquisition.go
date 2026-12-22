@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jeansy91/fjolka/internal/acquisition"
+	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/logsafe"
 )
 
@@ -148,9 +149,10 @@ func (s *Server) acquisitionInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 // acquisitionSearch searches MusicBrainz for artists and albums, and with
-// songs=1 for songs too.
+// songs=1 for songs too. With type (artists, albums, tracks) only that kind is
+// searched, albums and songs by their title only.
 //
-//	GET /api/acquisition/search?q=&limit=&songs=1
+//	GET /api/acquisition/search?q=&limit=&songs=1&type=
 func (s *Server) acquisitionSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	if len(q) > 200 {
@@ -161,7 +163,14 @@ func (s *Server) acquisitionSearch(w http.ResponseWriter, r *http.Request) {
 	if limit == 0 {
 		limit = 8
 	}
-	res, err := s.acq.Search(r.Context(), q, acquisition.SearchOptions{Limit: limit, Songs: r.URL.Query().Get("songs") == "1"})
+	kind := r.URL.Query().Get("type")
+	switch kind {
+	case "", library.SearchArtists, library.SearchAlbums, library.SearchTracks:
+	default:
+		writeError(w, http.StatusBadRequest, "unknown type")
+		return
+	}
+	res, err := s.acq.Search(r.Context(), q, acquisition.SearchOptions{Limit: limit, Songs: r.URL.Query().Get("songs") == "1", Kind: kind})
 	if err != nil {
 		s.acqFail(w, r, err)
 		return
