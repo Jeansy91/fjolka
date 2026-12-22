@@ -187,6 +187,10 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Part of the cache key of the package upgrade layer. Without it the build
+      # cache keeps old system packages and security fixes never arrive.
+      - id: packages
+        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -201,6 +205,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          build-args: PACKAGES_DATE=${{ steps.packages.outputs.date }}
           platforms: linux/amd64
           load: true
           push: false
@@ -251,7 +256,9 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: VERSION=${{ steps.meta.outputs.version }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            PACKAGES_DATE=${{ steps.packages.outputs.date }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
@@ -288,6 +295,10 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Part of the cache key of the package upgrade layer. Without it the build
+      # cache keeps old system packages and security fixes never arrive.
+      - id: packages
+        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -303,6 +314,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: retouch
+          build-args: PACKAGES_DATE=${{ steps.packages.outputs.date }}
           target: test
           platforms: linux/amd64
           push: false
@@ -312,6 +324,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: retouch
+          build-args: PACKAGES_DATE=${{ steps.packages.outputs.date }}
           platforms: linux/amd64
           load: true
           push: false
@@ -358,6 +371,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: retouch
+          build-args: PACKAGES_DATE=${{ steps.packages.outputs.date }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
