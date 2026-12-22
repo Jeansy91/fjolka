@@ -329,7 +329,7 @@ func TestBrowseSearchStream(t *testing.T) {
 // broad and puts title matches first.
 func TestSearchByTitle(t *testing.T) {
 	var lib *library.Library
-	srv, pool := setupWith(t, func(d *Deps, pool *pgxpool.Pool, _ *slog.Logger) {
+	srv, pool := setupWith(t, func(d *Deps, _ *pgxpool.Pool, _ *slog.Logger) {
 		lib = d.Library
 		for dir, tags := range map[string][3]string{
 			"a": {"Nights at the Café", "Zed", "Harbour"},
