@@ -23,10 +23,11 @@ COPY internal/ internal/
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/fjolka ./cmd/fjolka
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
 # ffmpeg converts formats the browser can't play and lowers the bitrate
 # for mobile listening.
-# apk upgrade pulls security fixes the base image does not have yet.
+# apk upgrade pulls security fixes the base image does not have yet. CI rebuilds this
+# stage without cache (no-cache-filters: runtime), so new fixes are always picked up.
 RUN apk upgrade --no-cache \
  && apk add --no-cache ca-certificates tzdata ffmpeg \
  && adduser -D -H -u 1000 fjolka \

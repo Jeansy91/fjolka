@@ -9,6 +9,7 @@ ENV PYTHONUNBUFFERED=1 \
     FJOLKA_RETOUCH_MODEL_DIR=/models
 
 # Debian security updates that are newer than the pinned base image (Trivy flags them).
+# CI rebuilds this stage without cache (no-cache-filters: base).
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
