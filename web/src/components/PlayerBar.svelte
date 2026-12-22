@@ -1,6 +1,6 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import DevicePicker from "./DevicePicker.svelte";
+  import { devices } from "../lib/devices.svelte";
   import { player } from "../lib/player.svelte";
   import { duration } from "../lib/format";
   import Cover from "./Cover.svelte";
@@ -11,21 +11,26 @@
   import UpNext from "./UpNext.svelte";
 
   import LyricsPanel from "./LyricsPanel.svelte";
+  import DevicePicker from "./DevicePicker.svelte";
 
-  // Queue and lyrics share the space above the player; one at a time.
-  let queueOpen = $state(false);
-  let lyricsOpen = $state(false);
-  let pickerOpen = $state(false);
+  // Queue, lyrics and devices share the space above the player; one at a time.
+  let panel = $state<"queue" | "lyrics" | "devices" | null>(null);
+  const toggle = (which: "queue" | "lyrics" | "devices") => (panel = panel === which ? null : which);
 
   const track = $derived(player.current);
   const progress = $derived(player.duration > 0 ? (player.currentTime / player.duration) * 100 : 0);
 
   const device = $derived(player.outputName || m.cast_device_fallback());
 
+  // What plays somewhere else is only news while this device is quiet.
+  const elsewhere = $derived(player.playing || player.casting || player.airplayActive ? undefined : devices.elsewhere);
+  const devicesOn = $derived(player.casting || !!devices.elsewhere);
+
   // Space toggles playback unless the user is typing or on a control.
   function onKeydown(e: KeyboardEvent) {
-    if (e.key === "Escape") queueOpen = lyricsOpen = false;
     const t = e.target as HTMLElement;
+    // A dialog on top (adding a device) closes by itself; the panel below stays.
+    if (e.key === "Escape" && !t.closest("dialog")) panel = null;
     if (e.code !== "Space" || t.closest("input, textarea, button, a, dialog, [contenteditable]")) return;
     e.preventDefault();
     player.toggle();
@@ -100,13 +105,13 @@
     <button
       type="button"
       class="queue-btn mobile-only"
-      class:on={player.casting}
-      aria-label={m.scast_open()}
-      title={m.scast_open()}
-      aria-haspopup="dialog"
-      onclick={() => (pickerOpen = true)}
+      class:on={devicesOn || panel === "devices"}
+      aria-label={m.devices()}
+      title={m.devices()}
+      aria-expanded={panel === "devices"}
+      onclick={() => toggle("devices")}
     >
-      <Icon name="cast" />
+      <Icon name="devices" />
     </button>
     {#if player.airplayAvailable}
       <button
@@ -123,22 +128,22 @@
     <button
       type="button"
       class="queue-btn mobile-only"
-      class:on={lyricsOpen}
+      class:on={panel === "lyrics"}
       aria-label={m.lyrics()}
       title={m.lyrics()}
-      aria-expanded={lyricsOpen}
-      onclick={() => ((lyricsOpen = !lyricsOpen), (queueOpen = false))}
+      aria-expanded={panel === "lyrics"}
+      onclick={() => toggle("lyrics")}
     >
       <Icon name="mic" />
     </button>
     <button
       type="button"
       class="queue-btn mobile-only"
-      class:on={queueOpen}
+      class:on={panel === "queue"}
       aria-label={m.queue()}
       title={m.queue()}
-      aria-expanded={queueOpen}
-      onclick={() => ((queueOpen = !queueOpen), (lyricsOpen = false))}
+      aria-expanded={panel === "queue"}
+      onclick={() => toggle("queue")}
     >
       <Icon name="queue" />
     </button>
@@ -149,39 +154,42 @@
       <span class="output " title={m.cast_playing_on({ device })}><Icon name="cast" size={13} /><span>{m.cast_playing_on({ device })}</span></span>
     {:else if player.airplayActive}
       <span class="output " title={m.airplay_playing()}><Icon name="airplay" size={13} /><span>{m.airplay_playing()}</span></span>
+    {:else if elsewhere}
+      {@const text = m.devices_playing_on({ device: elsewhere.name })}
+      <button type="button" class="output remote" title={text} onclick={() => (panel = "devices")}><Icon name="devices" size={13} /><span>{text}</span></button>
     {/if}
     <button
       type="button"
       class="queue-btn "
-      class:on={lyricsOpen}
+      class:on={panel === "lyrics"}
       aria-label={m.lyrics()}
       title={m.lyrics()}
-      aria-expanded={lyricsOpen}
-      onclick={() => ((lyricsOpen = !lyricsOpen), (queueOpen = false))}
+      aria-expanded={panel === "lyrics"}
+      onclick={() => toggle("lyrics")}
     >
       <Icon name="mic" />
     </button>
     <button
       type="button"
       class="queue-btn "
-      class:on={queueOpen}
+      class:on={panel === "queue"}
       aria-label={m.queue()}
       title={m.queue()}
-      aria-expanded={queueOpen}
-      onclick={() => ((queueOpen = !queueOpen), (lyricsOpen = false))}
+      aria-expanded={panel === "queue"}
+      onclick={() => toggle("queue")}
     >
       <Icon name="queue" />
     </button>
     <button
       type="button"
       class="queue-btn"
-      class:on={player.casting}
-      aria-label={m.scast_open()}
-      title={m.scast_open()}
-      aria-haspopup="dialog"
-      onclick={() => (pickerOpen = true)}
+      class:on={devicesOn || panel === "devices"}
+      aria-label={m.devices()}
+      title={m.devices()}
+      aria-expanded={panel === "devices"}
+      onclick={() => toggle("devices")}
     >
-      <Icon name="cast" />
+      <Icon name="devices" />
     </button>
     {#if player.airplayAvailable}
       <button
@@ -197,7 +205,7 @@
     {/if}
     {#if player.radio}
       <RadioChip compact />
-    {:else if !player.casting && !player.airplayActive}
+    {:else if !player.casting && !player.airplayActive && !elsewhere}
       <span class="status">{m.radio_off()}</span>
     {/if}
     <label class="vol">
@@ -218,17 +226,18 @@
       <span class="output strip" title={m.cast_playing_on({ device })}><Icon name="cast" size={13} /><span>{m.cast_playing_on({ device })}</span></span>
     {:else if player.airplayActive}
       <span class="output strip" title={m.airplay_playing()}><Icon name="airplay" size={13} /><span>{m.airplay_playing()}</span></span>
+    {:else if elsewhere}
+      {@const text = m.devices_playing_on({ device: elsewhere.name })}
+      <button type="button" class="output strip remote" title={text} onclick={() => (panel = "devices")}><Icon name="devices" size={13} /><span>{text}</span></button>
     {/if}
 </footer>
 
-{#if queueOpen}
-  <UpNext onclose={() => (queueOpen = false)} />
-{/if}
-{#if lyricsOpen}
-  <LyricsPanel onclose={() => (lyricsOpen = false)} />
-{/if}
-{#if pickerOpen}
-  <DevicePicker onclose={() => (pickerOpen = false)} />
+{#if panel === "queue"}
+  <UpNext onclose={() => (panel = null)} />
+{:else if panel === "lyrics"}
+  <LyricsPanel onclose={() => (panel = null)} />
+{:else if panel === "devices"}
+  <DevicePicker onclose={() => (panel = null)} />
 {/if}
 
 <style>
@@ -296,6 +305,9 @@
   }
   .strip {
     display: none;
+  }
+  button.output {
+    border: 0;
   }
   .output span {
     overflow: hidden;
@@ -466,6 +478,12 @@
       justify-content: center;
       border-radius: 0;
       background: var(--fj-tint);
+    }
+    /* The strip is flat; its touch area reaches further up. */
+    .strip.remote::before {
+      content: "";
+      position: absolute;
+      inset: -20px 0 0;
     }
     .side .output,
     .status {

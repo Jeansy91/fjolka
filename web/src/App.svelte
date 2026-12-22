@@ -27,6 +27,7 @@
   import { session } from "./lib/session.svelte";
   import { player } from "./lib/player.svelte";
   import { cast } from "./lib/cast.svelte";
+  import { devices } from "./lib/devices.svelte";
 
   const route = $derived(router.route);
 
@@ -35,11 +36,12 @@
   // Cast receiver setting is read (it needs a session), and what played before a
   // reload comes back.
   $effect(() => {
-    if (session.state !== "ready") untrack(() => player.reset());
+    if (session.state !== "ready") untrack(() => (devices.stop(), player.reset()));
     else
       untrack(() => {
         cast.loadConfig();
         player.resume(session.user!.id);
+        devices.start();
       });
   });
 </script>

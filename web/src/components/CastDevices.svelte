@@ -96,7 +96,7 @@
           {#if d.inUse && !active}<span class="muted used">{m.scast_in_use()}</span>{/if}
         </button>
         {#if active}
-          <button type="button" class="quiet" onclick={() => player.stopCasting()}>{m.scast_stop()}</button>
+          <button type="button" class="quiet" onclick={() => player.stopCasting()}>{m.devices_cast_end()}</button>
         {/if}
         {#if d.manual && session.isAdmin}
           <button type="button" class="remove" aria-label={m.scast_remove({ name: d.name })} title={m.scast_remove({ name: d.name })} onclick={() => remove(d)}>
@@ -111,7 +111,7 @@
           <Icon name="cast" size={22} />
           <span class="text">
             <span class="name">{cast.connected ? cast.deviceName || m.scast_other() : m.scast_other()}</span>
-            <span class="muted model">{cast.connected ? m.cast_stop() : m.scast_other_hint()}</span>
+            <span class="muted model">{cast.connected ? m.devices_cast_end() : m.scast_other_hint()}</span>
           </span>
         </button>
       </li>
@@ -150,8 +150,11 @@
   }
   h3 {
     margin: 0;
-    font-size: 17px;
+    padding-left: 4px;
+    font-size: 13px;
     font-weight: 600;
+    color: var(--fj-muted);
+    letter-spacing: 0;
   }
   .note {
     margin: 0;
