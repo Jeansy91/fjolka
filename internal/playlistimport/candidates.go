@@ -298,8 +298,8 @@ type Candidates struct {
 
 type gapRow struct {
 	status, group, rgTitle, rgArtist, rgType, rgDate string
-	inserted                                                bool
-	track                                                   SourceTrack
+	inserted                                         bool
+	track                                            SourceTrack
 }
 
 // gapRowOf reads a row of an import of the person (library.ErrNotFound if it isn't theirs).
