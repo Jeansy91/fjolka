@@ -26,14 +26,20 @@
   import Login from "./views/Login.svelte";
   import { session } from "./lib/session.svelte";
   import { player } from "./lib/player.svelte";
+  import { cast } from "./lib/cast.svelte";
 
   const route = $derived(router.route);
 
   session.init();
-  // Without a session the music stops; with one, what played before a reload comes back.
+  // Without a session the music stops; with one, what played before a reload
+  // comes back. The Cast receiver setting needs a session, too.
   $effect(() => {
     if (session.state !== "ready") untrack(() => player.reset());
-    else untrack(() => player.resume(session.user!.id));
+    else
+      untrack(() => {
+        cast.loadConfig();
+        player.resume(session.user!.id);
+      });
   });
 </script>
 

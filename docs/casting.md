@@ -36,6 +36,31 @@ Only one tab drives the receiver (Web Locks, lock `fjolka.cast`). Another tab th
 paused and leaves the receiver alone; pressing play or choosing a song there takes the receiver over, and the
 first tab falls silent.
 
+### Your own receiver name
+
+By default the device shows "Default Media Receiver". Google decides that name from the application ID, so
+another name needs your own receiver. Song title and artist are sent either way.
+
+1. Open the [Google Cast SDK Developer Console](https://cast.google.com/publish) and sign in with a Google
+   account. Google charges a one-time, non-refundable $5 developer registration fee.
+2. **Add New Application**, then **Styled Media Receiver**. Name: `Fjolka` (the device shows this name). Leave
+   the skin URL empty. Tick **Supports casting to audio-only devices**, otherwise speakers and soundbars are
+   not found. Save and note the application ID.
+3. **Add New Device**: enter the serial number of each Chromecast or speaker and a description. Casting the
+   console page to the device shows the serial number or reads it aloud. Wait about 15 minutes until the
+   status is "Ready for Testing", then restart the device (unplug it). Publishing is not needed for your own
+   devices.
+4. In Fjolka, as an admin, enter the ID under Settings, Playback, Chromecast and save.
+
+While the receiver is unpublished, only the devices registered for it are found. Empty the field to go back
+to the default receiver. The setting applies to everyone on the server; browsers that are already open use it
+after a reload.
+
+### A device shows up twice
+
+The list of devices you pick from belongs to the browser and Google. Fjolka neither builds that list nor can
+filter it, so it cannot hide duplicate entries.
+
 ### Privacy
 
 Chromecast support loads Google's sender script (`gstatic.com`) in the browser, which contacts Google. The
