@@ -1455,8 +1455,6 @@
   "pgap_hint_failed": "No usable download was found for the album.",
   "pgap_hint_not_found": "The song is neither in the library nor on MusicBrainz.",
   "pgap_unavailable": "Not in the library yet",
-  "queue_now_playing": "Now playing",
-  "queue_played": "Played ({count})",
   "queue_source_album": "Open album",
   "queue_source_artist": "Open artist",
   "queue_source_playlist": "Open playlist",

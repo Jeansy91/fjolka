@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The upcoming songs. Songs can be reordered by dragging the handle (mouse
+  // The whole queue in play order, like a playlist. Upcoming songs can be reordered by dragging the handle (mouse
   // or touch) or with the arrow keys on it, and removed one by one.
   import { m } from "../lib/paraglide/messages.js";
   import { player } from "../lib/player.svelte";
@@ -11,24 +11,21 @@
   import RadioChip from "./RadioChip.svelte";
   import SuggestionChip from "./SuggestionChip.svelte";
   import { reasonText } from "../lib/reasons";
-  import { tick } from "svelte";
 
   // `onclose` turns the panel into the floating queue opened from the player.
   let { onclose }: { onclose?: () => void } = $props();
 
-  // The whole upcoming list is reachable, but rendered in chunks: the next one is
-  // appended when the end sentinel comes near the bottom of the scroll area.
+  // The whole queue is reachable, but rendered in chunks: everything up to the
+  // current song plus CHUNK more; the next chunk is appended when the end
+  // sentinel comes near the bottom of the scroll area.
   const CHUNK = 100;
   let shown = $state(CHUNK);
   let bodyEl = $state<HTMLElement>();
   let sentinel = $state<HTMLElement>();
   const items = $derived(
-    player.upNext.slice(0, shown).map((track, i) => ({ track, index: player.index + 1 + i, key: player.keys[player.index + 1 + i] })),
+    player.queue.slice(0, player.index + 1 + shown).map((track, index) => ({ track, index, key: player.keys[index] })),
   );
-  const played = $derived(player.queue.slice(0, player.index).map((track, index) => ({ track, index, key: player.keys[index] })));
-  const now = $derived(player.current);
-  let showPlayed = $state(false);
-  let currentEl = $state<HTMLElement>();
+  const upcoming = $derived(player.queue.length - player.index - 1);
 
   // The page the queue came from, if the context names one that has a route.
   const source = $derived.by(() => {
@@ -50,16 +47,18 @@
     }
   });
 
-  // The current song stays in view: when the queue opens and when played songs unfold.
-  // Only in the floating queue: in the side panel this would scroll the page.
+  // When the floating queue opens, the current song is centred in it. Only
+  // there: in the side panel this must not move anything.
+  let centered = false;
   $effect(() => {
-    if (onclose) currentEl?.scrollIntoView({ block: "nearest" });
+    if (!onclose || centered || !bodyEl || !items.length) return;
+    const row = bodyEl.querySelector<HTMLElement>("li.current");
+    if (!row) return;
+    centered = true;
+    const b = bodyEl.getBoundingClientRect();
+    const r = row.getBoundingClientRect();
+    bodyEl.scrollTop += r.top - b.top - (b.height - r.height) / 2;
   });
-  async function togglePlayed() {
-    showPlayed = !showPlayed;
-    await tick();
-    currentEl?.scrollIntoView({ block: "nearest" });
-  }
 
   // Mobile sheet: dragging the grab bar or header down closes it.
   let sheetDy = $state(0);
@@ -85,7 +84,7 @@
     el.addEventListener("pointercancel", up);
   }
 
-  const hasMore = $derived(player.upNext.length > shown);
+  const hasMore = $derived(player.queue.length > player.index + 1 + shown);
   $effect(() => {
     // Reading `shown` re-creates the observer, so a still-visible sentinel loads the next chunk too.
     shown;
@@ -170,6 +169,9 @@
         {#if source}
           <a class="link source" href={source.href} onclick={onclose}>{source.label}</a>
         {/if}
+        {#if upcoming > 0}
+          <button type="button" class="link" onclick={() => player.clearUpcoming()}>{m.queue_clear()}</button>
+        {/if}
         {#if onclose}
           <button type="button" class="icon-btn on-tint" aria-label={m.close()} onclick={onclose}><Icon name="close" /></button>
         {/if}
@@ -177,68 +179,38 @@
     </div>
   </div>
   <div class="body" bind:this={bodyEl}>
-    {#if played.length}
-      <button type="button" class="played-toggle" aria-expanded={showPlayed} onclick={togglePlayed}>
-        <span class="chev" class:open={showPlayed}><Icon name="chevron" size={16} /></span>
-        {m.queue_played({ count: String(played.length) })}
-      </button>
-      {#if showPlayed}
-        <ol class="played">
-          {#each played as { track: t, index, key } (key)}
-            <li>
-              <button type="button" class="song" onclick={() => player.playAt(index)}>
-                <Cover albumId={t.album.id} hasCover={t.hasCover} rev={t.coverRev} size="44px" radius="10px" />
-                <span class="meta">
-                  <span class="title">{t.title}</span>
-                  <span class="muted small">{t.artist.name}</span>
-                </span>
-                <span class="muted small num">{duration(t.durationMs)}</span>
-              </button>
-            </li>
-          {/each}
-        </ol>
-      {/if}
-    {/if}
-    {#if now}
-      <div class="current" bind:this={currentEl}>
-        <Cover albumId={now.album.id} hasCover={now.hasCover} rev={now.coverRev} size="44px" radius="10px" />
-        <span class="meta">
-          <span class="muted small label">{m.queue_now_playing()}</span>
-          <span class="title">{now.title}</span>
-          <span class="muted small">{now.artist.name}</span>
-        </span>
-        <span class="muted small num">{duration(now.durationMs)}</span>
-        <TrackMenu tracks={[now]} label={now.title} />
-      </div>
-    {/if}
-    <div class="sub">
-      <h3>{m.up_next()}</h3>
-      {#if items.length}
-        <button type="button" class="link" onclick={() => player.clearUpcoming()}>{m.queue_clear()}</button>
-      {:else if !player.radio}
-        <span class="muted small">{m.radio_off()}</span>
-      {/if}
-    </div>
     <RadioChip />
-    {#if items.length === 0}
+    {#if player.queue.length === 0}
       <p class="muted">{m.up_next_empty()}</p>
     {:else}
       <ol class:dragging={!!drag}>
         {#each items as { track: t, index, key } (key)}
-          {@const sug = player.suggestionAt(index)}
-          {@const why = reasonText(sug ?? player.reasonAt(index))}
-          <li class:lifted={drag?.from === index} class:suggestion={!!sug} style:transform={shift(index)}>
-            <button
-              type="button"
-              class="handle"
-              data-handle={key}
-              aria-label={m.queue_move({ title: t.title })}
-              onpointerdown={(e) => onpointerdown(e, index)}
-              onkeydown={(e) => onkeydown(e, index, t.title)}
-            >
-              <Icon name="grip" />
-            </button>
-            <button type="button" class="song" onclick={() => player.playAt(index)}>
+          {@const isNow = index === player.index}
+          {@const isNext = index > player.index}
+          {@const sug = isNext ? player.suggestionAt(index) : undefined}
+          {@const why = isNext ? reasonText(sug ?? player.reasonAt(index)) : undefined}
+          <li
+            class:current={isNow}
+            class:played={index < player.index}
+            class:lifted={drag?.from === index}
+            class:suggestion={!!sug}
+            style:transform={shift(index)}
+          >
+            {#if isNext}
+              <button
+                type="button"
+                class="handle"
+                data-handle={key}
+                aria-label={m.queue_move({ title: t.title })}
+                onpointerdown={(e) => onpointerdown(e, index)}
+                onkeydown={(e) => onkeydown(e, index, t.title)}
+              >
+                <Icon name="grip" />
+              </button>
+            {:else}
+              <span class="spacer" aria-hidden="true"></span>
+            {/if}
+            <button type="button" class="song" aria-current={isNow ? "true" : undefined} onclick={() => player.playAt(index)}>
               <Cover albumId={t.album.id} hasCover={t.hasCover} rev={t.coverRev} size="44px" radius="10px" />
               <span class="meta">
                 <span class="head">
@@ -248,11 +220,18 @@
                 <span class="muted small">{t.artist.name}</span>
                 {#if why}<span class="why">{why}</span>{/if}
               </span>
+              {#if isNow}<span class="bars" class:paused={!player.playing} aria-hidden="true"><i></i><i></i><i></i></span>{/if}
               <span class="muted small num">{duration(t.durationMs)}</span>
             </button>
-            <button type="button" class="remove" aria-label={m.queue_remove({ title: t.title })} onclick={() => player.remove(index)}>
-              <Icon name="close" size={16} />
-            </button>
+            {#if isNow}
+              <TrackMenu tracks={[t]} label={t.title} />
+            {:else if isNext}
+              <button type="button" class="remove" aria-label={m.queue_remove({ title: t.title })} onclick={() => player.remove(index)}>
+                <Icon name="close" size={16} />
+              </button>
+            {:else}
+              <span class="spacer wide" aria-hidden="true"></span>
+            {/if}
           </li>
         {/each}
       </ol>
@@ -295,19 +274,6 @@
   .backdrop {
     display: none;
   }
-  h3 {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--fj-muted);
-    text-transform: none;
-    margin: 0;
-  }
-  .sub {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    min-height: 44px;
-  }
   .source {
     text-decoration: none;
     display: inline-flex;
@@ -315,47 +281,59 @@
     background: var(--fj-tint);
     color: var(--fj-text);
   }
-  .played-toggle {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 44px;
-    padding: 0 12px 0 8px;
-    border: 0;
-    border-radius: 22px;
-    background: transparent;
-    color: var(--fj-muted);
-    font-size: 14px;
-    font-weight: 600;
-    align-self: flex-start;
+  .spacer {
+    width: 32px;
+    flex-shrink: 0;
   }
-  .played-toggle:hover {
-    color: var(--fj-text);
+  .spacer.wide {
+    width: 40px;
+  }
+  li.played .title,
+  li.played .muted,
+  li.played :global(.cover) {
+    opacity: 0.6;
+  }
+  li.current {
     background: var(--fj-tint);
   }
-  .chev {
-    display: flex;
-    transform: rotate(-90deg);
-    transition: transform 0.15s ease;
+  /* Long played parts stay cheap; the current row keeps its menu uncut. */
+  li:not(.current, .lifted) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 58px;
   }
-  .chev.open {
-    transform: none;
+  .bars {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 14px;
+    flex-shrink: 0;
   }
-  .played .title,
-  .played .song :global(img) {
-    opacity: 0.75;
+  .bars i {
+    width: 3px;
+    height: 100%;
+    border-radius: 1.5px;
+    background: var(--fj-text);
+    transform-origin: bottom;
+    animation: bar 0.9s ease-in-out infinite;
   }
-  .current {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-height: 64px;
-    padding: 6px 6px 6px 8px;
-    border-radius: 14px;
-    background: var(--fj-tint);
+  .bars i:nth-child(2) {
+    animation-delay: -0.3s;
   }
-  .label {
-    font-weight: 600;
+  .bars i:nth-child(3) {
+    animation-delay: -0.6s;
+  }
+  .bars.paused i {
+    animation-play-state: paused;
+    transform: scaleY(0.4);
+  }
+  @keyframes bar {
+    0%,
+    100% {
+      transform: scaleY(0.3);
+    }
+    50% {
+      transform: scaleY(1);
+    }
   }
   .floating {
     position: fixed;
@@ -412,8 +390,9 @@
     .floating {
       animation: none;
     }
-    .chev {
-      transition: none;
+    .bars i {
+      animation: none;
+      transform: scaleY(0.6);
     }
   }
   .head {
@@ -535,8 +514,10 @@
     background: transparent;
     text-align: left;
   }
-  .song:hover {
-    background: var(--fj-tint);
+  @media (hover: hover) {
+    .song:hover {
+      background: var(--fj-tint);
+    }
   }
   .meta {
     flex: 1;
