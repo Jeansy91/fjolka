@@ -475,3 +475,52 @@ func TestRequestUserOverridesOverHTTP(t *testing.T) {
 		t.Errorf("reset info: %v", in)
 	}
 }
+
+func TestMonitorPastOverHTTP(t *testing.T) {
+	srv, _, admin, anna := setupAcquisition(t, true)
+	code, req := call(t, admin, "POST", srv.URL+"/api/requests", map[string]any{"kind": "artist", "mbid": acqArtist, "past": true})
+	if code != 201 || req["status"] != "approved" || req["past"] != true {
+		t.Fatalf("request: %d %v", code, req)
+	}
+	state := func(past, pending, monitorNew bool) {
+		t.Helper()
+		_, l := call(t, anna, "GET", srv.URL+"/api/monitored", nil)
+		if len(items(l)) != 1 {
+			t.Fatalf("monitored: %v", l)
+		}
+		m := items(l)[0].(map[string]any)
+		if m["monitorPast"] != past || m["pastPending"] != pending || m["monitorNew"] != monitorNew {
+			t.Errorf("monitored: %v", m)
+		}
+	}
+	state(true, true, true)
+	if _, d := call(t, anna, "GET", srv.URL+"/api/acquisition/artists/"+acqArtist, nil); d["artist"].(map[string]any)["monitorPast"] != true {
+		t.Errorf("artist: %v", d["artist"])
+	}
+
+	url := srv.URL + "/api/monitored/" + acqArtist
+	if code, _ := call(t, anna, "PATCH", url, map[string]any{"monitorPast": false}); code != 403 {
+		t.Errorf("member: %d", code)
+	}
+	for _, c := range []struct {
+		body                      map[string]any
+		past, pending, monitorNew bool
+	}{
+		{map[string]any{"monitorPast": false}, false, false, true},
+		{map[string]any{"monitorNew": false}, false, false, false},
+		{map[string]any{"monitorNew": true, "monitorPast": true}, true, true, true},
+	} {
+		if code, res := call(t, admin, "PATCH", url, c.body); code != 204 {
+			t.Errorf("patch %v: %d %v", c.body, code, res)
+		}
+		state(c.past, c.pending, c.monitorNew)
+	}
+	for _, bad := range []map[string]any{{}, {"monitorPast": nil}, {"monitorPast": "yes"}} {
+		if code, _ := call(t, admin, "PATCH", url, bad); code != 400 {
+			t.Errorf("patch %v: %d", bad, code)
+		}
+	}
+	if code, _ := call(t, admin, "PATCH", srv.URL+"/api/monitored/11111111-1111-4111-8111-111111111111", map[string]any{"monitorPast": true}); code != 404 {
+		t.Errorf("unknown: %d", code)
+	}
+}

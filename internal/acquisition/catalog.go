@@ -401,6 +401,8 @@ type Artist struct {
 	LibraryID  *int64 `json:"libraryId"`
 	Monitored  bool   `json:"monitored"`
 	MonitorNew bool   `json:"monitorNew"`
+	// MonitorPast is true when the older albums are wanted too.
+	MonitorPast bool `json:"monitorPast"`
 	// Requested is true while a request to monitor the artist waits for approval.
 	Requested bool `json:"requested"`
 }
@@ -528,7 +530,7 @@ func (s *Service) readDiscography(ctx context.Context, mbid string, d Discograph
 	}
 	d.Artist.Monitored, d.Artist.Requested = monitored[mbid], requested[mbid]
 	if d.Artist.Monitored {
-		if err := s.pool.QueryRow(ctx, `SELECT monitor_new FROM monitored_artists WHERE artist_mbid = $1`, mbid).Scan(&d.Artist.MonitorNew); err != nil {
+		if err := s.pool.QueryRow(ctx, `SELECT monitor_new, monitor_past FROM monitored_artists WHERE artist_mbid = $1`, mbid).Scan(&d.Artist.MonitorNew, &d.Artist.MonitorPast); err != nil {
 			return d, err
 		}
 	}

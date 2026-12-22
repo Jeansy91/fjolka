@@ -1,11 +1,12 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, releaseCoverUrl, type AcqSearch, type AcqSongHit } from "../lib/api";
+  import { api, releaseCoverUrl, type AcqRequest, type AcqSearch, type AcqSongHit } from "../lib/api";
   import { duration } from "../lib/format";
   import { requests } from "../lib/requests.svelte";
   import { session } from "../lib/session.svelte";
   import { searchPath, type SearchType } from "../lib/router.svelte";
   import Cover from "./Cover.svelte";
+  import MonitorDialog from "./MonitorDialog.svelte";
   import NameTile from "./NameTile.svelte";
   import ReleaseCard from "./ReleaseCard.svelte";
   import StatusChip from "./StatusChip.svelte";
@@ -87,9 +88,8 @@
     count = total;
   });
 
-  async function monitorArtist(hit: AcqSearch["artists"][number]) {
-    const req = await requests.submit("artist", hit.mbid, hit.name);
-    if (!req) return;
+  let asking = $state<AcqSearch["artists"][number] | null>(null);
+  function monitored(hit: AcqSearch["artists"][number], req: AcqRequest) {
     if (req.status === "approved") hit.monitored = true;
     else hit.requested = true;
   }
@@ -156,7 +156,7 @@
                   {:else if hit.requested}
                     <StatusChip tone="wait" label={m.req_monitor_pending()} />
                   {:else}
-                    <button type="button" class="btn btn-quiet" onclick={() => monitorArtist(hit)}>{admin ? m.req_monitor() : m.req_monitor_request()}</button>
+                    <button type="button" class="btn btn-quiet" onclick={() => (asking = hit)}>{admin ? m.req_monitor() : m.req_monitor_request()}</button>
                   {/if}
                 </div>
               </li>
@@ -217,6 +217,11 @@
       {/if}
     {/if}
   </div>
+{/if}
+
+{#if asking}
+  {@const hit = asking}
+  <MonitorDialog mbid={hit.mbid} name={hit.name} onclose={() => (asking = null)} ondone={(req) => monitored(hit, req)} />
 {/if}
 
 <style>
