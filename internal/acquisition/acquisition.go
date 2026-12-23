@@ -127,6 +127,7 @@ type Service struct {
 	// unchanged before it counts as finished; zero = defaultFolderSettle.
 	folderSettle time.Duration
 	wake         chan struct{}
+	searchWake   chan struct{}
 	releaseWake  chan struct{}
 	radarWake    chan struct{}
 	releasePause time.Duration
@@ -207,7 +208,7 @@ func New(o Options) *Service {
 		pool: o.Pool, settings: o.Settings, mb: o.MB, online: o.Online, log: o.Log, now: o.Now,
 		covers: newCoverFetcher(o.CoverArtURL, o.Version),
 		keys:   o.Keys, version: o.Version, libraryDir: cleanDir(o.MusicDir), downloadsDirs: cleanDirs(o.DownloadsDirs), scan: o.Scan, coverPick: o.Covers, images: o.Images, lyr: o.Lyrics, lyrInterval: lyricsInterval(o.LyricsInterval), tagPolicy: o.TagPolicy, searchInterval: o.SearchInterval, clientTimeout: o.ClientTimeout,
-		wake: make(chan struct{}, 1), releaseWake: make(chan struct{}, 1), radarWake: make(chan struct{}, 1), releasePause: releasePauseFor(o.ReleasePause),
+		wake: make(chan struct{}, 1), searchWake: make(chan struct{}, 1), releaseWake: make(chan struct{}, 1), radarWake: make(chan struct{}, 1), releasePause: releasePauseFor(o.ReleasePause),
 	}
 }
 

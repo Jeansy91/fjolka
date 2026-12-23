@@ -2,6 +2,7 @@ package acquisition
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -602,12 +603,21 @@ func TestImportUpgradeNeedsABetterCopy(t *testing.T) {
 	id := e.completed(t, "torrent", rip)
 	e.exec(t, `UPDATE wanted_albums SET upgrade = true`)
 	e.run(t)
-	if st, _ := e.status(t, id); st != "import_blocked" {
-		t.Fatalf("status %s", st)
+	// The job chose it, so it doesn't fit and no admin is asked: nothing else is
+	// found, the upgrade is given up and the library keeps what it has.
+	if st, code := e.status(t, id); st != "failed" || code != "misfit" {
+		t.Fatalf("status %s %q", st, code)
 	}
-	rev, _ := e.svc.ImportReview(context.Background())
-	if len(rev) != 1 || rev[0].Report.Reasons[0].Code != ReasonNotBetter || rev[0].Report.Reasons[0].Detail != "flac>mp3_320" {
-		t.Errorf("reasons: %+v", rev)
+	var raw []byte
+	var rep ImportReport
+	if err := e.pool.QueryRow(context.Background(), `SELECT import_report FROM downloads WHERE id = $1`, id).Scan(&raw); err != nil || json.Unmarshal(raw, &rep) != nil {
+		t.Fatalf("report: %s %v", raw, err)
+	}
+	if len(rep.Reasons) == 0 || rep.Reasons[0].Code != ReasonNotBetter || rep.Reasons[0].Detail != "flac>mp3_320" {
+		t.Errorf("reasons: %+v", rep.Reasons)
+	}
+	if w := e.wanted(t, okcMBID); w.Status != "imported" || w.Upgrade || w.Detail != "upgrade_none" {
+		t.Errorf("wanted: %+v", w)
 	}
 	for _, f := range listing(dir) {
 		if strings.HasSuffix(f, ".mp3") {
