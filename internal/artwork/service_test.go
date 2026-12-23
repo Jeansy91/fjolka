@@ -651,7 +651,7 @@ func TestSourceCandidates(t *testing.T) {
 	if l, err := e.svc.SourceCandidates(ctx, noRG, SourceApple); err != nil || !l.Available {
 		t.Errorf("apple needs no group: %+v %v", l, err)
 	}
-	if e.count("/") > n+maxAppleSearches {
+	if e.count("/") > n+maxAppleRequests {
 		t.Errorf("requests for unavailable sources: %d", e.count("/")-n)
 	}
 	e.svc.finder.Fanart = NewFanart(e.URL, "", "test")

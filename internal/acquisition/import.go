@@ -22,6 +22,9 @@ import (
 const (
 	DownloadImporting     = "importing"
 	DownloadImportBlocked = "import_blocked"
+	// DownloadSetAside: the release didn't fit, its files are kept while the
+	// next one is tried (migration 0028).
+	DownloadSetAside = "set_aside"
 )
 
 var (
@@ -48,6 +51,7 @@ const (
 	ReasonWrongRelease     = "wrong_release"
 	ReasonBadTemplate      = "bad_template"   // detail: what is wrong
 	ReasonNotBetter        = "not_better"     // an upgrade that isn't better; detail: "old>new" format codes
+	ReasonFewerTracks      = "fewer_tracks"   // an upgrade with fewer tracks than the library; detail: "old>new"
 	ReasonUpgradeUnsafe    = "upgrade_unsafe" // the old files can't be replaced safely; detail: what is wrong
 )
 
@@ -241,6 +245,18 @@ func (s *Service) importNext(ctx context.Context) (bool, error) {
 		s.log.Info("imported", "album", j.Album, "artist", j.Artist, "to", out.albumDir, "mode", out.mode)
 		s.notifyImported()
 	case out.blocked != nil:
+		// A release the job chose that doesn't fit makes room for the next one.
+		if !j.Manual && j.Forced == "" && isMisfit(out.blocked) {
+			aside, err := s.setAside(fctx, j, out.blocked)
+			if err != nil {
+				s.releaseImport(fctx, j.ID)
+				return true, err
+			}
+			if aside {
+				s.log.Info("the release doesn't fit, trying the next", "album", j.Album, "artist", j.Artist)
+				return true, nil
+			}
+		}
 		s.blockImport(fctx, j, out.blocked)
 		codes := make([]string, 0, len(out.blocked.Reasons))
 		for _, r := range out.blocked.Reasons {
@@ -302,9 +318,14 @@ func (s *Service) finishImported(ctx context.Context, j importJob, out importOut
 		UPDATE wanted_albums SET status = 'imported', status_detail = '', upgrade = false, upgrade_retry_at = NULL, status_changed_at = $2 WHERE release_group_mbid = $1`, j.MBID, now); err != nil {
 		return err
 	}
+	dropped, err := s.dropSetAside(ctx, tx, j.MBID)
+	if err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	s.removeDropped(ctx, dropped)
 	cfg, err := s.ImportSettings(ctx)
 	if err == nil && cfg.RemoveFromClient && j.ClientID != nil && (out.mode == importer.ModeMove || j.Protocol == "usenet") {
 		s.removeFromClient(ctx, j.ClientID, j.ClientRef, true)
@@ -477,7 +498,7 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 	var up *upgradePlan
 	if j.Upgrade {
 		var rsn *Reason
-		up, rsn, err = s.planUpgrade(ctx, j, rel, src.Files, resume)
+		up, rsn, err = s.planUpgrade(ctx, j, rel, src.Files, len(best.Pairs), resume)
 		if err != nil {
 			return importOutcome{retryAfter: retryLibrary, errCode: "database"}
 		}
@@ -775,12 +796,39 @@ func (s *Service) findMatches(ctx context.Context, j importJob, files []importer
 		}
 		return strings.Compare(a.rel.Date+a.rel.ID, b.rel.Date+b.rel.ID)
 	})
+	// An upgrade takes the release the library has, when it fits, and never
+	// prefers one with fewer tracks.
+	var lib libraryAlbum
+	if j.Upgrade {
+		if lib, err = s.libraryAlbumOf(ctx, j.MBID); err != nil {
+			return nil, err
+		}
+	}
 	var out []importer.Match
 	perSig := map[string]int{}
 	var lastErr error
+	if lib.Release != "" {
+		full, err := s.mb.Release(ctx, lib.Release)
+		switch {
+		case err == nil && strings.EqualFold(full.ReleaseGroup.ID, j.MBID) && len(importer.Tracks(full)) > 0:
+			m := importer.Evaluate(files, full)
+			if m.Auto() && len(m.Pairs) >= lib.Tracks {
+				return []importer.Match{m}, nil
+			}
+			out = append(out, m)
+		case err != nil && !errors.Is(err, musicbrainz.ErrNotFound):
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			lastErr = err
+		}
+	}
 	for _, e := range entries {
 		if len(out) >= maxLookups {
 			break
+		}
+		if slices.ContainsFunc(out, func(m importer.Match) bool { return m.Release.ID == e.rel.ID }) {
+			continue
 		}
 		sig := importer.Signature(e.rel)
 		if perSig[sig] >= perSignature {
@@ -797,7 +845,7 @@ func (s *Service) findMatches(ctx context.Context, j importJob, files []importer
 		}
 		m := importer.Evaluate(files, full)
 		out = append(out, m)
-		if m.Auto() && m.Confidence >= 0.95 {
+		if m.Auto() && m.Confidence >= 0.95 && (lib.Tracks == 0 || len(m.Tracks) == lib.Tracks) {
 			break // a perfect fit, the other editions can't do better
 		}
 	}
@@ -808,7 +856,41 @@ func (s *Service) findMatches(ctx context.Context, j importJob, files []importer
 		return nil, errNoRelease
 	}
 	importer.Rank(out)
+	if j.Upgrade {
+		rankUpgrade(out, lib)
+	}
 	return out, nil
+}
+
+// rankUpgrade moves the matches an upgrade can use to the front, keeping the
+// order of importer.Rank otherwise: those that need no decision, among them
+// those that keep all tracks, the library's own release, and (among equally
+// close ones) the one with as many tracks as the library.
+func rankUpgrade(ms []importer.Match, lib libraryAlbum) {
+	rank := func(m importer.Match) int {
+		switch {
+		case !m.Auto():
+			return 3
+		case len(m.Pairs) < lib.Tracks:
+			return 2
+		case lib.Release != "" && strings.EqualFold(m.Release.ID, lib.Release):
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(ms, func(a, b importer.Match) int { return rank(a) - rank(b) })
+	if len(ms) == 0 || rank(ms[0]) != 1 {
+		return
+	}
+	best := ms[0].Confidence
+	i := slices.IndexFunc(ms, func(m importer.Match) bool {
+		return rank(m) == 1 && len(m.Tracks) == lib.Tracks && best-m.Confidence <= 0.02
+	})
+	if i > 0 {
+		m := ms[i]
+		copy(ms[1:i+1], ms[:i])
+		ms[0] = m
+	}
 }
 
 // nextImportIn is the time until a delayed import is due again, 0 if none waits.
@@ -837,7 +919,7 @@ func (s *Service) ImportReview(ctx context.Context) ([]ImportItem, error) {
 		d := &it.Download
 		var summary []byte
 		if err := rows.Scan(&d.ID, &d.MBID, &d.Album, &d.Artist, &d.Title, &d.Indexer, &d.Protocol, &d.Format, &d.Score, &d.Size,
-			&d.Client, &d.Status, &d.Progress, &d.Speed, &d.ETA, &d.Error, &d.Manual, &d.CreatedAt, &d.UpdatedAt, &d.CompletedAt, &d.Path, &summary, &raw); err != nil {
+			&d.Client, &d.Status, &d.Progress, &d.Speed, &d.ETA, &d.Error, &d.Manual, &d.CreatedAt, &d.UpdatedAt, &d.CompletedAt, &d.Path, &summary, &d.AlbumID, &raw); err != nil {
 			return nil, err
 		}
 		d.FormatLabel = formatLabel(d.Format)
@@ -891,8 +973,10 @@ func (s *Service) DiscardImport(ctx context.Context, id int64) error {
 	if d.Status != DownloadImportBlocked {
 		return ErrNotBlocked
 	}
-	s.removeFromClient(ctx, clientID, ref, true)
-	s.downloadFailed(ctx, activeRef{id: d.ID, mbid: d.MBID, clientID: clientID, ref: ref, status: d.Status}, "import_discarded")
+	if !s.downloadFailed(ctx, activeRef{id: d.ID, mbid: d.MBID, clientID: clientID, ref: ref, status: d.Status}, errDiscarded) {
+		return ErrNotBlocked
+	}
+	s.removeDropped(ctx, []clientItem{{clientID, ref}})
 	s.Kick()
 	return nil
 }
