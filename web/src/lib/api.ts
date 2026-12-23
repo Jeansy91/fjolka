@@ -631,6 +631,13 @@ export interface FreshAlbum {
   reason: RadioReason | null;
 }
 
+export interface RediscoveredAlbum {
+  album: Album;
+  plays: number;
+  lastPlayedAt: string | null;
+  likedSongs: number;
+}
+
 export type CoverPreference = "local" | "fill" | "clean";
 
 export interface ArtworkStatus {
@@ -1577,6 +1584,8 @@ export const api = {
     request<{ playlistId: number }>("POST", `/api/themes/${id}/playlist${qs({ lang: getLocale() })}`, { name }),
   freshAlbums: (limit: number, signal?: AbortSignal) =>
     get<{ items: FreshAlbum[] }>(`/api/discover/fresh${qs({ limit })}`, signal).then((r) => r.items),
+  rediscoverAlbums: (limit: number, signal?: AbortSignal) =>
+    get<{ items: RediscoveredAlbum[] }>(`/api/discover/rediscover${qs({ limit })}`, signal).then((r) => r.items),
   setDiscoveryRange: (discoveryRange: number) => request<User>("PATCH", "/api/me", { discoveryRange }),
   setPlaylistBlend: (playlistBlend: number) => request<User>("PATCH", "/api/me", { playlistBlend }),
   playlists: (signal?: AbortSignal) => get<{ items: Playlist[] }>("/api/playlists", signal).then((r) => r.items),

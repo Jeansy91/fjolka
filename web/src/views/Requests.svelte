@@ -259,6 +259,7 @@
     width: 100%;
     height: 52px;
     padding-left: 46px;
+    border: 1px solid var(--fj-line);
     border-radius: 26px;
     background: var(--fj-surface);
   }

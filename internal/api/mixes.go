@@ -87,3 +87,30 @@ func (s *Server) freshAlbums(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, r, map[string]any{"items": items})
 }
+
+// rediscoverAlbums returns albums the person used to like but has not played
+// for a long time.
+//
+//	GET /api/discover/rediscover?limit=5
+func (s *Server) rediscoverAlbums(w http.ResponseWriter, r *http.Request) {
+	if s.disc == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	limit := 5
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "invalid limit")
+			return
+		}
+		limit = min(n, 20)
+	}
+	items, err := s.disc.Rediscover(r.Context(), currentUser(r).ID, limit)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
