@@ -442,14 +442,15 @@ func (w *writer) albumID(ctx context.Context, tx pgx.Tx, m trackMeta, artistID i
 	var id int64
 	err := tx.QueryRow(ctx, `
 		INSERT INTO albums (title, artist_id, album_key, sort_key, search_key, year, genre,
-		                    compilation, mbid, release_group_mbid, mb_source)
+		                    compilation, mbid, release_group_mbid, mb_source, title_key)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid, $10::uuid,
-		        CASE WHEN $9::uuid IS NULL THEN NULL ELSE 'tags' END)
+		        CASE WHEN $9::uuid IS NULL THEN NULL ELSE 'tags' END, $11)
 		ON CONFLICT (album_key) DO UPDATE SET
 		    title = excluded.title,
 		    artist_id = excluded.artist_id,
 		    sort_key = excluded.sort_key,
 		    search_key = excluded.search_key,
+		    title_key = excluded.title_key,
 		    year = coalesce(excluded.year, albums.year),
 		    genre = coalesce(excluded.genre, albums.genre),
 		    compilation = excluded.compilation,
@@ -471,7 +472,8 @@ func (w *writer) albumID(ctx context.Context, tx pgx.Tx, m trackMeta, artistID i
 		RETURNING id`,
 		m.album, artistID, key, textnorm.SortKey(m.album, ""),
 		textnorm.Fold(m.album+" "+m.albumArtist), m.year, nullable(m.genre),
-		m.compilation, nullable(m.albumMBID), nullable(m.releaseGroupMBID)).Scan(&id)
+		m.compilation, nullable(m.albumMBID), nullable(m.releaseGroupMBID),
+		textnorm.Fold(m.album)).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("upsert album %q: %w", m.album, err)
 	}
@@ -513,10 +515,10 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 			INSERT INTO tracks (path, size, mtime_us, title, album_id, artist_id, disc_no, track_no,
 			                    year, genre, duration_ms, format, codec, bitrate, sample_rate,
 			                    bit_depth, channels, mbid, release_track_mbid, cover_path, search_key,
-			                    mb_source)
+			                    mb_source, title_key)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
 			        $18::uuid, $19::uuid, $20, $21,
-			        CASE WHEN $18::uuid IS NULL AND $19::uuid IS NULL THEN NULL ELSE 'tags' END)
+			        CASE WHEN $18::uuid IS NULL AND $19::uuid IS NULL THEN NULL ELSE 'tags' END, $22)
 			ON CONFLICT (path) DO UPDATE SET
 			    size = excluded.size, mtime_us = excluded.mtime_us, title = excluded.title,
 			    album_id = excluded.album_id, artist_id = excluded.artist_id,
@@ -538,6 +540,7 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 			        WHEN tracks.album_id = excluded.album_id AND tracks.title = excluded.title
 			            THEN tracks.mb_source END,
 			    cover_path = excluded.cover_path, search_key = excluded.search_key,
+			    title_key = excluded.title_key,
 			    updated_at = now()
 			RETURNING (xmax = 0)`,
 			m.path, m.size, m.mtimeUS, m.title, albumID, artistID, m.discNo, m.trackNo,
@@ -545,6 +548,7 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 			nullableInt(m.bitrate), nullableInt(m.sampleRate), nullableInt(m.bitDepth),
 			nullableInt(m.channels), nullable(m.mbid), nullable(m.releaseTrackMBID),
 			nullable(m.coverPath), textnorm.Fold(m.title+" "+m.artist+" "+m.album),
+			textnorm.Fold(m.title),
 		).QueryRow(func(row pgx.Row) error {
 			var inserted bool
 			if err := row.Scan(&inserted); err != nil {

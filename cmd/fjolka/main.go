@@ -73,6 +73,9 @@ func run(log *slog.Logger) error {
 	if err := db.Migrate(ctx, pool); err != nil {
 		return err
 	}
+	if err := library.New(pool).FillTitleKeys(ctx); err != nil {
+		return err
+	}
 
 	proxies, err := api.ParseProxyTrust(cfg.TrustedProxies)
 	if err != nil {

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/settings"
 	"github.com/jeansy91/fjolka/internal/testdb"
@@ -247,7 +248,7 @@ func TestSearchMarksWhatIsThere(t *testing.T) {
 	e.libraryAlbum(t, "Radiohead", radiohead, "OK Computer", okc)
 	e.exec(t, `INSERT INTO monitored_artists (artist_mbid, name) VALUES ($1, 'Radiohead')`, radiohead)
 	// Kid A is waiting for approval.
-	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA); err != nil {
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -297,6 +298,32 @@ func TestSearchMarksWhatIsThere(t *testing.T) {
 	}
 }
 
+// A search of one kind asks MusicBrainz once, by title only.
+func TestSearchOneKind(t *testing.T) {
+	e := newEnv(t, true)
+	ctx := context.Background()
+	for _, c := range []struct{ kind, call, query string }{
+		{library.SearchArtists, "artist-search", "(artist:ok OR alias:ok OR sortname:ok)"},
+		{library.SearchAlbums, "group-search", "(releasegroup:ok)"},
+		{library.SearchTracks, "recording-search", "(recording:ok)"},
+	} {
+		before := len(e.mb.queries)
+		res, err := e.svc.Search(ctx, "ok", SearchOptions{Limit: 8, Kind: c.kind})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := e.mb.queries[before:]; len(got) != 1 || got[0] != c.query || e.mb.count(c.call) != 1 {
+			t.Errorf("%s: queries %q", c.kind, got)
+		}
+		if res.Artists == nil || res.Albums == nil || res.Songs == nil ||
+			(len(res.Artists) > 0) != (c.kind == library.SearchArtists) ||
+			(len(res.Albums) > 0) != (c.kind == library.SearchAlbums) ||
+			(len(res.Songs) > 0) != (c.kind == library.SearchTracks) {
+			t.Errorf("%s: %+v", c.kind, res)
+		}
+	}
+}
+
 func TestSearchOffline(t *testing.T) {
 	e := newEnv(t, false)
 	if _, err := e.svc.Search(context.Background(), "radiohead", SearchOptions{Limit: 8}); !errors.Is(err, ErrOffline) {
@@ -305,7 +332,7 @@ func TestSearchOffline(t *testing.T) {
 	if e.svc.Online() {
 		t.Error("Online")
 	}
-	if _, err := e.svc.CreateRequest(context.Background(), e.anna, KindAlbum, kidA); !errors.Is(err, ErrOffline) {
+	if _, err := e.svc.CreateRequest(context.Background(), e.anna, KindAlbum, kidA, false); !errors.Is(err, ErrOffline) {
 		t.Errorf("request of unknown album offline: %v", err)
 	}
 	if n := e.mb.count("group") + e.mb.count("browse") + e.mb.count("artist-search"); n != 0 {
@@ -430,7 +457,7 @@ func TestRequestApprovalFlow(t *testing.T) {
 	e := newEnv(t, true)
 	ctx := context.Background()
 
-	req, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, strings.ToUpper(amnesiac))
+	req, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, strings.ToUpper(amnesiac), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,10 +470,10 @@ func TestRequestApprovalFlow(t *testing.T) {
 		t.Errorf("wanted before approval: %+v", w)
 	}
 	// Same thing again, by anybody, is refused while it is open.
-	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac); !errors.Is(err, ErrRequested) {
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac, false); !errors.Is(err, ErrRequested) {
 		t.Errorf("duplicate: %v", err)
 	}
-	if _, err := e.svc.CreateRequest(ctx, e.admin, KindAlbum, amnesiac); !errors.Is(err, ErrRequested) {
+	if _, err := e.svc.CreateRequest(ctx, e.admin, KindAlbum, amnesiac, false); !errors.Is(err, ErrRequested) {
 		t.Errorf("duplicate by admin: %v", err)
 	}
 	in, _ := e.svc.Info(ctx, e.admin)
@@ -470,7 +497,7 @@ func TestRequestApprovalFlow(t *testing.T) {
 	if _, err := e.svc.Decide(ctx, e.admin.ID, req.ID, false, ""); !errors.Is(err, ErrNotPending) {
 		t.Errorf("decide twice: %v", err)
 	}
-	if _, err := e.svc.CreateRequest(ctx, e.admin, KindAlbum, amnesiac); !errors.Is(err, ErrWanted) {
+	if _, err := e.svc.CreateRequest(ctx, e.admin, KindAlbum, amnesiac, false); !errors.Is(err, ErrWanted) {
 		t.Errorf("wanted: %v", err)
 	}
 	if _, err := e.svc.Decide(ctx, e.admin.ID, 9999, true, ""); !errors.Is(err, ErrNotFound) {
@@ -479,7 +506,7 @@ func TestRequestApprovalFlow(t *testing.T) {
 
 	// Rejection leaves nothing wanted and the album can be asked for again.
 	e.exec(t, `DELETE FROM wanted_albums`)
-	req, _ = e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac)
+	req, _ = e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac, false)
 	if got, err = e.svc.Decide(ctx, e.admin.ID, req.ID, false, "not now"); err != nil || got.Status != RequestRejected || got.Note != "not now" {
 		t.Fatalf("reject: %+v %v", got, err)
 	}
@@ -487,7 +514,7 @@ func TestRequestApprovalFlow(t *testing.T) {
 		t.Errorf("wanted after rejection: %+v", w)
 	}
 	// Withdrawing: only the owner (or an admin).
-	req, err = e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac)
+	req, err = e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +546,7 @@ func TestAdminAndNoApproval(t *testing.T) {
 	ctx := context.Background()
 
 	// Admins are approved right away, and the album is wanted.
-	r, err := e.svc.CreateRequest(ctx, e.admin, KindAlbum, amnesiac)
+	r, err := e.svc.CreateRequest(ctx, e.admin, KindAlbum, amnesiac, false)
 	if err != nil || r.Status != RequestApproved || r.DecidedBy == nil || r.DecidedBy.ID != e.admin.ID {
 		t.Fatalf("admin request: %+v %v", r, err)
 	}
@@ -532,7 +559,7 @@ func TestAdminAndNoApproval(t *testing.T) {
 	if err := e.svc.SetSettings(ctx, &never, nil); err != nil {
 		t.Fatal(err)
 	}
-	r, err = e.svc.CreateRequest(ctx, e.anna, KindArtist, radiohead)
+	r, err = e.svc.CreateRequest(ctx, e.anna, KindArtist, radiohead, false)
 	if err != nil || r.Status != RequestApproved || r.DecidedBy != nil || r.DecidedAt == nil {
 		t.Fatalf("member request: %+v %v", r, err)
 	}
@@ -540,7 +567,7 @@ func TestAdminAndNoApproval(t *testing.T) {
 	if len(m) != 1 || m[0].MBID != radiohead || !m[0].MonitorNew || m[0].AddedBy == nil || m[0].AddedBy.Name != "anna" || m[0].LibraryID != nil {
 		t.Errorf("monitored: %+v", m)
 	}
-	if _, err := e.svc.CreateRequest(ctx, e.anna, KindArtist, radiohead); !errors.Is(err, ErrMonitored) {
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindArtist, radiohead, false); !errors.Is(err, ErrMonitored) {
 		t.Errorf("monitored again: %v", err)
 	}
 }
@@ -551,29 +578,29 @@ func TestRequestRefusals(t *testing.T) {
 	e.libraryAlbum(t, "Radiohead", radiohead, "OK Computer", okc)
 	e.exec(t, `INSERT INTO catalog_release_groups (mbid, title, artist_name) VALUES ($1, 'OK Computer', 'Radiohead')`, okc)
 
-	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, okc); !errors.Is(err, ErrInLibrary) {
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, okc, false); !errors.Is(err, ErrInLibrary) {
 		t.Errorf("in library: %v", err)
 	}
-	if _, err := e.svc.CreateRequest(ctx, e.anna, "track", okc); !errors.Is(err, ErrBadKind) {
+	if _, err := e.svc.CreateRequest(ctx, e.anna, "track", okc, false); !errors.Is(err, ErrBadKind) {
 		t.Errorf("kind: %v", err)
 	}
-	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, "1234"); !errors.Is(err, ErrBadID) {
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, "1234", false); !errors.Is(err, ErrBadID) {
 		t.Errorf("id: %v", err)
 	}
-	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, "11111111-1111-4111-8111-111111111111"); !errors.Is(err, ErrNotFound) {
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, "11111111-1111-4111-8111-111111111111", false); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown: %v", err)
 	}
 	// A library artist can be monitored (that is how new releases are followed).
-	req, err := e.svc.CreateRequest(ctx, e.anna, KindArtist, radiohead)
+	req, err := e.svc.CreateRequest(ctx, e.anna, KindArtist, radiohead, false)
 	if err != nil || req.Artist != "Radiohead" {
 		t.Fatalf("artist request: %+v %v", req, err)
 	}
-	if _, err := e.svc.CreateRequest(ctx, e.admin, KindArtist, radiohead); !errors.Is(err, ErrRequested) {
+	if _, err := e.svc.CreateRequest(ctx, e.admin, KindArtist, radiohead, false); !errors.Is(err, ErrRequested) {
 		t.Errorf("artist duplicate: %v", err)
 	}
 	// Approving an album that reached the library meanwhile wants nothing.
 	e.exec(t, `INSERT INTO catalog_release_groups (mbid, title, artist_name) VALUES ($1, 'Kid A', 'Radiohead')`, kidA)
-	r2, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA)
+	r2, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -593,29 +620,29 @@ func TestWeeklyQuota(t *testing.T) {
 	if err := e.svc.SetSettings(ctx, nil, &two); err != nil {
 		t.Fatal(err)
 	}
-	r1, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac)
+	r1, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	*e.now = e.now.Add(24 * time.Hour)
 	e.exec(t, `INSERT INTO catalog_release_groups (mbid, title, artist_name) VALUES ($1, 'Kid A', 'Radiohead'), ($2, 'Creep', 'Radiohead')`, kidA, creep)
-	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA); err != nil {
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA, false); err != nil {
 		t.Fatal(err)
 	}
 	in, _ := e.svc.Info(ctx, e.anna)
 	if in.Used != 2 || in.Remaining != 0 || in.WeeklyQuota != 2 || in.ResetsAt == nil || !in.ResetsAt.Equal(r1.CreatedAt.Add(QuotaWindow)) {
 		t.Errorf("info: %+v", in)
 	}
-	_, err = e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep)
+	_, err = e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep, false)
 	var qe *QuotaError
 	if !errors.Is(err, ErrQuota) || !errors.As(err, &qe) || qe.Limit != 2 || qe.Used != 2 || !qe.ResetsAt.Equal(r1.CreatedAt.Add(QuotaWindow)) {
 		t.Fatalf("quota: %v", err)
 	}
 	// Duplicates are reported before the quota; admins have none.
-	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA); !errors.Is(err, ErrRequested) {
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA, false); !errors.Is(err, ErrRequested) {
 		t.Errorf("duplicate at quota: %v", err)
 	}
-	if _, err := e.svc.CreateRequest(ctx, e.admin, KindAlbum, creep); err != nil {
+	if _, err := e.svc.CreateRequest(ctx, e.admin, KindAlbum, creep, false); err != nil {
 		t.Errorf("admin: %v", err)
 	}
 	e.exec(t, `DELETE FROM wanted_albums`)
@@ -623,14 +650,14 @@ func TestWeeklyQuota(t *testing.T) {
 	if err := e.svc.Remove(ctx, Actor{ID: e.anna.ID}, r1.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep); err != nil {
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep, false); err != nil {
 		t.Errorf("after cancel: %v", err)
 	}
-	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac); !errors.Is(err, ErrQuota) {
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac, false); !errors.Is(err, ErrQuota) {
 		t.Errorf("full again: %v", err)
 	}
 	*e.now = e.now.Add(QuotaWindow)
-	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac); err != nil {
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac, false); err != nil {
 		t.Errorf("a week later: %v", err)
 	}
 }
@@ -824,16 +851,16 @@ func TestUserOverrides(t *testing.T) {
 	if in, _ = e.svc.Info(ctx, bella); in.Approval != ApprovalAlways || in.WeeklyQuota != 2 {
 		t.Errorf("bella: %+v", in)
 	}
-	r, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac)
+	r, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, amnesiac, false)
 	if err != nil || r.Status != RequestApproved {
 		t.Fatalf("auto-approved: %+v %v", r, err)
 	}
-	_, err = e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA)
+	_, err = e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA, false)
 	var qe *QuotaError
 	if !errors.As(err, &qe) || qe.Limit != 1 || qe.Used != 1 || qe.ResetsAt.IsZero() {
 		t.Fatalf("own limit: %v", err)
 	}
-	if r, err = e.svc.CreateRequest(ctx, bella, KindAlbum, kidA); err != nil || r.Status != RequestPending {
+	if r, err = e.svc.CreateRequest(ctx, bella, KindAlbum, kidA, false); err != nil || r.Status != RequestPending {
 		t.Errorf("bella default approval: %+v %v", r, err)
 	}
 
@@ -847,7 +874,7 @@ func TestUserOverrides(t *testing.T) {
 	if err := e.svc.SetSettings(ctx, &never, nil); err != nil {
 		t.Fatal(err)
 	}
-	if r, err = e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep); err != nil || r.Status != RequestPending {
+	if r, err = e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep, false); err != nil || r.Status != RequestPending {
 		t.Errorf("needs approval despite default never: %+v %v", r, err)
 	}
 
@@ -861,7 +888,7 @@ func TestUserOverrides(t *testing.T) {
 	}
 	for _, mbid := range []string{amnesiac, kidA} {
 		e.exec(t, `DELETE FROM wanted_albums; DELETE FROM requests`)
-		if r, err = e.svc.CreateRequest(ctx, e.admin, KindAlbum, mbid); err != nil || r.Status != RequestApproved {
+		if r, err = e.svc.CreateRequest(ctx, e.admin, KindAlbum, mbid, false); err != nil || r.Status != RequestApproved {
 			t.Errorf("admin: %+v %v", r, err)
 		}
 	}
@@ -927,7 +954,7 @@ func TestRemoveWishes(t *testing.T) {
 	}
 
 	// Approved album wish: the wanted album goes with it.
-	r, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA)
+	r, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA, false)
 	if err != nil || r.Status != RequestApproved {
 		t.Fatalf("create: %+v %v", r, err)
 	}
@@ -957,7 +984,7 @@ func TestRemoveWishes(t *testing.T) {
 	// Searching and failed albums go, downloading and imported ones stay.
 	for st, gone := range map[string]bool{"searching": true, "failed": true, "downloading": false, "imported": false} {
 		e.exec(t, `DELETE FROM wanted_albums`)
-		r, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep)
+		r, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep, false)
 		if err != nil {
 			t.Fatalf("%s: %v", st, err)
 		}
@@ -973,7 +1000,7 @@ func TestRemoveWishes(t *testing.T) {
 
 	// Another approved wish for the same album keeps it; so do monitoring and upgrades.
 	e.exec(t, `DELETE FROM wanted_albums`)
-	r1, _ := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep)
+	r1, _ := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep, false)
 	e.exec(t, `INSERT INTO requests (user_id, kind, release_group_mbid, title, status) VALUES ($1, 'album', $2, 'Creep', 'approved')`, bob.ID, creep)
 	if err := e.svc.Remove(ctx, e.anna, r1.ID); err != nil {
 		t.Fatal(err)
@@ -984,7 +1011,7 @@ func TestRemoveWishes(t *testing.T) {
 	for _, src := range []string{"new_release", "upgrade_manual"} {
 		e.exec(t, `DELETE FROM wanted_albums`)
 		e.exec(t, `DELETE FROM requests`)
-		r, _ := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep)
+		r, _ := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep, false)
 		e.exec(t, `UPDATE wanted_albums SET source = $2, upgrade = ($2 = 'upgrade_manual') WHERE release_group_mbid = $1`, creep, src)
 		if err := e.svc.Remove(ctx, e.anna, r.ID); err != nil {
 			t.Fatal(err)
@@ -997,7 +1024,7 @@ func TestRemoveWishes(t *testing.T) {
 	e.exec(t, `DELETE FROM requests`)
 
 	// Artist wish: monitoring stays.
-	ar, err := e.svc.CreateRequest(ctx, e.anna, KindArtist, radiohead)
+	ar, err := e.svc.CreateRequest(ctx, e.anna, KindArtist, radiohead, false)
 	if err != nil || ar.Status != RequestApproved {
 		t.Fatalf("artist: %+v %v", ar, err)
 	}
@@ -1015,7 +1042,7 @@ func TestRemoveWishes(t *testing.T) {
 	if err := e.svc.SetSettings(ctx, &always, &five); err != nil {
 		t.Fatal(err)
 	}
-	p, _ := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep)
+	p, _ := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep, false)
 	if p.Status != RequestPending {
 		t.Fatalf("pending: %+v", p)
 	}
@@ -1029,7 +1056,7 @@ func TestRemoveWishes(t *testing.T) {
 		t.Errorf("withdrawn wish counts: %d", in.Used)
 	}
 	// Rejected: hidden, still counts. Old cancelled rows are just deleted.
-	p, _ = e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep)
+	p, _ = e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep, false)
 	if _, err := e.svc.Decide(ctx, e.admin.ID, p.ID, false, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -1050,7 +1077,7 @@ func TestRemoveWishes(t *testing.T) {
 	}
 	// A week later the hidden row is gone for good.
 	*e.now = e.now.Add(QuotaWindow + time.Hour)
-	p, _ = e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA)
+	p, _ = e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA, false)
 	if err := e.svc.Remove(ctx, e.anna, p.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -1067,20 +1094,20 @@ func TestRemoveQuotaNotBypassed(t *testing.T) {
 	if err := e.svc.SetSettings(ctx, &never, &one); err != nil {
 		t.Fatal(err)
 	}
-	r, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA)
+	r, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, kidA, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := e.svc.Remove(ctx, e.anna, r.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep); !errors.Is(err, ErrQuota) {
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep, false); !errors.Is(err, ErrQuota) {
 		t.Errorf("quota after removing an approved wish: %v", err)
 	}
 	if n, err := e.svc.RemoveDone(ctx, e.anna.ID); err != nil || n != 0 {
 		t.Errorf("hidden wishes removed again: %d %v", n, err)
 	}
-	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep); !errors.Is(err, ErrQuota) {
+	if _, err := e.svc.CreateRequest(ctx, e.anna, KindAlbum, creep, false); !errors.Is(err, ErrQuota) {
 		t.Errorf("quota after clearing: %v", err)
 	}
 }

@@ -1,11 +1,12 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, ApiError, type AcqAlbum, type Discography } from "../lib/api";
+  import { api, ApiError, type AcqAlbum, type AcqRequest, type Discography } from "../lib/api";
   import { number } from "../lib/format";
   import { prefs } from "../lib/prefs.svelte";
   import { requests } from "../lib/requests.svelte";
   import { session } from "../lib/session.svelte";
   import { toast } from "../lib/toast.svelte";
+  import MonitorDialog from "../components/MonitorDialog.svelte";
   import MusicBrainzLink from "../components/MusicBrainzLink.svelte";
   import NameTile from "../components/NameTile.svelte";
   import ReleaseCard from "../components/ReleaseCard.svelte";
@@ -75,16 +76,36 @@
     requests.loadInfo();
   }
 
-  async function monitor() {
-    if (!data || busy) return;
-    busy = true;
-    const req = await requests.submit("artist", data.artist.mbid, data.artist.name);
-    busy = false;
-    if (!req) return;
+  let asking = $state(false);
+  $effect(() => {
+    mbid;
+    asking = false;
+  });
+  // Older albums the switch in the dialog would add.
+  const missingOld = $derived.by(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    return data?.groups.albums.filter((a) => a.status === "none" && a.firstReleaseDate <= today).length;
+  });
+
+  function monitored(req: AcqRequest, past: boolean) {
+    if (!data) return;
     if (req.status === "approved") {
       data.artist.monitored = true;
       data.artist.monitorNew = true;
+      data.artist.monitorPast = past;
     } else data.artist.requested = true;
+    requests.loadInfo();
+  }
+
+  // Albums taken off the wanted list lose their mark.
+  async function reload() {
+    const id = mbid;
+    try {
+      const d = await api.acqArtist(id);
+      if (id === mbid) data = d;
+    } catch {
+      /* the marks stay until the page is opened again */
+    }
   }
 
   async function unmonitor() {
@@ -93,6 +114,25 @@
     try {
       await api.removeMonitored(data.artist.mbid);
       data.artist.monitored = false;
+      data.artist.monitorPast = false;
+      await reload();
+    } catch (e) {
+      toast.show(requests.errorText(e));
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function togglePast() {
+    if (!data || busy) return;
+    busy = true;
+    const on = !data.artist.monitorPast;
+    const name = data.artist.name;
+    try {
+      await api.setMonitorPast(data.artist.mbid, on);
+      data.artist.monitorPast = on;
+      toast.show(on ? m.req_past_on({ name }) : m.req_past_off({ name }));
+      if (!on) await reload();
     } catch (e) {
       toast.show(requests.errorText(e));
     } finally {
@@ -140,12 +180,13 @@
             {#if artist.monitored}
               <StatusChip tone="info" label={m.req_monitoring()} />
               {#if admin}
+                <button type="button" class="btn btn-toggle" aria-pressed={artist.monitorPast} aria-label={m.req_past_aria({ name: artist.name })} disabled={busy} onclick={togglePast}>{m.req_past()}</button>
                 <button type="button" class="btn btn-secondary" disabled={busy} onclick={unmonitor}>{m.req_unmonitor()}</button>
               {/if}
             {:else if artist.requested}
               <StatusChip tone="wait" label={m.req_monitor_pending()} />
             {:else}
-              <button type="button" class="btn btn-primary" disabled={busy || !requests.info} onclick={monitor}>
+              <button type="button" class="btn btn-primary" disabled={busy || !requests.info} onclick={() => (asking = true)}>
                 {admin ? m.req_monitor() : m.req_monitor_request()}
               </button>
             {/if}
@@ -186,6 +227,10 @@
       {/if}
     {/if}
   </div>
+{/if}
+
+{#if asking && data}
+  <MonitorDialog mbid={data.artist.mbid} name={data.artist.name} missing={missingOld} onclose={() => (asking = false)} ondone={monitored} />
 {/if}
 
 <style>
