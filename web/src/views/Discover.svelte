@@ -1,12 +1,11 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, type Album, type FreshAlbum, type Mix } from "../lib/api";
+  import { api, type Album, type Mix } from "../lib/api";
   import { player } from "../lib/player.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
-  import Cover from "../components/Cover.svelte";
   import DiscoveryRange from "../components/DiscoveryRange.svelte";
   import EmptyLibrary from "../components/EmptyLibrary.svelte";
-  import Icon from "../components/Icon.svelte";
+  import PicksCard from "../components/PicksCard.svelte";
   import ReleaseRadar from "../components/ReleaseRadar.svelte";
   import WeeklyDiscovery from "../components/WeeklyDiscovery.svelte";
   import MixCard from "../components/MixCard.svelte";
@@ -31,14 +30,12 @@
   const mixScroll = new RowScroll();
 
   let picks = $state<Album[]>([]);
-  let finds = $state<FreshAlbum[]>([]);
   let mixes = $state<Mix[] | null>(null);
   let mixesLoading = $state(false);
   let mixesFailed = $state(false);
   let playingMix = $state<number | null>(null);
   let recent = $state<Album[]>([]);
   let played = $state<Album[]>([]);
-  let findIndex = $state(0);
   let loaded = $state(false);
   let failed = $state(false);
   let reload = $state(0);
@@ -48,16 +45,13 @@
     const ctrl = new AbortController();
     Promise.all([
       api.randomAlbums(FETCH, ctrl.signal),
-      api.freshAlbums(7, ctrl.signal),
       api.albums("recent", undefined, FETCH, ctrl.signal),
       api.recentlyPlayedAlbums(FETCH, ctrl.signal),
     ])
-      .then(([r, f, n, p]) => {
+      .then(([r, n, p]) => {
         picks = r;
-        finds = f;
         recent = n.items;
         played = p;
-        findIndex = 0;
         loaded = true;
         failed = false;
       })
@@ -67,18 +61,6 @@
     return () => ctrl.abort();
   });
 
-  // Albums by artists you never played that fit your taste take turns as
-  // "fresh find"; without history they are random albums. The card shows as
-  // many side by side as it has room for, up to three.
-  const FIND_MIN = 380;
-  const FIND_GAP = 32;
-  let freshWidth = $state(0);
-  // clientWidth includes the padding of the card.
-  const findCols = $derived(Math.min(3, Math.max(1, fitColumns(freshWidth - (narrow ? 48 : 52), FIND_MIN, FIND_GAP))));
-  const findCount = $derived(Math.min(findCols, finds.length));
-  const shownFinds = $derived(Array.from({ length: findCount }, (_, i) => finds[(findIndex + i) % finds.length]));
-  // The two-column head (see the media query for .top).
-  const wide = $derived(windowWidth > 1280);
   const crate = $derived(picks.slice(0, shown));
 
   // The mixes. They are made for the stored range, so a change of the range
@@ -127,19 +109,6 @@
   const greeting = $derived(
     session.user ? m.greeting_name({ greeting: greetingWord, name: session.user.displayName }) : greetingWord,
   );
-
-  async function artistRadio(id: number) {
-    try {
-      if (!(await player.startRadio("artist", id))) toast.show(m.radio_nothing());
-    } catch {
-      toast.show(m.radio_failed());
-    }
-  }
-
-  async function playAlbum(id: number) {
-    const album = await api.album(id);
-    player.playTracks(album.tracks, 0, `album:${id}`);
-  }
 </script>
 
 <svelte:window bind:innerWidth={windowWidth} />
@@ -164,49 +133,7 @@
           <p class="hint muted">{m.range_hint()}</p>
         </section>
 
-        <section class="fresh" aria-labelledby="fresh-title" bind:clientWidth={freshWidth}>
-          <div class="fresh-head">
-            <h2 id="fresh-title">{m.fresh_find()}</h2>
-            {#if finds.length > findCount}
-              <span class="num">{findIndex + 1}{findCount > 1 ? `–${((findIndex + findCount - 1) % finds.length) + 1}` : ""} / {finds.length}</span>
-              <button
-                type="button"
-                class="next-find"
-                aria-label={m.next_find()}
-                onclick={() => (findIndex = (findIndex + findCount) % finds.length)}
-              >
-                <Icon name="arrow" />
-              </button>
-            {/if}
-          </div>
-          {#if shownFinds.length}
-            <div class="finds" style:--finds={findCount}>
-              {#each shownFinds as find (find.album.id)}
-                <div class="find">
-                  <div class="fresh-album">
-                    <Cover albumId={find.album.id} hasCover={find.album.hasCover} rev={find.album.coverRev} size={wide ? "96px" : "112px"} />
-                    <div class="fresh-meta">
-                      <h3><a href={`/albums/${find.album.id}`}>{find.album.title}</a></h3>
-                      <div>
-                        <a href={`/artists/${find.album.artist.id}`}>{find.album.artist.name}</a>{find.album.year ? ` · ${find.album.year}` : ""}
-                      </div>
-                    </div>
-                  </div>
-                  <p class="why">
-                    <b>{m.fresh_why()}</b>
-                    {find.reason ? m.fresh_reason_similar({ artist: find.reason.artistName ?? "" }) : m.fresh_reason()}
-                  </p>
-                  <div class="fresh-actions">
-                    <button type="button" class="btn on-block" onclick={() => playAlbum(find.album.id)}>{m.play()}</button>
-                    <button type="button" class="btn on-block-outline" onclick={() => artistRadio(find.album.artist.id)}>{m.artist_radio()}</button>
-                  </div>
-                </div>
-              {/each}
-            </div>
-          {:else}
-            <div class="fresh-album skeleton" aria-hidden="true"></div>
-          {/if}
-        </section>
+        <PicksCard />
       </div>
 
       <section class="row mixes" aria-labelledby="mixes-title" aria-busy={mixesBusy}>
@@ -320,109 +247,6 @@
     margin: 0;
     font-size: 13px;
   }
-  .fresh {
-    background: var(--fj-block);
-    color: var(--fj-on-block);
-    border-radius: 24px;
-    padding: 24px;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-  .fresh-head {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    /* As high as the arrow, so it is the same with and without one. */
-    min-height: 44px;
-    margin-block: -10px;
-    font-size: 14px;
-    font-weight: 600;
-  }
-  .fresh-head h2 {
-    margin-right: auto;
-    font-size: inherit;
-    font-weight: inherit;
-    letter-spacing: normal;
-  }
-  .finds {
-    flex: 1;
-    display: grid;
-    grid-template-columns: repeat(var(--finds), minmax(0, 1fr));
-    grid-template-rows: auto 1fr auto;
-    column-gap: 32px;
-  }
-  /* The columns share their rows, so a long title moves all of them alike. */
-  .find {
-    display: grid;
-    grid-row: span 3;
-    grid-template-rows: subgrid;
-    row-gap: 16px;
-    min-width: 0;
-  }
-  .fresh-album {
-    display: flex;
-    gap: 18px;
-    align-items: center;
-    min-width: 0;
-  }
-  .fresh-album.skeleton {
-    height: 112px;
-  }
-  .fresh-meta {
-    min-width: 0;
-    font-size: 15px;
-  }
-  .fresh-meta h3 {
-    font-size: 26px;
-    line-height: 1.1;
-    letter-spacing: -0.02em;
-    margin-bottom: 4px;
-    overflow-wrap: anywhere;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    overflow: hidden;
-  }
-  /* Inside the clamp an outer ring would be cut off. */
-  .fresh-meta h3 a:focus-visible {
-    outline-offset: -3px;
-  }
-  .fresh a:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-  .why {
-    margin: 0;
-    font-size: 15px;
-    line-height: 1.45;
-  }
-  .fresh-actions {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .on-block {
-    background: var(--fj-on-block);
-    color: var(--fj-block);
-  }
-  .on-block-outline {
-    background: transparent;
-    border: 2px solid var(--fj-on-block);
-    color: var(--fj-on-block);
-  }
-  .next-find {
-    width: 44px;
-    height: 44px;
-    border-radius: 22px;
-    border: 2px solid var(--fj-on-block);
-    background: transparent;
-    color: var(--fj-on-block);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
   .row {
     display: flex;
     flex-direction: column;
@@ -505,6 +329,10 @@
     margin: 0;
   }
 
+  /* Without any picks the range card has the line to itself. */
+  .intro:only-child {
+    grid-column: 1 / -1;
+  }
   /* Beside the finds the range card stays small; any height to spare goes
      between its parts. */
   @media (min-width: 1281px) {
@@ -515,13 +343,6 @@
     }
     .intro .page-title {
       font-size: 28px;
-    }
-    .fresh {
-      padding: 22px 26px;
-      gap: 14px;
-    }
-    .find {
-      row-gap: 14px;
     }
   }
   @media (max-width: 1280px) {

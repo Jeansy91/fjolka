@@ -213,6 +213,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/mixes/refresh", s.authed(s.refreshMixes))
 	api.HandleFunc("GET /api/mixes/{id}", s.authed(s.mix))
 	api.HandleFunc("GET /api/discover/fresh", s.authed(s.freshAlbums))
+	api.HandleFunc("GET /api/discover/rediscover", s.authed(s.rediscoverAlbums))
 	api.HandleFunc("GET /api/themes", s.authed(s.discRoute(s.listThemes)))
 	api.HandleFunc("GET /api/themes/preview", s.authed(s.discRoute(s.previewTheme)))
 	api.HandleFunc("POST /api/themes", s.authed(s.discRoute(s.createTheme)))

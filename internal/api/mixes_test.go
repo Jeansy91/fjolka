@@ -72,7 +72,7 @@ func userID(t *testing.T, pool *pgxpool.Pool, name string) int64 {
 func TestMixes(t *testing.T) {
 	srv, pool := setup(t)
 	anon := newClient(t)
-	for _, c := range [][2]string{{"GET", "/api/mixes"}, {"POST", "/api/mixes/refresh"}, {"GET", "/api/mixes/1"}, {"GET", "/api/discover/fresh"}} {
+	for _, c := range [][2]string{{"GET", "/api/mixes"}, {"POST", "/api/mixes/refresh"}, {"GET", "/api/mixes/1"}, {"GET", "/api/discover/fresh"}, {"GET", "/api/discover/rediscover"}} {
 		if res := send(t, anon, c[0], srv.URL+c[1], nil); res.StatusCode != http.StatusUnauthorized {
 			t.Errorf("%s %s anonymous: %d", c[0], c[1], res.StatusCode)
 		}
@@ -262,5 +262,36 @@ func TestDiscoveryFetchSwitchOfTheUser(t *testing.T) {
 	getJSON(t, srv.URL+"/api/me", &me)
 	if me.DiscoveryFetch {
 		t.Error("switch after other patch")
+	}
+}
+
+func TestRediscoverAlbums(t *testing.T) {
+	srv, pool := setup(t)
+	loginAdmin(t, srv)
+	type list struct {
+		Items []discovery.Rediscovery `json:"items"`
+	}
+	var l list
+	getJSON(t, srv.URL+"/api/discover/rediscover", &l)
+	if l.Items == nil || len(l.Items) != 0 {
+		t.Errorf("no history: %+v", l.Items)
+	}
+	for _, v := range []string{"0", "-1", "x"} {
+		if res := get(t, srv.URL+"/api/discover/rediscover?limit="+v, nil); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("limit %s: %d", v, res.StatusCode)
+		}
+	}
+
+	seedTastes(t, pool, userID(t, pool, "jens"))
+	if _, err := pool.Exec(context.Background(), `UPDATE plays SET started_at = started_at - interval '100 days'`); err != nil {
+		t.Fatal(err)
+	}
+	res := get(t, srv.URL+"/api/discover/rediscover?limit=100", nil)
+	if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("status %d, cache %q", res.StatusCode, res.Header.Get("Cache-Control"))
+	}
+	getJSON(t, srv.URL+"/api/discover/rediscover", &l)
+	if len(l.Items) != 5 || l.Items[0].Album.Title == "" || l.Items[0].Plays != 11 || l.Items[0].LastPlayedAt == nil {
+		t.Errorf("forgotten albums: %+v", l.Items)
 	}
 }
