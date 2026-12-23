@@ -378,7 +378,10 @@
           </li>
         {/each}
       </ul>
-      {#if list.items.length === 0 && !list.loading}
+      {#if list.failed && list.items.length === 0}
+        <p class="note bad" role="alert">{m.cc_load_failed()}</p>
+        <div class="row"><button type="button" class="btn btn-secondary" onclick={reload}>{m.retry()}</button></div>
+      {:else if list.items.length === 0 && !list.loading}
         <p class="muted empty">{filter === "open" ? m.cl_empty() : m.cl_empty_list()}</p>
       {/if}
       {#if !list.ended}

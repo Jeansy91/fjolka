@@ -19,6 +19,12 @@ services:
       FJOLKA_SETUP_TOKEN: ${FJOLKA_SETUP_TOKEN:-}
       # Encrypts Subsonic app passwords, see docs/subsonic.md; empty = generated and kept in the database.
       FJOLKA_SECRET_KEY: ${FJOLKA_SECRET_KEY:-}
+      # fanart.tv API key for extra covers and artist images; empty = fanart.tv is skipped.
+      FJOLKA_FANARTTV_KEY: ${FJOLKA_FANARTTV_KEY:-}
+      # Limit for cached transcodes; empty = 2G.
+      FJOLKA_TRANSCODE_CACHE_SIZE: ${FJOLKA_TRANSCODE_CACHE_SIZE:-}
+      # Look up missing lyrics on LRCLIB; empty = on, false = off.
+      FJOLKA_LYRICS_ONLINE: ${FJOLKA_LYRICS_ONLINE:-}
       # Optional cover retouch service, e.g. http://retouch:8091 (profile "retouch"); empty = off.
       FJOLKA_RETOUCH_URL: ${FJOLKA_RETOUCH_URL:-}
       # Behind a reverse proxy, see docs/development.md: FJOLKA_TRUSTED_PROXIES, FJOLKA_SECURE_COOKIES.
