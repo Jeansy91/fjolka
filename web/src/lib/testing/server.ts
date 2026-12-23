@@ -1,6 +1,6 @@
 // The Fjolka server behind `fetch`: answers the routes the player uses, keeps
 // a log of requests and lets a test replace any answer.
-import type { CastLast, CastSession, Track } from "../api.ts";
+import type { CastLast, CastSession, Track } from "../api/index.ts";
 
 export interface Request {
   method: string;

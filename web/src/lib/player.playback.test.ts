@@ -1,7 +1,7 @@
 // Stream sources, songs that don't play, play reports and the radio.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { RadioBatch } from "./api.ts";
+import type { RadioBatch } from "./api/index.ts";
 import { openPlayer, START, type Page } from "./testing/page.ts";
 import { Failure, track, tracks } from "./testing/server.ts";
 
