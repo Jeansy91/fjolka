@@ -25,7 +25,6 @@ const (
 	CodeSkewed           = "skewed"
 	CodeUnevenEdges      = "uneven_edges"
 	CodeParentalAdvisory = "parental_advisory"
-	CodeExplicitEdition  = "explicit_edition"
 )
 
 // Severities of an issue.

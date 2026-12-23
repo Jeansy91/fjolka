@@ -15,7 +15,7 @@
 
   const PAGE = 50;
   const MIN_SIZES = [300, 500, 800, 1000, 1400];
-  const CODES: CoverIssueCode[] = ["low_resolution", "upscaled", "jpeg_quality", "blocky", "not_square", "border", "skewed", "uneven_edges", "parental_advisory", "explicit_edition"];
+  const CODES: CoverIssueCode[] = ["low_resolution", "upscaled", "jpeg_quality", "blocky", "not_square", "border", "skewed", "uneven_edges", "parental_advisory"];
 
   type Tab = CoverCheckQuery["status"];
 
@@ -209,8 +209,6 @@
         return m.cc_issue_uneven_edges({ sides: sideText(i.sides) });
       case "parental_advisory":
         return m.cc_issue_parental_advisory();
-      case "explicit_edition":
-        return m.cc_issue_explicit_edition();
       default:
         return i.code;
     }

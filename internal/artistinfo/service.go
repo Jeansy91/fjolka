@@ -37,6 +37,8 @@ const (
 	maxFailures = 5
 	// maxImageBytes is the largest picture accepted.
 	maxImageBytes = 12 << 20
+	// sourceLocal marks a picture from the artist folder.
+	sourceLocal = "local"
 	// variousArtists is MusicBrainz' fixed ID for compilations; it has no biography.
 	variousArtists = "89ad4ac3-39f7-470e-963a-56509c546377"
 )
@@ -75,8 +77,10 @@ type Service struct {
 	log    *slog.Logger
 
 	running atomic.Bool
-	mu      sync.Mutex
-	st      Status
+	// after is called when a run has ended.
+	after func(context.Context)
+	mu    sync.Mutex
+	st    Status
 
 	processed, queued, bios, images, failed atomic.Int64
 }
@@ -91,6 +95,10 @@ func New(o Options) *Service {
 	}
 	return &Service{pool: o.Pool, mb: o.MB, wiki: o.Wiki, fanart: o.Fanart, dir: o.Dir, online: o.Online, log: o.Log}
 }
+
+// OnFinish sets a function that is called after every run that was not
+// cancelled, for follow-up jobs. Set it before the first Start.
+func (s *Service) OnFinish(fn func(context.Context)) { s.after = fn }
 
 // File returns the path of a stored picture by its file name, or "" if the
 // name is empty or there is no cache directory.
@@ -216,6 +224,9 @@ func (s *Service) run(ctx context.Context) (err error) {
 				"processed", st.Processed, "bios", st.Bios, "images", st.Images, "failed", st.Failed)
 		}
 		s.sweep(context.WithoutCancel(ctx))
+		if s.after != nil && ctx.Err() == nil {
+			s.after(ctx)
+		}
 	}()
 
 	var todo int64
@@ -306,17 +317,28 @@ func (s *Service) load(ctx context.Context, id int64) (info, error) {
 }
 
 func (s *Service) save(ctx context.Context, id int64, in info) error {
+	const keep = `(artist_info.image_source = 'local' OR excluded.image_source = 'local') IS TRUE`
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO artist_info (artist_id, wikidata_qid, bio_de, bio_en, wikipedia_de_url, wikipedia_en_url, website,
 		                         image_source, image_path, image_url, image_credit_url, image_rev, background_url, checked_at)
 		VALUES ($1, nullif($2, ''), nullif($3, ''), nullif($4, ''), nullif($5, ''), nullif($6, ''), nullif($7, ''),
 		        nullif($8, ''), nullif($9, ''), nullif($10, ''), nullif($11, ''), $12, nullif($13, ''), now())
 		ON CONFLICT (artist_id) DO UPDATE SET
-		       wikidata_qid = excluded.wikidata_qid, bio_de = excluded.bio_de, bio_en = excluded.bio_en,
-		       wikipedia_de_url = excluded.wikipedia_de_url, wikipedia_en_url = excluded.wikipedia_en_url,
-		       website = excluded.website, image_source = excluded.image_source, image_path = excluded.image_path,
-		       image_url = excluded.image_url, image_credit_url = excluded.image_credit_url, image_rev = excluded.image_rev,
-		       background_url = excluded.background_url, checked_at = excluded.checked_at`,
+		       wikidata_qid = excluded.wikidata_qid,
+		       bio_de = coalesce(excluded.bio_de, artist_info.bio_de), bio_en = coalesce(excluded.bio_en, artist_info.bio_en),
+		       wikipedia_de_url = coalesce(excluded.wikipedia_de_url, artist_info.wikipedia_de_url),
+		       wikipedia_en_url = coalesce(excluded.wikipedia_en_url, artist_info.wikipedia_en_url),
+		       website = excluded.website, background_url = excluded.background_url,
+		       -- A picture from the artist folder belongs to package artistfiles,
+		       -- which may change it while this job runs.
+		       image_source = CASE WHEN `+keep+` THEN artist_info.image_source ELSE excluded.image_source END,
+		       image_path = CASE WHEN `+keep+` THEN artist_info.image_path ELSE excluded.image_path END,
+		       image_url = CASE WHEN `+keep+` THEN artist_info.image_url ELSE excluded.image_url END,
+		       image_credit_url = CASE WHEN `+keep+` THEN artist_info.image_credit_url ELSE excluded.image_credit_url END,
+		       image_rev = CASE WHEN `+keep+` THEN artist_info.image_rev ELSE excluded.image_rev END,
+		       -- A local picture that went away meanwhile leaves the artist due.
+		       checked_at = CASE WHEN excluded.image_source = 'local' AND artist_info.image_source IS DISTINCT FROM 'local'
+		                         THEN artist_info.checked_at ELSE excluded.checked_at END`,
 		id, in.qid, in.bio["de"], in.bio["en"], in.wikipedia["de"], in.wikipedia["en"], in.website,
 		in.imgSource, in.imgPath, in.imgURL, in.imgCredit, in.imgRev, in.background)
 	return err
@@ -391,7 +413,8 @@ func (s *Service) process(ctx context.Context, a artistRow) error {
 	}
 
 	newImage := false
-	if c, ok := chooseImage(a.mbid, fan.Thumbs, pics); ok {
+	// A picture from the artist folder wins, nothing is downloaded then.
+	if c, ok := chooseImage(a.mbid, fan.Thumbs, pics); ok && in.imgSource != sourceLocal {
 		changed, err := s.useImage(ctx, &in, c)
 		if err != nil {
 			return err

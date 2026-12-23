@@ -71,15 +71,16 @@ func TestMatchPrefersExplicitOverClean(t *testing.T) {
 	if err != nil || got[0] != explicit {
 		t.Errorf("%v %v, want explicit %d (clean %d)", got, err, explicit, clean)
 	}
-	// With the explicit mark of the cover as the only hint.
+	// The cover's logo mark says nothing about the audio: with nothing else to
+	// tell them apart the first one wins.
 	e2 := newEnv(t)
 	a := e2.song("Eminem", "Stan", "Album One", 404000, "", "")
 	b := e2.song("Eminem", "Stan", "Album Two", 404000, "", "")
-	if _, err := e2.pool.Exec(context.Background(), `UPDATE albums SET art_clean = true WHERE title = 'Album One'`); err != nil {
+	if _, err := e2.pool.Exec(context.Background(), `UPDATE albums SET art_clean = (title = 'Album One') WHERE title IN ('Album One', 'Album Two')`); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := e2.svc.matchLocal(context.Background(), []SourceTrack{st("Stan", "Eminem", 404)}, 0); got[0] != b {
-		t.Errorf("cover marked clean: %v, want %d (not %d)", got, b, a)
+	if got, _ := e2.svc.matchLocal(context.Background(), []SourceTrack{st("Stan", "Eminem", 404)}, 0); got[0] != a {
+		t.Errorf("cover mark must not count: %v, want %d (not %d)", got, a, b)
 	}
 }
 

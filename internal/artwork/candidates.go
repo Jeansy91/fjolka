@@ -268,7 +268,7 @@ func markCurrent(cands []Candidate, a albumRow) {
 }
 
 // Candidates lists the covers an album could have from all sources: the local
-// cover and the online ones, clean first. The online parts are fetched live
+// cover and the online ones, ranked (see Rank). The online parts are fetched live
 // and cached for a few minutes. A source that fails is left out and reported
 // in Failed; it doesn't fail the list.
 func (s *Service) Candidates(ctx context.Context, albumID int64) (List, error) {
@@ -301,7 +301,7 @@ func (s *Service) Candidates(ctx context.Context, albumID int64) (List, error) {
 	markCurrent(online, a)
 	if a.hasLocal {
 		lc := localCandidate(a, local)
-		// Local art ranks as unknown: after the clean ones, before the rest.
+		// Local art ranks as unknown: after the logo-free ones, before the rest.
 		at := slices.IndexFunc(online, func(c Candidate) bool { return c.Clean == nil || !*c.Clean })
 		if at < 0 {
 			at = len(online)
@@ -438,10 +438,15 @@ func (s *Service) Auto(ctx context.Context, albumID int64) error {
 	}
 	wasManual := a.manual
 	a.manual = false
+	// Only a cover the job chose itself is kept by Decide, not a pick.
+	current := a.artURL
+	if wasManual {
+		current = ""
+	}
 	if !s.online {
-		_, err = s.apply(ctx, a, Decide(pref, a.hasLocal, nil))
+		_, err = s.apply(ctx, a, Decide(pref, a.hasLocal, "", nil))
 	} else {
-		_, err = s.process(ctx, a, pref)
+		_, err = s.process(ctx, a, pref, current)
 	}
 	if err != nil && wasManual {
 		// Lookup failed: keep the pick.

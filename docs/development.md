@@ -11,10 +11,11 @@
 | `internal/auth` | Accounts, password hashing, sessions |
 | `internal/musicbrainz` | MusicBrainz web service client (rate limit, retries) |
 | `internal/metadata` | Matching job that fills in MusicBrainz IDs |
-| `internal/artwork` | Online cover art: Cover Art Archive, fanart.tv, clean-first ranking, cover job |
+| `internal/artwork` | Online cover art: Cover Art Archive, fanart.tv, logo-free-first ranking, cover job |
 | `internal/coverfile` | Finds and reads the image the cover endpoint serves for an album (shared by retouch and cover check) |
 | `internal/covercheck` | Cover check job: image heuristics (borders, skew, resolution, upscaling, JPEG quality), review queue |
 | `internal/artistinfo` | Artist biographies and photos: Wikidata, Wikipedia, fanart.tv, the job |
+| `internal/artistfiles` | artist.nfo and artist images in the artist folders, read and written like Jellyfin does, see [artist-files.md](artist-files.md) |
 | `internal/listenbrainz` | ListenBrainz client: similar artists (labs API), play counts of recordings (rate limit, retries) |
 | `internal/lastfm` | Last.fm client: similar artists and tracks (needs an API key) |
 | `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
@@ -155,6 +156,9 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan (admin) |
 | `GET /api/metadata/status` | MusicBrainz matching: counts of matched, unmatched and pending albums and artists, running state, current item |
 | `POST /api/artistinfo/run` | Admin: run the artist information job now |
+| `GET /api/artistfiles` | Admin: `{write, language, running, startedAt?, finishedAt?, processed, total, error?, writable, counts: {folders, artists, nfo, images, backdrops, broken}, last: {nfoRead, nfoWritten, imagesRead, imagesWritten, writeFailed}}`. `language` is `"de"`, `"en"` or `""` while none was chosen (English is used). `artists` are the album artists except "Various Artists", `folders` those with a found folder; `writable` is false when the music folder can't be written to; `writeFailed` counts files the run could not create |
+| `PUT /api/artistfiles/settings` | Admin: `{write, language}`; a missing field and an empty `language` stay as they are. Switching `write` on starts the job. Answers like the `GET` |
+| `POST /api/artistfiles/run` | Admin: run the artist files job now (202, 409 while it runs) |
 | `GET /api/discovery/status` | Similarity job: `online`, `lastfm` (key set), running state, progress, `counts` (artists checked and total, artist and track links, popular tracks) |
 | `POST /api/discovery/sync` | Admin: run the similarity job now |
 | `GET/PUT /api/settings/discovery` | Admin: `{"lastfmKey": "<key>"}` stores the Last.fm key (`""` removes it, a missing field changes nothing); answers `{"lastfm": bool, "online": bool}`, never the key |
@@ -237,8 +241,11 @@ Behind a restrictive proxy these hosts must be reachable.
 
 **Preference** (Administration → Library, admin, stored in the `settings` table):
 
-- `clean` (default): use an online cover when one is marked clean; otherwise keep the local
-  cover; otherwise take the best online cover.
+- `clean` (default): use an online cover known to have no Parental Advisory logo; otherwise
+  keep the online cover the job chose before, if it is still offered and not known to have
+  the logo (so a later look doesn't bring back a local cover with the logo); otherwise keep
+  the local cover; otherwise take the best online cover. "Clean" is about the picture only,
+  never about the edition of the audio.
 - `fill`: local covers win; online covers only for albums without one.
 - `local`: never go online.
 
@@ -248,7 +255,7 @@ chooses "Automatic" again.
 
 **Job.** After matching (scan, then match, then artwork; also `POST /api/artwork/run`) the job
 handles albums with a release group that were never checked, and, under `clean`, albums
-without a clean cover that were checked more than 30 days ago. For each it lists the
+without a cover known to be logo-free that were checked more than 30 days ago. For each it lists the
 releases of the release group at MusicBrainz (shared rate limit), asks the Cover Art Archive
 for the front images of the best-ranked 12 releases one after another, adds fanart.tv
 covers (`/v3/music/albums/<release-group>`, only with a key), ranks them and decides by the
@@ -256,26 +263,29 @@ preference. The 1200 px image (else 500 px, else the original) is downloaded to
 `$FJOLKA_CACHE_DIR/artwork/<content hash>.<ext>`; unused files are removed after a run.
 A failed lookup leaves the album due; five failures in a row end the run.
 
-**Clean ranking** (`artwork.Rank`, a pure function). Candidates are ordered by, in this order:
+**Ranking** (`artwork.Rank`, a pure function). Candidates are ordered by, in this order:
 
-1. clean edition, then unknown, then explicit edition. Clean means the release
-   disambiguation or the image comment contains a whole word or phrase such as "clean",
-   "edited", "censored", "no content warning", "without parental advisory", "non-explicit"
-   (and German, French, Spanish, Italian, Dutch equivalents). Explicit means "explicit",
-   "with content warning", "parental advisory", or an upper-case "PA" in an image comment. Negated
-   phrases count as clean; contradicting text counts as unknown. An image comment overrides
-   the release's disambiguation.
-2. an image of the release the album is already matched to
-3. official releases
-4. approved images
-5. larger images (1000 px and more count the same)
-6. fanart.tv: more likes
-7. earlier release date
-8. Cover Art Archive before fanart.tv, then by ID
+1. known to have no Parental Advisory logo, then unknown, then known to have one. Only text
+   about the logo in the release disambiguation or the image comment counts: "parental
+   advisory", "advisory logo" (label, sticker) and an upper-case "PA"; negated ("no",
+   "without", "ohne", "sans", "sin", "senza", "zonder") it means there is none. Words such as
+   "clean", "edited", "censored", "explicit" or "content warning" say nothing about the
+   picture. Contradicting text counts as unknown. An image comment overrides the release's
+   disambiguation.
+2. images of a clean or edited edition (`edition.OfDisambiguation`, or Apple's "cleaned"),
+   which usually are printed without the logo. This is only a tie-break: it is not exposed,
+   stored or counted and replaces no local cover. An explicit edition gets no penalty.
+3. an image of the release the album is already matched to
+4. official releases
+5. approved images
+6. larger images (1000 px and more count the same)
+7. fanart.tv: more likes
+8. earlier release date
+9. Cover Art Archive before fanart.tv, then by ID
 
-fanart.tv covers have no release information, so they are neutral (clean unknown) and rank
+fanart.tv covers have no release information, so they are neutral (logo unknown) and rank
 after Cover Art Archive images of the same tier. Releases are pre-ranked the same way to
-choose the 12 to ask about, so clean editions are always among them.
+choose the 12 to ask about, so logo-free images and clean editions are always among them.
 
 **Apple Music** (picker only, `FJOLKA_APPLE_MUSIC`) is searched by artist and album title in
 the stores of `FJOLKA_APPLE_MUSIC_COUNTRY`, one after another until one has the album. The
@@ -292,7 +302,8 @@ online lookups nor a MusicBrainz match.
 **Storage.** `albums.art_source` (`local`, `caa`, `fanart`, `apple`, `upload`, `retouch`,
 null = undecided), `art_manual`,
 `art_path` (file in the artwork cache), `art_url`, `art_release_mbid`, `art_clean`
-(true, false, null = unknown), `art_checked_at` and `art_rev`. `art_rev` grows whenever the
+(true = the image is known to have no Parental Advisory logo, false = it is known to have one,
+null = unknown), `art_checked_at` and `art_rev`. `art_rev` grows whenever the
 stored image changes; the web app puts it in the cover URL (`?v=`).
 
 **Candidates.** `GET /api/albums/{id}/cover/candidates` returns `{mode, online, fanart,
@@ -302,9 +313,10 @@ asks one source (`upload` lists the uploaded cover while it is in use). Each can
 `width`/`height` when known (read from the image itself; the Cover Art Archive's thumbnail
 names don't tell), `savedWidth`/`savedHeight` when the maximum cover size will scale it down,
 release `country` (for Apple Music the store), `date`, `disambiguation`, `status`, the image
-`comment`, `clean` (true, false, null), `current`. The list is cached for ten minutes per
+`comment`, `clean` (true = no Parental Advisory logo, false = with it, null = unknown),
+`current`. The list is cached for ten minutes per
 album (a listing with unknown sizes is asked again after one) and ordered: the uploaded
-cover, clean ones, the local cover, unknown, explicit.
+cover, logo-free ones, the local cover, unknown, those with the logo.
 
 ### Artist biographies and photos
 
@@ -342,7 +354,42 @@ linked) and the text ("Text: Wikipedia (DE), CC BY-SA 4.0"). The fanart.tv backg
 **Storage.** Table `artist_info` (one row per looked-up artist, removed with the artist):
 `wikidata_qid`, `bio_de`, `bio_en`, `wikipedia_de_url`, `wikipedia_en_url`, `website`,
 `image_source`, `image_path`, `image_url`, `image_credit_url`, `image_rev` (grows when the stored
-picture changes), `background_url`, `checked_at`.
+picture changes), `background_url`, `checked_at`, `nfo_bio`.
+
+A biography (`nfo_bio`) and a picture (`image_source` `local`) from the artist folder win over
+the looked-up ones, see below. The job doesn't download a picture for an artist with a local one.
+
+### Artist files (artist.nfo and images)
+
+Package `artistfiles`; what users see is described in [artist-files.md](artist-files.md).
+
+**Job.** After every library scan (also offline, after imports and cleanup renames), again when
+the artist information job ends, on `POST /api/artistfiles/run` and when writing is switched on.
+A trigger during a run leads to one more pass.
+A run waits while the library is being scanned or cleanup moves files (status: running, total 0).
+
+**Folders.** One query over `tracks` joined with `albums`. The artist folder is an ancestor of
+the artist's tracks, below the library root, whose name is the artist's name (folded; also the
+sort name, "Beatles, The", the MusicBrainz name, and the characters the naming template
+replaces); of several the one with most tracks. Otherwise it is the common parent of the album
+folders (disc folders aside) if it holds at least two albums and nothing but this artist's
+tracks. Two artists never get the same folder.
+
+**Reading.** An NFO or picture is read again only when its name, size or modification time
+changed. All access goes through `os.Root`, so links can't leave the library. NFO files of up
+to 1 MB (UTF-8, ISO-8859-1, windows-1252; trailing text ignored) give `nfo_bio`, the
+MusicBrainz ID of an artist that has none (`mb_source` `nfo`, only if the name in the file
+fits) and genres (`artist_genres.source` `nfo`). Pictures of up to 12 MB (JPEG, PNG, WebP by
+content) are copied into the artist cache. What Fjolka wrote itself is recognised by hashes, in
+the comment of the NFO and in `artist_files`, and doesn't come back as a local file.
+
+**Writing** (setting `artistfiles.write`, off by default) creates `artist.nfo`, `folder.<ext>`
+and `backdrop.<ext>` where none exists, under a hidden temporary name that is then linked into
+place, mode 0644. Existing files are never changed. A failed backdrop download is retried after
+7 days, five failures in a row stop the downloads of a run.
+
+**Storage.** Table `artist_files` (one row per album artist): folder, names and stamps of the
+files found, broken NFO, failed backdrop download and the hashes of what was written.
 
 ### Radio
 
