@@ -18,8 +18,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/jeansy91/fjolka/internal/httppace"
 )
 
 // DefaultURL is the public MusicBrainz server.
@@ -59,9 +60,7 @@ type Client struct {
 	retries int
 	backoff time.Duration
 
-	interval time.Duration
-	mu       sync.Mutex
-	next     time.Time
+	pacer httppace.Pacer
 }
 
 // maxRetryWait caps a Retry-After header so a bad value can't stall a job.
@@ -84,12 +83,12 @@ func New(o Options) *Client {
 		o.Backoff = 2 * time.Second
 	}
 	return &Client{
-		base:     strings.TrimRight(o.BaseURL, "/"),
-		ua:       "Fjolka/" + o.Version + " ( https://github.com/Jeansy91/fjolka )",
-		http:     &http.Client{Timeout: o.Timeout},
-		retries:  o.Retries,
-		backoff:  o.Backoff,
-		interval: o.Interval,
+		base:    strings.TrimRight(o.BaseURL, "/"),
+		ua:      httppace.UserAgent(o.Version),
+		http:    &http.Client{Timeout: o.Timeout},
+		retries: o.Retries,
+		backoff: o.Backoff,
+		pacer:   httppace.Pacer{Interval: o.Interval},
 	}
 }
 
@@ -544,7 +543,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 
 	wait := c.backoff
 	for attempt := 0; ; attempt++ {
-		if err := c.pace(ctx); err != nil {
+		if err := c.pacer.Wait(ctx); err != nil {
 			return err
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -562,7 +561,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 		}
 		status := res.StatusCode
 		retry := status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests
-		after := retryAfter(res.Header.Get("Retry-After"))
+		after := httppace.RetryAfter(res.Header.Get("Retry-After"))
 		switch status {
 		case http.StatusOK:
 			err = json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(out)
@@ -595,40 +594,4 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 			return ctx.Err()
 		}
 	}
-}
-
-// retryAfter reads a Retry-After header in seconds or as an HTTP date.
-func retryAfter(v string) time.Duration {
-	if v == "" {
-		return 0
-	}
-	if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 {
-		return time.Duration(n) * time.Second
-	}
-	if t, err := http.ParseTime(v); err == nil {
-		return max(time.Until(t), 0)
-	}
-	return 0
-}
-
-// pace blocks until the next request may be sent.
-func (c *Client) pace(ctx context.Context) error {
-	if c.interval <= 0 {
-		return ctx.Err()
-	}
-	c.mu.Lock()
-	at := c.next
-	if now := time.Now(); at.Before(now) {
-		at = now
-	}
-	c.next = at.Add(c.interval)
-	c.mu.Unlock()
-	if d := time.Until(at); d > 0 {
-		select {
-		case <-time.After(d):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	return ctx.Err()
 }

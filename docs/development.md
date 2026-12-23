@@ -9,6 +9,7 @@
 | `internal/db` | Connection pool and embedded SQL migrations (`internal/db/migrations`) |
 | `internal/scanner` | Incremental library scanner |
 | `internal/auth` | Accounts, password hashing, sessions |
+| `internal/httppace` | Shared by the web service clients: pause between requests, `Retry-After`, User-Agent |
 | `internal/musicbrainz` | MusicBrainz web service client (rate limit, retries) |
 | `internal/metadata` | Matching job that fills in MusicBrainz IDs |
 | `internal/artwork` | Online cover art: Cover Art Archive, fanart.tv, logo-free-first ranking, cover job |

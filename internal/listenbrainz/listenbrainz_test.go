@@ -263,14 +263,14 @@ func TestRetryHintAndPacing(t *testing.T) {
 	c := New(Options{Interval: 30 * time.Millisecond})
 	start := time.Now()
 	for range 3 {
-		if err := c.pace(context.Background()); err != nil {
+		if err := c.pacer.Wait(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if d := time.Since(start); d < 55*time.Millisecond {
 		t.Errorf("three requests took only %v", d)
 	}
-	if c := New(Options{}); c.interval != time.Second || c.base != DefaultURL || c.labs != DefaultLabsURL {
+	if c := New(Options{}); c.pacer.Interval != time.Second || c.base != DefaultURL || c.labs != DefaultLabsURL {
 		t.Errorf("defaults: %+v", c)
 	}
 }

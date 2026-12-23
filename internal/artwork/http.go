@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/jeansy91/fjolka/internal/httppace"
 )
 
 var (
@@ -33,7 +35,7 @@ func userAgent(version string) string {
 	if version == "" {
 		version = "dev"
 	}
-	return "Fjolka/" + version + " ( https://github.com/Jeansy91/fjolka )"
+	return httppace.UserAgent(version)
 }
 
 // getJSON fetches u and decodes the JSON answer. A 404 is ErrNotFound. The
