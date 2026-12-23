@@ -1,5 +1,5 @@
 // State of a sideways scrolling row, for the previous/next buttons in its head
-// (see components/RowArrows.svelte). Attach it with {@attach scroll.attach}.
+// (see components/ui/RowArrows.svelte). Attach it with {@attach scroll.attach}.
 // It also marks the element for the soft edges of `.fade-row` (app.css): a row
 // with that class fades out wherever more of it lies beyond the edge.
 export class RowScroll {

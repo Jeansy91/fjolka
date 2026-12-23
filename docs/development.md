@@ -668,7 +668,29 @@ Tracks in API responses carry `liked` for the current user.
 
 Starting a scan is admin-only. The last admin can't be removed or demoted.
 
+## Web API client
+
+The web app talks to the server through `web/src/lib/api/`: one file per area (`library.ts`,
+`playlists.ts`, ...) with its types and, as the default export, its methods; `index.ts` merges
+them into `api`. A new method goes into the file of its area. A method name used in two
+areas is a type error (`npm run check`).
+
+## Web components
+
+The components in `web/src/components/` are sorted into folders by area: `ui/` (generic parts
+such as icons, modals, tabs, lists and toasts), `shell/` (header, search, profile menu),
+`library/` (albums, artists, tracks, covers), `player/` (player bar, queue, lyrics, devices),
+`discover/` (discovery page, mixes), `playlists/` (playlists and their imports), `requests/`
+(requests pages, release search) and `admin/` (administration and settings sections). `ui/`
+holds only parts that know nothing about the music library. A new component goes into the
+folder of its area.
+
 ## Translations
 
-UI strings live in `web/messages/en.json` and `web/messages/de.json`. Add every new key to
-both files. Paraglide compiles them to typed functions (`m.key()`) during the build.
+UI strings live in `web/messages/{locale}/<area>.json` (`en`, `de`; areas such as `player`,
+`playlists`, `downloads`). Add every new key to the file of its area in both languages.
+Paraglide compiles them to typed functions (`m.key()`) during the build.
+
+A new area needs both files and a line in the `pathPattern` list of
+`web/project.inlang/settings.json`. `npm test` checks that list, that no key appears twice
+and that both languages have the same keys in each file.

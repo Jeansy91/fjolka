@@ -6,11 +6,11 @@
   import { requests } from "../lib/requests.svelte";
   import { session } from "../lib/session.svelte";
   import { toast } from "../lib/toast.svelte";
-  import MonitorDialog from "../components/MonitorDialog.svelte";
-  import MusicBrainzLink from "../components/MusicBrainzLink.svelte";
-  import NameTile from "../components/NameTile.svelte";
-  import ReleaseCard from "../components/ReleaseCard.svelte";
-  import StatusChip from "../components/StatusChip.svelte";
+  import MonitorDialog from "../components/requests/MonitorDialog.svelte";
+  import MusicBrainzLink from "../components/library/MusicBrainzLink.svelte";
+  import NameTile from "../components/library/NameTile.svelte";
+  import ReleaseCard from "../components/requests/ReleaseCard.svelte";
+  import StatusChip from "../components/ui/StatusChip.svelte";
   import NotFound from "./NotFound.svelte";
 
   let { mbid }: { mbid: string } = $props();

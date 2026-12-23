@@ -7,11 +7,11 @@
   import { player } from "../lib/player.svelte";
   import { PagedItems } from "../lib/paged.svelte";
   import { searchPath, type SearchType } from "../lib/router.svelte";
-  import AlbumCard from "../components/AlbumCard.svelte";
-  import ArtistAvatar from "../components/ArtistAvatar.svelte";
-  import Cover from "../components/Cover.svelte";
-  import MoreRows from "../components/MoreRows.svelte";
-  import SearchBeyond from "../components/SearchBeyond.svelte";
+  import AlbumCard from "../components/library/AlbumCard.svelte";
+  import ArtistAvatar from "../components/library/ArtistAvatar.svelte";
+  import Cover from "../components/library/Cover.svelte";
+  import MoreRows from "../components/ui/MoreRows.svelte";
+  import SearchBeyond from "../components/requests/SearchBeyond.svelte";
   import { fitColumns } from "../lib/tiles";
 
   let { q, type = "all" }: { q: string; type?: SearchType } = $props();

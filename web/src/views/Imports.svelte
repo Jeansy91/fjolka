@@ -5,7 +5,7 @@
   import { api, type PlaylistImport } from "../lib/api";
   import { importErrorText } from "../lib/playlistImport";
   import { toast } from "../lib/toast.svelte";
-  import ImportRow from "../components/ImportRow.svelte";
+  import ImportRow from "../components/playlists/ImportRow.svelte";
 
   let items = $state<PlaylistImport[] | null>(null);
   let failed = $state(false);

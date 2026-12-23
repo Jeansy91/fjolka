@@ -4,6 +4,23 @@
   "locales": ["en", "de"],
   "modules": ["./node_modules/@inlang/plugin-message-format/dist/index.js"],
   "plugin.inlang.messageFormat": {
-    "pathPattern": "./messages/{locale}.json"
+    "pathPattern": [
+      "./messages/{locale}/common.json",
+      "./messages/{locale}/account.json",
+      "./messages/{locale}/library.json",
+      "./messages/{locale}/player.json",
+      "./messages/{locale}/cast.json",
+      "./messages/{locale}/discovery.json",
+      "./messages/{locale}/playlists.json",
+      "./messages/{locale}/playlist-import.json",
+      "./messages/{locale}/import-services.json",
+      "./messages/{locale}/requests.json",
+      "./messages/{locale}/downloads.json",
+      "./messages/{locale}/library-import.json",
+      "./messages/{locale}/cleanup.json",
+      "./messages/{locale}/leftovers.json",
+      "./messages/{locale}/covers.json",
+      "./messages/{locale}/metadata.json"
+    ]
   }
 }

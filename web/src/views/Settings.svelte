@@ -8,12 +8,12 @@
   import { session } from "../lib/session.svelte";
   import { toast } from "../lib/toast.svelte";
   import { qualities, streaming, type Quality } from "../lib/stream.svelte";
-  import Icon, { type IconName } from "../components/Icon.svelte";
-  import GuideWizard, { type Step } from "../components/GuideWizard.svelte";
-  import SpotifySettings from "../components/SpotifySettings.svelte";
-  import SectionShell from "../components/SectionShell.svelte";
-  import UserAvatar from "../components/UserAvatar.svelte";
-  import AvatarDialog from "../components/AvatarDialog.svelte";
+  import Icon, { type IconName } from "../components/ui/Icon.svelte";
+  import GuideWizard, { type Step } from "../components/ui/GuideWizard.svelte";
+  import SpotifySettings from "../components/playlists/SpotifySettings.svelte";
+  import SectionShell from "../components/ui/SectionShell.svelte";
+  import UserAvatar from "../components/shell/UserAvatar.svelte";
+  import AvatarDialog from "../components/shell/AvatarDialog.svelte";
 
   let { section }: { section: SettingsSection } = $props();
 

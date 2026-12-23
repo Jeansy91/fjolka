@@ -6,10 +6,10 @@
   import { player } from "../lib/player.svelte";
   import { discoveryRange } from "../lib/discoveryRange.svelte";
   import { toast } from "../lib/toast.svelte";
-  import ArtistAvatar from "../components/ArtistAvatar.svelte";
-  import DiscoveryRange from "../components/DiscoveryRange.svelte";
-  import Icon from "../components/Icon.svelte";
-  import LoadMore from "../components/LoadMore.svelte";
+  import ArtistAvatar from "../components/library/ArtistAvatar.svelte";
+  import DiscoveryRange from "../components/discover/DiscoveryRange.svelte";
+  import Icon from "../components/ui/Icon.svelte";
+  import LoadMore from "../components/ui/LoadMore.svelte";
 
   let stations = $state<RadioStations | null>(null);
   let failed = $state(false);

@@ -2,16 +2,16 @@
   import { m } from "../lib/paraglide/messages.js";
   import { api, type Album, type Mix } from "../lib/api";
   import { player } from "../lib/player.svelte";
-  import AlbumCard from "../components/AlbumCard.svelte";
-  import DiscoveryRange from "../components/DiscoveryRange.svelte";
-  import EmptyLibrary from "../components/EmptyLibrary.svelte";
-  import PicksCard from "../components/PicksCard.svelte";
-  import ReleaseRadar from "../components/ReleaseRadar.svelte";
-  import WeeklyDiscovery from "../components/WeeklyDiscovery.svelte";
-  import MixCard from "../components/MixCard.svelte";
-  import RowArrows from "../components/RowArrows.svelte";
-  import ThemesRow from "../components/ThemesRow.svelte";
-  import UpNext from "../components/UpNext.svelte";
+  import AlbumCard from "../components/library/AlbumCard.svelte";
+  import DiscoveryRange from "../components/discover/DiscoveryRange.svelte";
+  import EmptyLibrary from "../components/library/EmptyLibrary.svelte";
+  import PicksCard from "../components/discover/PicksCard.svelte";
+  import ReleaseRadar from "../components/discover/ReleaseRadar.svelte";
+  import WeeklyDiscovery from "../components/discover/WeeklyDiscovery.svelte";
+  import MixCard from "../components/discover/MixCard.svelte";
+  import RowArrows from "../components/ui/RowArrows.svelte";
+  import ThemesRow from "../components/discover/ThemesRow.svelte";
+  import UpNext from "../components/player/UpNext.svelte";
   import { session } from "../lib/session.svelte";
 
   import { discoveryRange } from "../lib/discoveryRange.svelte";

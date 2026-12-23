@@ -4,18 +4,18 @@
   import { requests } from "../lib/requests.svelte";
   import { requestsTabPath, router, type RequestsTab } from "../lib/router.svelte";
   import { session } from "../lib/session.svelte";
-  import Icon from "../components/Icon.svelte";
-  import MonitorDialog from "../components/MonitorDialog.svelte";
-  import NameTile from "../components/NameTile.svelte";
-  import ReleaseCard from "../components/ReleaseCard.svelte";
-  import RequestsDownloads from "../components/RequestsDownloads.svelte";
-  import RequestsMonitored from "../components/RequestsMonitored.svelte";
-  import RequestsReleases from "../components/RequestsReleases.svelte";
-  import RequestsWanted from "../components/RequestsWanted.svelte";
-  import RequestsWishes from "../components/RequestsWishes.svelte";
-  import StatusChip from "../components/StatusChip.svelte";
-  import Tabs, { type TabItem } from "../components/Tabs.svelte";
-  import "../components/requests.css";
+  import Icon from "../components/ui/Icon.svelte";
+  import MonitorDialog from "../components/requests/MonitorDialog.svelte";
+  import NameTile from "../components/library/NameTile.svelte";
+  import ReleaseCard from "../components/requests/ReleaseCard.svelte";
+  import RequestsDownloads from "../components/requests/RequestsDownloads.svelte";
+  import RequestsMonitored from "../components/requests/RequestsMonitored.svelte";
+  import RequestsReleases from "../components/requests/RequestsReleases.svelte";
+  import RequestsWanted from "../components/requests/RequestsWanted.svelte";
+  import RequestsWishes from "../components/requests/RequestsWishes.svelte";
+  import StatusChip from "../components/ui/StatusChip.svelte";
+  import Tabs, { type TabItem } from "../components/ui/Tabs.svelte";
+  import "../components/requests/requests.css";
 
   let { q, tab }: { q: string; tab: RequestsTab } = $props();
 
