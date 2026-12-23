@@ -49,7 +49,7 @@
   "fresh_find": "Fresh find",
   "fresh_why": "Why this?",
   "fresh_reason": "A random pick from your library.",
-  "next_find": "Next find",
+  "next_pick": "Next pick: {kind}",
   "picks_title": "Picked for you",
   "pick_rediscover": "Rediscovered",
   "pick_outside": "Not in your library",

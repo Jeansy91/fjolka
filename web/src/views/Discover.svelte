@@ -335,7 +335,7 @@
   }
   /* Beside the finds the range card stays small; any height to spare goes
      between its parts. */
-  @media (min-width: 1281px) {
+  @media (min-width: 1908px) {
     .intro {
       padding: 22px 26px;
       gap: 14px;
@@ -345,9 +345,10 @@
       font-size: 28px;
     }
   }
-  @media (max-width: 1280px) {
+  /* Below this, three tiles of 300px don't fit beside the range card. */
+  @media (max-width: 1907px) {
     .top {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
   @media (max-width: 1000px) {

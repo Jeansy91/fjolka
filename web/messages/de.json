@@ -49,7 +49,7 @@
   "fresh_find": "Frischer Fund",
   "fresh_why": "Warum?",
   "fresh_reason": "Ein Zufallsgriff in deine Bibliothek.",
-  "next_find": "Nächster Fund",
+  "next_pick": "Nächster Vorschlag: {kind}",
   "picks_title": "Für dich herausgesucht",
   "pick_rediscover": "Wiederentdeckt",
   "pick_outside": "Nicht in deiner Bibliothek",

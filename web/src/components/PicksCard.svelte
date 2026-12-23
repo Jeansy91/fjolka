@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Discover: a mix of finds in tiles side by side, each place another kind: an
-  // album by an artist never played, one not heard for a long time, and one
-  // that is not in the library.
+  // Discover: up to three tiles side by side, each of its own kind with its own
+  // list to page through: an album by an artist never played, one not heard for
+  // a long time, and one that is not in the library.
   import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, releaseCoverUrl, type Album, type FreshAlbum, type RediscoveredAlbum, type WeeklyItem } from "../lib/api";
@@ -21,38 +21,29 @@
     | { kind: "rediscover"; key: string; album: Album; found: RediscoveredAlbum }
     | { kind: "outside"; key: string; item: WeeklyItem };
 
-  const MAX = 9;
+  type Kind = Pick["kind"];
+
+  const MAX = 5;
   // A slow weekly list is left out rather than holding up the tiles.
   const WEEKLY_WAIT = 2500;
 
-  let picks = $state.raw<Pick[] | null>(null);
-  let index = $state(0);
+  // The list of every kind that has one, in the order of the tiles.
+  let lists = $state.raw<Pick[][] | null>(null);
+  let index = $state<Record<Kind, number>>({ fresh: 0, rediscover: 0, outside: 0 });
+  let announcement = $state("");
 
-  // Takes one of each kind in turn, and each album once. The random finds come
-  // after the ones with a reason, but still take the place of their kind.
-  function mix(fresh: FreshAlbum[], old: RediscoveredAlbum[], outside: WeeklyItem[]): Pick[] {
-    const queues: Pick[][] = [
-      [...fresh.filter((f) => f.reason), ...fresh.filter((f) => !f.reason)].map((f) => ({
-        kind: "fresh",
-        key: `album:${f.album.id}`,
-        album: f.album,
-        reason: f.reason,
-      })),
-      old.map((o) => ({ kind: "rediscover", key: `album:${o.album.id}`, album: o.album, found: o })),
-      outside.map((item) => ({ kind: "outside", key: `mbid:${item.mbid}`, item })),
+  // The random finds come after the ones with a reason. An album that is both
+  // fresh and to rediscover is left to the latter.
+  function sort(fresh: FreshAlbum[], old: RediscoveredAlbum[], outside: WeeklyItem[]): Pick[][] {
+    const again = old.slice(0, MAX);
+    const taken = new Set(again.map((o) => o.album.id));
+    const unheard = [...fresh.filter((f) => f.reason), ...fresh.filter((f) => !f.reason)].filter((f) => !taken.has(f.album.id));
+    const all: Pick[][] = [
+      unheard.slice(0, MAX).map((f) => ({ kind: "fresh", key: `album:${f.album.id}`, album: f.album, reason: f.reason })),
+      again.map((o) => ({ kind: "rediscover", key: `album:${o.album.id}`, album: o.album, found: o })),
+      outside.slice(0, MAX).map((item) => ({ kind: "outside", key: `mbid:${item.mbid}`, item })),
     ];
-    const out: Pick[] = [];
-    const seen = new Set<string>();
-    const take = (queue: Pick[]) => {
-      let p = queue.shift();
-      while (p && seen.has(p.key)) p = queue.shift();
-      if (p && out.length < MAX) {
-        seen.add(p.key);
-        out.push(p);
-      }
-    };
-    while (out.length < MAX && queues.some((q) => q.length)) queues.forEach(take);
-    return out;
+    return all.filter((l) => l.length);
   }
 
   // Everything is waited for before the tiles fill, so it does not jump.
@@ -69,8 +60,8 @@
       if (ctrl.signal.aborted) return;
       const canWish = weekly.phase === "ok" && (requests.info?.online ?? true);
       const outside = canWish ? (weekly.data?.items.filter((i) => i.status === "none") ?? []) : [];
-      picks = mix(fresh, old, outside);
-      index = 0;
+      lists = sort(fresh, old, outside);
+      index = { fresh: 0, rediscover: 0, outside: 0 };
     });
     return () => {
       clearTimeout(timer);
@@ -78,21 +69,32 @@
     };
   });
 
-  // As many tiles side by side as there is room for, up to three. MIN is the
-  // width of a tile with its padding, GAP the one of the grid.
-  const MIN = 340;
-  const GAP = 24;
+  // All tiles side by side while each gets MIN; otherwise a row to scroll, in
+  // which the next tile peeks in.
+  const MIN = 300;
+  const PEEK = 28;
   let width = $state(0);
-  let navWidth = $state(0);
   let windowWidth = $state(window.innerWidth);
-  const cols = $derived(Math.min(3, Math.max(1, fitColumns(width, MIN, GAP))));
-  const total = $derived(picks?.length ?? 0);
-  const count = $derived(Math.min(cols, total));
-  const shown = $derived(Array.from({ length: count }, (_, i) => picks![(index + i) % total]));
-  const paged = $derived(total > count);
-  // The two-column head of Discover (see its media query for .top).
-  const wide = $derived(windowWidth > 1280);
-  const coverSize = $derived(wide ? "96px" : "112px");
+  // As in the styles below.
+  const phone = $derived(windowWidth <= 720);
+  const gap = $derived(phone ? 16 : 24);
+  const count = $derived(lists ? lists.length : 3);
+  const fit = $derived(Math.max(1, fitColumns(width, MIN, gap)));
+  const scrolls = $derived(count > fit);
+  // On a phone the row reaches to the screen edges, which shows the peek.
+  const column = $derived(
+    !scrolls ? "minmax(0, 1fr)" : `${Math.max(0, phone && fit === 1 ? width - PEEK : (width - fit * gap - PEEK) / fit)}px`,
+  );
+  const shown = $derived((lists ?? []).map((list) => ({ pick: list[index[list[0].kind] % list.length], more: list.length > 1 })));
+
+  function next(kind: Kind) {
+    const list = lists?.find((l) => l[0].kind === kind);
+    if (!list) return;
+    index[kind] = (index[kind] + 1) % list.length;
+    const pick = list[index[kind]];
+    const title = pick.kind === "outside" ? `${pick.item.title}, ${pick.item.artist}` : `${pick.album.title}, ${pick.album.artist.name}`;
+    announcement = `${kinds[kind].label()}: ${title}`;
+  }
 
   const kinds = {
     fresh: { icon: "sparkle", label: m.fresh_find },
@@ -141,131 +143,126 @@
 
 <svelte:window bind:innerWidth={windowWidth} />
 
-{#if picks === null || picks.length}
-  <section
-    class="fresh"
-    aria-labelledby="picks-title"
-    bind:clientWidth={width}
-    style:--finds={picks ? count : cols}
-    style:--nav={paged ? `${navWidth + 8}px` : "0px"}
-  >
+{#if lists === null || lists.length}
+  <section class="fresh" aria-labelledby="picks-title" bind:clientWidth={width}>
     <h2 class="visually-hidden" id="picks-title">{m.picks_title()}</h2>
-    {#if paged}
-      <div class="nav" bind:offsetWidth={navWidth}>
-        <span class="num">{index + 1}{count > 1 ? `–${((index + count - 1) % total) + 1}` : ""} / {total}</span>
-        <button type="button" class="next-find" aria-label={m.next_find()} onclick={() => (index = (index + count) % total)}>
-          <Icon name="arrow" />
-        </button>
-      </div>
-    {/if}
-    {#if picks}
-      {#each shown as pick (pick.key)}
-        {@const kind = kinds[pick.kind]}
-        <div class="find">
-          <p class="kind"><Icon name={kind.icon} size={16} /><span>{kind.label()}</span></p>
-          {#if pick.kind === "outside"}
-            <!-- The list may have been fetched again since. -->
-            {@const item = weekly.find(pick.item.mbid) ?? pick.item}
-            <div class="fresh-album">
-              <Cover albumId={seed(item.mbid)} hasCover src={releaseCoverUrl(item.mbid)} size={coverSize} />
-              <div class="fresh-meta">
-                <h3>
-                  {#if item.artistMbid}
-                    <a href={`/requests/artist/${item.artistMbid}`}>{item.title}</a>
-                  {:else}
-                    {item.title}
-                  {/if}
-                </h3>
-                <div>{item.artist}{item.year ? ` · ${item.year}` : ""}</div>
-              </div>
-            </div>
-            <p class="why"><b>{m.fresh_why()}</b> {m.fresh_reason_similar({ artist: item.via })}</p>
-            <div class="fresh-actions">
-              {#if item.status === "none"}
-                <button type="button" class="btn on-block" disabled={wishing === item.mbid} onclick={() => wish(item)}>
-                  {session.isAdmin ? m.req_btn_wish() : m.req_btn_request()}
-                </button>
-              {:else}
-                <span class="status">
-                  <Icon name={item.status === "requested" ? "clock" : "check"} size={16} />
-                  {item.status === "requested" ? m.req_status_requested() : item.status === "library" ? m.req_in_library() : m.req_status_wanted()}
-                </span>
-              {/if}
-              {#if item.artistMbid}
-                <a class="btn on-block-outline" href={`/requests/artist/${item.artistMbid}`} aria-label={m.weekly_discography({ name: item.artist })}>
-                  {m.req_open_discography()}
-                </a>
-              {/if}
-            </div>
-          {:else}
-            <div class="fresh-album">
-              <Cover albumId={pick.album.id} hasCover={pick.album.hasCover} rev={pick.album.coverRev} size={coverSize} />
-              <div class="fresh-meta">
-                <h3><a href={`/albums/${pick.album.id}`}>{pick.album.title}</a></h3>
-                <div>
-                  <a href={`/artists/${pick.album.artist.id}`}>{pick.album.artist.name}</a>{pick.album.year ? ` · ${pick.album.year}` : ""}
+    <p class="visually-hidden" role="status">{announcement}</p>
+    <div class="row" class:scrolls style:--column={column}>
+      {#if lists}
+        {#each shown as { pick, more } (pick.kind)}
+          {@const kind = kinds[pick.kind]}
+          <div class="find">
+            <p class="kind" class:more><Icon name={kind.icon} size={16} /><span>{kind.label()}</span></p>
+            {#if more}
+              <button type="button" class="next-find" aria-label={m.next_pick({ kind: kind.label() })} onclick={() => next(pick.kind)}>
+                <Icon name="arrow" />
+              </button>
+            {/if}
+            {#if pick.kind === "outside"}
+              <!-- The list may have been fetched again since. -->
+              {@const item = weekly.find(pick.item.mbid) ?? pick.item}
+              <div class="fresh-album">
+                <Cover albumId={seed(item.mbid)} hasCover src={releaseCoverUrl(item.mbid)} size="var(--cover)" sizes="96px" />
+                <div class="fresh-meta">
+                  <h3>
+                    {#if item.artistMbid}
+                      <a href={`/requests/artist/${item.artistMbid}`}>{item.title}</a>
+                    {:else}
+                      {item.title}
+                    {/if}
+                  </h3>
+                  <div>{item.artist}{item.year ? ` · ${item.year}` : ""}</div>
                 </div>
               </div>
-            </div>
-            <p class="why">
-              <b>{m.fresh_why()}</b>
-              {#if pick.kind === "rediscover"}
-                {rediscoverReason(pick.found)}
-              {:else}
-                {pick.reason ? m.fresh_reason_similar({ artist: pick.reason.artistName ?? "" }) : m.fresh_reason()}
-              {/if}
-            </p>
-            <div class="fresh-actions">
-              <button type="button" class="btn on-block" onclick={() => playAlbum(pick.album.id)}>{m.play()}</button>
-              <button type="button" class="btn on-block-outline" onclick={() => artistRadio(pick.album.artist.id)}>{m.artist_radio()}</button>
-            </div>
-          {/if}
-        </div>
-      {/each}
-    {:else}
-      {#each Array(cols) as _, i (i)}<div class="find skeleton" aria-hidden="true"></div>{/each}
-    {/if}
+              <p class="why"><b>{m.fresh_why()}</b> {m.fresh_reason_similar({ artist: item.via })}</p>
+              <div class="fresh-actions">
+                {#if item.status === "none"}
+                  <button type="button" class="btn on-block" disabled={wishing === item.mbid} onclick={() => wish(item)}>
+                    {session.isAdmin ? m.req_btn_wish() : m.req_btn_request()}
+                  </button>
+                {:else}
+                  <span class="status">
+                    <Icon name={item.status === "requested" ? "clock" : "check"} size={16} />
+                    {item.status === "requested" ? m.req_status_requested() : item.status === "library" ? m.req_in_library() : m.req_status_wanted()}
+                  </span>
+                {/if}
+                {#if item.artistMbid}
+                  <a class="btn on-block-outline" href={`/requests/artist/${item.artistMbid}`} aria-label={m.weekly_discography({ name: item.artist })}>
+                    {m.req_open_discography()}
+                  </a>
+                {/if}
+              </div>
+            {:else}
+              <div class="fresh-album">
+                <Cover albumId={pick.album.id} hasCover={pick.album.hasCover} rev={pick.album.coverRev} size="var(--cover)" sizes="96px" />
+                <div class="fresh-meta">
+                  <h3><a href={`/albums/${pick.album.id}`}>{pick.album.title}</a></h3>
+                  <div>
+                    <a href={`/artists/${pick.album.artist.id}`}>{pick.album.artist.name}</a>{pick.album.year ? ` · ${pick.album.year}` : ""}
+                  </div>
+                </div>
+              </div>
+              <p class="why">
+                <b>{m.fresh_why()}</b>
+                {#if pick.kind === "rediscover"}
+                  {rediscoverReason(pick.found)}
+                {:else}
+                  {pick.reason ? m.fresh_reason_similar({ artist: pick.reason.artistName ?? "" }) : m.fresh_reason()}
+                {/if}
+              </p>
+              <div class="fresh-actions">
+                <button type="button" class="btn on-block" onclick={() => playAlbum(pick.album.id)}>{m.play()}</button>
+                <button type="button" class="btn on-block-outline" onclick={() => artistRadio(pick.album.artist.id)}>{m.artist_radio()}</button>
+              </div>
+            {/if}
+          </div>
+        {/each}
+      {:else}
+        {#each Array(3) as _, i (i)}<div class="find skeleton" aria-hidden="true"></div>{/each}
+      {/if}
+    </div>
   </section>
 {/if}
 
 <style>
-  /* The tiles share their rows, so a long title moves all of them alike. */
   .fresh {
-    position: relative;
     display: grid;
-    grid-template-columns: repeat(var(--finds), minmax(0, 1fr));
+    min-width: 0;
+  }
+  /* The tiles share their rows, so a long title moves all of them alike. */
+  .row {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: var(--column);
     grid-template-rows: auto auto 1fr auto;
     column-gap: 24px;
+    min-width: 0;
   }
-  /* In the line of the last tile's label, without making it higher. */
-  .nav {
-    color: var(--fj-on-block);
-    position: absolute;
-    top: 10px;
-    right: 24px;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 14px;
-    font-weight: 600;
-    white-space: nowrap;
+  .row.scrolls {
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    /* Room for focus rings, and a little air above the scrollbar. */
+    padding: 5px 5px 10px;
+    margin: -5px;
+    scroll-padding-inline: 5px;
   }
   .find {
+    position: relative;
     display: grid;
     grid-row: span 4;
     grid-template-rows: subgrid;
-    row-gap: 16px;
+    row-gap: 14px;
     min-width: 0;
-    padding: 20px 24px;
+    padding: 22px 24px;
     border-radius: 24px;
     background: var(--fj-block);
     color: var(--fj-on-block);
+    scroll-snap-align: start;
   }
   /* About as high as a filled tile. */
   .find.skeleton {
     display: block;
-    min-height: 290px;
+    min-height: 272px;
   }
   .kind {
     display: flex;
@@ -281,15 +278,19 @@
   .kind :global(svg) {
     flex-shrink: 0;
   }
-  /* The last tile leaves room for the counter and the arrow. */
-  .find:last-child .kind {
-    padding-right: var(--nav);
+  /* Room for the arrow. */
+  .kind.more {
+    padding-right: 52px;
   }
   .fresh-album {
+    container-type: inline-size;
     display: flex;
     gap: 18px;
     align-items: center;
     min-width: 0;
+  }
+  .fresh-album > :global(*) {
+    --cover: 96px;
   }
   .fresh-meta {
     min-width: 0;
@@ -306,6 +307,15 @@
     -webkit-line-clamp: 3;
     line-clamp: 3;
     overflow: hidden;
+  }
+  /* In tiles narrower than 360px. */
+  @container (max-width: 311px) {
+    .fresh-album > :global(*) {
+      --cover: 80px;
+    }
+    .fresh-meta h3 {
+      font-size: 22px;
+    }
   }
   /* Inside the clamp an outer ring would be cut off. */
   .fresh-meta h3 a:focus-visible {
@@ -343,7 +353,11 @@
     font-size: 15px;
     font-weight: 600;
   }
+  /* In the line of the label, without making it higher. */
   .next-find {
+    position: absolute;
+    top: 12px;
+    right: 24px;
     width: 44px;
     height: 44px;
     border-radius: 22px;
@@ -354,16 +368,14 @@
     align-items: center;
     justify-content: center;
   }
-  @media (min-width: 1281px) {
-    .nav {
-      top: 12px;
+  @media (max-width: 720px) {
+    .row {
+      column-gap: 16px;
     }
-    .find {
-      row-gap: 14px;
-      padding-block: 22px;
-    }
-    .find.skeleton {
-      min-height: 272px;
+    .row.scrolls {
+      margin-inline: calc(-1 * var(--fj-gutter));
+      padding-inline: var(--fj-gutter);
+      scroll-padding-inline: var(--fj-gutter);
     }
   }
 </style>
