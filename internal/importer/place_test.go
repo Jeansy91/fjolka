@@ -444,3 +444,48 @@ func TestCheckWritable(t *testing.T) {
 		}
 	}
 }
+
+func TestPlaceWithStopsBeforeTheFirstName(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.flac")
+	if err := os.WriteFile(src, []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "album", "01.flac")
+	stop := errors.New("not recorded")
+	_, err := PlaceWith(1, []Item{{Src: src, Dst: dst}}, func(temps []string) error {
+		if b, err := os.ReadFile(temps[0]); err != nil || string(b) != "new" {
+			t.Errorf("temporary file: %q %v", b, err)
+		}
+		return stop
+	})
+	if !errors.Is(err, stop) {
+		t.Fatalf("err: %v", err)
+	}
+	if left, err := os.ReadDir(filepath.Dir(dst)); err != nil || len(left) != 0 {
+		t.Errorf("left: %v %v", left, err)
+	}
+}
+
+// A file that changed or appeared while the copies were written is not replaced.
+func TestPlaceAsksAgainBeforeReplacing(t *testing.T) {
+	for _, existed := range []bool{true, false} {
+		dir := t.TempDir()
+		src, dst := filepath.Join(dir, "src.flac"), filepath.Join(dir, "01.flac")
+		if err := os.WriteFile(src, []byte("new"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if existed {
+			if err := os.WriteFile(dst, []byte("ours"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		own := func(fi os.FileInfo) bool { return fi.Size() == int64(len("ours")) }
+		_, err := PlaceWith(1, []Item{{Src: src, Dst: dst, Replace: true, Own: own}}, func([]string) error {
+			return os.WriteFile(dst, []byte("somebody else's"), 0o644)
+		})
+		if b, rerr := os.ReadFile(dst); !errors.Is(err, os.ErrExist) || rerr != nil || string(b) != "somebody else's" {
+			t.Errorf("existed %v: %v, %q %v", existed, err, b, rerr)
+		}
+	}
+}

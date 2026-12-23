@@ -179,6 +179,9 @@ type leftoverRow struct {
 	Error, ErrorDetail                string
 	ImportDir                         string
 	Placed                            []string
+	Tracked                           bool
+	Written                           map[string][]fileID
+	Complete                          bool
 	Trash                             []leftoverFile
 	UpdatedAt                         time.Time
 }
@@ -206,7 +209,7 @@ func scanLeftover(row pgx.Row, extra ...any) (*leftoverRow, error) {
 	if len(summary) > 0 {
 		var sum ImportSummary
 		if json.Unmarshal(summary, &sum) == nil {
-			r.Placed = sum.Placed
+			r.Placed, r.Tracked, r.Written, r.Complete = sum.Placed, sum.Tracked, sum.Written, sum.Complete
 		}
 	}
 	if len(trash) > 0 {

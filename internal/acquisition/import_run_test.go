@@ -73,6 +73,7 @@ func TestImportWaitsWhenTheDatabaseFails(t *testing.T) {
 		{name: "settings", code: "settings", sql: `ALTER TABLE settings RENAME TO settings_gone`},
 		{name: "library check", code: "database", sql: `ALTER TABLE albums RENAME COLUMN album_key TO album_key_gone`},
 		{name: "upgrade plan", code: "database", sql: `ALTER TABLE tracks RENAME COLUMN path TO path_gone`, upgrade: true},
+		{name: "upgrade lookup", code: "database", sql: `ALTER TABLE tracks RENAME COLUMN duration_ms TO duration_gone`, upgrade: true},
 		{name: "saving the plan", code: "database", sql: `
 			CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
 			CREATE TRIGGER refuse BEFORE UPDATE ON downloads FOR EACH ROW WHEN (NEW.import_dir IS DISTINCT FROM OLD.import_dir) EXECUTE FUNCTION refuse()`},
@@ -308,8 +309,7 @@ func TestImportResumesAnUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.exec(t, `UPDATE albums SET release_group_mbid = $1`, okcMBID)
-	e.exec(t, `UPDATE downloads SET status = 'importing', import_dir = $2, import_summary = $3::jsonb WHERE id = $1`, id, album,
-		`{"files":3,"placed":["Radiohead/OK Computer (1997)/01 Airbag.flac"]}`)
+	e.recorded(t, id, okcNames[0])
 	e.svc.resetImports(ctx)
 	e.run(t)
 	if st, code := e.status(t, id); st != "imported" {
@@ -396,7 +396,7 @@ func TestImportMoveKeepsSourceWhenEmbeddedLyricsCantBeSaved(t *testing.T) {
 	}
 }
 
-// Today a move also removes a lyrics file that couldn't be copied.
+// A lyrics file that couldn't be copied stays in the download.
 func TestImportMoveRemovesLyricsAndCover(t *testing.T) {
 	e := newImportEnv(t)
 	dir := e.rip(t, "release", okcFiles)
@@ -411,7 +411,7 @@ func TestImportMoveRemovesLyricsAndCover(t *testing.T) {
 	if st, code := e.status(t, id); st != "imported" {
 		t.Fatalf("%s %q", st, code)
 	}
-	if got := listing(dir); !slices.Equal(got, []string{"release.nfo"}) {
+	if got := listing(dir); !slices.Equal(got, []string{"02 paranoid android.lrc", "release.nfo"}) {
 		t.Errorf("source: %v", got)
 	}
 	if !exists(filepath.Join(e.album(), "01 Airbag.lrc")) || exists(filepath.Join(e.album(), "02 Paranoid Android.lrc")) {

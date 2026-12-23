@@ -2,9 +2,13 @@ package acquisition
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"go.senan.xyz/taglib"
@@ -220,28 +224,24 @@ func (s *Service) planUpgrade(ctx context.Context, j importJob, rel *musicbrainz
 	return up, nil, nil
 }
 
-// missing returns the paths that don't exist.
-func missing(paths []string) []string {
-	var out []string
-	for _, p := range paths {
-		if _, err := os.Lstat(p); err != nil {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 // backup keeps old files in a hidden folder of the library (same file system,
 // so moving is a rename) until the upgrade has succeeded. Nothing in it is
-// deleted before that.
+// deleted before that, and nothing in it is ever overwritten.
 type backup struct {
 	lib, dir string
 	moves    [][2]string // original, saved
+	// earlier: the folder holds old files an interrupted run of this very import
+	// moved there; they belong to this run too.
+	earlier bool
 }
 
 func newBackup(lib string, id int64) *backup {
 	return &backup{lib: lib, dir: filepath.Join(lib, fmt.Sprintf(".fjolka-backup-%d", id))}
 }
+
+// againPrefix starts the folders of the backup for a file whose name is taken
+// there: the one saved first stays what it is.
+const againPrefix = ".again-"
 
 func (b *backup) moveAll(paths []string) error {
 	if fi, err := os.Lstat(b.dir); err == nil && !fi.IsDir() {
@@ -260,6 +260,21 @@ func (b *backup) moveAll(paths []string) error {
 			return err
 		}
 		saved := filepath.Join(b.dir, rel)
+		if sameFile(saved, p) { // saved already, the old name was left
+			if err := os.Remove(p); err != nil {
+				return err
+			}
+			b.moves = append(b.moves, [2]string{p, saved})
+			continue
+		}
+		for n := 1; ; n++ {
+			if _, err := os.Lstat(saved); errors.Is(err, fs.ErrNotExist) {
+				break
+			} else if err != nil {
+				return err
+			}
+			saved = filepath.Join(b.dir, againPrefix+strconv.Itoa(n), rel)
+		}
 		if err := os.MkdirAll(filepath.Dir(saved), 0o755); err != nil {
 			return err
 		}
@@ -271,22 +286,108 @@ func (b *backup) moveAll(paths []string) error {
 	return nil
 }
 
-// restore puts every saved file back. The backup folder stays when a file couldn't be returned.
-func (b *backup) restore() {
+// giveBack returns a saved file to its place unless something else is there.
+func giveBack(saved, original string) error {
+	// A crash while giving back can leave the file under both names.
+	if sameFile(saved, original) {
+		return os.Remove(saved)
+	}
+	if err := os.MkdirAll(filepath.Dir(original), 0o755); err != nil {
+		return err
+	}
+	return importer.MoveNoReplace(saved, original)
+}
+
+func sameFile(a, b string) bool {
+	x, err := os.Lstat(a)
+	if err != nil {
+		return false
+	}
+	y, err := os.Lstat(b)
+	return err == nil && os.SameFile(x, y)
+}
+
+// restore puts the files this run saved back and reports whether all of them
+// are. The others stay in the backup folder.
+func (b *backup) restore() bool {
 	ok := true
 	for i := len(b.moves) - 1; i >= 0; i-- {
-		if err := os.Rename(b.moves[i][1], b.moves[i][0]); err != nil {
+		if err := giveBack(b.moves[i][1], b.moves[i][0]); err != nil {
 			ok = false
 		}
 	}
 	b.moves = nil
-	if ok {
-		_ = os.RemoveAll(b.dir)
+	b.prune()
+	return ok
+}
+
+// saved lists the files an import moved to the backup first under their names.
+func (b *backup) saved() []string {
+	if fi, err := os.Lstat(b.dir); err != nil || !fi.IsDir() {
+		return nil
+	}
+	var out []string
+	_ = filepath.WalkDir(b.dir, func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+		case d.IsDir() && filepath.Dir(p) == b.dir && strings.HasPrefix(d.Name(), againPrefix):
+			return fs.SkipDir
+		case d.Type().IsRegular():
+			out = append(out, p)
+		}
+		return nil
+	})
+	return out
+}
+
+func (b *backup) original(saved string) string {
+	return filepath.Join(b.lib, strings.TrimPrefix(saved, b.dir+string(filepath.Separator)))
+}
+
+// pending reports whether old files wait in the backup.
+func (b *backup) pending() bool {
+	return slices.ContainsFunc(b.saved(), func(p string) bool { return !sameFile(p, b.original(p)) })
+}
+
+// restoreEarlier returns what an interrupted run had saved, wherever the place
+// is free, and reports whether nothing is left.
+func (b *backup) restoreEarlier() bool {
+	ok := true
+	for _, p := range b.saved() {
+		if err := giveBack(p, b.original(p)); err != nil {
+			ok = false
+		}
+	}
+	b.prune()
+	return ok
+}
+
+// prune removes the empty folders of the backup, the backup folder included.
+func (b *backup) prune() {
+	var dirs []string
+	_ = filepath.WalkDir(b.dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, p)
+		}
+		return nil
+	})
+	for _, d := range slices.Backward(dirs) { // inside out
+		_ = os.Remove(d) // fails while something is in it
 	}
 }
 
-// cleanup deletes the backup after a successful upgrade.
-func (b *backup) cleanup() { _ = os.RemoveAll(b.dir) }
+// cleanup deletes the backup after a successful upgrade: what this run moved
+// there and, after an interrupted run, everything. Other files stay.
+func (b *backup) cleanup() {
+	if b.earlier {
+		_ = os.RemoveAll(b.dir)
+		return
+	}
+	for _, m := range b.moves {
+		_ = os.Remove(m[1])
+	}
+	b.prune()
+}
 
 // finishUpgrade completes an upgrade after the new files are in place: the
 // scanner reads them, what people did with the old tracks (plays, likes, ratings,

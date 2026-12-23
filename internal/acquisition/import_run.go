@@ -4,8 +4,8 @@ package acquisition
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -104,10 +104,8 @@ func (s *Service) readImportSource(ctx context.Context, j importJob, setup impor
 	}
 	if err != nil {
 		// A repeated run after a crash: the files were moved already.
-		if files := s.placedFiles(j); len(files) > 0 {
-			sum := &ImportSummary{Files: len(files), Placed: j.Placed}
-			s.finishAlbum(ctx, j.ID, j.ImportDir, files, setup.cfg, "", sum)
-			return src, &importOutcome{done: true, albumDir: j.ImportDir, mode: setup.mode, summary: sum}
+		if out := s.finishMoved(ctx, j, setup); out != nil {
+			return src, out
 		}
 		return src, stopBlocked(Reason{Code: ReasonSourceMissing, Detail: setup.local})
 	}
@@ -118,6 +116,25 @@ func (s *Service) readImportSource(ctx context.Context, j importJob, setup impor
 		return src, stopBlocked(Reason{Code: ReasonUnreadable, Detail: strings.Join(src.Unreadable[:min(len(src.Unreadable), 3)], ", "), N: len(src.Unreadable)})
 	}
 	return src, nil
+}
+
+// finishMoved finishes an import whose download is gone, nil when there is
+// nothing to finish. A run with a record moved the files only once all of them
+// were placed, so all of them have to be its own. Without a record (an earlier
+// version) what is there counts, but no file is changed.
+func (s *Service) finishMoved(ctx context.Context, j importJob, setup importSetup) *importOutcome {
+	files := s.placedFiles(j)
+	if j.Tracked && (len(files) != len(j.Placed) || slices.ContainsFunc(files, func(f string) bool { return !s.wroteFile(j.Written, f) })) {
+		return nil
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	sum := &ImportSummary{Files: len(files), Placed: j.Placed, Tracked: j.Tracked, Written: maps.Clone(j.Written), Complete: j.Complete}
+	sum.beforeReplace = s.newImportRecord(ctx, j.ID, j.ImportDir, sum).replacing
+	s.finishAlbum(ctx, j.ID, j.ImportDir, files, setup.cfg, "", sum)
+	sum.done()
+	return &importOutcome{done: true, albumDir: j.ImportDir, mode: setup.mode, summary: sum}
 }
 
 // matchImport finds the release the files are and judges whether it fits well
@@ -138,6 +155,8 @@ func (s *Service) matchImport(ctx context.Context, j importJob, files []importer
 		return none, nil, rep.stop(Reason{Code: ReasonNoRelease})
 	case errors.Is(err, errWrongGroup):
 		return none, nil, rep.stop(Reason{Code: ReasonWrongRelease})
+	case errors.Is(err, errDatabase):
+		return none, nil, retryOutcome(retryLibrary, "database")
 	case err != nil:
 		return none, nil, retryOutcome(retryMusicBrainz, ErrMusicBrainzDown)
 	}
@@ -196,6 +215,9 @@ type importPlan struct {
 	albumDir string
 	// mine are the files an earlier, interrupted run of this import wrote.
 	mine map[string]bool
+	// backedUp: such a run left old files of an upgrade in the backup. complete:
+	// it had placed all files.
+	backedUp, complete bool
 	// up is what an upgrade replaces, nil for an ordinary import.
 	up *upgradePlan
 }
@@ -207,13 +229,18 @@ func (s *Service) planImport(ctx context.Context, j importJob, tpl *importer.Tem
 	if reason != nil {
 		return none, rep.stop(*reason)
 	}
-	// An interrupted import of this very download may replace the files it wrote itself.
-	resume := j.ImportDir != "" && j.ImportDir == plan.albumDir
-	if resume {
-		for _, f := range s.placedFiles(j) {
-			plan.mine[f] = true
+	// An interrupted import of this very download may replace the files it wrote
+	// itself. It is one when such files, or old files in its backup, show that it
+	// got as far as writing; a stored plan alone says nothing.
+	for _, d := range plan.dsts {
+		if s.wroteFile(j.Written, d) {
+			plan.mine[d] = true
 		}
 	}
+	samePlan := j.ImportDir != "" && j.ImportDir == plan.albumDir
+	plan.backedUp = samePlan && newBackup(s.libraryDir, j.ID).pending()
+	resume := len(plan.mine) > 0 || plan.backedUp
+	plan.complete = resume && samePlan && j.Complete && slices.Equal(j.Placed, s.planned(plan))
 	if j.Upgrade {
 		up, rsn, err := s.planUpgrade(ctx, j, plan.rel, files, len(best.Pairs), resume)
 		if err != nil {
@@ -243,6 +270,15 @@ func (s *Service) planImport(ctx context.Context, j importJob, tpl *importer.Tem
 		}
 	}
 	return plan, nil
+}
+
+// planned lists the destinations as records keep them.
+func (s *Service) planned(plan importPlan) []string {
+	out := make([]string, len(plan.dsts))
+	for i, d := range plan.dsts {
+		out[i] = s.inLibraryRel(d)
+	}
+	return out
 }
 
 // planNames gives every matched file its path by the template, or says why the
@@ -284,45 +320,87 @@ type writtenImport struct {
 
 // writeImport records the plan and places the tagged files in the library. A
 // failed upgrade puts the library back as it was.
+//
+// The server can die anywhere in here. Before the first file gets its name the
+// next run finds at most old files in the backup, and goes on from there. From
+// then on it also recognises the placed files (see import_record.go).
 func (s *Service) writeImport(ctx context.Context, j importJob, setup importSetup, plan importPlan, rep *ImportReport) (writtenImport, *importOutcome) {
 	var none writtenImport
 	items, tagsCleaned := importItems(plan, setup.policy, setup.mode)
-	sum := &ImportSummary{Files: len(plan.files), TagsCleaned: tagsCleaned}
-	// What this import is about to write is recorded first, so a repeated run
-	// may replace exactly these files and nothing else.
-	sum.Placed = make([]string, len(plan.files))
-	for i, p := range plan.files {
-		sum.Placed[i] = filepath.ToSlash(strings.TrimPrefix(p.dst, s.libraryDir+string(filepath.Separator)))
+	sum := &ImportSummary{Files: len(plan.files), TagsCleaned: tagsCleaned, Placed: s.planned(plan),
+		Tracked: true, Written: s.stillThere(j.Written), Complete: plan.complete}
+	rec := s.newImportRecord(ctx, j.ID, plan.albumDir, sum)
+	sum.beforeReplace = rec.replacing
+	for i := range items {
+		dst := items[i].Dst
+		items[i].Own = func(fi os.FileInfo) bool { return s.wrote(sum.Written, dst, fi) }
 	}
-	pre, _ := json.Marshal(sum)
-	if err := s.savePlan(ctx, j.ID, plan.albumDir, pre); err != nil {
+	// The plan is stored before anything moves.
+	if err := rec.save(); err != nil {
 		return none, retryOutcome(retryLibrary, "database")
 	}
 	var bk *backup
-	if plan.up != nil {
+	if plan.up != nil || plan.backedUp {
 		bk = newBackup(s.libraryDir, j.ID)
+		bk.earlier = plan.backedUp
+	}
+	// failed ends the import with a reason, after putting an upgrade back.
+	failed := func(code string, err error) (writtenImport, *importOutcome) {
+		if bk != nil {
+			s.rollBack(ctx, rec, plan, bk)
+		}
+		if errors.Is(err, errDatabase) {
+			return none, retryOutcome(retryLibrary, "database")
+		}
+		return none, rep.stop(Reason{Code: code, Detail: scrubLibrary(err.Error(), s.libraryDir)})
+	}
+	if plan.up != nil {
 		if err := bk.moveAll(plan.up.collisions(plan.dsts, plan.mine)); err != nil {
-			bk.restore()
-			return none, rep.stop(Reason{Code: ReasonWriteFailed, Detail: scrubLibrary(err.Error(), s.libraryDir)})
+			return failed(ReasonWriteFailed, err)
 		}
 	}
-	created := missing(plan.dsts)
-	if _, err := importer.Place(j.ID, items); err != nil {
-		code := ReasonWriteFailed
-		detail := err.Error()
+	ready := func(temps []string) error { return rec.placing(plan.dsts, temps) }
+	if _, err := importer.PlaceWith(j.ID, items, ready); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			code = ReasonTargetExists
+			return failed(ReasonTargetExists, err)
 		}
-		if bk != nil {
-			// Put the library back as it was: files this run created go, the old ones return.
-			for _, d := range created {
-				_ = os.Remove(d)
-			}
-			bk.restore()
-		}
-		return none, rep.stop(Reason{Code: code, Detail: scrubLibrary(detail, s.libraryDir)})
+		return failed(ReasonWriteFailed, err)
+	}
+	sum.Complete = true
+	if err := rec.save(); err != nil {
+		s.log.Warn("record the placed files", "err", err)
 	}
 	return writtenImport{sum: sum, backup: bk}, nil
+}
+
+// rollBack puts the library back as it was before a failed upgrade: the files
+// the import placed go and the old ones return. Files of others stay, and
+// nothing is overwritten; what can't be returned stays in the backup. After a
+// complete rollback the plan is forgotten. An upgrade that had placed all its
+// files before (complete) is not undone, the old files may be deleted in part.
+func (s *Service) rollBack(ctx context.Context, rec *importRecord, plan importPlan, bk *backup) {
+	if plan.complete {
+		bk.restore()
+		return
+	}
+	ok := true
+	for _, d := range plan.dsts {
+		if s.wroteFile(rec.sum.Written, d) && os.Remove(d) != nil {
+			ok = false
+		}
+	}
+	ok = bk.restore() && ok
+	if bk.earlier {
+		ok = bk.restoreEarlier() && ok
+		// A scan since the crash may have forgotten the old files.
+		s.scanDone(context.WithoutCancel(ctx), plan.albumDir, false)
+	}
+	if !ok {
+		return
+	}
+	if err := s.savePlan(context.WithoutCancel(ctx), rec.id, "", nil); err != nil {
+		s.log.Warn("forget the plan of a failed import", "err", err)
+	}
 }
 
 // importItems are the files to place with their new tags. It also counts the
@@ -349,7 +427,7 @@ func importItems(plan importPlan, policy importer.TagPolicy, mode string) (items
 // finishImport does what is left once the files are in place: lyrics, the
 // album in the library and, for a move, the source.
 func (s *Service) finishImport(ctx context.Context, j importJob, setup importSetup, downloadCover string, plan importPlan, written writtenImport) importOutcome {
-	lyricsSaved := s.placeLyrics(j.ID, plan.files)
+	lyricsSaved, notCopied := s.placeLyrics(j.ID, plan.files)
 	placed := slices.Clone(plan.dsts)
 	if plan.up != nil {
 		s.finishUpgrade(ctx, j.ID, plan.up, written.backup, plan.dsts, plan.albumDir, placed, setup.cfg, downloadCover, written.sum)
@@ -357,19 +435,23 @@ func (s *Service) finishImport(ctx context.Context, j importJob, setup importSet
 		s.finishAlbum(ctx, j.ID, plan.albumDir, placed, setup.cfg, downloadCover, written.sum)
 	}
 	if setup.mode == importer.ModeMove && lyricsSaved { // embedded lyrics that couldn't be saved stay in the source
-		s.removeSource(ctx, setup.local, setup.mappedRoot, movedFiles(j, plan.files, downloadCover))
+		used := slices.DeleteFunc(movedFiles(j, plan.files, downloadCover), func(f string) bool { return notCopied[f] })
+		s.removeSource(ctx, setup.local, setup.mappedRoot, used)
 	}
+	written.sum.done()
 	return importOutcome{done: true, albumDir: plan.albumDir, mode: setup.mode, summary: written.sum}
 }
 
 // placeLyrics puts the lyrics of the download next to the placed files. It
-// reports false when lyrics embedded in a file couldn't be saved.
-func (s *Service) placeLyrics(id int64, files []plannedFile) (embeddedSaved bool) {
-	embeddedSaved = true
+// reports false when lyrics embedded in a file couldn't be saved, and the
+// lyrics files of the download that couldn't be copied.
+func (s *Service) placeLyrics(id int64, files []plannedFile) (embeddedSaved bool, notCopied map[string]bool) {
+	embeddedSaved, notCopied = true, map[string]bool{}
 	for _, p := range files {
 		if p.file.Lyrics != "" {
 			if err := importer.CopyLyrics(p.file.Lyrics, p.dst, id); err != nil {
 				s.log.Warn("could not copy the lyrics of the download", "file", filepath.Base(p.dst), "err", err)
+				notCopied[p.file.Lyrics] = true
 			}
 		}
 		// Lyrics in the tags are removed from the file: they go to a .lrc file first.
@@ -378,7 +460,7 @@ func (s *Service) placeLyrics(id int64, files []plannedFile) (embeddedSaved bool
 			embeddedSaved = false
 		}
 	}
-	return embeddedSaved
+	return embeddedSaved, notCopied
 }
 
 // movedFiles are the files of the download a move took over.

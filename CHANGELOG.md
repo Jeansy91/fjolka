@@ -59,6 +59,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Importing again could destroy files.** After an upgrade had failed to write, "Check again" treated the old files it had just put back as its own and overwrote them without a backup, and if it failed again they were gone. It could also happen after a crash, and after "a file is already there" (`target_exists`), where the other file was overwritten by the next check. Fjolka now records what it really wrote and replaces nothing else, puts a failed upgrade back completely and checks it from scratch the next time, and finds the old files again in the backup after a crash. Files of an import that was interrupted before this update are not recognised any more: they are reported instead of replaced.
+- **A failed upgrade removed files of others.** Undoing it now removes only files Fjolka wrote, and putting the old files back never overwrites anything.
+- **Lyrics lost when moving a download.** A `.lrc` file that couldn't be copied to the library was deleted from the download anyway; it now stays.
+- A database problem while importing an upgrade was reported as "MusicBrainz is not answering".
 - **Menus that left the screen.** The "⋯" menu opens to the side and direction that has room, and scroll areas no longer cut it off.
 - **Release search: quality profile cut off.** Styles of the download progress bar leaked into the dialog and squeezed the profile select to a thin strip.
 - Tidy up: the category buttons no longer wrap their labels or push large counts over the edge.

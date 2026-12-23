@@ -46,6 +46,14 @@ type ImportSummary struct {
 	// Placed lists the files the import wrote (below the library). It is kept
 	// for repeating an interrupted import and not shown.
 	Placed []string `json:"placed,omitempty"`
+	// Tracked, Written and Complete are kept while an import runs, see
+	// import_record.go: the run records its files, what they are, and that all
+	// of them were placed.
+	Tracked  bool                `json:"tracked,omitempty"`
+	Written  map[string][]fileID `json:"written,omitempty"`
+	Complete bool                `json:"complete,omitempty"`
+	// beforeReplace guards files that get the cover, nil for none.
+	beforeReplace func(path, tmp string) error
 	// Upgrade is set when the files replaced those of an album in the library.
 	Upgrade *UpgradeSummary `json:"upgrade,omitempty"`
 }
@@ -69,7 +77,7 @@ func (s *Service) finishAlbum(ctx context.Context, id int64, dir string, audio [
 
 // finishAlbumRest is finishAlbum after the scan: cover and lyrics of the placed files.
 func (s *Service) finishAlbumRest(ctx context.Context, id int64, dir string, audio []string, cfg ImportSettings, downloadCover string, sum *ImportSummary) {
-	if res := s.writeCovers(ctx, id, dir, audio, cfg.Cover, downloadCover); res.Changed() {
+	if res := s.writeCovers(ctx, id, dir, audio, cfg.Cover, downloadCover, sum.beforeReplace); res.Changed() {
 		switch {
 		case res.Folder && res.Embedded > 0:
 			sum.Cover = importer.CoverBoth
@@ -97,7 +105,7 @@ func (s *Service) albumOf(ctx context.Context, dir string) int64 {
 }
 
 // writeCovers puts the album's cover where the setting says.
-func (s *Service) writeCovers(ctx context.Context, id int64, dir string, audio []string, mode, downloadCover string) importer.CoverResult {
+func (s *Service) writeCovers(ctx context.Context, id int64, dir string, audio []string, mode, downloadCover string, beforeReplace func(path, tmp string) error) importer.CoverResult {
 	source := ""
 	if s.coverPick != nil {
 		if album := s.albumOf(ctx, dir); album > 0 {
@@ -124,6 +132,7 @@ func (s *Service) writeCovers(ctx context.Context, id int64, dir string, audio [
 	if plan.Empty() {
 		return importer.CoverResult{}
 	}
+	plan.BeforeReplace = beforeReplace
 	res, err := importer.ApplyCover(ctx, plan, s.images, id)
 	if err != nil {
 		s.log.Warn("could not write the cover of the imported album", "dir", dir, "err", err)
