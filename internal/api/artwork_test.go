@@ -159,7 +159,7 @@ func TestArtworkEndpoints(t *testing.T) {
 		t.Fatalf("list: %+v", list)
 	}
 	c := list.Candidates
-	if c[0].ReleaseMbid != relClean || c[0].Clean == nil || !*c[0].Clean || c[0].Source != "caa" || c[0].Country != "US" || c[0].Width != 1200 || c[0].Current {
+	if c[0].ReleaseMbid != relClean || c[0].Clean == nil || !*c[0].Clean || c[0].Source != "caa" || c[0].Country != "US" || c[0].Width != 16 || c[0].Current { // the real size, not the 1200 in the name
 		t.Errorf("first: %+v", c[0])
 	}
 	if c[1].Source != "local" || !c[1].Current || c[1].Width != 600 {

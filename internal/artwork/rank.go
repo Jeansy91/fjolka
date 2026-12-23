@@ -21,6 +21,9 @@ const (
 	SourceCAA    = "caa"
 	SourceFanart = "fanart"
 	SourceApple  = "apple"
+	// SourceUpload is a picture an admin uploaded; it is also the ID of that
+	// candidate.
+	SourceUpload = "upload"
 )
 
 // Candidate is one possible cover for an album.
@@ -38,6 +41,17 @@ type Candidate struct {
 	// Width and Height are the pixel size of URL when known, else 0.
 	Width  int `json:"width,omitempty"`
 	Height int `json:"height,omitempty"`
+	// SavedWidth and SavedHeight are what the stored file will measure when
+	// the maximum cover size scales it down; else 0. Set when listing.
+	SavedWidth  int `json:"savedWidth,omitempty"`
+	SavedHeight int `json:"savedHeight,omitempty"`
+	// nominalWidth is the width the source's thumbnail name promises. Small
+	// originals give smaller thumbnails, so it only serves ranking while the
+	// real size is unknown and is never shown.
+	nominalWidth int
+	// Rev is the album's cover revision, set on the uploaded cover (for its
+	// preview URL).
+	Rev int `json:"-"`
 	// Release fields describe the MusicBrainz release the image belongs to.
 	ReleaseMBID    string `json:"releaseMbid,omitempty"`
 	Country        string `json:"country,omitempty"`
@@ -194,7 +208,7 @@ func bool2int(b bool) int {
 //  2. an image of the release the album is already matched to (Mine)
 //  3. official releases
 //  4. approved images
-//  5. larger images (known width, 1000 px and up count the same)
+//  5. larger images (known or promised width, 1000 px and up count the same)
 //  6. fanart.tv: more likes first
 //  7. earlier release date (the original release); no date last
 //  8. Cover Art Archive before fanart.tv, then by ID for a stable order
@@ -220,7 +234,7 @@ func compare(a, b Candidate) int {
 	if c := cmp.Compare(bool2int(b.Approved), bool2int(a.Approved)); c != 0 {
 		return c
 	}
-	if c := cmp.Compare(min(b.Width, 1000), min(a.Width, 1000)); c != 0 {
+	if c := cmp.Compare(min(rankWidth(b), 1000), min(rankWidth(a), 1000)); c != 0 {
 		return c
 	}
 	if c := cmp.Compare(b.Likes, a.Likes); c != 0 {
@@ -233,6 +247,14 @@ func compare(a, b Candidate) int {
 		return c
 	}
 	return strings.Compare(a.ID, b.ID)
+}
+
+// rankWidth is the real width if known, else the one the source promises.
+func rankWidth(c Candidate) int {
+	if c.Width > 0 {
+		return c.Width
+	}
+	return c.nominalWidth
 }
 
 func isOfficial(c Candidate) bool { return strings.EqualFold(c.Status, "official") }

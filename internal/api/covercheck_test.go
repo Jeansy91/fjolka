@@ -21,6 +21,7 @@ type flagJSON struct {
 	Height   int
 	Format   string
 	Source   string
+	File     string
 	Error    string
 	Issues   []struct {
 		Code     string
@@ -126,7 +127,7 @@ func TestCoverCheckEndpoints(t *testing.T) {
 		t.Fatalf("check: %d %+v %v", res.StatusCode, f, err)
 	}
 	getJSON(t, srv.URL+"/api/covercheck/albums?severity=problem&issue=low_resolution&limit=10", &list)
-	if list.Total != 1 || list.Items[0].AlbumID != good {
+	if list.Total != 1 || list.Items[0].AlbumID != good || list.Items[0].File != "folder.png" {
 		t.Errorf("flagged list: %+v", list)
 	}
 	for _, q := range []string{"status=bogus", "severity=bogus"} {

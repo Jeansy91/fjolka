@@ -1,17 +1,22 @@
 package artwork
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"image"
 	_ "image/jpeg" // decoders for image.DecodeConfig
 	_ "image/png"
+	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/jeansy91/fjolka/internal/coverfile"
 )
 
 // Modes of an album's cover choice.
@@ -21,7 +26,7 @@ const (
 )
 
 // Sources in the order the picker shows them.
-var Sources = []string{SourceLocal, SourceCAA, SourceApple, SourceFanart}
+var Sources = []string{SourceUpload, SourceLocal, SourceCAA, SourceApple, SourceFanart}
 
 // Reasons a source can't be asked.
 const (
@@ -70,12 +75,12 @@ func (s *Service) album(ctx context.Context, id int64) (albumRow, string, error)
 	row := s.pool.QueryRow(ctx, `
 		SELECT al.id, al.title, ar.name, coalesce(al.release_group_mbid::text, ''), coalesce(al.mbid::text, ''),
 		       al.cover_path IS NOT NULL, al.art_manual, coalesce(al.art_path, ''), coalesce(al.art_url, ''), al.art_clean,
-		       coalesce(al.cover_path, ''), coalesce(ca.sort_name, '')
+		       coalesce(al.cover_path, ''), coalesce(ca.sort_name, ''), coalesce(al.art_source, ''), al.art_rev
 		  FROM albums al JOIN artists ar ON ar.id = al.artist_id
 		  LEFT JOIN catalog_artists ca ON ca.mbid = ar.mbid WHERE al.id = $1`, id)
 	var a albumRow
 	var local string
-	err := row.Scan(&a.id, &a.title, &a.artist, &a.rg, &a.mbid, &a.hasLocal, &a.manual, &a.artPath, &a.artURL, &a.artClean, &local, &a.sortName)
+	err := row.Scan(&a.id, &a.title, &a.artist, &a.rg, &a.mbid, &a.hasLocal, &a.manual, &a.artPath, &a.artURL, &a.artClean, &local, &a.sortName, &a.artSource, &a.rev)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, "", ErrNoAlbum
 	}
@@ -84,7 +89,7 @@ func (s *Service) album(ctx context.Context, id int64) (albumRow, string, error)
 
 // unavailable returns why an online source can't be asked for an album, or "".
 func (s *Service) unavailable(a albumRow, source string) string {
-	if source == SourceLocal {
+	if source == SourceLocal || source == SourceUpload {
 		return ""
 	}
 	if !s.online {
@@ -123,8 +128,8 @@ type cacheKey struct {
 
 // onlineSource returns the live candidates of one online source for an album,
 // from a short-lived cache. An unavailable source has none. Only successful
-// answers are cached.
-func (s *Service) onlineSource(ctx context.Context, a albumRow, source string) ([]Candidate, error) {
+// answers are cached; listing asks again sooner when sizes are missing.
+func (s *Service) onlineSource(ctx context.Context, a albumRow, source string, listing bool) ([]Candidate, error) {
 	if s.unavailable(a, source) != "" {
 		return nil, nil
 	}
@@ -132,7 +137,7 @@ func (s *Service) onlineSource(ctx context.Context, a albumRow, source string) (
 	s.mu.Lock()
 	c, ok := s.cache[key]
 	s.mu.Unlock()
-	if ok && time.Since(c.at) < candidateTTL {
+	if age := time.Since(c.at); ok && age < candidateTTL && (!listing || !c.incomplete || age < incompleteTTL) {
 		return slices.Clone(c.cands), nil
 	}
 	q := Query{ReleaseGroup: a.rg, Release: a.mbid, Artist: a.artist, SortName: a.sortName, Title: a.title}
@@ -151,13 +156,12 @@ func (s *Service) onlineSource(ctx context.Context, a albumRow, source string) (
 	if err != nil {
 		return nil, err
 	}
-	if source == SourceApple || source == SourceFanart {
-		// The size of these images isn't in the answer; it is cached with them.
-		s.probeSizes(ctx, cands)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
+	// The real size of the images isn't in the answers; it is cached with them.
+	s.probeSizes(ctx, cands)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
+	incomplete := slices.ContainsFunc(cands, func(c Candidate) bool { return c.Width == 0 })
 	s.mu.Lock()
 	if len(s.cache) >= maxCached {
 		var oldest cacheKey
@@ -169,7 +173,7 @@ func (s *Service) onlineSource(ctx context.Context, a albumRow, source string) (
 		}
 		delete(s.cache, oldest)
 	}
-	s.cache[key] = cached{at: time.Now(), cands: slices.Clone(cands)}
+	s.cache[key] = cached{at: time.Now(), cands: slices.Clone(cands), incomplete: incomplete}
 	s.mu.Unlock()
 	return cands, nil
 }
@@ -188,8 +192,35 @@ func localCandidate(a albumRow, path string) Candidate {
 	return lc
 }
 
-// SourceCandidates lists the covers one source offers for an album ("local",
-// "caa", "apple" or "fanart"). A source that can't be asked gives an empty
+// uploaded reports whether the album's cover is an uploaded picture whose file
+// is there.
+func (s *Service) uploaded(a albumRow) bool {
+	f := s.File(a.artPath)
+	return a.artSource == SourceUpload && f != "" && fileExists(f)
+}
+
+// uploadedCandidates is the uploaded cover when it is the album's current one,
+// else nothing: earlier uploads aren't kept.
+func (s *Service) uploadedCandidates(a albumRow) []Candidate {
+	if !s.uploaded(a) {
+		return nil
+	}
+	c := Candidate{ID: SourceUpload, Source: SourceUpload, Current: true, Rev: a.rev}
+	c.Width, c.Height = imageSize(s.File(a.artPath))
+	return []Candidate{c}
+}
+
+// HasUpload reports whether an uploaded picture is the album's cover.
+func (s *Service) HasUpload(ctx context.Context, albumID int64) (bool, error) {
+	a, _, err := s.album(ctx, albumID)
+	if err != nil {
+		return false, err
+	}
+	return s.uploaded(a), nil
+}
+
+// SourceCandidates lists the covers one source offers for an album ("upload",
+// "local", "caa", "apple" or "fanart"). A source that can't be asked gives an empty
 // list with Available false and a Reason; a lookup that fails is an error, so
 // the other sources are not affected.
 func (s *Service) SourceCandidates(ctx context.Context, albumID int64, source string) (List, error) {
@@ -202,6 +233,10 @@ func (s *Service) SourceCandidates(ctx context.Context, albumID int64, source st
 	}
 	l := s.newList(a)
 	l.Source = source
+	if source == SourceUpload {
+		l.Candidates = s.uploadedCandidates(a)
+		return l, nil
+	}
 	if source == SourceLocal {
 		if a.hasLocal {
 			l.Candidates = []Candidate{localCandidate(a, local)}
@@ -212,10 +247,15 @@ func (s *Service) SourceCandidates(ctx context.Context, albumID int64, source st
 		l.Available, l.Reason = false, reason
 		return l, nil
 	}
-	cands, err := s.onlineSource(ctx, a, source)
+	cands, err := s.onlineSource(ctx, a, source, true)
 	if err != nil {
 		return List{}, err
 	}
+	limit, err := s.MaxSize(ctx)
+	if err != nil {
+		return List{}, err
+	}
+	setSaved(cands, limit)
 	markCurrent(cands, a)
 	l.Candidates = cands
 	return l, nil
@@ -239,10 +279,10 @@ func (s *Service) Candidates(ctx context.Context, albumID int64) (List, error) {
 	l := s.newList(a)
 	var online []Candidate
 	for _, src := range Sources {
-		if src == SourceLocal {
+		if src == SourceLocal || src == SourceUpload {
 			continue
 		}
-		cands, err := s.onlineSource(ctx, a, src)
+		cands, err := s.onlineSource(ctx, a, src, true)
 		if err != nil {
 			if ctx.Err() != nil {
 				return List{}, ctx.Err()
@@ -253,6 +293,11 @@ func (s *Service) Candidates(ctx context.Context, albumID int64) (List, error) {
 		online = append(online, cands...)
 	}
 	Rank(online)
+	limit, err := s.MaxSize(ctx)
+	if err != nil {
+		return List{}, err
+	}
+	setSaved(online, limit)
 	markCurrent(online, a)
 	if a.hasLocal {
 		lc := localCandidate(a, local)
@@ -263,25 +308,33 @@ func (s *Service) Candidates(ctx context.Context, albumID int64) (List, error) {
 		}
 		online = slices.Insert(online, at, lc)
 	}
-	l.Candidates = online
+	l.Candidates = append(s.uploadedCandidates(a), online...)
 	return l, nil
 }
 
+// imageSize reads the size of an image file, or of the picture embedded in an
+// audio file (cover_path is one then). It returns 0, 0 when it can't.
 func imageSize(path string) (int, int) {
 	if path == "" {
 		return 0, 0
 	}
-	switch strings.ToLower(path[strings.LastIndexByte(path, '.')+1:]) {
-	case "jpg", "jpeg", "png":
+	var r io.Reader
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpg", ".jpeg", ".png", ".webp":
+		f, err := os.Open(path)
+		if err != nil {
+			return 0, 0
+		}
+		defer f.Close()
+		r = f
 	default:
-		return 0, 0
+		b, err := coverfile.Locator{}.Read(coverfile.File{Kind: coverfile.KindEmbedded, Path: path})
+		if err != nil {
+			return 0, 0
+		}
+		r = bytes.NewReader(b)
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, 0
-	}
-	defer f.Close()
-	cfg, _, err := image.DecodeConfig(f)
+	cfg, _, err := image.DecodeConfig(r)
 	if err != nil {
 		return 0, 0
 	}
@@ -295,7 +348,7 @@ func (s *Service) find(ctx context.Context, a albumRow, id string) (Candidate, e
 	if source == "" {
 		return Candidate{}, ErrNoCandidate
 	}
-	online, err := s.onlineSource(ctx, a, source)
+	online, err := s.onlineSource(ctx, a, source, false)
 	if err != nil {
 		return Candidate{}, err
 	}
@@ -329,11 +382,18 @@ func (s *Service) Preview(ctx context.Context, albumID int64, id string) ([]byte
 }
 
 // Choose makes an online candidate the album's cover for good: the image is
-// downloaded and automatic runs won't replace it.
+// downloaded and automatic runs won't replace it. Choosing the uploaded cover
+// while it is in use changes nothing.
 func (s *Service) Choose(ctx context.Context, albumID int64, id string) error {
 	a, _, err := s.album(ctx, albumID)
 	if err != nil {
 		return err
+	}
+	if id == SourceUpload {
+		if s.uploaded(a) {
+			return nil
+		}
+		return ErrNoCandidate
 	}
 	c, err := s.find(ctx, a, id)
 	if err != nil {
