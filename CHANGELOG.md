@@ -41,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Image builds in CI fetch current system packages at least once a day. The build cache used to keep old Alpine and Debian packages, so security fixes did not reach the images until the base image changed.
 - The setup guides in the app show commands, environment variables and image names as inline code that no longer breaks in the middle of an option such as `--profile`.
 - **Upgrades never lose tracks.** A better copy with fewer tracks than the album in the library is refused, also when chosen by hand. The import prefers the MusicBrainz release the library has, and the search skips postings that are too small for the album.
+- On the album page, the "Look for upgrade" button stays in place while a better release is searched: it keeps its size, shows "Finding upgrade" with a softly pulsing dot and no longer turns into loose text. On phones the row no longer runs past the edge of the screen.
 
 ### Fixed
 
