@@ -474,11 +474,11 @@ func TestStartAndRunning(t *testing.T) {
 	if err := e.svc.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.Start(ctx); !errors.Is(err, ErrRunning) && e.svc.running.Load() {
+	if err := e.svc.Start(ctx); !errors.Is(err, ErrRunning) && e.svc.runner.Running() {
 		t.Errorf("second start: %v", err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	for e.svc.running.Load() {
+	for e.svc.runner.Running() {
 		if time.Now().After(deadline) {
 			t.Fatal("run did not finish")
 		}
@@ -487,7 +487,7 @@ func TestStartAndRunning(t *testing.T) {
 	if st, _ := e.svc.Status(ctx); st.Counts.Flagged != 1 || st.Progress.FinishedAt == nil {
 		t.Errorf("status: %+v", st)
 	}
-	e.svc.running.Store(true)
+	e.svc.runner.TryAcquire()
 	if err := e.svc.Run(ctx); !errors.Is(err, ErrRunning) {
 		t.Errorf("run while running: %v", err)
 	}

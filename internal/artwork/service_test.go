@@ -525,7 +525,7 @@ func TestDownloadRejectsNonImages(t *testing.T) {
 func waitIdle(t *testing.T, s *Service) {
 	t.Helper()
 	for i := 0; i < 500; i++ {
-		if !s.running.Load() {
+		if !s.runner.Running() {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

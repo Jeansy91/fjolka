@@ -413,10 +413,10 @@ func TestCancel(t *testing.T) {
 	}
 	cancel()
 	deadline := time.Now().Add(5 * time.Second)
-	for m.running.Load() && time.Now().Before(deadline) {
+	for m.runner.Running() && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if m.running.Load() {
+	if m.runner.Running() {
 		t.Fatal("run did not stop after cancel")
 	}
 }
@@ -495,7 +495,7 @@ func TestOnFinishRunsAfterMatching(t *testing.T) {
 	m := New(pool, musicbrainz.New(musicbrainz.Options{BaseURL: "http://127.0.0.1:1"}), true, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	done := make(chan struct{})
 	m.OnFinish(func(context.Context) {
-		if m.running.Load() {
+		if m.runner.Running() {
 			t.Error("follow-up started while matching still counts as running")
 		}
 		close(done)

@@ -58,7 +58,7 @@ func TestFollowUpAfterFailedStart(t *testing.T) {
 	pool := noDatabase(t)
 	s := New(Options{Pool: pool, Settings: settings.New(pool), Online: true, Log: slog.New(slog.NewTextHandler(lines, nil))})
 	done := make(chan bool, 10)
-	s.OnFinish(func(context.Context) { done <- s.running.Load() })
+	s.OnFinish(func(context.Context) { done <- s.runner.Running() })
 
 	if err := s.Run(context.Background()); err == nil || errors.Is(err, ErrRunning) {
 		t.Fatalf("run without a database: %v", err)

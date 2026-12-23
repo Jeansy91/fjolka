@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/job"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
 
@@ -88,10 +89,10 @@ type Matcher struct {
 	online bool
 	log    *slog.Logger
 
-	running atomic.Bool
-	mu      sync.Mutex
-	st      Status
-	after   func(context.Context)
+	runner job.Runner
+	mu     sync.Mutex
+	st     Status
+	after  func(context.Context)
 
 	processed, queued, matched, unmatched, failed atomic.Int64
 }
@@ -113,7 +114,7 @@ func (m *Matcher) Status(ctx context.Context) (Status, error) {
 	st := m.st
 	m.mu.Unlock()
 	st.Online = m.online
-	st.Running = m.running.Load()
+	st.Running = m.runner.Running()
 	if st.Running {
 		st.Processed, st.Queued = m.processed.Load(), m.queued.Load()
 		st.Matched, st.Unmatched, st.Failed = m.matched.Load(), m.unmatched.Load(), m.failed.Load()
@@ -141,23 +142,20 @@ func (m *Matcher) Start(ctx context.Context, o Options) error {
 	if !m.online {
 		return ErrOffline
 	}
-	if !m.running.CompareAndSwap(false, true) {
-		return ErrRunning
-	}
-	go func() {
+	return m.runner.Start(ErrRunning, func() func() {
 		err := m.run(ctx, o)
-		m.running.Store(false)
-		if err != nil {
-			if ctx.Err() == nil {
-				m.log.Error("metadata matching failed", "err", err)
+		return func() {
+			if err != nil {
+				if ctx.Err() == nil {
+					m.log.Error("metadata matching failed", "err", err)
+				}
+				return
 			}
-			return
+			if m.after != nil && ctx.Err() == nil {
+				m.after(ctx)
+			}
 		}
-		if m.after != nil && ctx.Err() == nil {
-			m.after(ctx)
-		}
-	}()
-	return nil
+	})
 }
 
 // Run matches synchronously, for tests.
@@ -165,11 +163,7 @@ func (m *Matcher) Run(ctx context.Context, o Options) error {
 	if !m.online {
 		return ErrOffline
 	}
-	if !m.running.CompareAndSwap(false, true) {
-		return ErrRunning
-	}
-	defer m.running.Store(false)
-	return m.run(ctx, o)
+	return m.runner.Run(ErrRunning, func() error { return m.run(ctx, o) })
 }
 
 func (m *Matcher) setPhase(phase, current string) {

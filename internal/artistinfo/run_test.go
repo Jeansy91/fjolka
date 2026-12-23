@@ -55,7 +55,7 @@ func TestFollowUpIsPartOfTheRun(t *testing.T) {
 	lines := make(logLines, 10)
 	s := New(Options{Pool: noDatabase(t), Online: true, Log: slog.New(slog.NewTextHandler(lines, nil))})
 	done := make(chan bool, 10)
-	s.OnFinish(func(context.Context) { done <- s.running.Load() })
+	s.OnFinish(func(context.Context) { done <- s.runner.Running() })
 
 	if err := s.Run(context.Background()); err == nil {
 		t.Fatal("run without a database")
