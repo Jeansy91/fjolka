@@ -467,7 +467,7 @@ func (s *Service) trashOne(ctx context.Context, id int64, use *leftoverUse) (boo
 		abs = append(abs, filepath.Join(it.Root, filepath.FromSlash(f.Path)))
 	}
 	if err := moveAll(r, moves); err != nil {
-		s.log.Warn("could not move leftovers to the trash", "item", id, "err", logsafe.Err(err))
+		s.log.Warn("could not move leftovers to the trash", "item", it.ID, "err", logsafe.Err(err))
 		status := it.Status
 		if errors.Is(err, errPutBack) {
 			status = LeftoverTrashed // restore can bring the rest back
@@ -551,7 +551,7 @@ func (s *Service) restoreOne(ctx context.Context, id int64) (bool, error) {
 		}
 	}
 	if err := moveAll(r, moves); err != nil {
-		s.log.Warn("could not restore leftovers", "item", id, "err", logsafe.Err(err))
+		s.log.Warn("could not restore leftovers", "item", it.ID, "err", logsafe.Err(err))
 		if errors.Is(err, os.ErrExist) {
 			return fail(errExists)
 		}
