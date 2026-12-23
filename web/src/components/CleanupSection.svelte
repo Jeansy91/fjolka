@@ -572,29 +572,30 @@
     max-width: 60ch;
   }
   .cats {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 8px;
   }
+  /* As wide as the content; the weight stays, so selecting moves nothing. */
   .cat {
-    min-height: 48px;
-    padding: 0 16px;
-    border-radius: 24px;
+    height: 46px;
+    max-width: 100%;
+    padding: 0 9px 0 18px;
+    border-radius: 23px;
     border: 0;
     background: var(--fj-bg);
-    box-shadow: 0 0 0 1px var(--fj-line);
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 10px;
     font-size: 15px;
-    text-align: left;
+    font-weight: 500;
+    white-space: nowrap;
   }
   .cat[aria-pressed="true"] {
-    box-shadow: 0 0 0 2px var(--fj-text);
-    font-weight: 600;
+    background: var(--fj-tint);
   }
   .count {
+    flex-shrink: 0;
     min-width: 28px;
     padding: 2px 9px;
     border-radius: 14px;
@@ -607,6 +608,10 @@
     background: transparent;
     color: var(--fj-muted);
     font-weight: 400;
+  }
+  .cat[aria-pressed="true"] .count {
+    background: var(--fj-text);
+    color: var(--fj-bg);
   }
   .catbody {
     display: flex;
@@ -787,9 +792,6 @@
   @media (max-width: 720px) {
     section {
       padding: 22px 18px;
-    }
-    .cats {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .item {
       flex-wrap: wrap;

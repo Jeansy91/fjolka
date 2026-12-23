@@ -12,6 +12,7 @@
   import ReleaseCard from "./ReleaseCard.svelte";
   import StatusChip from "./StatusChip.svelte";
   import "./requests.css";
+  import { fitColumns } from "../lib/tiles";
 
   // What MusicBrainz knows for the search text and the library doesn't have:
   // artists, albums and songs, each with a way to wish for them. Without
@@ -80,8 +81,10 @@
   const foundSongs = $derived((result?.songs ?? []).filter((s) => s.libraryTrackId === null && s.album?.status !== "library"));
   // The overview is short: three artists, one row of albums, five songs.
   const overview = $derived(type === "all");
+  let rowWidth = $state(0);
+  const cols = $derived(Math.max(6, fitColumns(rowWidth)));
   const artists = $derived(type === "all" || type === "artists" ? (overview ? foundArtists.slice(0, 3) : foundArtists) : []);
-  const albums = $derived(type === "all" || type === "albums" ? (overview ? foundAlbums.slice(0, 6) : foundAlbums) : []);
+  const albums = $derived(type === "all" || type === "albums" ? (overview ? foundAlbums.slice(0, cols) : foundAlbums) : []);
   const songs = $derived(type === "all" || type === "songs" ? (overview ? foundSongs.slice(0, 5) : foundSongs) : []);
   const total = $derived(artists.length + albums.length + songs.length);
 
@@ -132,7 +135,7 @@
   <div class="req beyond" aria-busy={loading}>
     <header>
       <h2 class="beyond-title">{m.search_beyond_title()}</h2>
-      <p class="muted hint">{m.search_beyond_hint()}</p>
+      <p class="muted lead">{m.search_beyond_hint()}</p>
     </header>
 
     {#if loading}
@@ -174,7 +177,7 @@
       {#if albums.length}
         <section>
           {@render sub("albums", m.search_albums(), titleMatches(foundAlbums) > albums.length)}
-          <div class={overview ? "tile-row" : "album-grid"}>
+          <div class={overview ? "tile-row" : "album-grid"} bind:clientWidth={rowWidth} style:--cols={cols}>
             {#each albums as album (album.mbid)}
               <ReleaseCard {album} showArtist {online} onchange={(s) => (album.status = s)} />
             {/each}
@@ -246,7 +249,7 @@
     font-weight: 600;
     letter-spacing: -0.01em;
   }
-  .hint {
+  .lead {
     margin: 0;
     font-size: 14px;
   }

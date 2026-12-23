@@ -570,6 +570,51 @@ export interface ImportGap {
   beforeSong: number | null;
 }
 
+export type GapGroupStatus = "none" | "library" | "wanted" | "requested";
+
+/** A song of the library that may be the source song (manual search at a gap). */
+export interface GapLibrarySong {
+  songId: number;
+  title: string;
+  artist: string;
+  album: string;
+  albumId: number;
+  durationMs: number;
+  hasCover: boolean;
+  coverRev: number;
+}
+
+/** An album (release group) a MusicBrainz recording appears on. */
+export interface GapGroup {
+  mbid: string;
+  title: string;
+  artist: string;
+  primaryType: string;
+  secondaryTypes: string[];
+  year: number | null;
+  explicit: boolean;
+  clean: boolean;
+  status: GapGroupStatus;
+  albumId: number | null;
+  /** The row is assigned to this album now. */
+  current: boolean;
+}
+
+export interface GapRecording {
+  mbid: string;
+  title: string;
+  artist: string;
+  lengthMs: number;
+  groups: GapGroup[];
+}
+
+export interface GapCandidates {
+  query: string;
+  current: { mbid: string; title: string; artist: string; type: string; year: number | null; status: GapGroupStatus } | null;
+  library: GapLibrarySong[];
+  musicbrainz: GapRecording[];
+}
+
 export interface PlaylistDetail extends Playlist {
   tracks: Track[];
 }
@@ -584,6 +629,13 @@ export interface FreshAlbum {
   album: Album;
   /** Why it fits; null for random albums. */
   reason: RadioReason | null;
+}
+
+export interface RediscoveredAlbum {
+  album: Album;
+  plays: number;
+  lastPlayedAt: string | null;
+  likedSongs: number;
 }
 
 export type CoverPreference = "local" | "fill" | "clean";
@@ -1532,6 +1584,8 @@ export const api = {
     request<{ playlistId: number }>("POST", `/api/themes/${id}/playlist${qs({ lang: getLocale() })}`, { name }),
   freshAlbums: (limit: number, signal?: AbortSignal) =>
     get<{ items: FreshAlbum[] }>(`/api/discover/fresh${qs({ limit })}`, signal).then((r) => r.items),
+  rediscoverAlbums: (limit: number, signal?: AbortSignal) =>
+    get<{ items: RediscoveredAlbum[] }>(`/api/discover/rediscover${qs({ limit })}`, signal).then((r) => r.items),
   setDiscoveryRange: (discoveryRange: number) => request<User>("PATCH", "/api/me", { discoveryRange }),
   setPlaylistBlend: (playlistBlend: number) => request<User>("PATCH", "/api/me", { playlistBlend }),
   playlists: (signal?: AbortSignal) => get<{ items: Playlist[] }>("/api/playlists", signal).then((r) => r.items),
@@ -1597,6 +1651,12 @@ export const api = {
     request<PlaylistImport>("PATCH", `/api/playlist-import/${id}`, changes),
   playlistImportGaps: (id: number, signal?: AbortSignal) =>
     get<{ items: ImportGap[]; total: number }>(`/api/playlist-import/gaps/${id}`, signal),
+  /** Manual search at a gap. Errors: ApiError code `offline`, `musicbrainz_busy` or `lookup_failed`. */
+  gapCandidates: (id: number, position: number, q: string, signal?: AbortSignal) =>
+    get<GapCandidates>(`/api/playlist-import/gaps/${id}/${position}/candidates${qs({ q: q || undefined })}`, signal),
+  /** Assigns a gap to a song of the library, or to a recording and one of its albums. */
+  chooseGap: (id: number, position: number, choice: { songId: number } | { recordingMbid: string; releaseGroupMbid: string }) =>
+    request<void>("PUT", `/api/playlist-import/gaps/${id}/${position}`, choice),
   syncImport: (id: number) => request<PlaylistImport>("POST", `/api/playlist-import/${id}/sync`),
   /** Forgets the source; the playlist stays. */
   forgetImport: (id: number) => request<void>("DELETE", `/api/playlist-import/${id}`),

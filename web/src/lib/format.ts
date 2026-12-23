@@ -11,8 +11,8 @@ export function number(n: number, locale: string): string {
   return new Intl.NumberFormat(locale).format(n);
 }
 
-/** "3 hours ago" in the UI language; dates older than a month are shown as dates. */
-export function ago(iso: string, locale: string, now = Date.now()): string {
+/** "3 hours ago" in the UI language; dates older than a month are shown as dates, unless `relative` asks for months and years. */
+export function ago(iso: string, locale: string, now = Date.now(), relative = false): string {
   const t = new Date(iso).getTime();
   const secs = Math.round((t - now) / 1000);
   const abs = Math.abs(secs);
@@ -21,6 +21,9 @@ export function ago(iso: string, locale: string, now = Date.now()): string {
   if (abs < 3600) return rtf.format(Math.round(secs / 60), "minute");
   if (abs < 86400) return rtf.format(Math.round(secs / 3600), "hour");
   if (abs < 86400 * 30) return rtf.format(Math.round(secs / 86400), "day");
+  if (relative) {
+    return abs < 86400 * 365 ? rtf.format(Math.round(secs / (86400 * 30.44)), "month") : rtf.format(Math.round(secs / (86400 * 365.25)), "year");
+  }
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(t);
 }
 

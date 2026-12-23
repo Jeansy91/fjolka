@@ -66,8 +66,8 @@
           <Cover albumId={it.mbid.charCodeAt(0) + it.mbid.charCodeAt(1)} hasCover={online} src={releaseCoverUrl(it.mbid)} size="56px" radius="12px" />
           <div class="who">
             <strong class="album">{it.album}</strong>
-            <span class="meta">{[it.artist, it.formatLabel, m.imp_files({ n: String(it.report.files) })].filter(Boolean).join(" · ")}</span>
-            {#if it.title}<span class="meta rel">{it.title}</span>{/if}
+            <span class="info">{[it.artist, it.formatLabel, m.imp_files({ n: String(it.report.files) })].filter(Boolean).join(" · ")}</span>
+            {#if it.title}<span class="info rel">{it.title}</span>{/if}
           </div>
         </div>
 
@@ -135,7 +135,7 @@
           <button type="button" class="btn btn-secondary" disabled={busy === it.id} aria-label={m.imp_recheck_aria({ title: it.album })} onclick={() => act(it, () => api.recheckImport(it.id), m.imp_toast_queued())}>{m.imp_recheck()}</button>
           <button type="button" class="btn btn-secondary" disabled={busy === it.id} aria-label={m.imp_search_other_aria({ title: it.album })} onclick={() => (searchFor = it)}>{m.imp_search_other()}</button>
           {#if confirmDiscard === it.id}
-            <span class="confirm">{m.imp_discard_confirm()}</span>
+            <span class="ask">{m.imp_discard_confirm()}</span>
             <button type="button" class="btn btn-secondary" disabled={busy === it.id} onclick={() => act(it, () => api.discardImport(it.id))}>{m.imp_discard_yes()}</button>
             <button type="button" class="btn btn-quiet" onclick={() => (confirmDiscard = null)}>{m.cancel()}</button>
           {:else}
@@ -211,12 +211,12 @@
     font-size: 18px;
     letter-spacing: -0.01em;
   }
-  .meta {
+  .info {
     color: var(--fj-muted);
     font-size: 14px;
     overflow-wrap: anywhere;
   }
-  .meta.rel {
+  .info.rel {
     font-size: 13px;
   }
   .label {
@@ -362,7 +362,7 @@
     align-items: center;
     gap: 8px;
   }
-  .confirm {
+  .ask {
     font-size: 14px;
     font-weight: 600;
     flex-basis: 100%;

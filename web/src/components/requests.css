@@ -126,7 +126,7 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.req .bar {
+.req .dl-progress {
   height: 8px;
   border-radius: 4px;
   background: var(--fj-track);
@@ -134,7 +134,7 @@
   margin: 6px 0 2px;
   max-width: 420px;
 }
-.req .bar span {
+.req .dl-progress span {
   display: block;
   height: 100%;
   border-radius: 4px;
@@ -181,6 +181,7 @@
   padding-bottom: 2px;
 }
 .req .filters button {
+  border: 0;
   height: 36px;
   padding: 0 16px;
   border-radius: 18px;

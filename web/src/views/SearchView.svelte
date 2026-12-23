@@ -12,14 +12,21 @@
   import Cover from "../components/Cover.svelte";
   import MoreRows from "../components/MoreRows.svelte";
   import SearchBeyond from "../components/SearchBeyond.svelte";
+  import { fitColumns } from "../lib/tiles";
 
   let { q, type = "all" }: { q: string; type?: SearchType } = $props();
 
   // "All" is an overview: a row of artists, a row of albums, a few songs.
-  const OVERVIEW = 12;
+  // Enough to fill a row on wide screens; phones scroll through fewer.
+  const OVERVIEW = 20;
+  const PHONE_TILES = 12;
   const SONGS_SHOWN = 5;
   const ROW_SHOWN = 6;
   let result = $state<SearchResult | null>(null);
+  let rowWidth = $state(0);
+  let windowWidth = $state(window.innerWidth);
+  const cols = $derived(Math.max(6, fitColumns(rowWidth)));
+  const shown = $derived(windowWidth <= 720 ? PHONE_TILES : cols);
 
   // A single kind is paged with "Mehr laden".
   const apiType = { artists: "artists", albums: "albums", songs: "tracks" } as const;
@@ -101,6 +108,8 @@
   </div>
 {/snippet}
 
+<svelte:window bind:innerWidth={windowWidth} />
+
 <div class="page">
   <h1 class="page-title">{m.search_title({ query: q })}</h1>
 
@@ -118,8 +127,8 @@
       {#if result.artists.length}
         <section>
           {@render heading("artists", m.search_artists(), result.artists.length > ROW_SHOWN)}
-          <div class="tile-row">
-            {#each result.artists as a (a.id)}
+          <div class="tile-row" bind:clientWidth={rowWidth} style:--cols={cols}>
+            {#each result.artists.slice(0, shown) as a (a.id)}
               {@render artistTile(a)}
             {/each}
           </div>
@@ -128,8 +137,8 @@
       {#if result.albums.length}
         <section>
           {@render heading("albums", m.search_albums(), titleMatches(result.albums) > ROW_SHOWN)}
-          <div class="tile-row">
-            {#each result.albums as album (album.id)}
+          <div class="tile-row" bind:clientWidth={rowWidth} style:--cols={cols}>
+            {#each result.albums.slice(0, shown) as album (album.id)}
               <AlbumCard {album} />
             {/each}
           </div>
