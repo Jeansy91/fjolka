@@ -16,7 +16,7 @@ type Arrival struct {
 	ImportedAt  time.Time     `json:"importedAt"`
 	Library     *LibraryAlbum `json:"library"`
 	PrimaryType string        `json:"primaryType"`
-	// Source is request, new_release, discovery (loaded for the person's mixes) or playlist (loaded for a playlist import).
+	// Source is request, new_release, catalog (older album of a monitored artist), discovery (loaded for the person's mixes) or playlist (loaded for a playlist import).
 	Source string `json:"source"`
 }
 
@@ -39,7 +39,7 @@ func (s *Service) ArrivalsPage(ctx context.Context, userID int64, limit int, cur
 		  FROM wanted_albums w
 		  JOIN LATERAL (SELECT max(imported_at) AS at FROM downloads d WHERE d.release_group_mbid = w.release_group_mbid AND d.status = 'imported') i ON i.at IS NOT NULL
 		  JOIN LATERAL (SELECT * FROM albums a WHERE a.release_group_mbid = w.release_group_mbid ORDER BY a.id LIMIT 1) al ON true
-		 WHERE w.requested_by = $1 AND w.status = 'imported' AND w.source IN ('request', 'new_release', 'discovery', 'playlist') AND i.at > $2
+		 WHERE w.requested_by = $1 AND w.status = 'imported' AND w.source IN ('request', 'new_release', 'catalog', 'discovery', 'playlist') AND i.at > $2
 		 ORDER BY i.at DESC, w.release_group_mbid LIMIT $3 OFFSET $4`, userID, s.now().Add(-arrivalWindow), p.sqlLimit(), p.offset)
 	if err != nil {
 		return Paged[Arrival]{}, err
