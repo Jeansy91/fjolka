@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/jeansy91/fjolka/internal/metadata"
+	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
 
 const (
@@ -223,7 +224,7 @@ func (s *Service) outsiders(ctx context.Context, userID int64, seeds []seed, rng
 		   AND NOT EXISTS (SELECT 1 FROM monitored_artists m WHERE m.artist_mbid = s.similar_mbid)
 		 GROUP BY s.similar_mbid
 		 ORDER BY sum(sw.w * s.score * (CASE s.source WHEN 'listenbrainz' THEN 1.0 WHEN 'lastfm' THEN 0.9 ELSE 0.7 END)) DESC, s.similar_mbid
-		 LIMIT $7`, ids, ws, minSimilarity(rng), variousArtists, userID, weekStart(s.now()).AddDate(0, 0, -7*weeklyRepeat), weeklyTries, weekStart(s.now()))
+		 LIMIT $7`, ids, ws, minSimilarity(rng), musicbrainz.VariousArtistsID, userID, weekStart(s.now()).AddDate(0, 0, -7*weeklyRepeat), weeklyTries, weekStart(s.now()))
 	if err != nil {
 		return nil, err
 	}

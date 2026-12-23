@@ -15,6 +15,7 @@ import (
 
 	"github.com/jeansy91/fjolka/internal/importer"
 	"github.com/jeansy91/fjolka/internal/metadata"
+	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
 
@@ -177,7 +178,7 @@ func (s *Service) loadArtists(ctx context.Context) ([]*artist, error) {
 			&r.backdropFailed, &r.writtenBio, &r.writtenGenres, &r.writtenImage); err != nil {
 			return nil, err
 		}
-		a.listed = albums && a.mbid != metadata.VariousArtistsMBID && !metadata.IsVarious(a.name)
+		a.listed = albums && a.mbid != musicbrainz.VariousArtistsID && !metadata.IsVarious(a.name)
 		out = append(out, a)
 	}
 	return out, rows.Err()
@@ -413,7 +414,7 @@ func (p *pass) store(ctx context.Context, a *artist, n nfo) error {
 	}
 
 	mbid := ""
-	if a.mbid == "" && n.MBID != "" && n.MBID != metadata.VariousArtistsMBID && a.listed &&
+	if a.mbid == "" && n.MBID != "" && n.MBID != musicbrainz.VariousArtistsID && a.listed &&
 		(n.Name == "" || textnorm.Fold(n.Name) == textnorm.Fold(a.name)) {
 		tag, err := tx.Exec(ctx, `UPDATE artists SET mbid = $2::uuid, mb_source = 'nfo', mb_status = 'matched', mb_checked_at = now()
 			WHERE id = $1 AND mbid IS NULL`, a.id, n.MBID)

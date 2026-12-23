@@ -43,9 +43,6 @@ const (
 	minCreditName = 0.85
 )
 
-// VariousArtistsMBID is MusicBrainz' special artist for compilations.
-const VariousArtistsMBID = "89ad4ac3-39f7-470e-963a-56509c546377"
-
 var (
 	editionGroup = regexp.MustCompile(`(?i)\s*[(\[][^)\]]*\b(deluxe|edition|remaster(ed)?|expanded|anniversary|bonus|reissue|version|mono|stereo|explicit|disc\s*\d*|disk\s*\d*|cd\s*\d*)\b[^)\]]*[)\]]\s*$`)
 	editionDash  = regexp.MustCompile(`(?i)\s+-\s+(\d{4}\s+)?(remaster(ed)?|deluxe|expanded|anniversary|bonus).*$`)

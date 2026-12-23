@@ -468,7 +468,7 @@ func (m *Matcher) artistsFromCredits(a albumRow, local []LocalTrack, matches []T
 			return
 		}
 		if IsVarious(name) {
-			if c.Artist.ID == VariousArtistsMBID {
+			if c.Artist.ID == musicbrainz.VariousArtistsID {
 				out[artistID] = c.Artist.ID
 			}
 			return
@@ -569,7 +569,7 @@ func (m *Matcher) artists(ctx context.Context, o Options) error {
 func (m *Matcher) artist(ctx context.Context, id int64, name string) error {
 	if IsVarious(name) {
 		m.matched.Add(1)
-		return setArtist(ctx, m.pool, id, VariousArtistsMBID, 1)
+		return setArtist(ctx, m.pool, id, musicbrainz.VariousArtistsID, 1)
 	}
 	if IsUnknown(name) {
 		return m.markArtist(ctx, id)

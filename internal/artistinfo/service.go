@@ -39,13 +39,11 @@ const (
 	maxImageBytes = 12 << 20
 	// sourceLocal marks a picture from the artist folder.
 	sourceLocal = "local"
-	// variousArtists is MusicBrainz' fixed ID for compilations; it has no biography.
-	variousArtists = "89ad4ac3-39f7-470e-963a-56509c546377"
 )
 
 // eligible selects the artists the job is for: with a MusicBrainz ID, an
-// album and not "Various Artists".
-const eligible = `ar.mbid IS NOT NULL AND ar.mbid <> '` + variousArtists + `'
+// album and not "Various Artists" (which has no biography).
+const eligible = `ar.mbid IS NOT NULL AND ar.mbid <> '` + musicbrainz.VariousArtistsID + `'
 	AND EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)`
 
 // due adds "never looked at, or not for RecheckAfter" to eligible. The

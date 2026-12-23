@@ -23,6 +23,10 @@ import (
 	"github.com/jeansy91/fjolka/internal/httppace"
 )
 
+// VariousArtistsID is MusicBrainz' fixed ID of the special artist for
+// compilations.
+const VariousArtistsID = "89ad4ac3-39f7-470e-963a-56509c546377"
+
 // DefaultURL is the public MusicBrainz server.
 const DefaultURL = "https://musicbrainz.org"
 
