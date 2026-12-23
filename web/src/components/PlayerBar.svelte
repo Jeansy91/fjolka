@@ -28,6 +28,27 @@
     cast.toggleSession();
   }
 
+  // Swipe up on the bar (touch, small screens) opens the queue. A tap never
+  // moves far enough, so buttons and links keep working.
+  let swipe: { id: number; x: number; y: number } | null = null;
+  function swipeDown(e: PointerEvent) {
+    swipe = null;
+    if (e.pointerType === "mouse" || !matchMedia("(max-width: 900px)").matches) return;
+    if ((e.target as HTMLElement).closest("input")) return;
+    swipe = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  }
+  function swipeMove(e: PointerEvent) {
+    if (!swipe || e.pointerId !== swipe.id) return;
+    const dx = e.clientX - swipe.x;
+    const dy = e.clientY - swipe.y;
+    if (dy < -40 && Math.abs(dy) > Math.abs(dx) * 1.5) {
+      swipe = null;
+      queueOpen = true;
+      lyricsOpen = false;
+    }
+  }
+  const swipeEnd = () => (swipe = null);
+
   // Space toggles playback unless the user is typing or on a control.
   function onKeydown(e: KeyboardEvent) {
     if (e.key === "Escape") queueOpen = lyricsOpen = false;
@@ -40,7 +61,15 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<footer aria-label={m.player()} style:--progress={`${progress}%`}>
+<footer
+  aria-label={m.player()}
+  style:--progress={`${progress}%`}
+  onpointerdown={swipeDown}
+  onpointermove={swipeMove}
+  onpointerup={swipeEnd}
+  onpointercancel={swipeEnd}
+>
+  <span class="grab" aria-hidden="true"></span>
   <div class="now">
     {#if track}
       <a class="cover-link" href={`/albums/${track.album.id}`} aria-label={m.player_open_album({ name: track.album.name })}>
@@ -304,6 +333,9 @@
   .strip {
     display: none;
   }
+  .grab {
+    display: none;
+  }
   .output span {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -482,6 +514,22 @@
       justify-content: center;
       border-radius: 0;
       background: var(--fj-tint);
+    }
+    footer {
+      touch-action: none;
+    }
+    /* A hint that the bar can be swiped up: a short flat pill, centred on the top edge. */
+    .grab {
+      display: block;
+      position: absolute;
+      top: 5px;
+      left: 50%;
+      width: 36px;
+      height: 4px;
+      margin-left: -18px;
+      border-radius: 2px;
+      background: color-mix(in srgb, var(--fj-muted) 45%, transparent);
+      pointer-events: none;
     }
     .side,
     .time,

@@ -151,7 +151,7 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/tracks/{id}/stream?format=opus\|aac\|mp3&bitrate=&start=` | Transcoded audio, see below |
 | `GET /api/tracks/{id}/lyrics` | Lyrics, see below |
 | `POST /api/tracks/lookup` | `{"ids": [1,2,3]}` (at most 5,000, else 400) answers `{"items": [Track]}` in that order, once per occurrence; unknown and deleted IDs are left out. The web player restores its queue with it |
-| `GET /api/search?q=&limit=` | Artists, albums and tracks; case- and accent-insensitive |
+| `GET /api/search?q=&limit=&type=&offset=` | Artists, albums and tracks; case- and accent-insensitive. Without `type`, albums also match by album artist and tracks by artist and album, title matches first. With `type=artists\|albums\|tracks` only that kind is searched, by the artist name, album title or song title alone; `offset` pages through it and `total` is the number of matches |
 | `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan (admin) |
 | `GET /api/metadata/status` | MusicBrainz matching: counts of matched, unmatched and pending albums and artists, running state, current item |
 | `POST /api/artistinfo/run` | Admin: run the artist information job now |
