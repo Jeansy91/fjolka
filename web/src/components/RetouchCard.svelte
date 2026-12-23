@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings card "Parental Advisory logos": explains the retouch fallback,
+  // Administration card "Parental Advisory logos": explains the retouch fallback,
   // shows the service state, starts the library check and lists the proposals
   // waiting for review (paged). Nothing is applied except by the buttons here
   // or in the dialog.

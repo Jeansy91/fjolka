@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings → Downloads → New releases and upgrades (admin).
+  // Administration → Downloads → New releases and upgrades (admin).
   import Select from "./Select.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type ReleaseSettings } from "../lib/api";

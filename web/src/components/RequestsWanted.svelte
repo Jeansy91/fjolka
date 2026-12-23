@@ -73,7 +73,7 @@
   <section aria-labelledby="req-wanted">
     <h2 class="section-title" id="req-wanted">{m.req_wanted()}</h2>
     {#if admin && !configured && (list.items?.length || filter)}
-      <p class="note">{m.dl_setup_hint()} <a class="link" href="/settings/downloads">{m.dl_setup_link()}</a></p>
+      <p class="note">{m.dl_setup_hint()} <a class="link" href="/admin/downloads">{m.dl_setup_link()}</a></p>
     {/if}
     <div class="filters" role="group" aria-label={m.req_filter_label()}>
       {#each filters as f (f.id)}

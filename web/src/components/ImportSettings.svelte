@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings → Downloads → Import (admin): how finished downloads go into the library.
+  // Administration → Downloads → Import (admin): how finished downloads go into the library.
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type ImportCover, type ImportInfo, type ImportMode, type Replacements, type TemplatePreview } from "../lib/api";
   import Icon from "./Icon.svelte";
