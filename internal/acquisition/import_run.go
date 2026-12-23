@@ -351,7 +351,7 @@ func importItems(plan importPlan, policy importer.TagPolicy, mode string) (items
 // finishImport does what is left once the files are in place: lyrics, the
 // album in the library and, for a move, the source.
 func (s *Service) finishImport(ctx context.Context, j importJob, setup importSetup, downloadCover string, plan importPlan, written writtenImport) importOutcome {
-	lyricsSaved := s.placeLyrics(j.ID, plan.files)
+	lyricsSaved, notCopied := s.placeLyrics(j.ID, plan.files)
 	placed := slices.Clone(plan.dsts)
 	if plan.up != nil {
 		s.finishUpgrade(ctx, j.ID, plan.up, written.backup, plan.dsts, plan.albumDir, placed, setup.cfg, downloadCover, written.sum)
@@ -359,19 +359,22 @@ func (s *Service) finishImport(ctx context.Context, j importJob, setup importSet
 		s.finishAlbum(ctx, j.ID, plan.albumDir, placed, setup.cfg, downloadCover, written.sum)
 	}
 	if setup.mode == importer.ModeMove && lyricsSaved { // embedded lyrics that couldn't be saved stay in the source
-		s.removeSource(ctx, setup.local, setup.mappedRoot, movedFiles(j, plan.files, downloadCover))
+		used := slices.DeleteFunc(movedFiles(j, plan.files, downloadCover), func(f string) bool { return notCopied[f] })
+		s.removeSource(ctx, setup.local, setup.mappedRoot, used)
 	}
 	return importOutcome{done: true, albumDir: plan.albumDir, mode: setup.mode, summary: written.sum}
 }
 
 // placeLyrics puts the lyrics of the download next to the placed files. It
-// reports false when lyrics embedded in a file couldn't be saved.
-func (s *Service) placeLyrics(id int64, files []plannedFile) (embeddedSaved bool) {
-	embeddedSaved = true
+// reports false when lyrics embedded in a file couldn't be saved, and the
+// lyrics files of the download that couldn't be copied.
+func (s *Service) placeLyrics(id int64, files []plannedFile) (embeddedSaved bool, notCopied map[string]bool) {
+	embeddedSaved, notCopied = true, map[string]bool{}
 	for _, p := range files {
 		if p.file.Lyrics != "" {
 			if err := importer.CopyLyrics(p.file.Lyrics, p.dst, id); err != nil {
 				s.log.Warn("could not copy the lyrics of the download", "file", filepath.Base(p.dst), "err", err)
+				notCopied[p.file.Lyrics] = true
 			}
 		}
 		// Lyrics in the tags are removed from the file: they go to a .lrc file first.
@@ -380,7 +383,7 @@ func (s *Service) placeLyrics(id int64, files []plannedFile) (embeddedSaved bool
 			embeddedSaved = false
 		}
 	}
-	return embeddedSaved
+	return embeddedSaved, notCopied
 }
 
 // movedFiles are the files of the download a move took over.

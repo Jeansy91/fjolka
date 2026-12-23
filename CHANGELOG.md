@@ -59,6 +59,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Lyrics lost when moving a download.** A `.lrc` file that couldn't be copied to the library was deleted from the download anyway; it now stays.
 - A database problem while importing an upgrade was reported as "MusicBrainz is not answering".
 - **Menus that left the screen.** The "⋯" menu opens to the side and direction that has room, and scroll areas no longer cut it off.
 - **Release search: quality profile cut off.** Styles of the download progress bar leaked into the dialog and squeezed the profile select to a thin strip.

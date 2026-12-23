@@ -397,7 +397,7 @@ func TestImportMoveKeepsSourceWhenEmbeddedLyricsCantBeSaved(t *testing.T) {
 	}
 }
 
-// Today a move also removes a lyrics file that couldn't be copied.
+// A lyrics file that couldn't be copied stays in the download.
 func TestImportMoveRemovesLyricsAndCover(t *testing.T) {
 	e := newImportEnv(t)
 	dir := e.rip(t, "release", okcFiles)
@@ -412,7 +412,7 @@ func TestImportMoveRemovesLyricsAndCover(t *testing.T) {
 	if st, code := e.status(t, id); st != "imported" {
 		t.Fatalf("%s %q", st, code)
 	}
-	if got := listing(dir); !slices.Equal(got, []string{"release.nfo"}) {
+	if got := listing(dir); !slices.Equal(got, []string{"02 paranoid android.lrc", "release.nfo"}) {
 		t.Errorf("source: %v", got)
 	}
 	if !exists(filepath.Join(e.album(), "01 Airbag.lrc")) || exists(filepath.Join(e.album(), "02 Paranoid Android.lrc")) {
