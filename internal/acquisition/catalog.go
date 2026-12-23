@@ -724,3 +724,32 @@ func (s *Service) ArtistName(ctx context.Context, mbid string, cachedOnly bool) 
 	}
 	return a.Name, true
 }
+
+// OriginalDate returns the date a release group first came out ("1997",
+// "1997-05" or "1997-05-21"), from the catalog cache or, when it is not there
+// and lookups are on, from MusicBrainz (which is cached; a group without a
+// date is asked again after artistNameTTL). ok is false when it is unknown.
+//
+// With cachedOnly nothing is asked from MusicBrainz.
+func (s *Service) OriginalDate(ctx context.Context, mbid string, cachedOnly bool) (date string, ok bool) {
+	mbid, err := NormalizeID(mbid)
+	if err != nil {
+		return "", false
+	}
+	var fetched time.Time
+	err = s.pool.QueryRow(ctx, `SELECT first_release_date, fetched_at FROM catalog_release_groups WHERE mbid = $1`, mbid).Scan(&date, &fetched)
+	if err == nil && date != "" {
+		return date, true
+	}
+	if cachedOnly || !s.online || s.mb == nil || (err == nil && s.now().Sub(fetched) < artistNameTTL) {
+		return "", false
+	}
+	g, lookupErr := s.mb.ReleaseGroupByID(ctx, mbid)
+	if lookupErr != nil {
+		return "", false
+	}
+	if err := s.cacheGroups(ctx, []musicbrainz.ReleaseGroup{*g}); err != nil {
+		s.log.Warn("could not cache a release group", "err", err)
+	}
+	return g.FirstReleaseDate, g.FirstReleaseDate != ""
+}

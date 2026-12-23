@@ -170,6 +170,8 @@ type Recording struct {
 	Title        string   `json:"title"`
 	Length       int      `json:"length"` // milliseconds, 0 if unknown
 	ArtistCredit []Credit `json:"artist-credit"`
+	// ISRCs come with a release lookup.
+	ISRCs ISRCs `json:"isrcs"`
 	// The rest only comes with search results.
 	// Score is the search ranking, 0 to 100.
 	Score            int    `json:"score"`
@@ -189,7 +191,49 @@ type Track struct {
 	Recording    Recording `json:"recording"`
 }
 
+// ISRCs are the codes of a recording. Lookups list them as strings, search
+// results may wrap each in an object.
+type ISRCs []string
+
+// UnmarshalJSON reads both forms.
+func (l *ISRCs) UnmarshalJSON(b []byte) error {
+	var raw []json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	*l = nil
+	for _, r := range raw {
+		var s string
+		if json.Unmarshal(r, &s) != nil {
+			var o struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(r, &o); err != nil {
+				return err
+			}
+			s = o.ID
+		}
+		if s != "" {
+			*l = append(*l, s)
+		}
+	}
+	return nil
+}
+
+// LabelInfo is a label of a release with the catalog number it gave it.
+type LabelInfo struct {
+	CatalogNumber string `json:"catalog-number"`
+	Label         *Label `json:"label"`
+}
+
+// Label is a record label.
+type Label struct {
+	Name string `json:"name"`
+}
+
 type Medium struct {
+	// Title is the name of the disc, if it has one.
+	Title      string  `json:"title"`
 	Position   int     `json:"position"`
 	Format     string  `json:"format"`
 	TrackCount int     `json:"track-count"`
@@ -205,6 +249,9 @@ type Release struct {
 	// Disambiguation tells editions apart, e.g. "clean" or "explicit".
 	Disambiguation string `json:"disambiguation"`
 	Packaging      string `json:"packaging"`
+	// Barcode and LabelInfo come with a release lookup (and search results).
+	Barcode   string      `json:"barcode"`
+	LabelInfo []LabelInfo `json:"label-info"`
 	// CoverArt says whether the Cover Art Archive has images for the release.
 	CoverArt     CoverArt     `json:"cover-art-archive"`
 	Score        int          `json:"score"` // search results only
@@ -381,9 +428,9 @@ func (c *Client) ArtistByID(ctx context.Context, mbid string) (*Artist, error) {
 }
 
 // Release looks up a release with its media, tracks, recordings, artist
-// credits and release group. It returns ErrNotFound for unknown IDs.
+// credits, release group, labels and ISRCs. It returns ErrNotFound for unknown IDs.
 func (c *Client) Release(ctx context.Context, mbid string) (*Release, error) {
-	q := url.Values{"inc": {"recordings+artist-credits+release-groups"}}
+	q := url.Values{"inc": {"recordings+artist-credits+release-groups+labels+isrcs"}}
 	var r Release
 	if err := c.get(ctx, "/ws/2/release/"+url.PathEscape(mbid), q, &r); err != nil {
 		return nil, err

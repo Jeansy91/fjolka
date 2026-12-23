@@ -207,6 +207,8 @@
           <dl>
             <dt>{m.imp_preview_single()}</dt>
             <dd class="mono">{preview.single}</dd>
+            <dt>{m.imp_preview_reissue()}</dt>
+            <dd class="mono">{preview.reissue}</dd>
             <dt>{m.imp_preview_multi()}</dt>
             <dd class="mono">{preview.multi}</dd>
             <dt>{m.imp_preview_many()}</dt>

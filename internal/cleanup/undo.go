@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.senan.xyz/taglib"
@@ -20,7 +21,8 @@ type undoOp struct {
 }
 
 // Undo reverts the last run that changed something: renamed files go back (the
-// database follows, so plays and likes stay), removed tags are written again,
+// database follows, so plays and likes stay), removed tags are written again and
+// added ones removed unless they were changed since,
 // lyrics files that were created are deleted, moved orphans return from the
 // trash, removed empty folders are made again. Cover and tag container changes
 // can't be reverted. It returns when the undo has started.
@@ -81,7 +83,7 @@ func (s *Service) undoRun(runID int64, cat string, release func()) {
 		return
 	}
 	_, _ = s.pool.Exec(ctx, `UPDATE cleanup_runs SET total = $2 WHERE id = $1`, runID, len(ops))
-	r := &runner{s: s, runID: runID}
+	r := &runner{s: s, runID: runID, coverDirs: map[string]bool{}}
 	restored, failedN := 0, 0
 	items := map[int64]bool{}
 	for i, o := range ops {
@@ -106,6 +108,13 @@ func (s *Service) undoRun(runID int64, cat string, release func()) {
 	// What was reverted can be applied again.
 	_, _ = s.pool.Exec(ctx, `UPDATE cleanup_items SET status = 'pending', error = '', run_id = NULL WHERE id = ANY($1) AND run_id = $2`, ids, runID)
 	release()
+	if s.scan != nil {
+		for d := range r.coverDirs {
+			if err := s.scan(ctx, d, true); err != nil {
+				s.log.Warn("library cleanup: scan of a folder failed, the next scan will find it", "err", err)
+			}
+		}
+	}
 	if s.scan != nil && cat == CatRename {
 		if err := s.scan(ctx, s.root, false); err != nil {
 			s.log.Warn("library cleanup: scan after undo failed, the next scan will do it", "err", err)
@@ -187,11 +196,12 @@ func (r *runner) revert(ctx context.Context, o undoOp) error {
 		}
 		var d struct {
 			Removed map[string][]string `json:"removed"`
+			Added   map[string][]string `json:"added"`
 		}
 		if err := json.Unmarshal(o.data, &d); err != nil {
 			return err
 		}
-		if len(d.Removed) == 0 {
+		if len(d.Removed) == 0 && len(d.Added) == 0 {
 			return nil
 		}
 		if _, err := s.regularFile(p); err != nil {
@@ -205,10 +215,25 @@ func (r *runner) revert(ctx context.Context, o undoOp) error {
 		for k, v := range tags {
 			merged[strings.ToUpper(k)] = v
 		}
+		changed := false
+		for k, v := range d.Added {
+			// A value somebody changed since stays.
+			if k = strings.ToUpper(k); slices.Equal(merged[k], v) {
+				delete(merged, k)
+				changed = true
+				if k == taglib.DiscNumber {
+					r.coverDirs[filepath.Dir(p)] = true
+				}
+			}
+		}
 		for k, v := range d.Removed {
 			if _, ok := merged[strings.ToUpper(k)]; !ok {
 				merged[strings.ToUpper(k)] = v
+				changed = true
 			}
+		}
+		if !changed {
+			return nil
 		}
 		return r.rewriteFile(ctx, p, merged)
 	}
