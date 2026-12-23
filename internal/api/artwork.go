@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -32,9 +31,9 @@ func (s *Server) artFail(w http.ResponseWriter, r *http.Request, err error) {
 		s.log.Warn("artwork failed", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
 		writeError(w, http.StatusBadGateway, "the cover could not be stored")
 	case errors.Is(err, artwork.ErrUnsupportedImage):
-		writeCode(w, http.StatusUnsupportedMediaType, codeUnsupportedImage, err.Error(), nil)
+		writeCode(w, http.StatusUnsupportedMediaType, codeUnsupportedImage, err.Error())
 	case errors.Is(err, artwork.ErrImageTooLarge):
-		writeCode(w, http.StatusRequestEntityTooLarge, codeImageTooLarge, err.Error(), nil)
+		writeCode(w, http.StatusRequestEntityTooLarge, codeImageTooLarge, err.Error())
 	case errors.Is(err, artwork.ErrBadSource):
 		writeError(w, http.StatusBadRequest, "unknown cover source")
 	default:
@@ -48,7 +47,7 @@ func (s *Server) artFail(w http.ResponseWriter, r *http.Request, err error) {
 		if d := lookupDetail(err); d != "" {
 			extra = map[string]any{"detail": d}
 		}
-		writeCode(w, status, code, msg, extra)
+		writeCodeExtra(w, status, code, msg, extra)
 	}
 }
 
@@ -234,8 +233,7 @@ func (s *Server) setCover(w http.ResponseWriter, r *http.Request) {
 		Source    string `json:"source"`
 		Candidate string `json:"candidate"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeSmallOptional(w, r, &body) {
 		return
 	}
 	var err error
@@ -381,8 +379,7 @@ func (s *Server) setArtworkSettings(w http.ResponseWriter, r *http.Request) {
 		Preference *string `json:"preference"`
 		MaxSize    *int    `json:"maxSize"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeSmall(w, r, &body) {
 		return
 	}
 	if body.Preference == nil && body.MaxSize == nil {

@@ -9,15 +9,6 @@ import (
 	"github.com/jeansy91/fjolka/internal/release"
 )
 
-// decode reads a small JSON body.
-func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(v); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return false
-	}
-	return true
-}
-
 // prowlarrConfig is how Prowlarr is set up (admin). The key is never returned.
 //
 //	GET /api/settings/prowlarr → {"url", "apiKeySet", "enabled"}

@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -138,10 +137,7 @@ func (s *Server) retouchRender(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var box retouch.Box
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&box); err != nil {
-		writeError(w, http.StatusBadRequest, "body must be {x, y, w, h}")
+	if !decodeStrict(w, r, &box, "body must be {x, y, w, h}") {
 		return
 	}
 	box.Score = 0

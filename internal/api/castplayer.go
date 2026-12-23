@@ -69,28 +69,22 @@ func (s *Server) castRoute(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func writeCodedError(w http.ResponseWriter, status int, msg, code string) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "code": code})
-}
-
 func (s *Server) castError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, cast.ErrNoDevice):
-		writeCodedError(w, http.StatusNotFound, err.Error(), "device_unreachable")
+		writeCode(w, http.StatusNotFound, "device_unreachable", err.Error())
 	case errors.Is(err, cast.ErrNoSession):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, cast.ErrStale):
-		writeCodedError(w, http.StatusConflict, err.Error(), "stale")
+		writeCode(w, http.StatusConflict, "stale", err.Error())
 	case errors.Is(err, cast.ErrTooMany):
-		writeCodedError(w, http.StatusConflict, err.Error(), "too_many_devices")
+		writeCode(w, http.StatusConflict, "too_many_devices", err.Error())
 	case errors.Is(err, cast.ErrUnreachable):
-		writeCodedError(w, http.StatusBadRequest, err.Error(), "device_unreachable")
+		writeCode(w, http.StatusBadRequest, "device_unreachable", err.Error())
 	case errors.Is(err, cast.ErrAddress):
-		writeCodedError(w, http.StatusBadRequest, err.Error(), "address_not_allowed")
+		writeCode(w, http.StatusBadRequest, "address_not_allowed", err.Error())
 	case errors.Is(err, cast.ErrBadCommand):
-		writeCodedError(w, http.StatusBadRequest, err.Error(), "invalid_request")
+		writeCode(w, http.StatusBadRequest, "invalid_request", err.Error())
 	default:
 		s.fail(w, r, err)
 	}
@@ -202,9 +196,9 @@ func readCastBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			writeCodedError(w, http.StatusBadRequest, "request too large", "too_many")
+			writeCode(w, http.StatusBadRequest, "too_many", "request too large")
 		} else {
-			writeCodedError(w, http.StatusBadRequest, "invalid JSON body", "invalid_request")
+			writeCode(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		}
 		return false
 	}
@@ -215,11 +209,11 @@ func readCastBody(w http.ResponseWriter, r *http.Request, v any) bool {
 func (s *Server) castItems(w http.ResponseWriter, r *http.Request, q castQueue) ([]cast.Item, bool) {
 	n := len(q.TrackIDs)
 	if n > maxCastTracks {
-		writeCodedError(w, http.StatusBadRequest, "at most 5000 tracks", "too_many")
+		writeCode(w, http.StatusBadRequest, "too_many", "at most 5000 tracks")
 		return nil, false
 	}
 	if n == 0 || (len(q.Keys) != 0 && len(q.Keys) != n) || q.Index < 0 || q.Index >= n {
-		writeCodedError(w, http.StatusBadRequest, "invalid queue", "invalid_queue")
+		writeCode(w, http.StatusBadRequest, "invalid_queue", "invalid queue")
 		return nil, false
 	}
 	keys := make([]json.RawMessage, n)
@@ -227,7 +221,7 @@ func (s *Server) castItems(w http.ResponseWriter, r *http.Request, q castQueue) 
 		// Keys are the client's own: numbers or short strings.
 		var b bytes.Buffer
 		if json.Compact(&b, q.Keys[i]) != nil || b.Len() == 0 || b.Len() > maxCastKey || strings.ContainsRune("{[ntf", rune(b.Bytes()[0])) {
-			writeCodedError(w, http.StatusBadRequest, "invalid key", "invalid_key")
+			writeCode(w, http.StatusBadRequest, "invalid_key", "invalid key")
 			return nil, false
 		}
 		keys[i] = b.Bytes()
@@ -238,7 +232,7 @@ func (s *Server) castItems(w http.ResponseWriter, r *http.Request, q castQueue) 
 		return nil, false
 	}
 	if len(tracks) != n {
-		writeCodedError(w, http.StatusBadRequest, "unknown track", "unknown_track")
+		writeCode(w, http.StatusBadRequest, "unknown_track", "unknown track")
 		return nil, false
 	}
 	items := make([]cast.Item, n)
@@ -295,12 +289,12 @@ func (s *Server) castPlay(w http.ResponseWriter, r *http.Request) {
 		body.Quality = "original"
 	}
 	if _, ok := cast.Qualities[body.Quality]; !ok || body.DeviceID == "" || len(body.Context) > 200 || body.Position < 0 {
-		writeCodedError(w, http.StatusBadRequest, "invalid request body", "invalid_request")
+		writeCode(w, http.StatusBadRequest, "invalid_request", "invalid request body")
 		return
 	}
 	base, ok := s.castBase(r)
 	if !ok {
-		writeCodedError(w, http.StatusConflict, "the Chromecast cannot reach this address; open Fjolka by its network name or set FJOLKA_CAST_URL", "local_address")
+		writeCode(w, http.StatusConflict, "local_address", "the Chromecast cannot reach this address; open Fjolka by its network name or set FJOLKA_CAST_URL")
 		return
 	}
 	items, ok := s.castItems(w, r, body.castQueue)

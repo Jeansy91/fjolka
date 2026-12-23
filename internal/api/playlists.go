@@ -16,16 +16,6 @@ import (
 // ids with separators.
 const maxPlaylistBody = 256 << 10
 
-// readPlaylistJSON is readJSON with room for a long list of song ids.
-func readPlaylistJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxPlaylistBody)
-	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON body")
-		return false
-	}
-	return true
-}
-
 // playlistFail maps playlist errors to HTTP responses.
 func (s *Server) playlistFail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {

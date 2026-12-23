@@ -3,7 +3,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -695,8 +694,7 @@ func (s *Server) startMatching(w http.ResponseWriter, r *http.Request) {
 		RetryUnmatched bool `json:"retryUnmatched"`
 	}
 	if r.ContentLength != 0 {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-			writeError(w, http.StatusBadRequest, "invalid request body")
+		if !decodeSmallOptional(w, r, &body) {
 			return
 		}
 	}

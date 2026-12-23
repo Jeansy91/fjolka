@@ -1,9 +1,7 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 
@@ -216,7 +214,7 @@ func (s *Server) themePlaylist(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 	}
 	if r.ContentLength != 0 {
-		if err := decodeOptional(w, r, &body); err != nil {
+		if !decodeOptional(w, r, &body) {
 			return
 		}
 	}
@@ -237,14 +235,4 @@ func (s *Server) themePlaylist(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusCreated)
 	writeJSON(w, r, map[string]int64{"playlistId": pid})
-}
-
-// decodeOptional reads a JSON body that may be empty; it answers 400 and
-// returns an error for a body that is not JSON.
-func decodeOptional(w http.ResponseWriter, r *http.Request, v any) error {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(v); err != nil && !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return err
-	}
-	return nil
 }
