@@ -10,27 +10,20 @@ import { m } from "./paraglide/messages.js";
 import { PlayQueue } from "./player/queue.svelte";
 import { Radio, type ActiveRadio } from "./player/radio.svelte";
 import { permutation, shuffleTracks } from "./shuffle";
-import { clearPlayback, loadPlayback, saveProgress, saveQueue, PLAYBACK_VERSION, type PlaybackState, type ProgressState, type QueueState } from "./playbackState";
+import { PLAYBACK_VERSION, type PlaybackState, type ProgressState, type QueueState } from "./playbackState";
+import { findSongs, PlaybackStore, setSteering, steering } from "./player/persistence";
 
 // A play shorter than this isn't reported (accidental clicks).
 const MIN_REPORT_MS = 1000;
 
 // After this many songs in a row that don't play, stop trying.
 const MAX_FAILURES = 5;
-// The queue is stored a moment after it changes, the position this often while playing.
-const SAVE_QUEUE_MS = 300;
-const SAVE_PROGRESS_MS = 5000;
 // How long a restored player waits for a Cast session to come back.
 const CAST_RESUME_MS = 8000;
 // Only the tab that holds this lock drives the receiver.
 const CAST_LOCK = "fjolka.cast";
-// Set while this tab steers the server's session: after a reload it goes on
-// telling the other devices what plays.
-const STEERING = "fjolka.steering";
 // How long to wait for it: after a reload the old page may still be unloading.
 const CAST_LOCK_WAIT_MS = 1000;
-// How many song IDs one lookup takes.
-const LOOKUP_MAX = 5000;
 // This much of the listening history tells the shuffle what was heard lately.
 const RECENT_PLAYS = 200;
 // Queue edits go to the server's session a moment after they are made.
@@ -41,9 +34,6 @@ const REMOTE_QUEUE_MAX = 5000;
 const REMOTE_QUEUE_MARGIN = 100;
 // How often the position is moved on between two readings of the session.
 const REMOTE_TICK_MS = 500;
-
-const tabStore = () => sessionStorage;
-const browserStore = () => localStorage;
 
 export type { ActiveRadio };
 
@@ -142,19 +132,15 @@ class Player {
   // Songs in a row that didn't play.
   private failures = 0;
 
-  private userId: number | null = null;
-  // Set once this tab played or changed something; an untouched restored state
-  // must not overwrite what another tab stores for the browser.
-  private owns = false;
-  private queueDirty = false;
-  private queueId = "";
-  private saveTimer: ReturnType<typeof setTimeout> | undefined;
-  private savedProgressAt = 0;
-  private unloading = false;
   // Bumped when the queue is replaced, so a restore that took long gives way.
   private replaced = 0;
-  private restoring = false;
-  private firstRestore = true;
+  // Stores the state for a reload; `owns` there says whether this tab is the one that plays.
+  private store = new PlaybackStore({
+    hasSong: () => !!this.current,
+    queue: () => this.queueState(),
+    progress: () => this.progressState(),
+    saved: () => this.onSave?.(),
+  });
   private autoplaying = false;
   private unblock: (() => void) | null = null;
 
@@ -173,15 +159,15 @@ class Player {
     // While casting the local element is silent and its events don't count.
     this.audio.addEventListener("play", () => {
       if (this.casting) return;
-      this.playing = this.wantPlay = this.owns = true;
-      this.saveProgress();
+      this.playing = this.wantPlay = this.store.owns = true;
+      this.store.saveProgress();
     });
     this.audio.addEventListener("pause", () => {
-      if (this.casting || this.unloading) return;
+      if (this.casting || this.store.unloading) return;
       this.playing = false;
       // Paused from outside (headset, system); the end and errors are not that.
       if (!this.audio.ended && !this.audio.error) this.wantPlay = false;
-      this.saveProgress();
+      this.store.saveProgress();
     });
     this.audio.addEventListener("timeupdate", () => {
       if (this.casting || !this.audio.getAttribute("src")) return;
@@ -193,7 +179,7 @@ class Player {
       }
       this.lastTime = t;
       this.currentTime = t;
-      this.saveProgressNow();
+      this.store.saveProgressNow();
     });
     this.audio.addEventListener("seeking", () => !this.casting && (this.lastTime = this.offset + this.audio.currentTime));
     this.audio.addEventListener("durationchange", () => {
@@ -227,8 +213,8 @@ class Player {
       playing: (p) => {
         if (!this.castOwned) return;
         this.playing = p;
-        if (p) this.wantPlay = this.owns = true;
-        this.saveProgress();
+        if (p) this.wantPlay = this.store.owns = true;
+        this.store.saveProgress();
       },
       finished: () => {
         if (!this.castOwned) return;
@@ -240,13 +226,13 @@ class Player {
     });
     // Closing or reloading the tab still records what was heard and where we were.
     addEventListener("pagehide", () => {
-      this.flush();
-      this.unloading = true;
+      this.store.flush();
+      this.store.unloading = true;
       this.report(true, true);
     });
-    addEventListener("pageshow", () => (this.unloading = false));
+    addEventListener("pageshow", () => (this.store.unloading = false));
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden" && !this.unloading) this.flush();
+      if (document.visibilityState === "hidden" && !this.store.unloading) this.store.flush();
       else if (document.visibilityState === "visible") this.retryRestore();
     });
     addEventListener("online", () => this.retryRestore());
@@ -263,7 +249,7 @@ class Player {
 
   /** This tab is the one that plays for this browser. */
   get owning(): boolean {
-    return this.owns;
+    return this.store.owns;
   }
 
   get queue(): Track[] {
@@ -414,7 +400,7 @@ class Player {
 
   // The listener changed the queue.
   private edited() {
-    this.owns = true;
+    this.store.owns = true;
     this.queueChanged();
   }
 
@@ -457,7 +443,7 @@ class Player {
 
   // The listener acted: whatever was still to happen after a restore is off.
   private takeOver() {
-    this.owns = true;
+    this.store.owns = true;
     if (this.remote) setSteering(true);
     this.unblock?.();
     this.stopAwaiting();
@@ -478,7 +464,7 @@ class Player {
   handOver() {
     this.pause();
     this.report(false);
-    this.saveProgress();
+    this.store.saveProgress();
   }
 
   /** Call inside a click whose song only starts after a request: Safari then lets the element play. */
@@ -522,7 +508,7 @@ class Player {
     seconds = Math.max(0, seconds);
     this.takeOver();
     this.currentTime = seconds;
-    this.saveProgress();
+    this.store.saveProgress();
     if (this.remote) {
       this.anchor(seconds);
       return serverCast.slide("seek", seconds);
@@ -586,7 +572,7 @@ class Player {
       if (giveUp) toast.show(m.play_failed({ title: track.title }));
       if (!cast.connected) this.audio.pause();
       this.playing = false;
-      this.saveProgress();
+      this.store.saveProgress();
       return;
     }
     toast.show(m.play_failed_next({ title: track.title }));
@@ -699,7 +685,7 @@ class Player {
   private standBy() {
     this.stopAwaiting();
     // What was heard here is this tab's; from now on the play is the other's.
-    if (this.owns) this.report(false);
+    if (this.store.owns) this.report(false);
     this.listenedMs = 0;
     this.startedAt = new Date().toISOString();
     this.castOwned = false;
@@ -707,8 +693,8 @@ class Player {
     this.silence();
     this.wantPlay = false;
     // What this tab stores for the browser must not replace the other one's.
-    this.owns = false;
-    this.saveProgress();
+    this.store.owns = false;
+    this.store.saveProgress();
   }
 
   // A session started: the current song goes on playing on the receiver, where it was.
@@ -764,7 +750,7 @@ class Player {
     const at = this.currentTime;
     this.silence();
     // The listener chose something else meanwhile: their choice wins.
-    if (this.owns && !awaiting) return this.setSource(at, intent);
+    if (this.store.owns && !awaiting) return this.setSource(at, intent);
     if (info && info.trackId !== null && !current) {
       // Another song of our queue: move there, looking ahead first.
       let i = this.queue.findIndex((t, j) => j > this.index && t.id === info.trackId);
@@ -794,7 +780,7 @@ class Player {
     if (this.wantPlay && this.ranOut(this.currentTime, this.castTick)) return this.castEnded();
     this.playing = this.wantPlay = false;
     this.broken = true;
-    this.saveProgress();
+    this.store.saveProgress();
   }
 
   // Whether the song had time to end since it was at `position`.
@@ -823,8 +809,8 @@ class Player {
     this.currentTime = this.lastTime = this.offset + info.time;
     this.castTick = Date.now();
     this.playing = this.wantPlay = info.state === "PLAYING" || info.state === "BUFFERING";
-    this.owns = true;
-    this.flush();
+    this.store.owns = true;
+    this.store.flush();
   }
 
   // The session ended: continue here at the receiver's last position, playing or paused as it was.
@@ -857,7 +843,7 @@ class Player {
     this.castTick = now;
     this.lastTime = t;
     this.currentTime = t;
-    this.saveProgressNow();
+    this.store.saveProgressNow();
   }
 
   /**
@@ -865,7 +851,7 @@ class Player {
    * for a reload stays; only signing out removes it (see signOut).
    */
   reset() {
-    this.flush();
+    this.store.flush();
     // The server goes on playing; only this tab lets go.
     if (this.remote) this.leaveRemote();
     serverCast.stop();
@@ -885,9 +871,7 @@ class Player {
     this.broken = false;
     this.currentTime = 0;
     this.duration = 0;
-    this.owns = false;
-    this.queueDirty = false;
-    clearTimeout(this.saveTimer);
+    this.store.cancel();
     this.recent.clear();
   }
 
@@ -897,8 +881,7 @@ class Player {
     if (this.remote) api.castCommand("stop").catch(() => {});
     setSteering(false);
     this.reset();
-    clearPlayback(tabStore);
-    clearPlayback(browserStore);
+    this.store.clear();
   }
 
   /**
@@ -906,9 +889,9 @@ class Player {
    * reload, and learns what they heard lately.
    */
   resume(userId: number) {
-    this.userId = userId;
+    this.store.userId = userId;
     this.loadRecent();
-    this.restoreStored();
+    this.store.restore(this.queue.length === 0, this.restoreStored);
     serverCast.start({
       wantsQueue: (session) => this.remote || this.mayJoin(session),
       update: (session) => this.serverUpdate(session),
@@ -928,39 +911,21 @@ class Player {
   }
 
   private retryRestore() {
-    if (this.userId !== null && !this.firstRestore) this.restoreStored();
+    this.store.retry(this.queue.length === 0, this.restoreStored);
   }
 
-  private async restoreStored() {
-    if (this.restoring || this.queue.length > 0) return;
-    const mine = (s: PlaybackState | null) => (s?.userId === this.userId ? s : null);
-    const tab = mine(loadPlayback(tabStore));
-    const state = tab ?? mine(loadPlayback(browserStore));
-    // Music only starts by itself when this very tab was reloaded while playing.
-    const reloaded = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
-    const autoplay = this.firstRestore && reloaded && !!tab?.playing;
-    this.firstRestore = false;
-    if (!state) return;
-    this.restoring = true;
-    try {
-      await this.restore(state, { autoplay });
-    } catch {
-      // The server is away: the stored state stays, a later try picks it up.
-    } finally {
-      this.restoring = false;
-    }
-  }
+  private restoreStored = (state: PlaybackState, autoplay: boolean) => this.restore(state, { autoplay });
 
   /** The player's state as plain JSON; null if nothing is queued. */
   snapshot(): PlaybackState | null {
-    if (!this.current || this.userId === null) return null;
+    if (!this.current || this.store.userId === null) return null;
     return { v: PLAYBACK_VERSION, ...this.queueState(), ...this.progressState() };
   }
 
   /** The progress now and, only when asked for, the queue; for playback across devices. */
   share() {
     const track = this.current;
-    if (!track || this.userId === null) return null;
+    if (!track || this.store.userId === null) return null;
     let progress: ProgressState & { server?: boolean } = this.progressState();
     if (this.remote) {
       // The other devices see what the session plays. `server` says it is the
@@ -976,7 +941,7 @@ class Player {
       };
     }
     return {
-      queueId: this.queueDirty ? "" : this.queueId,
+      queueId: this.store.storedQueueId,
       trackId: track.id,
       queueLength: this.queue.length,
       progress,
@@ -993,24 +958,9 @@ class Player {
   async restore(state: PlaybackState, { autoplay, own = false }: { autoplay: boolean; own?: boolean }): Promise<"restored" | "replaced" | "empty"> {
     // A takeover also wins over a restore that is still under way.
     const before = own ? ++this.replaced : this.replaced;
-    const found = new Map<number, Track>();
-    const ids = [...new Set(state.trackIds)];
-    for (let i = 0; i < ids.length; i += LOOKUP_MAX) {
-      for (const t of await api.lookupTracks(ids.slice(i, i + LOOKUP_MAX))) found.set(t.id, t);
-    }
+    const { tracks, at, index, same } = await findSongs(state);
     if (before !== this.replaced) return "replaced";
-
-    // Songs deleted meanwhile drop out: old index -> new index.
-    const at = new Map<number, number>();
-    const tracks: Track[] = [];
-    state.trackIds.forEach((id, i) => {
-      const t = found.get(id);
-      if (t) at.set(i, tracks.push(t) - 1);
-    });
     if (tracks.length === 0) return "empty";
-    const same = at.has(state.index);
-    // The current song is gone: the next one that is left, from its start.
-    const index = at.get(state.index) ?? [...at].find(([old]) => old > state.index)?.[1] ?? tracks.length - 1;
 
     this.report(true);
     this.stopRadio();
@@ -1029,7 +979,7 @@ class Player {
       this.takeOver();
       // A queue chosen here beats a session found by the first reading.
       this.joinNext = false;
-    } else this.owns = false;
+    } else this.store.owns = false;
 
     const castMayResume = !own && state.casting && cast.enabled && cast.supported && !cast.connected;
     this.queueChanged();
@@ -1039,7 +989,7 @@ class Player {
       this.awaiting = {
         playing: state.casting ? state.playing : autoplay,
         savedAt: state.savedAt,
-        timer: setTimeout(() => (this.stopAwaiting(), this.saveProgress()), CAST_RESUME_MS),
+        timer: setTimeout(() => (this.stopAwaiting(), this.store.saveProgress()), CAST_RESUME_MS),
       };
     }
     if (resume && cast.connected) {
@@ -1089,7 +1039,7 @@ class Player {
     const queue = this.list.serialise();
     return {
       ...queue,
-      userId: this.userId!,
+      userId: this.store.userId!,
       context: this.context,
       radio: this.radio ? { ...this.radio } : null,
       radioSeen: this.radio ? this.station.lastSeen() : [],
@@ -1116,40 +1066,7 @@ class Player {
       clearTimeout(this.remoteQueueTimer);
       this.remoteQueueTimer = setTimeout(() => this.pushQueue(), REMOTE_QUEUE_MS);
     }
-    this.queueDirty = true;
-    clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => this.flush(), SAVE_QUEUE_MS);
-  }
-
-  // Store what is not stored yet.
-  private flush() {
-    if (!this.current || this.userId === null) return;
-    if (this.queueDirty) {
-      this.queueDirty = false;
-      clearTimeout(this.saveTimer);
-      this.queueId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-      const queue = this.queueState();
-      saveQueue(tabStore, this.queueId, queue);
-      if (this.owns) saveQueue(browserStore, this.queueId, queue);
-    }
-    this.saveProgress();
-  }
-
-  private saveProgressNow() {
-    if (Date.now() - this.savedProgressAt >= SAVE_PROGRESS_MS) this.saveProgress();
-  }
-
-  private saveProgress() {
-    // A queue still to be written takes the progress along.
-    if (!this.current || this.userId === null || this.queueDirty || this.unloading) return;
-    this.savedProgressAt = Date.now();
-    const progress = this.progressState();
-    for (const store of this.owns ? [tabStore, browserStore] : [tabStore]) {
-      if (saveProgress(store, this.queueId, progress)) continue;
-      saveQueue(store, this.queueId, this.queueState());
-      saveProgress(store, this.queueId, progress);
-    }
-    this.onSave?.();
+    this.store.queueChanged();
   }
 
   /**
@@ -1195,7 +1112,7 @@ class Player {
     this.currentTime = 0;
     this.autoplaying = false;
     this.setSource(0, play);
-    this.saveProgress();
+    this.store.saveProgress();
     this.station.refill();
   }
 
@@ -1271,7 +1188,7 @@ class Player {
       this.currentTime = last.position;
       this.setSource(last.position, this.wantPlay);
     }
-    this.saveProgress();
+    this.store.saveProgress();
   }
 
   private reportLast({ trackId, startedAt, listenedMs }: CastLast) {
@@ -1309,10 +1226,10 @@ class Player {
     setSteering(false);
     this.listenedMs = 0;
     this.startedAt = new Date().toISOString();
-    this.owns = true;
+    this.store.owns = true;
     this.currentTime = position;
     this.setSource(position, play);
-    this.saveProgress();
+    this.store.saveProgress();
   }
 
   // At page load (or when asked) the session wins. Later only one that is
@@ -1346,12 +1263,11 @@ class Player {
     this.autoplaying = false;
     this.report(false);
     this.listenedMs = 0;
-    const mine = (s: PlaybackState | null) => (s?.userId === this.userId ? s : null);
-    const stored = mine(loadPlayback(tabStore)) ?? mine(loadPlayback(browserStore));
+    const stored = this.store.load();
     this.replaced++;
     // Only the tab that was the player (also before a reload) tells the other
     // devices about the session; one that just looks on stays quiet.
-    this.owns ||= steering();
+    this.store.owns ||= steering();
     this.localVolume = this.volume;
     this.enterRemote();
     this.silence();
@@ -1404,8 +1320,8 @@ class Player {
     this.anchor(Math.min(session.position, this.duration));
     // Before it is connected the server doesn't know the device's volume.
     if (session.status !== "connecting") this.volume = session.muted ? 0 : session.volume;
-    if (changed) this.saveProgress();
-    else this.saveProgressNow();
+    if (changed) this.store.saveProgress();
+    else this.store.saveProgressNow();
     this.resumeRadio();
   }
 
@@ -1425,7 +1341,7 @@ class Player {
     this.remoteStatus = play ? "playing" : "paused";
     this.anchor(this.currentTime);
     serverCast.command(play ? "play" : "pause");
-    this.saveProgress();
+    this.store.saveProgress();
   }
 
   private remoteNext() {
@@ -1435,7 +1351,7 @@ class Player {
     this.remoteStatus = "paused";
     this.anchor(0);
     serverCast.command("next");
-    this.saveProgress();
+    this.store.saveProgress();
   }
 
   private remoteSkip(index: number, action: "next" | "previous" | "jump") {
@@ -1449,7 +1365,7 @@ class Player {
     const at = this.serverKeys.indexOf(this.keys[index]);
     if (at < 0) void this.startRemote(0, true);
     else serverCast.command(action, action === "jump" ? at : undefined);
-    this.saveProgress();
+    this.store.saveProgress();
     this.station.refill();
   }
 
@@ -1473,7 +1389,7 @@ class Player {
     this.anchor(position);
     try {
       await serverCast.play({ ...queue, ...handed, deviceId: this.remoteDevice, position, play, quality: streaming.quality, context: this.context });
-      this.saveProgress();
+      this.store.saveProgress();
       return true;
     } catch (e) {
       // Whatever the server still has is read again.
@@ -1513,23 +1429,6 @@ class Player {
           : [],
       });
     }
-  }
-}
-
-function steering(): boolean {
-  try {
-    return tabStore().getItem(STEERING) !== null;
-  } catch {
-    return false;
-  }
-}
-
-function setSteering(on: boolean) {
-  try {
-    if (on) tabStore().setItem(STEERING, "1");
-    else tabStore().removeItem(STEERING);
-  } catch {
-    /* private mode */
   }
 }
 
