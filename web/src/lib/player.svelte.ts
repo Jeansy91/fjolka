@@ -1,9 +1,8 @@
 // The audio player. The <audio> element lives outside the component tree,
 // so playback survives navigation and language switches.
-import { api, ApiError, coverUrl, type CastLast, type CastSession, type RadioKind, type RadioReason, type Track } from "./api";
+import { api, coverUrl, type CastLast, type CastSession, type RadioKind, type RadioReason, type Track } from "./api";
 import { cast, type CastRunning } from "./cast.svelte";
 import { covers } from "./covers.svelte";
-import { serverCast } from "./serverCast.svelte";
 import { streaming } from "./stream.svelte";
 import { toast } from "./toast.svelte";
 import { m } from "./paraglide/messages.js";
@@ -12,29 +11,19 @@ import { Radio, type ActiveRadio } from "./player/radio.svelte";
 import { permutation, shuffleTracks } from "./shuffle";
 import { PLAYBACK_VERSION, type PlaybackState, type ProgressState, type QueueState } from "./playbackState";
 import { findSongs, PlaybackStore, setSteering, steering } from "./player/persistence";
+import type { Output, SoundEvents } from "./player/output";
+import { LocalOutput, onClickOutsidePlayer } from "./player/localOutput.svelte";
+import { ReceiverOutput } from "./player/receiverOutput";
+import { reconnectStep, resumeStep, ReturningSession, type SongPosition } from "./player/castResume";
+import { ServerOutput } from "./player/serverOutput.svelte";
 
 // A play shorter than this isn't reported (accidental clicks).
 const MIN_REPORT_MS = 1000;
 
 // After this many songs in a row that don't play, stop trying.
 const MAX_FAILURES = 5;
-// How long a restored player waits for a Cast session to come back.
-const CAST_RESUME_MS = 8000;
-// Only the tab that holds this lock drives the receiver.
-const CAST_LOCK = "fjolka.cast";
-// How long to wait for it: after a reload the old page may still be unloading.
-const CAST_LOCK_WAIT_MS = 1000;
 // This much of the listening history tells the shuffle what was heard lately.
 const RECENT_PLAYS = 200;
-// Queue edits go to the server's session a moment after they are made.
-const REMOTE_QUEUE_MS = 400;
-// The server takes this many songs; a longer queue is sent as a window that
-// starts a bit before the current song and is moved on near its end.
-const REMOTE_QUEUE_MAX = 5000;
-const REMOTE_QUEUE_MARGIN = 100;
-// How often the position is moved on between two readings of the session.
-const REMOTE_TICK_MS = 500;
-
 export type { ActiveRadio };
 
 class Player {
@@ -45,26 +34,6 @@ class Player {
   duration = $state(0);
   volume = $state(1);
 
-  /** AirPlay targets are in reach (Safari only). The sound still comes from our own audio element. */
-  airplayAvailable = $state(false);
-  /** The audio is playing on an AirPlay target right now. */
-  airplayActive = $state(false);
-  /** The server plays on a Chromecast and this tab controls it (see serverCast). */
-  remote = $state(false);
-  private remoteDevice = "";
-  private remoteStatus: CastSession["status"] = "paused";
-  // The session played while this tab watched; only then may a radio restart it.
-  private remoteRan = false;
-  // The keys of the queue the server has.
-  private serverKeys: number[] = [];
-  // The position at a moment, to count on from.
-  private remoteAnchor = { position: 0, at: 0 };
-  private remoteTicker: ReturnType<typeof setInterval> | undefined;
-  private remoteQueueTimer: ReturnType<typeof setTimeout> | undefined;
-  // The first reading of the session after signing in (or asking to join it)
-  // takes it over even while something plays here.
-  private joinNext = true;
-
   /** Whether the songs play on a Chromecast instead of this device. */
   get casting(): boolean {
     return this.remote || cast.connected;
@@ -72,7 +41,7 @@ class Player {
 
   /** The name of the device they play on; may be empty. */
   get outputName(): string {
-    return this.remote ? (serverCast.session?.deviceName ?? "") : cast.deviceName;
+    return this.remote ? this.server.deviceName : cast.deviceName;
   }
 
   /** Told after every save of the progress (queue changes arrive with one), for playback across devices. */
@@ -95,33 +64,27 @@ class Player {
     },
   });
 
-  private audio: HTMLAudioElement;
   // Listening time of the current track, counted from timeupdate deltas so
   // that seeking doesn't count as listening.
   private listenedMs = 0;
   private lastTime = 0;
   // The exact string that is reported: the server merges reports of one play by it.
   private startedAt = new Date().toISOString();
-  // A transcode started with ?start= begins at `offset` seconds into the
-  // track, and live transcodes can't seek past what has arrived; seeking
-  // there restarts the stream at the new position.
-  private offset = 0;
-  private transcoded = false;
   private fellBack = false;
-  // While casting the volume slider is the receiver's; this is the device's own.
-  private localVolume = 1;
-  // Bumped on every load on the receiver, so answers to older loads are dropped.
-  private castGen = 0;
-  // Wall clock of the last receiver position, to tell playing from seeking.
-  private castTick = 0;
-  // The receiver plays our current song (we loaded or took over its media).
-  private castOwned = false;
-  // The held lock, a request to take it over, and releases seen so far.
-  private receiverLock: { release(): void } | null = null;
-  private stealing = false;
-  private releases = 0;
+  // The three places the songs can sound (see player/output.ts).
+  private local: LocalOutput;
+  private receiver: ReceiverOutput;
+  private server = new ServerOutput({
+    queue: this.list,
+    context: () => this.context,
+    duration: () => this.duration,
+    position: () => this.currentTime,
+    moveTo: (seconds) => (this.currentTime = seconds),
+    intend: (play) => (this.playing = this.wantPlay = play),
+    save: () => this.store.saveProgress(),
+  });
   // Set after a reload while the Cast session may still come back.
-  private awaiting: { playing: boolean; savedAt: number; timer: ReturnType<typeof setTimeout> } | null = null;
+  private returning = new ReturningSession();
 
   // Whether playback is meant to go on; `playing` says what really happens.
   private wantPlay = false;
@@ -145,84 +108,51 @@ class Player {
   private unblock: (() => void) | null = null;
 
   constructor() {
-    this.audio = new Audio();
-    this.audio.preload = "auto";
-    this.audio.setAttribute("x-webkit-airplay", "allow");
-    try {
-      const v = Number(localStorage.getItem("fjolka.volume"));
-      if (Number.isFinite(v) && v >= 0 && v <= 1 && localStorage.getItem("fjolka.volume") !== null) this.volume = v;
-    } catch {
-      /* ignore */
-    }
-    this.localVolume = this.volume;
-    this.audio.volume = this.volume;
-    // While casting the local element is silent and its events don't count.
-    this.audio.addEventListener("play", () => {
-      if (this.casting) return;
-      this.playing = this.wantPlay = this.store.owns = true;
-      this.store.saveProgress();
-    });
-    this.audio.addEventListener("pause", () => {
-      if (this.casting || this.store.unloading) return;
-      this.playing = false;
-      // Paused from outside (headset, system); the end and errors are not that.
-      if (!this.audio.ended && !this.audio.error) this.wantPlay = false;
-      this.store.saveProgress();
-    });
-    this.audio.addEventListener("timeupdate", () => {
-      if (this.casting || !this.audio.getAttribute("src")) return;
-      const t = this.offset + this.audio.currentTime;
-      const delta = t - this.lastTime;
-      if (delta > 0 && delta < 2) {
-        this.listenedMs += delta * 1000;
-        this.failures = 0;
-      }
-      this.lastTime = t;
-      this.currentTime = t;
-      this.store.saveProgressNow();
-    });
-    this.audio.addEventListener("seeking", () => !this.casting && (this.lastTime = this.offset + this.audio.currentTime));
-    this.audio.addEventListener("durationchange", () => {
-      // Live transcodes report no or a guessed duration; the library knows better.
-      if (!this.casting && !this.transcoded && Number.isFinite(this.audio.duration)) this.duration = this.audio.duration;
-    });
-    // The browser couldn't play the original (e.g. ALAC in Chrome): try a
-    // transcode once, then give the song up.
-    this.audio.addEventListener("error", () => {
-      if (this.casting || !this.current || !this.audio.getAttribute("src")) return;
-      if (this.transcoded || this.fellBack || !streaming.available) return void this.unplayable();
-      this.fellBack = true;
-      this.setSource(this.currentTime, this.wantPlay, true);
-    });
-    this.audio.addEventListener("ended", () => {
-      this.report(false);
-      this.next(true);
-    });
-    // AirPlay (Safari): the browser tells whether targets exist and whether the sound goes to one.
-    this.audio.addEventListener("webkitplaybacktargetavailabilitychanged", (e) => {
-      this.airplayAvailable = (e as Event & { availability?: string }).availability === "available";
-    });
-    this.audio.addEventListener("webkitcurrentplaybacktargetiswirelesschanged", () => {
-      this.airplayActive = !!(this.audio as HTMLAudioElement & { webkitCurrentPlaybackTargetIsWireless?: boolean }).webkitCurrentPlaybackTargetIsWireless;
-    });
-    cast.attach({
-      connected: () => this.castConnected(),
-      resumed: (info) => this.castResumed(info),
-      disconnected: () => this.castDisconnected(),
-      time: (t) => this.castTime(t),
-      playing: (p) => {
-        if (!this.castOwned) return;
-        this.playing = p;
-        if (p) this.wantPlay = this.store.owns = true;
+    const sound: SoundEvents = {
+      playing: () => {
+        this.playing = this.wantPlay = this.store.owns = true;
         this.store.saveProgress();
       },
-      finished: () => {
-        if (!this.castOwned) return;
+      heard: (position, counts) => this.heard(position, counts),
+      jumped: (position) => (this.lastTime = position),
+      idle: () => (this.playing = false),
+      ended: () => {
         this.report(false);
         this.next(true);
       },
-      failed: () => this.castOwned && this.castFailed(),
+      failed: (transcoded) => this.sourceFailed(transcoded),
+      restart: (start, play) => this.setSource(start, play),
+    };
+    this.local = new LocalOutput({
+      ...sound,
+      muted: () => this.casting,
+      paused: (fromOutside) => {
+        if (this.store.unloading) return;
+        this.playing = false;
+        if (fromOutside) this.wantPlay = false;
+        this.store.saveProgress();
+      },
+      duration: (seconds) => (this.duration = seconds),
+      generation: () => this.loadGen,
+      refused: (name) => {
+        this.playing = false;
+        if (name === "NotAllowedError" && this.autoplaying) this.playOnFirstClick();
+      },
+    });
+    this.volume = this.local.deviceVolume;
+    this.receiver = new ReceiverOutput({
+      ...sound,
+      connected: () => this.castConnected(),
+      resumed: (info) => this.castResumed(info),
+      disconnected: () => this.castDisconnected(),
+      lost: () => this.standBy(),
+      stopped: () => {
+        this.playing = false;
+        this.store.saveProgress();
+      },
+      starting: (play) => (this.playing = play),
       volume: (v) => (this.volume = v),
+      position: () => this.currentTime,
     });
     // Closing or reloading the tab still records what was heard and where we were.
     addEventListener("pagehide", () => {
@@ -245,6 +175,25 @@ class Player {
       ms.setActionHandler("nexttrack", () => this.next());
       ms.setActionHandler("seekto", (d) => d.seekTime !== undefined && this.seek(d.seekTime));
     }
+  }
+
+  // Where the sound comes from right now.
+  private get output(): Output {
+    if (this.remote) return this.server;
+    return cast.connected ? this.receiver : this.local;
+  }
+
+  /** The server plays on a Chromecast and this tab controls it (see serverCast). */
+  get remote(): boolean {
+    return this.server.active;
+  }
+
+  get airplayAvailable(): boolean {
+    return this.local.airplayAvailable;
+  }
+
+  get airplayActive(): boolean {
+    return this.local.airplayActive;
   }
 
   /** This tab is the one that plays for this browser. */
@@ -422,23 +371,19 @@ class Player {
     if (!this.current) return;
     this.takeOver();
     this.wantPlay = true;
-    if (this.remote) return this.remotePlaying(true);
-    if (this.broken || (cast.connected && !this.castOwned)) {
+    if (!this.remote && (this.broken || (cast.connected && !this.receiver.owned))) {
       // Loading again is the retry, e.g. once the server is back, or takes the
       // receiver over from another tab.
       this.fellBack = false;
       this.failures = 0;
       this.setSource(this.currentTime, true);
-    } else if (cast.connected) cast.play();
-    else this.startAudio();
+    } else this.output.play();
   }
 
   pause() {
     this.takeOver();
     this.wantPlay = false;
-    if (this.remote) return this.remotePlaying(false);
-    if (!cast.connected) this.audio.pause();
-    else if (this.castOwned) cast.pause();
+    this.output.pause();
   }
 
   // The listener acted: whatever was still to happen after a restore is off.
@@ -446,18 +391,7 @@ class Player {
     this.store.owns = true;
     if (this.remote) setSteering(true);
     this.unblock?.();
-    this.stopAwaiting();
-  }
-
-  private startAudio() {
-    const gen = this.loadGen;
-    this.audio.play().catch((e: unknown) => {
-      // A newer source or a pause ended this attempt; it says nothing about the current one.
-      const name = (e as Error | undefined)?.name;
-      if (gen !== this.loadGen || name === "AbortError") return;
-      this.playing = false;
-      if (name === "NotAllowedError" && this.autoplaying) this.playOnFirstClick();
-    });
+    this.returning.cancel();
   }
 
   /** Another device took the song over: pause, and close the play report so it isn't counted as skipped later. */
@@ -469,12 +403,12 @@ class Player {
 
   /** Call inside a click whose song only starts after a request: Safari then lets the element play. */
   unlock() {
-    if (!this.audio.getAttribute("src")) this.audio.load();
+    this.local.unlock();
   }
 
   /** Open the AirPlay picker (Safari). */
   showAirplayPicker() {
-    (this.audio as HTMLAudioElement & { webkitShowPlaybackTargetPicker?: () => void }).webkitShowPlaybackTargetPicker?.();
+    this.local.showAirplayPicker();
   }
 
   /** Skip to the next track. `reported` is set when the current one already ended. */
@@ -486,7 +420,7 @@ class Player {
       // The receiver is done with the media; show the last song again, paused.
       this.report(true);
       this.currentTime = 0;
-      if (this.castOwned) this.setSource(0, false);
+      if (this.receiver.owned) this.setSource(0, false);
     } else {
       this.pause();
       this.seek(0);
@@ -509,52 +443,28 @@ class Player {
     this.takeOver();
     this.currentTime = seconds;
     this.store.saveProgress();
-    if (this.remote) {
-      this.anchor(seconds);
-      return serverCast.slide("seek", seconds);
-    }
-    if (cast.connected) {
-      // Another tab's media stays as it is; play starts ours from here.
-      if (!this.castOwned) return;
-      this.lastTime = seconds;
-      // Transcodes start anew at the position; originals seek on the receiver.
-      if (this.transcoded) this.setSource(seconds, this.playing);
-      else cast.seek(seconds);
-      return;
-    }
-    const local = seconds - this.offset;
-    if (this.transcoded && (local < 0 || !this.isSeekable(local))) {
-      this.setSource(seconds, !this.audio.paused);
-      return;
-    }
-    this.audio.currentTime = local;
+    this.output.seek(seconds, this.playing);
   }
 
-  private isSeekable(t: number): boolean {
-    const r = this.audio.seekable;
-    for (let i = 0; i < r.length; i++) if (t >= r.start(i) && t <= r.end(i)) return true;
-    return false;
-  }
-
-  /** Point the audio element at the current track, starting at `start` seconds. */
+  /** Point the output at the current track, starting at `start` seconds. */
   private setSource(start: number, play: boolean, force = false) {
     const track = this.current;
     if (!track) return;
     this.loadGen++;
     this.broken = false;
     this.wantPlay = play;
-    if (this.remote) return void this.startRemote(start, play);
-    if (cast.connected) return void this.setRemoteSource(track, start, play, force);
-    const src = streaming.source(track, start, force || this.fellBack);
-    this.transcoded = src.transcoded;
-    // Originals are seekable, so they always start at 0 and seek locally.
-    this.offset = src.transcoded ? Math.max(0, Math.round(start * 10) / 10) : 0;
-    this.lastTime = start;
-    this.audio.src = src.url;
-    // Before the metadata is there this becomes the position playback starts at.
-    if (!src.transcoded && start > 0) this.audio.currentTime = start;
-    if (play) this.startAudio();
-    else this.playing = false;
+    this.output.load(track, start, play, force || this.fellBack);
+  }
+
+  private heard(position: number, counts: (delta: number) => boolean) {
+    const delta = position - this.lastTime;
+    if (delta > 0 && counts(delta)) {
+      this.listenedMs += delta * 1000;
+      this.failures = 0;
+    }
+    this.lastTime = position;
+    this.currentTime = position;
+    this.store.saveProgressNow();
   }
 
   // The current song doesn't play, not even transcoded: go on with the next one.
@@ -570,7 +480,7 @@ class Player {
     const giveUp = !away && (++this.failures >= MAX_FAILURES || this.index + 1 >= this.queue.length);
     if (away || giveUp) {
       if (giveUp) toast.show(m.play_failed({ title: track.title }));
-      if (!cast.connected) this.audio.pause();
+      if (!cast.connected) this.local.pause();
       this.playing = false;
       this.store.saveProgress();
       return;
@@ -580,116 +490,28 @@ class Player {
     this.load(this.index + 1, this.wantPlay);
   }
 
-  // The receiver couldn't load or play the song: like the browser, try a transcode once.
-  private castFailed() {
+  // The browser or the receiver couldn't play the original (e.g. ALAC in
+  // Chrome): try a transcode once, then give the song up.
+  private sourceFailed(transcoded: boolean) {
     if (!this.current) return;
-    if (this.transcoded || this.fellBack || !streaming.available) return void this.unplayable();
+    if (transcoded || this.fellBack || !streaming.available) return void this.unplayable();
     this.fellBack = true;
     this.setSource(this.currentTime, this.wantPlay, true);
   }
 
   setVolume(v: number) {
     this.volume = Math.min(Math.max(v, 0), 1);
-    if (this.remote) return serverCast.slide("volume", this.volume);
-    if (cast.connected) return cast.setVolume(this.volume);
-    this.localVolume = this.volume;
-    this.audio.volume = this.volume;
-    try {
-      localStorage.setItem("fjolka.volume", String(this.volume));
-    } catch {
-      /* ignore */
-    }
-  }
-
-  /** Play the current song on the receiver, starting at `start` seconds. */
-  private async setRemoteSource(track: Track, start: number, play: boolean, force: boolean) {
-    const src = streaming.castSource(track, start, force || this.fellBack);
-    this.transcoded = src.transcoded;
-    this.offset = src.transcoded ? Math.max(0, Math.round(start * 10) / 10) : 0;
-    this.lastTime = start;
-    this.castTick = Date.now();
-    const gen = ++this.castGen;
-    this.castOwned = true;
-    this.holdReceiver();
-    this.playing = play;
-    const ok = await cast.load({
-      path: src.path,
-      contentType: src.contentType,
-      title: track.title,
-      artist: track.artist.name,
-      album: track.album.name,
-      albumId: track.album.id,
-      coverRev: covers.rev(track.album.id, track.coverRev),
-      hasCover: track.hasCover,
-      duration: track.durationMs / 1000,
-      start: src.transcoded ? 0 : start,
-      end: track.durationMs / 1000 - this.offset,
-      autoplay: play,
-    });
-    if (gen === this.castGen && !ok && cast.connected) {
-      this.playing = false;
-      this.castFailed();
-    }
-  }
-
-  // One tab drives the receiver, else two would answer the end of a song. Web
-  // Locks settle which one; without them (old browsers) every tab may.
-  private requestReceiver(options: LockOptions): Promise<boolean> {
-    if (!navigator.locks) return Promise.resolve(true);
-    const releases = this.releases;
-    return new Promise((resolve) => {
-      let release!: () => void;
-      const held = new Promise<void>((r) => (release = r));
-      const lock = { release };
-      navigator.locks
-        .request(CAST_LOCK, options, (granted) => {
-          resolve(!!granted);
-          // Given up while the request was waiting.
-          if (!granted || releases !== this.releases) return;
-          this.receiverLock = lock;
-          return held;
-        })
-        .catch(() => {
-          resolve(false);
-          // Another tab stole it.
-          if (this.receiverLock !== lock) return;
-          this.receiverLock = null;
-          this.standBy();
-        });
-    });
-  }
-
-  // Take the receiver from whoever has it: the listener chose to play here.
-  private holdReceiver() {
-    if (this.receiverLock || this.stealing) return;
-    this.stealing = true;
-    this.requestReceiver({ steal: true }).finally(() => (this.stealing = false));
-  }
-
-  // Take the receiver only if no other tab has it.
-  private async claimReceiver(): Promise<boolean> {
-    for (let waited = 0; ; waited += 100) {
-      if (this.receiverLock || (await this.requestReceiver({ ifAvailable: true }))) return true;
-      if (waited >= CAST_LOCK_WAIT_MS) return false;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-  }
-
-  private releaseReceiver() {
-    this.releases++;
-    this.receiverLock?.release();
-    this.receiverLock = null;
+    this.output.setVolume(this.volume);
   }
 
   // Another tab has the receiver: stay quiet and paused; play takes it back.
   private standBy() {
-    this.stopAwaiting();
+    this.returning.cancel();
     // What was heard here is this tab's; from now on the play is the other's.
     if (this.store.owns) this.report(false);
     this.listenedMs = 0;
     this.startedAt = new Date().toISOString();
-    this.castOwned = false;
-    this.castGen++;
+    this.receiver.disown();
     this.silence();
     this.wantPlay = false;
     // What this tab stores for the browser must not replace the other one's.
@@ -699,19 +521,19 @@ class Player {
 
   // A session started: the current song goes on playing on the receiver, where it was.
   private castConnected() {
-    this.stopAwaiting();
+    this.returning.cancel();
     this.unblock?.();
     if (this.remote) {
       // Another device was chosen in Google's chooser: the server's session ends.
       const playing = this.playing;
-      const keys = this.serverKeys;
+      const keys = this.server.sentKeys;
       this.leaveRemote();
       this.playing = playing;
       this.listenedMs = 0;
       this.startedAt = new Date().toISOString();
       void this.takeBack(keys);
     }
-    this.localVolume = this.volume;
+    this.local.deviceVolume = this.volume;
     const wasPlaying = this.playing;
     const at = this.currentTime;
     this.silence();
@@ -721,10 +543,13 @@ class Player {
   // Stop the local element; nothing more is buffered here.
   private silence() {
     this.loadGen++;
-    this.audio.pause();
-    this.audio.removeAttribute("src");
-    this.audio.load();
+    this.local.silence();
     this.playing = false;
+  }
+
+  // Where the player is in the current song.
+  private get song(): SongPosition {
+    return { trackId: this.current!.id, position: this.currentTime, duration: this.duration };
   }
 
   /**
@@ -735,61 +560,47 @@ class Player {
     if (this.remote) return cast.endSession();
     // Nothing restored yet: restore() asks the receiver itself.
     if (!this.current || info === undefined) return;
-    if (this.castOwned) return this.castReconnected(info);
+    if (this.receiver.owned) return this.castReconnected(info);
     const gen = this.loadGen;
-    const mine = await this.claimReceiver();
+    const mine = await this.receiver.claim();
     // The listener acted, or another call was first.
     if (gen !== this.loadGen || !cast.connected || !this.current) return;
     if (!mine) return this.standBy();
-    const awaiting = this.awaiting;
-    this.stopAwaiting();
+    const expected = this.returning.expected;
+    this.returning.cancel();
     this.unblock?.();
-    const current = info && info.trackId === this.current.id;
-    this.localVolume = this.volume;
-    const intent = awaiting?.playing ?? this.wantPlay;
-    const at = this.currentTime;
+    this.local.deviceVolume = this.volume;
+    const intent = expected?.playing ?? this.wantPlay;
+    const song = this.song;
     this.silence();
-    // The listener chose something else meanwhile: their choice wins.
-    if (this.store.owns && !awaiting) return this.setSource(at, intent);
-    if (info && info.trackId !== null && !current) {
-      // Another song of our queue: move there, looking ahead first.
-      let i = this.queue.findIndex((t, j) => j > this.index && t.id === info.trackId);
-      if (i < 0) i = this.queue.findIndex((t) => t.id === info.trackId);
-      if (i >= 0) {
-        this.select(i);
-        this.startedAt = new Date().toISOString();
-        this.listenedMs = 0;
-        return this.adopt(info);
-      }
-    } else if (current) {
-      return info.ended ? this.castEnded() : this.adopt(info);
-    } else if (!info && awaiting?.playing && this.ranOut(at, awaiting.savedAt)) {
-      return this.castEnded();
+    // The listener chose something else meanwhile.
+    const chosen = this.store.owns && !expected;
+    const step = resumeStep(info, song, { trackIds: this.queue.map((t) => t.id), index: this.index }, expected, chosen);
+    if (step.do === "end") return this.castEnded();
+    if (step.do === "adopt") return this.adopt(info!);
+    if (step.do === "move") {
+      this.select(step.index);
+      this.startedAt = new Date().toISOString();
+      this.listenedMs = 0;
+      return this.adopt(info!);
     }
-    this.setSource(at, intent);
+    this.setSource(song.position, intent);
   }
 
   // Only the connection was gone: keep our state, re-sync.
   private castReconnected(info: CastRunning | null) {
-    this.stopAwaiting();
-    const current = info && info.trackId === this.current!.id;
-    if (current && info.ended) return this.castEnded();
-    if (current && info.state !== "IDLE") return this.adopt(info);
-    if (info && !current) return;
-    // The receiver has nothing any more: did the song end while we were away?
-    if (this.wantPlay && this.ranOut(this.currentTime, this.castTick)) return this.castEnded();
+    this.returning.cancel();
+    const step = reconnectStep(info, this.song, this.wantPlay, this.receiver.lastReportAt);
+    if (step === "end") return this.castEnded();
+    if (step === "adopt") return this.adopt(info!);
+    if (step === "keep") return;
     this.playing = this.wantPlay = false;
     this.broken = true;
     this.store.saveProgress();
   }
 
-  // Whether the song had time to end since it was at `position`.
-  private ranOut(position: number, since: number): boolean {
-    return position + (Date.now() - since) / 1000 >= this.duration - 3;
-  }
-
   private castEnded() {
-    this.castOwned = true;
+    this.receiver.owned = true;
     this.report(false);
     if (this.index + 1 < this.queue.length) this.load(this.index + 1);
     else {
@@ -800,14 +611,9 @@ class Player {
 
   private adopt(info: CastRunning) {
     this.loadGen++;
-    this.castGen++;
-    this.castOwned = true;
+    this.currentTime = this.lastTime = this.receiver.adopt(info);
     // An idle media can't be resumed: pressing play loads the song again.
     this.broken = info.state === "IDLE";
-    this.transcoded = info.transcoded;
-    this.offset = info.transcoded ? info.start : 0;
-    this.currentTime = this.lastTime = this.offset + info.time;
-    this.castTick = Date.now();
     this.playing = this.wantPlay = info.state === "PLAYING" || info.state === "BUFFERING";
     this.store.owns = true;
     this.store.flush();
@@ -815,35 +621,13 @@ class Player {
 
   // The session ended: continue here at the receiver's last position, playing or paused as it was.
   private castDisconnected() {
-    this.castGen++;
-    this.castOwned = false;
-    this.releaseReceiver();
+    this.receiver.release();
     // Ended because the server takes over: nothing starts here.
     if (this.remote) return;
-    this.volume = this.localVolume;
-    this.audio.volume = this.volume;
+    this.volume = this.local.restoreVolume();
     const wasPlaying = this.playing;
     this.playing = false;
     if (this.current) this.setSource(this.currentTime, wasPlaying);
-  }
-
-  // The receiver reports its position about once a second. Playing moves it
-  // forward by about the time that passed; a seek jumps and doesn't count as listening.
-  private castTime(seconds: number) {
-    if (!this.castOwned) return;
-    const t = this.offset + seconds;
-    // The SDK resets to 0 when a session ends; real zeros are set by us first.
-    if (t === 0 && this.currentTime > 2) return;
-    const now = Date.now();
-    const delta = t - this.lastTime;
-    if (delta > 0 && delta <= (now - this.castTick) / 1000 + 1) {
-      this.listenedMs += delta * 1000;
-      this.failures = 0;
-    }
-    this.castTick = now;
-    this.lastTime = t;
-    this.currentTime = t;
-    this.store.saveProgressNow();
   }
 
   /**
@@ -854,20 +638,15 @@ class Player {
     this.store.flush();
     // The server goes on playing; only this tab lets go.
     if (this.remote) this.leaveRemote();
-    serverCast.stop();
-    this.joinNext = true;
+    this.server.unwatch();
     this.stopRadio();
     this.report(true);
     this.replaced++;
     this.takeOver();
-    this.castGen++;
-    if (this.castOwned) cast.stop();
-    this.castOwned = false;
-    this.releaseReceiver();
+    this.receiver.stop();
     this.silence();
     this.list.clear();
-    this.offset = 0;
-    this.transcoded = false;
+    this.local.reset();
     this.broken = false;
     this.currentTime = 0;
     this.duration = 0;
@@ -878,7 +657,7 @@ class Player {
   /** Signing out: stop, and forget what was playing. */
   signOut() {
     // Sent right away, before the sign-in is gone.
-    if (this.remote) api.castCommand("stop").catch(() => {});
+    if (this.remote) this.server.stopNow();
     setSteering(false);
     this.reset();
     this.store.clear();
@@ -892,7 +671,7 @@ class Player {
     this.store.userId = userId;
     this.loadRecent();
     this.store.restore(this.queue.length === 0, this.restoreStored);
-    serverCast.start({
+    this.server.watch({
       wantsQueue: (session) => this.remote || this.mayJoin(session),
       update: (session) => this.serverUpdate(session),
     });
@@ -931,7 +710,7 @@ class Player {
       // The other devices see what the session plays. `server` says it is the
       // one session all of this person's browsers steer; the play report is
       // the server's, so that whoever continues it adds to the same play.
-      const session = serverCast.session;
+      const session = this.server.session;
       progress = {
         ...progress,
         playing: this.playing,
@@ -978,7 +757,7 @@ class Player {
     if (own) {
       this.takeOver();
       // A queue chosen here beats a session found by the first reading.
-      this.joinNext = false;
+      this.server.joinedOrNot();
     } else this.store.owns = false;
 
     const castMayResume = !own && state.casting && cast.enabled && cast.supported && !cast.connected;
@@ -986,15 +765,11 @@ class Player {
     // A takeover is a newly chosen song: nothing to wait for or adopt on the receiver.
     const resume = !own && (cast.connected || castMayResume);
     if (resume) {
-      this.awaiting = {
-        playing: state.casting ? state.playing : autoplay,
-        savedAt: state.savedAt,
-        timer: setTimeout(() => (this.stopAwaiting(), this.store.saveProgress()), CAST_RESUME_MS),
-      };
+      this.returning.expect({ playing: state.casting ? state.playing : autoplay, savedAt: state.savedAt }, () => this.store.saveProgress());
     }
     if (resume && cast.connected) {
       // The session was there before the queue: ask what the receiver plays.
-      this.playing = this.wantPlay = this.castOwned = false;
+      this.playing = this.wantPlay = this.receiver.owned = false;
       this.castResumed(await cast.running());
     } else {
       // While a Cast session may come back, this device stays quiet.
@@ -1004,16 +779,11 @@ class Player {
         const handed = { startedAt: this.startedAt, listenedMs: Math.round(this.listenedMs) };
         this.listenedMs = 0;
         // Not started: the other device must not be paused.
-        if (!(await this.startRemote(position, autoplay, handed))) return "replaced";
+        if (!(await this.server.start(position, autoplay, handed))) return "replaced";
       } else this.setSource(position, this.autoplaying);
     }
     this.station.refill();
     return "restored";
-  }
-
-  private stopAwaiting() {
-    clearTimeout(this.awaiting?.timer);
-    this.awaiting = null;
   }
 
   // The browser didn't let the song start after a reload: go on with the first
@@ -1022,15 +792,12 @@ class Player {
     this.autoplaying = false;
     this.unblock?.();
     const key = this.keys[this.index];
-    // On window, so the page's own handlers ran first.
-    const onclick = (e: MouseEvent) => {
-      if (e.composedPath().some((n) => n instanceof HTMLElement && n.tagName === "FOOTER")) return;
+    const cancel = onClickOutsidePlayer(() => {
       this.unblock?.();
       if (!this.playing && this.keys[this.index] === key) this.play();
-    };
-    addEventListener("click", onclick);
+    });
     this.unblock = () => {
-      removeEventListener("click", onclick);
+      cancel();
       this.unblock = null;
     };
   }
@@ -1052,8 +819,8 @@ class Player {
       index: this.index,
       position: this.currentTime,
       // The server's session plays on by itself; a reload must not start the music here too.
-      playing: !this.remote && (this.playing || (!!this.awaiting && this.awaiting.playing)),
-      casting: cast.connected || !!this.awaiting,
+      playing: !this.remote && (this.playing || !!this.returning.expected?.playing),
+      casting: cast.connected || !!this.returning.expected,
       played: this.list.playedIndices(),
       startedAt: this.startedAt,
       listenedMs: Math.round(this.listenedMs),
@@ -1062,10 +829,7 @@ class Player {
   }
 
   private queueChanged() {
-    if (this.remote) {
-      clearTimeout(this.remoteQueueTimer);
-      this.remoteQueueTimer = setTimeout(() => this.pushQueue(), REMOTE_QUEUE_MS);
-    }
+    this.server.queueChanged();
     this.store.queueChanged();
   }
 
@@ -1116,35 +880,28 @@ class Player {
     this.station.refill();
   }
 
-  // Make a queue entry the current song, without loading it.
-  // Casting through the server: the third output, next to the local element and
-  // the Cast SDK. The server holds the queue and plays it; this tab mirrors the
-  // session and sends what the listener does.
-
   /** Plays the queue on a device the server found, or moves the session there. */
   async castTo(deviceId: string) {
     if (!this.current) return toast.show(m.scast_pick_song());
     const moving = this.remote;
-    if (moving && deviceId === this.remoteDevice) return;
+    if (moving && deviceId === this.server.device) return;
     const at = this.currentTime;
-    const play = this.playing || !!this.awaiting?.playing;
+    const play = this.playing || !!this.returning.expected?.playing;
     if (!moving) {
       this.takeOver();
       // With the SDK connected the slider is the receiver's and ours is kept already.
-      if (!cast.connected) this.localVolume = this.volume;
+      if (!cast.connected) this.local.deviceVolume = this.volume;
       this.enterRemote();
       setSteering(true);
-      this.castGen++;
-      this.castOwned = false;
-      this.releaseReceiver();
+      this.receiver.release();
       this.silence();
       cast.endSession();
     }
-    this.remoteDevice = deviceId;
+    this.server.device = deviceId;
     // The play goes over to the server as it is; it is not reported here.
     const handed = moving ? undefined : { startedAt: this.startedAt, listenedMs: Math.round(this.listenedMs) };
     if (handed) this.listenedMs = 0;
-    if (!(await this.startRemote(at, play, handed)) && handed && this.remote) {
+    if (!(await this.server.start(at, play, handed)) && handed && this.remote) {
       this.goLocal(at, play);
       // Still the same play.
       this.startedAt = handed.startedAt;
@@ -1154,15 +911,13 @@ class Player {
 
   /** Takes control of the session that already runs. */
   joinSession() {
-    this.joinNext = true;
-    serverCast.version = 0;
-    serverCast.refresh();
+    this.server.rejoin();
   }
 
   /** Ends the session and goes on here, at the same spot, paused if it was paused. */
   stopCasting() {
-    if (!this.remote) return serverCast.command("stop");
-    const keys = this.serverKeys;
+    if (!this.remote) return this.server.stop();
+    const keys = this.server.sentKeys;
     // Right away, while the click still allows the sound to start.
     this.goLocal(this.currentTime, this.playing);
     void this.takeBack(keys);
@@ -1172,7 +927,7 @@ class Player {
   private async takeBack(keys: number[]) {
     const key = this.keys[this.index];
     const startedAt = this.startedAt;
-    const last = await serverCast.takeBack();
+    const last = await this.server.takeBack();
     if (!last) return;
     // The listener moved on meanwhile: the play is over, report it.
     if (this.remote || this.keys[this.index] !== key || this.startedAt !== startedAt) return this.reportLast(last);
@@ -1200,25 +955,14 @@ class Player {
   }
 
   private enterRemote() {
-    this.remote = true;
-    this.remoteRan = false;
+    this.server.enter();
     this.broken = false;
-    this.remoteTicker = setInterval(() => {
-      if (this.remoteStatus !== "playing") return;
-      const { position, at } = this.remoteAnchor;
-      this.currentTime = Math.min(this.duration, position + (performance.now() - at) / 1000);
-    }, REMOTE_TICK_MS);
   }
 
   private leaveRemote() {
-    this.remote = false;
-    clearInterval(this.remoteTicker);
-    clearTimeout(this.remoteQueueTimer);
-    this.serverKeys = [];
-    serverCast.version = 0;
+    this.server.leave();
     this.playing = false;
-    this.volume = this.localVolume;
-    this.audio.volume = this.volume;
+    this.volume = this.local.restoreVolume();
   }
 
   private goLocal(position: number, play: boolean) {
@@ -1232,24 +976,19 @@ class Player {
     this.store.saveProgress();
   }
 
-  // At page load (or when asked) the session wins. Later only one that is
-  // playing is taken over, and only while nothing plays here: a paused one, e.g.
-  // left behind by a takeover, must not replace this device's own queue.
   private mayJoin(session: CastSession): boolean {
-    if (cast.connected) return false;
-    const running = session.status === "playing" || session.status === "buffering" || session.status === "connecting";
-    return this.joinNext || (running && !this.playing && !this.wantPlay);
+    return this.server.mayJoin(session, !this.playing && !this.wantPlay);
   }
 
   private serverUpdate(session: CastSession | null) {
     const join = !this.remote && !!session?.tracks?.length && session.status !== "error" && this.mayJoin(session);
-    this.joinNext = false;
+    this.server.joinedOrNot();
     if (join) return this.join(session);
     if (!this.remote) return;
     if (session && session.status !== "error") return this.follow(session);
     // The server ended it (device taken over, an error, or the queue ran out):
     // the queue stays here, paused.
-    const ran = this.remoteStatus === "ended";
+    const ran = this.server.ended;
     const device = this.outputName || m.cast_device_fallback();
     this.goLocal(ran ? 0 : this.currentTime, false);
     if (session) toast.show(m.scast_failed({ device }));
@@ -1258,7 +997,7 @@ class Player {
 
   // Take the session over, e.g. after a reload; it wins over what is stored here.
   private join(session: CastSession) {
-    this.stopAwaiting();
+    this.returning.cancel();
     this.unblock?.();
     this.autoplaying = false;
     this.report(false);
@@ -1268,7 +1007,7 @@ class Player {
     // Only the tab that was the player (also before a reload) tells the other
     // devices about the session; one that just looks on stays quiet.
     this.store.owns ||= steering();
-    this.localVolume = this.volume;
+    this.local.deviceVolume = this.volume;
     this.enterRemote();
     this.silence();
     // Radio, shuffle and reasons aren't the server's; they come from the stored
@@ -1292,32 +1031,25 @@ class Player {
     const keys = this.list.adopt(session.tracks!, session.keys);
     this.context = session.context;
     this.queueChanged();
-    // It is the server's already: nothing to send.
-    clearTimeout(this.remoteQueueTimer);
-    this.serverKeys = keys;
-    serverCast.version = session.queueVersion;
+    this.server.adopted(keys, session.queueVersion);
     this.select(session.index);
   }
 
   private follow(session: CastSession) {
     const was = { playing: this.playing, index: this.index };
-    if (session.tracks?.length && session.queueVersion !== serverCast.version) this.adoptQueue(session);
-    this.remoteDevice = session.deviceId;
-    this.remoteStatus = session.status;
-    const at = this.keys.indexOf(this.serverKeys[session.index]);
+    if (this.server.hasNewQueue(session)) this.adoptQueue(session);
+    const at = this.server.observe(session);
     if (at >= 0 && at !== this.index) {
       this.select(at);
       this.station.refill();
     }
-    // Near the end of the window: send the next part of a very long queue.
-    if (session.index > this.serverKeys.length - REMOTE_QUEUE_MARGIN && this.serverKeys.at(-1) !== this.keys.at(-1)) this.queueChanged();
+    if (this.server.needsNextWindow(session)) this.queueChanged();
     if (session.status === "playing") this.wantPlay = true;
     else if (session.status === "paused" || session.status === "ended") this.wantPlay = false;
     this.playing = session.status === "playing" || (this.wantPlay && (session.status === "buffering" || session.status === "connecting"));
     if (session.duration > 0) this.duration = session.duration;
     const changed = this.playing !== was.playing || this.index !== was.index;
-    if (session.status !== "ended") this.remoteRan = true;
-    this.anchor(Math.min(session.position, this.duration));
+    this.server.anchor(Math.min(session.position, this.duration));
     // Before it is connected the server doesn't know the device's volume.
     if (session.status !== "connecting") this.volume = session.muted ? 0 : session.volume;
     if (changed) this.store.saveProgress();
@@ -1327,30 +1059,15 @@ class Player {
 
   // A radio's next songs came too late for the server to go on by itself.
   private resumeRadio() {
-    if (!this.remote || !this.radio || !this.remoteRan || this.remoteStatus !== "ended") return;
+    if (!this.radio || !this.server.ranOut) return;
     if (this.index + 1 < this.queue.length) this.remoteSkip(this.index + 1, "jump");
-  }
-
-  private anchor(position: number) {
-    this.currentTime = position;
-    this.remoteAnchor = { position, at: performance.now() };
-  }
-
-  private remotePlaying(play: boolean) {
-    this.playing = play;
-    this.remoteStatus = play ? "playing" : "paused";
-    this.anchor(this.currentTime);
-    serverCast.command(play ? "play" : "pause");
-    this.store.saveProgress();
   }
 
   private remoteNext() {
     if (this.index + 1 < this.queue.length) return this.remoteSkip(this.index + 1, "next");
     // Like here: the last song again, paused.
     this.playing = this.wantPlay = false;
-    this.remoteStatus = "paused";
-    this.anchor(0);
-    serverCast.command("next");
+    this.server.stopAtEnd();
     this.store.saveProgress();
   }
 
@@ -1358,58 +1075,9 @@ class Player {
     this.takeOver();
     this.select(index);
     this.playing = this.wantPlay = true;
-    this.remoteStatus = "buffering";
-    this.anchor(0);
-    // Edits still waiting go first, so both mean the same song.
-    this.pushQueue();
-    const at = this.serverKeys.indexOf(this.keys[index]);
-    if (at < 0) void this.startRemote(0, true);
-    else serverCast.command(action, action === "jump" ? at : undefined);
+    this.server.skip(action);
     this.store.saveProgress();
     this.station.refill();
-  }
-
-  private queueWindow() {
-    const from = Math.max(0, Math.min(this.index - REMOTE_QUEUE_MARGIN, this.queue.length - REMOTE_QUEUE_MAX));
-    return {
-      trackIds: this.queue.slice(from, from + REMOTE_QUEUE_MAX).map((t) => t.id),
-      keys: this.keys.slice(from, from + REMOTE_QUEUE_MAX),
-      index: this.index - from,
-    };
-  }
-
-  // Sends the queue with the current song at `position`: a new session, another
-  // device or other songs. False if it failed (and says so).
-  private async startRemote(position: number, play: boolean, handed?: { startedAt: string; listenedMs: number }): Promise<boolean> {
-    clearTimeout(this.remoteQueueTimer);
-    const queue = this.queueWindow();
-    this.serverKeys = queue.keys;
-    this.playing = this.wantPlay = play;
-    this.remoteStatus = play ? "buffering" : "paused";
-    this.anchor(position);
-    try {
-      await serverCast.play({ ...queue, ...handed, deviceId: this.remoteDevice, position, play, quality: streaming.quality, context: this.context });
-      this.store.saveProgress();
-      return true;
-    } catch (e) {
-      // Whatever the server still has is read again.
-      serverCast.version = 0;
-      toast.show(startProblem(e));
-      return false;
-    }
-  }
-
-  private pushQueue() {
-    clearTimeout(this.remoteQueueTimer);
-    if (!this.remote || !this.current) return;
-    const queue = this.queueWindow();
-    if (queue.keys.join() === this.serverKeys.join()) return;
-    this.serverKeys = queue.keys;
-    serverCast.replaceQueue(queue).catch((e: unknown) => {
-      // Changed elsewhere (409) or gone: take what the server has.
-      serverCast.version = 0;
-      if (e instanceof ApiError && e.code === "stale") toast.show(m.scast_stale());
-    });
   }
 
   private select(index: number) {
@@ -1430,15 +1098,6 @@ class Player {
       });
     }
   }
-}
-
-// Why the server could not start playing on a device.
-function startProblem(e: unknown): string {
-  const code = e instanceof ApiError ? e.code : undefined;
-  if (code === "local_address") return m.scast_local();
-  if (code === "too_many") return m.scast_too_many();
-  if (code === "device_unreachable") return m.scast_unreachable();
-  return m.scast_start_failed();
 }
 
 // Whether songs fail because the server can't be reached (or the session is gone).
