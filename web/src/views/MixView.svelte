@@ -7,9 +7,9 @@
   import { mixArtists, mixTitle } from "../lib/mixes";
   import { player } from "../lib/player.svelte";
   import { reasonText } from "../lib/reasons";
-  import Icon from "../components/Icon.svelte";
-  import MixCover from "../components/MixCover.svelte";
-  import TrackRow from "../components/TrackRow.svelte";
+  import Icon from "../components/ui/Icon.svelte";
+  import MixCover from "../components/discover/MixCover.svelte";
+  import TrackRow from "../components/library/TrackRow.svelte";
   import NotFound from "./NotFound.svelte";
 
   let { id }: { id: number } = $props();

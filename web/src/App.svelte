@@ -3,9 +3,9 @@
   import { m } from "./lib/paraglide/messages.js";
   import { router } from "./lib/router.svelte";
   import { prefs } from "./lib/prefs.svelte";
-  import Header from "./components/Header.svelte";
-  import PlayerBar from "./components/PlayerBar.svelte";
-  import Toast from "./components/Toast.svelte";
+  import Header from "./components/shell/Header.svelte";
+  import PlayerBar from "./components/player/PlayerBar.svelte";
+  import Toast from "./components/ui/Toast.svelte";
   import MixView from "./views/MixView.svelte";
   import ThemeView from "./views/ThemeView.svelte";
   import Playlists from "./views/Playlists.svelte";

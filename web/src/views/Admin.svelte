@@ -1,15 +1,15 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
   import type { AdminSection } from "../lib/router.svelte";
-  import type { IconName } from "../components/Icon.svelte";
-  import SectionShell from "../components/SectionShell.svelte";
-  import AdminLibrary from "../components/AdminLibrary.svelte";
-  import CoverCheckSection from "../components/CoverCheckSection.svelte";
-  import CleanupSection from "../components/CleanupSection.svelte";
-  import AdminRequests from "../components/AdminRequests.svelte";
-  import DownloadsSettings from "../components/DownloadsSettings.svelte";
-  import AdminPeople from "../components/AdminPeople.svelte";
-  import AdminCast from "../components/AdminCast.svelte";
+  import type { IconName } from "../components/ui/Icon.svelte";
+  import SectionShell from "../components/ui/SectionShell.svelte";
+  import AdminLibrary from "../components/admin/AdminLibrary.svelte";
+  import CoverCheckSection from "../components/admin/CoverCheckSection.svelte";
+  import CleanupSection from "../components/admin/CleanupSection.svelte";
+  import AdminRequests from "../components/admin/AdminRequests.svelte";
+  import DownloadsSettings from "../components/admin/DownloadsSettings.svelte";
+  import AdminPeople from "../components/admin/AdminPeople.svelte";
+  import AdminCast from "../components/admin/AdminCast.svelte";
 
   let { section }: { section: AdminSection } = $props();
 

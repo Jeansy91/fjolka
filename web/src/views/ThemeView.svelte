@@ -9,10 +9,10 @@
   import { reasonText } from "../lib/reasons";
   import { router } from "../lib/router.svelte";
   import { toast } from "../lib/toast.svelte";
-  import Icon from "../components/Icon.svelte";
-  import MixCover from "../components/MixCover.svelte";
-  import Modal from "../components/Modal.svelte";
-  import TrackRow from "../components/TrackRow.svelte";
+  import Icon from "../components/ui/Icon.svelte";
+  import MixCover from "../components/discover/MixCover.svelte";
+  import Modal from "../components/ui/Modal.svelte";
+  import TrackRow from "../components/library/TrackRow.svelte";
 
   let { id }: { id: number } = $props();
 

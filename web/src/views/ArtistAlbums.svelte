@@ -2,8 +2,8 @@
   // The full discography of a library artist: every album in one grid.
   import { m } from "../lib/paraglide/messages.js";
   import { api, type ArtistDetail } from "../lib/api";
-  import AlbumCard from "../components/AlbumCard.svelte";
-  import VirtualList from "../components/VirtualList.svelte";
+  import AlbumCard from "../components/library/AlbumCard.svelte";
+  import VirtualList from "../components/ui/VirtualList.svelte";
   import NotFound from "./NotFound.svelte";
 
   let { id }: { id: number } = $props();

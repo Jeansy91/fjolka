@@ -13,16 +13,16 @@
   import { session } from "../lib/session.svelte";
   import { requests } from "../lib/requests.svelte";
   import { toast } from "../lib/toast.svelte";
-  import GapRow from "../components/GapRow.svelte";
-  import GapSearchDialog from "../components/GapSearchDialog.svelte";
-  import Icon from "../components/Icon.svelte";
-    import ImportSource from "../components/ImportSource.svelte";
-  import MixCover from "../components/MixCover.svelte";
-  import Modal from "../components/Modal.svelte";
-  import PlaylistNameDialog from "../components/PlaylistNameDialog.svelte";
-  import SuggestionRow from "../components/SuggestionRow.svelte";
-  import TrackRow from "../components/TrackRow.svelte";
-  import VirtualList from "../components/VirtualList.svelte";
+  import GapRow from "../components/playlists/GapRow.svelte";
+  import GapSearchDialog from "../components/playlists/GapSearchDialog.svelte";
+  import Icon from "../components/ui/Icon.svelte";
+    import ImportSource from "../components/playlists/ImportSource.svelte";
+  import MixCover from "../components/discover/MixCover.svelte";
+  import Modal from "../components/ui/Modal.svelte";
+  import PlaylistNameDialog from "../components/playlists/PlaylistNameDialog.svelte";
+  import SuggestionRow from "../components/library/SuggestionRow.svelte";
+  import TrackRow from "../components/library/TrackRow.svelte";
+  import VirtualList from "../components/ui/VirtualList.svelte";
 
   let { id }: { id: number } = $props();
 

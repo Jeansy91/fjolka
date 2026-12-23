@@ -672,6 +672,16 @@ The web app talks to the server through `web/src/lib/api/`: one file per area (`
 them into `api`. A new method goes into the file of its area. A method name used in two
 areas is a type error (`npm run check`).
 
+## Web components
+
+The components in `web/src/components/` are sorted into folders by area: `ui/` (generic parts
+such as icons, modals, tabs, lists and toasts), `shell/` (header, search, profile menu),
+`library/` (albums, artists, tracks, covers), `player/` (player bar, queue, lyrics, devices),
+`discover/` (discovery page, mixes), `playlists/` (playlists and their imports), `requests/`
+(requests pages, release search) and `admin/` (administration and settings sections). `ui/`
+holds only parts that know nothing about the music library. A new component goes into the
+folder of its area.
+
 ## Translations
 
 UI strings live in `web/messages/{locale}/<area>.json` (`en`, `de`; areas such as `player`,

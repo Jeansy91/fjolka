@@ -1,0 +1,275 @@
+<script lang="ts">
+  // "⋯" menu for one or more songs: play next, add to the queue or to a playlist.
+  // It lives in the top layer (Popover API), so scrolling containers and dialogs don't clip it.
+  import { tick } from "svelte";
+  import { m } from "../../lib/paraglide/messages.js";
+  import type { Playlist, Track } from "../../lib/api";
+  import { anchorSpot } from "../../lib/anchor";
+  import { player } from "../../lib/player.svelte";
+  import { toast } from "../../lib/toast.svelte";
+  import AddToPlaylistDialog from "../playlists/AddToPlaylistDialog.svelte";
+  import Icon from "../ui/Icon.svelte";
+  import PlaylistNameDialog from "../playlists/PlaylistNameDialog.svelte";
+
+  // `onremove` adds "Remove from playlist" (set by the playlist page),
+  // `oninfo` adds "Album info" (set by the album page).
+  let { tracks, label, onremove, oninfo }: { tracks: Track[]; label: string; onremove?: () => void; oninfo?: () => void } = $props();
+  let open = $state(false);
+  let root: HTMLDivElement;
+  let trigger: HTMLButtonElement;
+  let menu = $state<HTMLDivElement>();
+
+  let adding = $state(false);
+  let creating = $state(false);
+
+  function place() {
+    if (!menu) return;
+    menu.style.maxHeight = "none";
+    const spot = anchorSpot(
+      trigger.getBoundingClientRect(),
+      { width: menu.offsetWidth, height: menu.offsetHeight },
+      { width: document.documentElement.clientWidth, height: window.innerHeight },
+    );
+    menu.style.left = `${spot.left}px`;
+    menu.style.top = `${spot.top}px`;
+    menu.style.maxHeight = `${spot.maxHeight}px`;
+  }
+
+  const items = () => [...(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+
+  async function show() {
+    open = true;
+    await tick();
+    if (!menu) return;
+    menu.showPopover();
+    place();
+    items()[0]?.focus({ preventScroll: true });
+  }
+
+  function hide(refocus = false) {
+    open = false;
+    if (refocus) trigger.focus({ preventScroll: true });
+  }
+
+  $effect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => {
+      if (!root.contains(e.target as Node)) hide();
+    };
+    const moved = (e: Event) => {
+      if (e.target instanceof Node && menu?.contains(e.target)) return;
+      place();
+    };
+    document.addEventListener("pointerdown", outside, true);
+    window.addEventListener("scroll", moved, true);
+    window.addEventListener("resize", moved);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("scroll", moved, true);
+      window.removeEventListener("resize", moved);
+    };
+  });
+
+  function onkeydown(e: KeyboardEvent) {
+    if (!open) return;
+    if (e.key === "Escape") {
+      // Keep a surrounding dialog open.
+      e.preventDefault();
+      e.stopPropagation();
+      hide(true);
+      return;
+    }
+    if (e.key === "Tab") {
+      // Tab then moves on from the button.
+      hide(true);
+      return;
+    }
+    const list = items();
+    const at = list.indexOf(document.activeElement as HTMLElement);
+    let to: number;
+    if (e.key === "ArrowDown") to = (at + 1) % list.length;
+    else if (e.key === "ArrowUp") to = (at <= 0 ? list.length : at) - 1;
+    else if (e.key === "Home") to = 0;
+    else if (e.key === "End") to = list.length - 1;
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    list[to]?.focus();
+  }
+
+  // Dialogs that are removed don't hand the focus back themselves.
+  async function refocus() {
+    await tick();
+    trigger?.focus({ preventScroll: true });
+  }
+
+  function addToPlaylist() {
+    hide(true);
+    adding = true;
+  }
+
+  async function newPlaylist() {
+    adding = false;
+    await refocus();
+    creating = true;
+  }
+
+  function created(p: Playlist) {
+    creating = false;
+    refocus();
+    toast.show(m.playlist_created({ name: p.name }));
+  }
+
+  function info() {
+    hide(true);
+    oninfo?.();
+  }
+
+  function remove() {
+    hide();
+    onremove?.();
+  }
+
+  function act(next: boolean) {
+    open = false;
+    if (next) player.playNext(tracks);
+    else player.enqueue(tracks);
+    const one = tracks.length === 1;
+    toast.show(
+      one
+        ? next
+          ? m.queued_next({ title: tracks[0].title })
+          : m.queued_end({ title: tracks[0].title })
+        : next
+          ? m.queued_album_next({ count: String(tracks.length) })
+          : m.queued_album_end({ count: String(tracks.length) }),
+    );
+  }
+
+  async function startRadio() {
+    open = false;
+    try {
+      if (!(await player.startRadio("track", tracks[0].id))) toast.show(m.radio_nothing());
+    } catch {
+      toast.show(m.radio_failed());
+    }
+  }
+
+  function onfocusout(e: FocusEvent) {
+    // Without a related target (Safari doesn't focus clicked buttons) the outside-click handler decides.
+    if (e.relatedTarget && !root.contains(e.relatedTarget as Node)) hide();
+  }
+</script>
+
+<!-- svelte-ignore a11y_no_static_element_interactions (focus and key handling only) -->
+<div class="track-menu" bind:this={root} {onfocusout} {onkeydown}>
+  <button
+    bind:this={trigger}
+    type="button"
+    class="dots"
+    aria-label={m.more_actions({ name: label })}
+    aria-haspopup="menu"
+    aria-expanded={open}
+    onclick={() => (open ? hide() : show())}
+  >
+    <Icon name="dots" />
+  </button>
+  {#if open}
+    <div bind:this={menu} class="menu card" role="menu" popover="manual">
+      <button role="menuitem" type="button" onclick={() => act(true)}><Icon name="playnext" />{m.play_next()}</button>
+      <button role="menuitem" type="button" onclick={() => act(false)}><Icon name="queue" />{m.add_to_queue()}</button>
+      <button role="menuitem" type="button" onclick={addToPlaylist}><Icon name="plus" />{m.add_to_playlist()}</button>
+      {#if tracks.length === 1}
+        <button role="menuitem" type="button" onclick={startRadio}><Icon name="radio" />{m.radio_song_start()}</button>
+      {/if}
+      {#if onremove}
+        <button role="menuitem" type="button" onclick={remove}><Icon name="close" />{m.playlist_remove()}</button>
+      {/if}
+      {#if oninfo}
+        <button role="menuitem" type="button" onclick={info}><Icon name="info" />{m.album_info()}</button>
+      {/if}
+    </div>
+  {/if}
+</div>
+
+{#if adding}
+  <AddToPlaylistDialog
+    {tracks}
+    {label}
+    onclose={() => {
+      adding = false;
+      refocus();
+    }}
+    onnew={newPlaylist}
+  />
+{/if}
+
+{#if creating}
+  <PlaylistNameDialog
+    trackIds={tracks.map((t) => t.id)}
+    onclose={() => {
+      creating = false;
+      refocus();
+    }}
+    ondone={created}
+  />
+{/if}
+
+<style>
+  .track-menu {
+    flex-shrink: 0;
+  }
+  .dots {
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 22px;
+    background: transparent;
+    color: var(--fj-muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .dots:hover,
+  .dots[aria-expanded="true"] {
+    background: var(--fj-bg);
+    color: var(--fj-text);
+  }
+  .menu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    border: 0;
+    color: var(--fj-text);
+    min-width: 250px;
+    max-width: calc(100vw - 16px);
+    padding: 6px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    box-shadow:
+      0 0 0 1px var(--fj-line),
+      0 16px 40px -16px rgb(0 0 0 / 0.35);
+  }
+  .menu:popover-open {
+    display: flex;
+    flex-direction: column;
+  }
+  .menu button {
+    flex-shrink: 0;
+    height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    text-align: left;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    white-space: nowrap;
+  }
+  .menu button:hover,
+  .menu button:focus-visible {
+    background: var(--fj-tint);
+  }
+</style>

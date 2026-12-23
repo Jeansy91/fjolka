@@ -6,10 +6,10 @@
   import { importErrorText } from "../lib/playlistImport";
   import { router } from "../lib/router.svelte";
   import { toast } from "../lib/toast.svelte";
-  import Icon from "../components/Icon.svelte";
-  import ImportMissing from "../components/ImportMissing.svelte";
-  import ImportSource from "../components/ImportSource.svelte";
-  import Switch from "../components/Switch.svelte";
+  import Icon from "../components/ui/Icon.svelte";
+  import ImportMissing from "../components/playlists/ImportMissing.svelte";
+  import ImportSource from "../components/playlists/ImportSource.svelte";
+  import Switch from "../components/ui/Switch.svelte";
 
   let { id }: { id: number } = $props();
 
