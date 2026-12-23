@@ -748,6 +748,9 @@ const jpegHead = "\xff\xd8\xff\xe0"
 func TestCover(t *testing.T) {
 	var hits int
 	caa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.UserAgent(), "Fjolka/1 ( https://github.com/Jeansy91/fjolka )"; got != want {
+			t.Errorf("user agent %q, want %q", got, want)
+		}
 		hits++
 		switch r.URL.Path {
 		case "/release-group/" + okc + "/front-250":

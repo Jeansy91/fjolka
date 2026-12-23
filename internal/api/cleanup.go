@@ -12,15 +12,15 @@ import (
 func (s *Server) cleanupFail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, cleanup.ErrBusy):
-		writeCode(w, http.StatusConflict, "busy", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "busy", err.Error())
 	case errors.Is(err, cleanup.ErrScanRunning):
-		writeCode(w, http.StatusConflict, "scan_running", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "scan_running", err.Error())
 	case errors.Is(err, cleanup.ErrNoLibrary):
-		writeCode(w, http.StatusConflict, "library_not_found", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "library_not_found", err.Error())
 	case errors.Is(err, cleanup.ErrNotWritable):
-		writeCode(w, http.StatusConflict, "library_not_writable", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "library_not_writable", err.Error())
 	case errors.Is(err, cleanup.ErrNoScan), errors.Is(err, cleanup.ErrNothingToDo):
-		writeCode(w, http.StatusConflict, "nothing_to_do", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "nothing_to_do", err.Error())
 	case errors.Is(err, cleanup.ErrBadRequest):
 		writeError(w, http.StatusBadRequest, "bad request")
 	default:

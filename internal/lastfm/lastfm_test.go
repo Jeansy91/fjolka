@@ -165,3 +165,20 @@ func TestTopTags(t *testing.T) {
 		t.Errorf("no ID and no name: %v %v", got, err)
 	}
 }
+
+func TestRequestsArePaced(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(artistsAnswer))
+	}))
+	defer srv.Close()
+	c := New(Options{BaseURL: srv.URL, Interval: 40 * time.Millisecond})
+	start := time.Now()
+	for range 3 {
+		if _, err := c.SimilarArtists(context.Background(), "k", "", "Björk", 5); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d := time.Since(start); d < 70*time.Millisecond {
+		t.Errorf("three requests took %v, want at least two intervals", d)
+	}
+}

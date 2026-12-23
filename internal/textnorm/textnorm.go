@@ -53,3 +53,25 @@ func SortKey(name, sortTag string) string {
 func Tokens(q string) []string {
 	return strings.Fields(Fold(q))
 }
+
+// Words turns text into a folded, space-padded string of its letter and digit
+// runs, so phrases can be found as whole words.
+func Words(s string) string {
+	s = Fold(s)
+	var b strings.Builder
+	b.WriteByte(' ')
+	space := true
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+			space = false
+		} else if !space {
+			b.WriteByte(' ')
+			space = true
+		}
+	}
+	if !space {
+		b.WriteByte(' ')
+	}
+	return b.String()
+}

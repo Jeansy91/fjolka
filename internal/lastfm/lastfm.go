@@ -17,8 +17,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/jeansy91/fjolka/internal/httppace"
 )
 
 // DefaultURL is the Last.fm API root.
@@ -60,9 +61,7 @@ type Client struct {
 	backoff  time.Duration
 	log      *slog.Logger
 
-	interval time.Duration
-	mu       sync.Mutex
-	next     time.Time
+	pacer httppace.Pacer
 }
 
 const maxRetryWait = 2 * time.Minute
@@ -90,8 +89,8 @@ func New(o Options) *Client {
 		o.Backoff = 2 * time.Second
 	}
 	return &Client{
-		base: o.BaseURL, ua: "Fjolka/" + o.Version + " ( https://github.com/Jeansy91/fjolka )",
-		http: &http.Client{Timeout: o.Timeout}, retries: o.Retries, backoff: o.Backoff, interval: o.Interval, log: o.Log,
+		base: o.BaseURL, ua: httppace.UserAgent(o.Version),
+		http: &http.Client{Timeout: o.Timeout}, retries: o.Retries, backoff: o.Backoff, pacer: httppace.Pacer{Interval: o.Interval}, log: o.Log,
 	}
 }
 
@@ -256,7 +255,7 @@ func (c *Client) call(ctx context.Context, key, method string, q url.Values, out
 
 	wait := c.backoff
 	for attempt := 0; ; attempt++ {
-		if err := c.pace(ctx); err != nil {
+		if err := c.pacer.Wait(ctx); err != nil {
 			return false, err
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -325,26 +324,4 @@ func scrub(err error) error {
 		return ue.Err
 	}
 	return err
-}
-
-// pace blocks until the next request may be sent.
-func (c *Client) pace(ctx context.Context) error {
-	if c.interval <= 0 {
-		return ctx.Err()
-	}
-	c.mu.Lock()
-	at := c.next
-	if now := time.Now(); at.Before(now) {
-		at = now
-	}
-	c.next = at.Add(c.interval)
-	c.mu.Unlock()
-	if d := time.Until(at); d > 0 {
-		select {
-		case <-time.After(d):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	return ctx.Err()
 }

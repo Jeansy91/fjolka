@@ -36,27 +36,27 @@ func (s *Server) spotifyRoute(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) spotifyFail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, spotifyaccount.ErrNoApp):
-		writeImportError(w, http.StatusConflict, "spotify_no_app", "enter the Client ID of your Spotify app first")
+		writeCode(w, http.StatusConflict, "spotify_no_app", "enter the Client ID of your Spotify app first")
 	case errors.Is(err, spotifyaccount.ErrNotConnected):
-		writeImportError(w, http.StatusConflict, "spotify_not_connected", "Spotify is not connected")
+		writeCode(w, http.StatusConflict, "spotify_not_connected", "Spotify is not connected")
 	case errors.Is(err, spotifyaccount.ErrDenied):
-		writeImportError(w, http.StatusBadRequest, "spotify_denied", "access was denied in Spotify")
+		writeCode(w, http.StatusBadRequest, "spotify_denied", "access was denied in Spotify")
 	case errors.Is(err, spotifyaccount.ErrBadState):
-		writeImportError(w, http.StatusBadRequest, "spotify_bad_state", "this connection attempt is unknown or has expired, start again")
+		writeCode(w, http.StatusBadRequest, "spotify_bad_state", "this connection attempt is unknown or has expired, start again")
 	case errors.Is(err, spotifyaccount.ErrBadCallback):
-		writeImportError(w, http.StatusBadRequest, "spotify_bad_address", "the address holds no authorization code")
+		writeCode(w, http.StatusBadRequest, "spotify_bad_address", "the address holds no authorization code")
 	case errors.Is(err, spotifyaccount.ErrCodeRejected):
-		writeImportError(w, http.StatusBadRequest, "spotify_code_rejected", "Spotify did not accept the code, check the Client ID and the redirect address")
+		writeCode(w, http.StatusBadRequest, "spotify_code_rejected", "Spotify did not accept the code, check the Client ID and the redirect address")
 	case errors.Is(err, spotifyaccount.ErrBadClientID):
-		writeImportError(w, http.StatusBadRequest, "invalid_client_id", err.Error())
+		writeCode(w, http.StatusBadRequest, "invalid_client_id", err.Error())
 	case errors.Is(err, spotifyaccount.ErrBadRedirect):
-		writeImportError(w, http.StatusBadRequest, "invalid_redirect", err.Error())
+		writeCode(w, http.StatusBadRequest, "invalid_redirect", err.Error())
 	case errors.Is(err, spotifyaccount.ErrRateLimited):
 		w.Header().Set("Retry-After", "60")
-		writeImportError(w, http.StatusTooManyRequests, "rate_limited", "Spotify is rate limiting us, try again later")
+		writeCode(w, http.StatusTooManyRequests, "rate_limited", "Spotify is rate limiting us, try again later")
 	case errors.Is(err, spotifyaccount.ErrUnreachable), errors.Is(err, spotifyaccount.ErrNotFound):
 		s.log.Warn("spotify: not reachable", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
-		writeImportError(w, http.StatusBadGateway, "provider_unreachable", "Spotify could not be reached")
+		writeCode(w, http.StatusBadGateway, "provider_unreachable", "Spotify could not be reached")
 	default:
 		s.fail(w, r, err)
 	}

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jeansy91/fjolka/internal/httppace"
 	"github.com/jeansy91/fjolka/internal/imaging"
 )
 
@@ -50,7 +51,7 @@ func newCoverFetcher(base, version string) *coverFetcher {
 		version = "dev"
 	}
 	return &coverFetcher{
-		base: strings.TrimRight(base, "/"), ua: "Fjolka/" + version + " ( https://github.com/Jeansy91/fjolka )",
+		base: strings.TrimRight(base, "/"), ua: httppace.UserAgent(version),
 		http: &http.Client{Timeout: 20 * time.Second}, sem: make(chan struct{}, 4), cache: map[string]coverEntry{},
 	}
 }

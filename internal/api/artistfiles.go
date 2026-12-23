@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -32,10 +31,7 @@ func (s *Server) setArtistFilesSettings(w http.ResponseWriter, r *http.Request) 
 		Write    *bool  `json:"write"`
 		Language string `json:"language"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "body must be {write, language}")
+	if !decodeStrict(w, r, &body, "body must be {write, language}") {
 		return
 	}
 	if err := s.files.SetSettings(r.Context(), body.Write, body.Language); err != nil {

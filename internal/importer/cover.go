@@ -270,15 +270,3 @@ func embedCover(path string, img []byte, id int64) (bool, error) {
 	}
 	return true, nil
 }
-
-// AudioFiles lists the audio files below dir (not the hidden ones).
-func AudioFiles(dir string) []string {
-	var out []string
-	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && !strings.HasPrefix(d.Name(), ".") && IsAudio(d.Name()) {
-			out = append(out, p)
-		}
-		return nil
-	})
-	return out
-}

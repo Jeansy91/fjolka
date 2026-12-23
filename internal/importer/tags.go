@@ -10,9 +10,6 @@ import (
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
 
-// variousArtistsMBID is MusicBrainz's "Various Artists".
-const variousArtistsMBID = "89ad4ac3-39f7-470e-963a-56509c546377"
-
 // managed are the tags the importer writes (or removes when it has no value
 // for them). Everything else is up to the TagPolicy; the embedded cover is
 // not a tag and stays.
@@ -100,7 +97,7 @@ func ReleaseTags(rel *musicbrainz.Release, t Track) map[string][]string {
 		types = append(types, strings.ToLower(s))
 	}
 	set("RELEASETYPE", types...)
-	if slices.Contains(ids(rel.ArtistCredit), variousArtistsMBID) {
+	if slices.Contains(ids(rel.ArtistCredit), musicbrainz.VariousArtistsID) {
 		set(taglib.Compilation, "1")
 	}
 	return out
