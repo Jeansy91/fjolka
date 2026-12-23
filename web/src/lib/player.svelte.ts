@@ -8,7 +8,8 @@ import { serverCast } from "./serverCast.svelte";
 import { streaming } from "./stream.svelte";
 import { toast } from "./toast.svelte";
 import { m } from "./paraglide/messages.js";
-import { permutation, shuffleTracks, spread } from "./shuffle";
+import { PlayQueue } from "./player/queue.svelte";
+import { permutation, shuffleTracks } from "./shuffle";
 import { clearPlayback, loadPlayback, saveProgress, saveQueue, PLAYBACK_VERSION, type PlaybackState, type ProgressState, type QueueState } from "./playbackState";
 
 // A play shorter than this isn't reported (accidental clicks).
@@ -58,11 +59,8 @@ export interface ActiveRadio {
 }
 
 class Player {
-  queue = $state<Track[]>([]);
-  /** Stable ids for queue entries, parallel to `queue`; the same song can be queued twice. */
-  keys = $state<number[]>([]);
-  private nextKey = 1;
-  index = $state(-1);
+  // The queue and its order; the player loads, stores and sends what it says.
+  private list = new PlayQueue();
   playing = $state(false);
   currentTime = $state(0);
   duration = $state(0);
@@ -104,22 +102,11 @@ class Player {
   /** Where the queue came from, e.g. "album:12"; stored with plays. */
   context = "";
 
-  /** The queue is in random order and can be put back (see toggleShuffle). */
-  shuffled = $state(false);
-  // While shuffled: the queue keys in their original order.
-  private order: number[] = [];
-  // Queue keys in the order they were played, and those put in with "play next".
-  private played: number[] = [];
-  private upNextKeys = new Set<number>();
   /** Track id -> when it was last heard, so the shuffle can put it later. */
   readonly recent = new Map<number, number>();
 
   /** Set while a radio keeps the queue filled; null otherwise. */
   radio = $state<ActiveRadio | null>(null);
-  // Why each radio song is in the queue, by queue key.
-  private reasons = $state<Record<number, RadioReason>>({});
-  // Songs of a playlist queue that are suggestions and not part of the playlist, by queue key.
-  private suggested = $state<Record<number, RadioReason>>({});
   // Songs this radio already queued or played, oldest first.
   private radioSeen: number[] = [];
   private radioLoading = false;
@@ -288,8 +275,26 @@ class Player {
     return this.owns;
   }
 
+  get queue(): Track[] {
+    return this.list.tracks;
+  }
+
+  /** Stable ids for queue entries, parallel to `queue`; the same song can be queued twice. */
+  get keys(): number[] {
+    return this.list.keys;
+  }
+
+  get index(): number {
+    return this.list.index;
+  }
+
+  /** The queue is in random order and can be put back (see toggleShuffle). */
+  get shuffled(): boolean {
+    return this.list.shuffled;
+  }
+
   get current(): Track | undefined {
-    return this.queue[this.index];
+    return this.list.current;
   }
 
   get upNext(): Track[] {
@@ -298,12 +303,12 @@ class Player {
 
   /** The reason a queued song is in the radio, if a radio is active. */
   reasonAt(index: number): RadioReason | undefined {
-    return this.radio ? this.reasons[this.keys[index]] : undefined;
+    return this.radio ? this.list.reasonAt(index) : undefined;
   }
 
   /** Why a queued song is a suggestion between the songs of a playlist; undefined for all other songs. */
   suggestionAt(index: number): RadioReason | undefined {
-    return this.suggested[this.keys[index]];
+    return this.list.suggestionAt(index);
   }
 
   /**
@@ -315,34 +320,19 @@ class Player {
     if (tracks.length === 0) return;
     this.stopRadio();
     this.startQueue(tracks, start, context);
-    if (suggestions) this.keys.forEach((k, i) => suggestions[i] && (this.suggested[k] = suggestions[i]));
-    if (options.original) {
-      this.shuffled = true;
-      this.order = options.original.map((i) => this.keys[i]);
-    }
+    if (suggestions) this.list.markSuggestions(suggestions);
+    if (options.original) this.list.setOriginal(options.original);
   }
 
   private startQueue(tracks: Track[], start: number, context: string) {
     this.report(true);
-    // A copy: the queue is edited in place and must not change the caller's list.
-    this.queue = [...tracks];
-    this.keys = tracks.map(() => this.nextKey++);
+    this.list.start(tracks);
     this.context = context;
-    this.reasons = {};
-    this.suggested = {};
-    this.resetOrder();
     this.failures = 0;
     this.replaced++;
     // Before loading: progress must not be stored against the old queue.
     this.queueChanged();
     this.load(Math.min(Math.max(start, 0), tracks.length - 1));
-  }
-
-  private resetOrder() {
-    this.shuffled = false;
-    this.order = [];
-    this.played = [];
-    this.upNextKeys.clear();
   }
 
   /**
@@ -365,7 +355,7 @@ class Player {
     this.radioSeen = batch.items.map((i) => i.track.id);
     this.radioDone = false;
     this.radioLoading = false;
-    this.keys.forEach((k, i) => (this.reasons[k] = batch.items[i].reason));
+    this.list.setReasons(batch.items.map((i) => i.reason));
     this.queueChanged();
     this.refillRadio();
     return true;
@@ -401,12 +391,8 @@ class Player {
         this.radioDone = true;
         return;
       }
-      const tracks = batch.items.map((i) => i.track);
-      const keys = tracks.map(() => this.nextKey++);
-      this.queue.push(...tracks);
-      this.keys.push(...keys);
-      keys.forEach((k, i) => (this.reasons[k] = batch.items[i].reason));
-      this.radioSeen.push(...tracks.map((t) => t.id));
+      this.list.appendRadio(batch.items);
+      this.radioSeen.push(...batch.items.map((i) => i.track.id));
       if (this.radioSeen.length > RADIO_EXCLUDE_MAX * 2) this.radioSeen.splice(0, this.radioSeen.length - RADIO_EXCLUDE_MAX);
       this.queueChanged();
       this.resumeRadio();
@@ -430,102 +416,49 @@ class Player {
   toggleShuffle() {
     const current = this.current;
     if (!current || this.radio) return;
-    const key = this.keys[this.index];
-    const byKey = new Map(this.keys.map((k, i) => [k, this.queue[i]]));
-    let keys: number[];
-    if (this.shuffled) {
-      keys = this.order.filter((k) => byKey.has(k));
-      this.order = [];
-    } else {
-      this.order = [...this.keys];
-      // What was heard stays before the current song, "play next" right after it, everything else is mixed.
-      const before = this.played.filter((k) => k !== key && byKey.has(k));
-      const taken = new Set([...before, key]);
-      const next = this.keys.filter((k) => !taken.has(k) && this.upNextKeys.has(k));
-      for (const k of next) taken.add(k);
-      const rest = this.keys
-        .filter((k) => !taken.has(k))
-        .map((k) => {
-          const t = byKey.get(k)!;
-          return { key: k, id: t.id, artist: t.artist, album: t.album };
-        });
-      const mix = (list: typeof rest) => shuffleTracks(list, { recent: this.recent, after: current }).map((t) => t.key);
-      // Suggestions stay spread between the songs.
-      keys = [
-        ...before,
-        key,
-        ...next,
-        ...spread(mix(rest.filter((t) => !this.suggested[t.key])), mix(rest.filter((t) => this.suggested[t.key]))),
-      ];
-    }
-    this.queue = keys.map((k) => byKey.get(k)!);
-    this.keys = keys;
-    this.index = keys.indexOf(key);
-    this.shuffled = !this.shuffled;
-    this.owns = true;
-    this.queueChanged();
+    this.list.toggleShuffle(this.recent);
+    this.edited();
   }
 
   /** Insert songs right after the current one. Starts playing if nothing is queued. */
   playNext(tracks: Track[]) {
     if (!tracks.length) return;
     if (!this.current) return this.playTracks(tracks);
-    const at = this.index + 1;
-    const keys = tracks.map(() => this.nextKey++);
-    if (this.shuffled) this.order.splice(this.order.indexOf(this.keys[this.index]) + 1, 0, ...keys);
-    for (const k of keys) this.upNextKeys.add(k);
-    this.queue.splice(at, 0, ...tracks);
-    this.keys.splice(at, 0, ...keys);
-    this.owns = true;
-    this.queueChanged();
+    this.list.insertNext(tracks);
+    this.edited();
   }
 
   /** Append songs to the end of the queue. Starts playing if nothing is queued. */
   enqueue(tracks: Track[]) {
     if (!tracks.length) return;
     if (!this.current) return this.playTracks(tracks);
-    const keys = tracks.map(() => this.nextKey++);
-    if (this.shuffled) this.order.push(...keys);
-    this.queue.push(...tracks);
-    this.keys.push(...keys);
-    this.owns = true;
-    this.queueChanged();
+    this.list.append(tracks);
+    this.edited();
   }
 
   /** Remove an upcoming song. The current one can't be removed here. */
   remove(index: number) {
-    if (index <= this.index || index >= this.queue.length) return;
-    this.queue.splice(index, 1);
-    this.forget(this.keys.splice(index, 1));
+    if (!this.list.remove(index)) return;
+    this.edited();
     this.refillRadio();
-  }
-
-  private forget(keys: number[]) {
-    const gone = new Set(keys);
-    this.order = this.order.filter((k) => !gone.has(k));
-    this.played = this.played.filter((k) => !gone.has(k));
-    for (const k of keys) this.upNextKeys.delete(k);
-    this.owns = true;
-    this.queueChanged();
   }
 
   /** Move an upcoming song to another upcoming position. */
   move(from: number, to: number) {
-    const n = this.queue.length;
-    if (from <= this.index || to <= this.index || from >= n || to >= n || from === to) return;
-    const [t] = this.queue.splice(from, 1);
-    const [k] = this.keys.splice(from, 1);
-    this.queue.splice(to, 0, t);
-    this.keys.splice(to, 0, k);
-    this.owns = true;
-    this.queueChanged();
+    if (this.list.move(from, to)) this.edited();
   }
 
   /** Drop everything after the current song. */
   clearUpcoming() {
-    this.queue.splice(this.index + 1);
-    this.forget(this.keys.splice(this.index + 1));
+    this.list.clearUpcoming();
+    this.edited();
     this.refillRadio();
+  }
+
+  // The listener changed the queue.
+  private edited() {
+    this.owns = true;
+    this.queueChanged();
   }
 
   playAt(index: number) {
@@ -989,11 +922,7 @@ class Player {
     this.castOwned = false;
     this.releaseReceiver();
     this.silence();
-    this.queue = [];
-    this.keys = [];
-    this.suggested = {};
-    this.resetOrder();
-    this.index = -1;
+    this.list.clear();
     this.offset = 0;
     this.transcoded = false;
     this.broken = false;
@@ -1129,23 +1058,8 @@ class Player {
     this.report(true);
     this.stopRadio();
     this.replaced++;
-    const keys = tracks.map(() => this.nextKey++);
-    const keysOf = (indices: number[]) => indices.filter((i) => at.has(i)).map((i) => keys[at.get(i)!]);
-    const byKey = (by: Record<number, RadioReason>) => {
-      const out: Record<number, RadioReason> = {};
-      for (const [i, reason] of Object.entries(by)) if (at.has(Number(i))) out[keys[at.get(Number(i))!]] = reason;
-      return out;
-    };
-    this.queue = tracks;
-    this.keys = keys;
+    this.list.restore(tracks, state, (i) => at.get(i));
     this.context = state.context;
-    this.reasons = byKey(state.reasons);
-    this.suggested = byKey(state.suggestions);
-    this.resetOrder();
-    this.shuffled = state.shuffled;
-    this.order = keysOf(state.original);
-    this.played = keysOf(state.played);
-    this.upNextKeys = new Set(keysOf(state.next));
     this.radio = state.radio;
     this.radioSeen = [...state.radioSeen];
     this.failures = 0;
@@ -1216,36 +1130,25 @@ class Player {
   }
 
   private queueState(): QueueState {
-    const index = new Map(this.keys.map((k, i) => [k, i]));
-    const indices = (keys: Iterable<number>) => [...keys].flatMap((k) => index.get(k) ?? []);
-    const byIndex = (by: Record<number, RadioReason>) => {
-      const out: Record<number, RadioReason> = {};
-      this.keys.forEach((k, i) => by[k] && (out[i] = by[k]));
-      return out;
-    };
+    const queue = this.list.serialise();
     return {
+      ...queue,
       userId: this.userId!,
-      trackIds: this.queue.map((t) => t.id),
       context: this.context,
       radio: this.radio ? { ...this.radio } : null,
       radioSeen: this.radio ? this.radioSeen.slice(-RADIO_EXCLUDE_MAX) : [],
-      reasons: this.radio ? byIndex(this.reasons) : {},
-      suggestions: byIndex(this.suggested),
-      shuffled: this.shuffled,
-      original: indices(this.order),
-      next: indices(this.upNextKeys),
+      reasons: this.radio ? queue.reasons : {},
     };
   }
 
   private progressState(): ProgressState {
-    const index = new Map(this.keys.map((k, i) => [k, i]));
     return {
       index: this.index,
       position: this.currentTime,
       // The server's session plays on by itself; a reload must not start the music here too.
       playing: !this.remote && (this.playing || (!!this.awaiting && this.awaiting.playing)),
       casting: cast.connected || !!this.awaiting,
-      played: this.played.flatMap((k) => index.get(k) ?? []),
+      played: this.list.playedIndices(),
       startedAt: this.startedAt,
       listenedMs: Math.round(this.listenedMs),
       savedAt: Date.now(),
@@ -1499,20 +1402,11 @@ class Player {
     // Radio, shuffle and reasons aren't the server's; they come from the stored
     // state if it is about the same queue.
     this.stopRadio();
-    this.reasons = {};
-    this.suggested = {};
-    this.resetOrder();
+    // Nothing of the old order or its marks stays.
+    this.list.resetMarks();
     this.adoptQueue(session);
     if (stored && stored.trackIds.join() === this.queue.map((t) => t.id).join()) {
-      const keysOf = (indices: number[]) => indices.map((i) => this.keys[i]);
-      const byKey = (by: Record<number, RadioReason>) =>
-        Object.fromEntries(Object.entries(by).map(([i, reason]) => [this.keys[Number(i)], reason]));
-      this.reasons = byKey(stored.reasons);
-      this.suggested = byKey(stored.suggestions);
-      this.shuffled = stored.shuffled;
-      this.order = keysOf(stored.original);
-      this.played = keysOf(stored.played);
-      this.upNextKeys = new Set(keysOf(stored.next));
+      this.list.apply(stored);
       this.radio = stored.radio;
       this.radioSeen = [...stored.radioSeen];
     }
@@ -1524,20 +1418,8 @@ class Player {
 
   // The server's queue replaces ours.
   private adoptQueue(session: CastSession) {
-    const tracks = session.tracks!;
-    const keys = tracks.map((_, i) => session.keys?.[i] ?? this.nextKey++);
-    this.nextKey = keys.reduce((next, k) => Math.max(next, k + 1), this.nextKey);
-    this.queue = tracks;
-    this.keys = keys;
+    const keys = this.list.adopt(session.tracks!, session.keys);
     this.context = session.context;
-    const there = new Set(keys);
-    this.order = this.order.filter((k) => there.has(k));
-    this.played = this.played.filter((k) => there.has(k));
-    // An incomplete original order can't be gone back to.
-    if (this.shuffled && this.order.length !== keys.length) {
-      this.shuffled = false;
-      this.order = [];
-    }
     this.queueChanged();
     // It is the server's already: nothing to send.
     clearTimeout(this.remoteQueueTimer);
@@ -1660,11 +1542,7 @@ class Player {
   }
 
   private select(index: number) {
-    const track = this.queue[index];
-    const key = this.keys[index];
-    this.index = index;
-    this.played = this.played.filter((k) => k !== key);
-    this.played.push(key);
+    const track = this.list.select(index);
     this.duration = track.durationMs / 1000;
     this.fellBack = false;
     if ("mediaSession" in navigator) {

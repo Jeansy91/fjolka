@@ -281,3 +281,13 @@ test("a radio's songs that come after the server ran out start the session again
   assert.equal(page.player.current!.id, 3);
   assert.deepEqual(page.server.commands.at(-1), ["jump", 2]);
 });
+
+test("edits of a queue taken over from the server are sent back to it", async (t) => {
+  const page = await openPlayer(t, { user: null });
+  page.server.session = page.server.makeSession(tracks(4, 5));
+  page.player.resume(1);
+  await page.settle();
+  page.player.enqueue(tracks(6));
+  await page.advance(500);
+  assert.deepEqual(page.server.sent("PUT /api/cast/player/queue")[0].body.trackIds, [4, 5, 6]);
+});
