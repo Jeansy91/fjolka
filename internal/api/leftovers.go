@@ -13,15 +13,15 @@ func (s *Server) leftoverFail(w http.ResponseWriter, r *http.Request, err error)
 	var le acquisition.LeftoverError
 	switch {
 	case errors.As(err, &le):
-		writeCode(w, http.StatusConflict, string(le), le.Error(), nil)
+		writeCode(w, http.StatusConflict, string(le), le.Error())
 	case errors.Is(err, acquisition.ErrNotFound):
-		writeCode(w, http.StatusNotFound, "not_found", "not found", nil)
+		writeCode(w, http.StatusNotFound, "not_found", "not found")
 	case errors.Is(err, acquisition.ErrUnavailable):
-		writeCode(w, http.StatusBadGateway, "musicbrainz_unavailable", err.Error(), nil)
+		writeCode(w, http.StatusBadGateway, "musicbrainz_unavailable", err.Error())
 	case errors.Is(err, acquisition.ErrBadID):
-		writeCode(w, http.StatusBadRequest, "bad_id", err.Error(), nil)
+		writeCode(w, http.StatusBadRequest, "bad_id", err.Error())
 	case errors.Is(err, acquisition.ErrBadFilter):
-		writeCode(w, http.StatusBadRequest, "bad_request", "bad request", nil)
+		writeCode(w, http.StatusBadRequest, "bad_request", "bad request")
 	default:
 		s.fail(w, r, err)
 	}

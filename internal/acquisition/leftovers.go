@@ -152,13 +152,15 @@ type leftoverFile struct {
 
 // leftoverRow is one row of leftover_items.
 type leftoverRow struct {
-	ID                                int64
-	Root, Dir, Key                    string
-	Files                             []leftoverFile
-	Sig                               string
-	FileCount                         int
-	Size, DurationMS                  int64
-	Format                            string
+	ID               int64
+	Root, Dir, Key   string
+	Files            []leftoverFile
+	Sig              string
+	FileCount        int
+	Size, DurationMS int64
+	Format           string
+	// BestFormat is the best quality of one file, "" when a file's is unknown.
+	BestFormat                        string
 	Unreadable                        int
 	Artist, Album                     string
 	Year                              int
@@ -180,14 +182,14 @@ type leftoverRow struct {
 	UpdatedAt                         time.Time
 }
 
-const leftoverCols = `id, root, dir, item_key, files, sig, file_count, size, duration_ms, format, unreadable, artist, album, year, status, verdict,
+const leftoverCols = `id, root, dir, item_key, files, sig, file_count, size, duration_ms, format, best_format, unreadable, artist, album, year, status, verdict,
 	looked_up, coalesce(release_group_mbid::text, ''), coalesce(release_mbid::text, ''), match_artist, match_album, match_date, auto, pairs, quality,
 	report, library_album_id, library_tracks, library_format, error, error_detail, import_dir, summary, trash_files, updated_at`
 
 func scanLeftover(row pgx.Row, extra ...any) (*leftoverRow, error) {
 	r := &leftoverRow{}
 	var files, report, summary, trash []byte
-	err := row.Scan(append([]any{&r.ID, &r.Root, &r.Dir, &r.Key, &files, &r.Sig, &r.FileCount, &r.Size, &r.DurationMS, &r.Format, &r.Unreadable,
+	err := row.Scan(append([]any{&r.ID, &r.Root, &r.Dir, &r.Key, &files, &r.Sig, &r.FileCount, &r.Size, &r.DurationMS, &r.Format, &r.BestFormat, &r.Unreadable,
 		&r.Artist, &r.Album, &r.Year, &r.Status, &r.Verdict, &r.LookedUp, &r.Group, &r.Release, &r.MatchArtist, &r.MatchAlbum, &r.MatchDay,
 		&r.Auto, &r.Pairs, &r.Quality, &report, &r.LibraryAlbum, &r.LibraryTracks, &r.LibraryFormat, &r.Error, &r.ErrorDetail,
 		&r.ImportDir, &summary, &trash, &r.UpdatedAt}, extra...)...)
@@ -478,8 +480,10 @@ func (s *Service) classify(ctx context.Context, r *leftoverRow) (classification,
 	case r.Auto && r.Pairs >= lib.count && !lib.unknownFormat && titlesCover(matched, lib.loose) &&
 		(better || (swapClean && r.Format != "" && !release.Better(lib.format, r.Format))):
 		out.verdict = VerdictBetter
-	// Covered: every track of the item is in the library, in this quality or better.
-	case r.Format != "" && len(matched) == r.Pairs && lib.count >= r.Pairs && titlesCover(titles, matched) && !better && !swapClean:
+	// Covered: every track of the item is in the library, and no file is better
+	// than what the library has.
+	case r.Format != "" && r.BestFormat != "" && !release.Better(r.BestFormat, lib.format) &&
+		len(matched) == r.Pairs && lib.count >= r.Pairs && titlesCover(titles, matched) && !swapClean:
 		out.verdict = VerdictDuplicate
 	}
 	return out, nil
@@ -527,11 +531,13 @@ type LeftoverCount struct {
 
 // LeftoverScan is the state of the scan.
 type LeftoverScan struct {
-	Status     string     `json:"status"`
-	Phase      string     `json:"phase"`
-	Done       int        `json:"done"`
-	Total      int        `json:"total"`
-	Busy       int        `json:"busy"`
+	Status string `json:"status"`
+	Phase  string `json:"phase"`
+	Done   int    `json:"done"`
+	Total  int    `json:"total"`
+	Busy   int    `json:"busy"`
+	// BadNames counts folders left out because of names that aren't valid UTF-8.
+	BadNames   int        `json:"badNames"`
 	Error      string     `json:"error"`
 	StartedAt  time.Time  `json:"startedAt"`
 	FinishedAt *time.Time `json:"finishedAt"`
@@ -563,8 +569,8 @@ func (s *Service) Leftovers(ctx context.Context) (LeftoverOverview, error) {
 		o.Counts[k] = LeftoverCount{}
 	}
 	var sc LeftoverScan
-	err := s.pool.QueryRow(ctx, `SELECT status, phase, done, total, busy, error, started_at, finished_at, clients_down FROM leftover_scan WHERE id = 1`).
-		Scan(&sc.Status, &sc.Phase, &sc.Done, &sc.Total, &sc.Busy, &sc.Error, &sc.StartedAt, &sc.FinishedAt, &o.ClientsDown)
+	err := s.pool.QueryRow(ctx, `SELECT status, phase, done, total, busy, bad_names, error, started_at, finished_at, clients_down FROM leftover_scan WHERE id = 1`).
+		Scan(&sc.Status, &sc.Phase, &sc.Done, &sc.Total, &sc.Busy, &sc.BadNames, &sc.Error, &sc.StartedAt, &sc.FinishedAt, &o.ClientsDown)
 	switch {
 	case err == nil:
 		o.Scan = &sc

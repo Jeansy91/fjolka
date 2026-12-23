@@ -19,6 +19,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/importer"
 	"github.com/jeansy91/fjolka/internal/metadata"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
+	"github.com/jeansy91/fjolka/internal/release"
 )
 
 // ---- files in use ------------------------------------------------------------
@@ -228,7 +229,7 @@ func (s *Service) StartLeftoverScan(ctx, base context.Context) error {
 	var seq int64
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO leftover_scan (id, seq, status, started_at) VALUES (1, 1, 'running', $1)
-		ON CONFLICT (id) DO UPDATE SET seq = leftover_scan.seq + 1, status = 'running', phase = 'files', done = 0, total = 0, busy = 0,
+		ON CONFLICT (id) DO UPDATE SET seq = leftover_scan.seq + 1, status = 'running', phase = 'files', done = 0, total = 0, busy = 0, bad_names = 0,
 		       error = '', clients_down = '{}', started_at = $1, finished_at = NULL
 		RETURNING seq`, s.now()).Scan(&seq)
 	if err != nil {
@@ -304,6 +305,7 @@ func (s *Service) scanLeftoverFiles(ctx context.Context, seq int64) error {
 	lib := s.resolvedLibrary()
 	var groups []importer.Group
 	var walked []string
+	badNames := 0
 	for _, root := range roots {
 		skip := []string{lib}
 		for _, other := range roots {
@@ -311,7 +313,10 @@ func (s *Service) scanLeftoverFiles(ctx context.Context, seq int64) error {
 				skip = append(skip, other) // walked on its own
 			}
 		}
-		g, err := importer.FindGroups(ctx, root, importer.GroupOptions{Skip: skip, Now: s.now(), Quiet: orDefault(s.leftovers.quiet, leftoverQuiet)})
+		g, err := importer.FindGroups(ctx, root, importer.GroupOptions{
+			Skip: skip, Now: s.now(), Quiet: orDefault(s.leftovers.quiet, leftoverQuiet),
+			BadName: func(string) { badNames++ },
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -356,11 +361,27 @@ func (s *Service) scanLeftoverFiles(ctx context.Context, seq int64) error {
 		seq, walked, configured); err != nil {
 		return err
 	}
-	_, err = s.pool.Exec(ctx, `UPDATE leftover_scan SET busy = $2 WHERE id = 1 AND seq = $1`, seq, busy)
+	_, err = s.pool.Exec(ctx, `UPDATE leftover_scan SET busy = $2, bad_names = $3 WHERE id = 1 AND seq = $1`, seq, busy, badNames)
 	return err
 }
 
 func itemKey(g importer.Group) string { return g.Root + "\x1f" + g.Dir + "\x1f" + g.Key }
+
+// bestFormat is the best quality of one of the files, "" when one of them
+// has a format without a place in the quality order.
+func bestFormat(files []importer.File) string {
+	best := ""
+	for _, f := range files {
+		format := sourceFormat([]importer.File{f})
+		if format == "" {
+			return ""
+		}
+		if release.Better(format, best) {
+			best = format
+		}
+	}
+	return best
+}
 
 // statFiles records size and time of the files of an item.
 func statFiles(root string, paths []string) ([]leftoverFile, bool) {
@@ -428,17 +449,17 @@ func (s *Service) upsertLeftover(ctx context.Context, seq int64, g importer.Grou
 			verdict, status = VerdictInUse, LeftoverOpen
 		}
 		args := []any{key, g.Root, g.Dir, raw, sig, len(files), size, ms, sourceFormat(src.Files), len(src.Unreadable),
-			g.Artist, g.Album, g.Year, status, verdict, seq, s.now()}
+			g.Artist, g.Album, g.Year, status, verdict, seq, s.now(), bestFormat(src.Files)}
 		if old == nil {
 			_, err = s.pool.Exec(ctx, `
 				INSERT INTO leftover_items (item_key, root, dir, files, sig, file_count, size, duration_ms, format, unreadable, artist, album, year,
-				       status, verdict, seen_scan, created_at, updated_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $17)`, args...)
+				       status, verdict, seen_scan, created_at, updated_at, best_format)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $17, $18)`, args...)
 			return err
 		}
 		_, err = s.pool.Exec(ctx, `
 			UPDATE leftover_items SET root = $2, dir = $3, files = $4, sig = $5, file_count = $6, size = $7, duration_ms = $8, format = $9,
-			       unreadable = $10, artist = $11, album = $12, year = $13, status = $14, verdict = $15, seen_scan = $16, updated_at = $17,
+			       unreadable = $10, artist = $11, album = $12, year = $13, status = $14, verdict = $15, seen_scan = $16, updated_at = $17, best_format = $18,
 			       looked_up = false, release_group_mbid = NULL, release_mbid = NULL, match_artist = '', match_album = '', match_date = '',
 			       auto = false, pairs = 0, quality = 0, report = NULL, library_album_id = NULL, library_tracks = 0, library_format = '',
 			       error = '', error_detail = '', import_dir = '', summary = NULL, retry_at = NULL

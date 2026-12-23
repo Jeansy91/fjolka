@@ -322,6 +322,9 @@
       {#if scan && !scanning && scan.busy > 0}
         <p class="small">{scan.busy === 1 ? m.lo_scan_busy_one() : m.lo_scan_busy({ n: n(scan.busy) })}</p>
       {/if}
+      {#if scan && !scanning && scan.badNames > 0}
+        <p class="small">{scan.badNames === 1 ? m.lo_scan_bad_names_one() : m.lo_scan_bad_names({ n: n(scan.badNames) })}</p>
+      {/if}
       {#if status.clientsDown?.length}
         <p class="small">{m.lo_clients_down({ names: status.clientsDown.join(", ") })}</p>
       {/if}

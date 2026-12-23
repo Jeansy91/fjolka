@@ -111,6 +111,31 @@ func TestFindGroups(t *testing.T) {
 	}
 }
 
+func TestUnfinishedInRootAndBadNames(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"a.flac", "b.flac", "c.flac", "d.flac"} {
+		track(t, root, f, "A", "")
+	}
+	put(t, filepath.Join(root, "a.flac.part"), "x")
+	put(t, filepath.Join(root, "B.!qB"), "x")
+	put(t, filepath.Join(root, "c.mp3.aria2"), "x")
+	put(t, filepath.Join(root, "film.mkv.part"), "x")
+	put(t, filepath.Join(root, "latin", "caf\xe9.flac"), "x")
+	put(t, filepath.Join(root, "latin", "fine.flac"), "x")
+	var bad []string
+	groups, err := FindGroups(context.Background(), root, GroupOptions{BadName: func(dir string) { bad = append(bad, dir) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".: a.flac (busy)", ".: b.flac (busy)", ".: c.flac (busy)", ".: d.flac"}
+	if got := groupList(root, groups); !slices.Equal(got, want) {
+		t.Errorf("groups:\n%s", strings.Join(got, "\n"))
+	}
+	if !slices.Equal(bad, []string{filepath.Join(root, "latin")}) {
+		t.Errorf("bad names: %q", bad)
+	}
+}
+
 func TestSideFiles(t *testing.T) {
 	root := t.TempDir()
 	track(t, root, "album/01.flac", "A", "One")

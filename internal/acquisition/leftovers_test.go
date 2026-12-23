@@ -226,6 +226,34 @@ func TestLeftoverScanVerdicts(t *testing.T) {
 	}
 }
 
+func TestLeftoverMixedFormatsAreNoDuplicate(t *testing.T) {
+	e := newLeftoverEnv(t)
+	ctx := context.Background()
+	e.inLib(t, lBends, ".mp3")
+	dir := filepath.Join(e.dl, "bends")
+	old(t, dir, lBends, ".flac", 3)
+	// Two of the three are no better than the library's.
+	for _, name := range []string{"02 Two", "03 Three"} {
+		if err := os.Remove(filepath.Join(dir, name+".flac")); err != nil {
+			t.Fatal(err)
+		}
+		testaudio.Write(t, filepath.Join(dir, name+".mp3"), map[string]string{"title": "The Bends " + name[3:], "artist": "Radiohead", "album": "The Bends"})
+	}
+	// A folder that can't be listed is counted.
+	putFile(t, filepath.Join(e.dl, "latin", "caf\xe9.flac"), "x")
+	o := e.scanLeft(t)
+	if o.Scan.BadNames != 1 || o.Scan.Busy != 0 {
+		t.Errorf("scan: %+v", o.Scan)
+	}
+	it := e.one(t, "unsure")
+	if it.Format != "mp3" || o.Counts["duplicate"].N != 0 {
+		t.Errorf("item: %+v", it)
+	}
+	if _, _, err := e.svc.TrashLeftovers(ctx, nil, "duplicate"); !errors.Is(err, ErrLeftoverNothing) {
+		t.Errorf("bulk trash: %v", err)
+	}
+}
+
 func TestLeftoverImportFits(t *testing.T) {
 	e := newLeftoverEnv(t)
 	ctx := context.Background()

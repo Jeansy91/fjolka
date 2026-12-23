@@ -487,9 +487,10 @@ it sorted. Migration `0036_leftovers.sql`; the code is in `internal/importer/gro
   downloads folder are grouped by artist and album. A folder with several albums gives one item per album, unless it
   looks like a mix.
 - Left alone: hidden names, `Sample`, `Scans` and the like, `incomplete` and `_UNPACK_*` folders, links, the library,
-  and files whose name is not valid UTF-8 (their folder is skipped).
+  and folders with audio files whose name is not valid UTF-8 (the scan says how many).
 - Albums with unfinished files next to them (`.part`, `.!qB`, `.aria2`, ...) or changed in the last 10 minutes are only
-  counted as busy.
+  counted as busy. Directly in a downloads folder, an unfinished file only holds back the file whose name it extends or
+  whose stem it shares.
 
 Each item is matched to a MusicBrainz release (by the release ID in the tags, else by the tags or the folder name)
 and compared with the library. Nothing is looked up again for files that didn't change.
@@ -498,7 +499,7 @@ and compared with the library. Nothing is looked up again for files that didn't 
 |---------|---------|
 | `fits` | Not in the library, every track has a file |
 | `better` | In the library in a lower quality (or the clean edition), with no more tracks than this |
-| `duplicate` | Every track is in the library already, in this quality or better |
+| `duplicate` | Every track is in the library already, and no file is better than what the library has |
 | `unsure` | An admin should look: tracks missing or left over, poor match, unreadable files, or a partly matching library album |
 | `unknown` | No release found; choose one by searching or pasting a MusicBrainz link |
 | `in_use` | Belongs to a download of Fjolka, or to any torrent of an enabled qBittorrent client (seeding torrents are never moved) |

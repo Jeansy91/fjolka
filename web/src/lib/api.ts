@@ -1236,6 +1236,8 @@ export interface LeftoverScan {
   total: number;
   /** Folders left out because files in them are still changing. */
   busy: number;
+  /** Folders left out because of file names that can't be read (not UTF-8). */
+  badNames: number;
   error?: string;
   startedAt: string;
   finishedAt: string | null;

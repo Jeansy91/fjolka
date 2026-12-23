@@ -1680,6 +1680,8 @@
   "lo_scan_done": "Last searched: {when}",
   "lo_scan_busy": "{n} folders are still changing and were left out.",
   "lo_scan_busy_one": "1 folder is still changing and was left out.",
+  "lo_scan_bad_names": "{n} folders have file names with unreadable characters and were left out. Rename the files and the next scan will find them.",
+  "lo_scan_bad_names_one": "1 folder has file names with unreadable characters and was left out. Rename the files and the next scan will find them.",
   "lo_scan_musicbrainz": "MusicBrainz can't be reached right now. Resume the search later.",
   "lo_scan_error": "Error: {error}",
   "lo_clients_down": "Can't be reached: {names}. So Fjolka can't tell for sure which files are still in use there.",

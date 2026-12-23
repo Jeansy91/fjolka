@@ -43,6 +43,9 @@ type GroupOptions struct {
 	// switches that off.
 	Now   time.Time
 	Quiet time.Duration
+	// BadName, if set, is told of every folder that is left out because the
+	// name of an audio file in it is not valid UTF-8.
+	BadName func(dir string)
 }
 
 var (
@@ -109,8 +112,9 @@ type groupFile struct {
 }
 
 type folderFiles struct {
-	audio      []groupFile
-	unfinished bool
+	audio []groupFile
+	// unfinished are the unfinished files, without their ending, in lower case.
+	unfinished []string
 	// odd: an audio file whose name is not valid UTF-8 (it can't be stored).
 	odd bool
 }
@@ -141,8 +145,8 @@ func FindGroups(ctx context.Context, root string, o GroupOptions) ([]Group, erro
 		for _, e := range entries {
 			name := e.Name()
 			p := filepath.Join(dir, name)
-			if !e.IsDir() && unfinishedExts[strings.ToLower(filepath.Ext(name))] {
-				f.unfinished = true
+			if ext := filepath.Ext(name); !e.IsDir() && unfinishedExts[strings.ToLower(ext)] {
+				f.unfinished = append(f.unfinished, strings.ToLower(strings.TrimSuffix(name, ext)))
 				continue
 			}
 			if strings.HasPrefix(name, ".") {
@@ -182,13 +186,20 @@ func FindGroups(ctx context.Context, root string, o GroupOptions) ([]Group, erro
 		if err := read(dir, &f); err != nil {
 			return err
 		}
+		if f.odd && o.BadName != nil {
+			o.BadName(dir)
+		}
 		if f.odd || len(f.audio) == 0 {
 			return nil
 		}
 		sort.Slice(f.audio, func(i, j int) bool { return naturalLess(f.audio[i].path, f.audio[j].path) })
 		for key, files := range splitFolder(f.audio, dir == root) {
 			g := makeGroup(root, dir, key, files)
-			g.Busy = f.unfinished || (o.Quiet > 0 && o.Now.Sub(g.Newest) < o.Quiet)
+			unfinished := len(f.unfinished) > 0
+			if dir == root { // loose files have nothing to do with each other
+				unfinished = slices.ContainsFunc(files, func(x groupFile) bool { return beingWritten(x.path, f.unfinished) })
+			}
+			g.Busy = unfinished || (o.Quiet > 0 && o.Now.Sub(g.Newest) < o.Quiet)
 			out = append(out, g)
 		}
 		return nil
@@ -203,6 +214,16 @@ func FindGroups(ctx context.Context, root string, o GroupOptions) ([]Group, erro
 		return out[i].Key < out[j].Key
 	})
 	return out, nil
+}
+
+// beingWritten reports whether an unfinished file extends the name of the file
+// ("song.mp3.part") or shares its stem ("song.part", "song.flac.part").
+func beingWritten(path string, unfinished []string) bool {
+	stem := func(s string) string { return strings.TrimSuffix(s, filepath.Ext(s)) }
+	name := strings.ToLower(filepath.Base(path))
+	return slices.ContainsFunc(unfinished, func(u string) bool {
+		return u == name || u == stem(name) || stem(u) == stem(name)
+	})
 }
 
 func readGroupFile(p string, mtime time.Time) groupFile {

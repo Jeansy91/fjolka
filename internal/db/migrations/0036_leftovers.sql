@@ -10,6 +10,8 @@
 --                 trashed, ignored
 --   verdict       fits, better, duplicate, unsure, unknown, in_use or ''
 --   looked_up     MusicBrainz was asked; an unchanged item is not asked again
+--   format, best_format  the worst and the best quality of the files;
+--                 best_format is '' when one file's quality is unknown
 --   auto, pairs, quality  of the matched release
 --   import_dir, summary   what an interrupted import was about to write
 --   trash_files   [{path, size, mtime}] moved to the trash
@@ -24,6 +26,7 @@ CREATE TABLE leftover_items (
     size               bigint NOT NULL DEFAULT 0,
     duration_ms        bigint NOT NULL DEFAULT 0,
     format             text NOT NULL DEFAULT '',
+    best_format        text NOT NULL DEFAULT '',
     unreadable         integer NOT NULL DEFAULT 0,
     artist             text NOT NULL DEFAULT '',
     album              text NOT NULL DEFAULT '',
@@ -69,6 +72,7 @@ CREATE TABLE leftover_scan (
     done         integer NOT NULL DEFAULT 0,
     total        integer NOT NULL DEFAULT 0,
     busy         integer NOT NULL DEFAULT 0,
+    bad_names    integer NOT NULL DEFAULT 0,
     error        text NOT NULL DEFAULT '',
     clients_down text[] NOT NULL DEFAULT '{}',
     started_at   timestamptz NOT NULL DEFAULT now(),
