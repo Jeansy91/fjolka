@@ -58,10 +58,11 @@ type jobs struct {
 
 // connect makes one chain: scan, then matching, then artwork, then artist
 // information. Artist files are read after each scan and again after the artist
-// information, which they are written from.
+// information, which they are written from. A scan started by hand is followed
+// by the same jobs as a periodic one, see afterScan.
 func (j *jobs) connect() {
 	j.artistInfo.OnFinish(j.syncArtistFiles)
-	j.scanner.OnFinish(j.syncArtistFiles)
+	j.scanner.OnFinish(j.afterScan)
 	// The cover check runs after the scan and after the artwork job, which both
 	// can change what covers look like.
 	j.artwork.OnFinish(func(ctx context.Context) {
@@ -97,6 +98,15 @@ func (j *jobs) checkCovers(ctx context.Context) {
 	}
 }
 
+// afterScan starts what follows a scan of the whole library, all in the
+// background: the matcher looks for MusicBrainz IDs, the artist files are read
+// and new and changed covers are checked.
+func (j *jobs) afterScan(ctx context.Context) {
+	j.startMatching(ctx)
+	j.syncArtistFiles(ctx)
+	j.checkCovers(ctx)
+}
+
 // scanDir returns the function that reads one folder again after its files
 // changed, reading unchanged files too if reread is set. The artist files are
 // synced afterwards; with match, matching is started before that.
@@ -117,9 +127,7 @@ func (j *jobs) scanDir(match bool) func(ctx context.Context, dir string, reread 
 	}
 }
 
-// scanLoop scans on start and periodically. After each scan the matcher looks
-// for MusicBrainz IDs, and the artist files are read and new and changed covers
-// checked, all in the background.
+// scanLoop scans on start and periodically, each time followed by afterScan.
 func (j *jobs) scanLoop(ctx context.Context, cfg config.Config) {
 	scan := func() {
 		if err := j.scanner.Run(ctx, false); err != nil {
@@ -128,9 +136,7 @@ func (j *jobs) scanLoop(ctx context.Context, cfg config.Config) {
 			}
 			return
 		}
-		j.startMatching(ctx)
-		j.syncArtistFiles(ctx)
-		j.checkCovers(ctx)
+		j.afterScan(ctx)
 	}
 	if cfg.ScanOnStart {
 		scan()

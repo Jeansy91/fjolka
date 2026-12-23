@@ -247,9 +247,9 @@ func TestConnect(t *testing.T) {
 	f.jobs.connect()
 	f.check(t, "")
 
-	// A scan started by hand only syncs the artist files today.
+	// A scan started by hand is followed by the same jobs as a periodic one.
 	f.scanner.after(named("hook"))
-	f.check(t, "", "artistFiles server")
+	f.check(t, "", "matcher hook", "artistFiles server", "coverCheck hook")
 
 	f.matcher.after(named("hook"))
 	f.check(t, "", "artwork hook")
@@ -276,6 +276,12 @@ func TestStartErrors(t *testing.T) {
 			"matcher", func(f *fakes) *error { return &f.matcher.err },
 			func(f *fakes) { f.jobs.scanLoop(named("loop"), config.Config{ScanOnStart: true}) },
 			[]string{"scan full=false loop", "matcher loop", "artistFiles server", "coverCheck loop"},
+			[]error{metadata.ErrRunning, metadata.ErrOffline}, "metadata matching failed to start",
+		},
+		{
+			"matcher after a scan by hand", func(f *fakes) *error { return &f.matcher.err },
+			func(f *fakes) { f.scanner.after(named("hook")) },
+			[]string{"matcher hook", "artistFiles server", "coverCheck hook"},
 			[]error{metadata.ErrRunning, metadata.ErrOffline}, "metadata matching failed to start",
 		},
 		{

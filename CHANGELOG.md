@@ -68,6 +68,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **The retouch service found no logo on real covers.** Real logos on 300 px covers are small, soft and have no thin inner border line, so the template match and the structure check rejected them. Detection now has a second path that looks for the dark / bright / dark band layout and the regular rhythm of the lettering anywhere in the image. `retouch/tools/evaluate.py` runs the detector over a folder of covers and reports hits, misses and timing.
 - **Downloads with scene file names were not recognized.** Files without a title tag and a name such as `Artist-Title-16BIT-44-KHZ-WEB-FLAC-2024-GROUP.flac` now match their track: artist, album, release details and group are no longer compared with the title.
 - **Covers and artist pictures in use could be deleted.** If the database connection broke while Fjolka collected the files still in use, the clean-up after the artwork or artist information job deleted the rest, including the originals of retouched covers. It now deletes nothing unless the whole list was read.
+- **A scan started by hand did less than the automatic one.** It only read the artist files; now it also starts the MusicBrainz matching and the cover check.
 
 ## [0.3.0] - 2026-12-18
 
