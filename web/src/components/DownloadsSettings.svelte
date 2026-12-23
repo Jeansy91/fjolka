@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings → Downloads (admin): Prowlarr, download clients and quality profiles.
+  // Administration → Downloads (admin): Prowlarr, download clients and quality profiles.
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type ConnectionTest, type DownloadClient, type FormatInfo, type ProwlarrConfig, type QualityProfile } from "../lib/api";
   import { testMessage } from "../lib/downloads";

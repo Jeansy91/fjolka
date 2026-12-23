@@ -566,7 +566,7 @@ export interface ArtworkSettings {
   online: boolean;
 }
 
-export type CoverSource = "local" | "caa" | "apple" | "fanart";
+export type CoverSource = "upload" | "local" | "caa" | "apple" | "fanart";
 
 export interface CoverCandidate {
   id: string;
@@ -574,6 +574,9 @@ export interface CoverCandidate {
   previewUrl: string;
   width?: number;
   height?: number;
+  /** What the stored file will measure when the maximum cover size scales it down. */
+  savedWidth?: number;
+  savedHeight?: number;
   releaseMbid?: string;
   country?: string;
   date?: string;
@@ -683,7 +686,9 @@ export interface CoverFlag {
   width: number;
   height: number;
   format: "jpeg" | "png" | "webp" | "";
-  source: "local" | "embedded" | "online" | "retouch";
+  source: "local" | "embedded" | "online" | "upload" | "retouch";
+  /** Base name of the music folder file the cover comes from (source "local" or "embedded"). */
+  file?: string;
   issues: CoverIssue[];
   error?: string;
   checkedAt: string;
@@ -729,7 +734,12 @@ export interface User {
   playlistBlend: number;
   /** Load new music for the mixes automatically; only has an effect where RequestsInfo.autoFetch is true. */
   discoveryFetch: boolean;
+  /** Revision of the profile picture, part of its URL; 0 when there is none. */
+  avatarRev: number;
 }
+
+/** Where the profile picture of someone with `avatarRev > 0` is. */
+export const avatarUrl = (u: { id: number; avatarRev: number }) => `/api/users/${u.id}/avatar?v=${u.avatarRev}`;
 
 export interface AuthStatus {
   setupRequired: boolean;
@@ -927,10 +937,11 @@ export type WantedDetail =
   | "send_failed"
   | "not_configured"
   | "download_failed"
+  | "trying_next"
   | "upgrade_none"
   | "cancelled";
 
-export type DownloadStatus = "queued" | "downloading" | "completed" | "importing" | "import_blocked" | "failed" | "imported";
+export type DownloadStatus = "queued" | "downloading" | "completed" | "importing" | "import_blocked" | "set_aside" | "failed" | "imported";
 
 /** The current download of a wanted album, as everybody sees it. */
 export interface WantedDownload {
@@ -952,6 +963,8 @@ export interface Download {
   mbid: string;
   album: string;
   artist: string;
+  /** The library album of the release group (imported downloads only). */
+  albumId?: number;
   title?: string;
   indexer?: string;
   protocol: "torrent" | "usenet";
@@ -1245,6 +1258,8 @@ export interface ReleaseSettings {
   checkHours: number;
   autoEps: boolean;
   upgradeLibrary: boolean;
+  /** How many wished albums are searched at the same time (1 to 10). */
+  parallelSearches: number;
 }
 
 export interface UpgradeState {
@@ -1307,12 +1322,13 @@ export function setUnauthorizedHandler(fn: () => void) {
 }
 
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  // Uploads go as they are: a form sets its Content-Type with the boundary, a file (Blob) has its type.
+  const raw = body instanceof FormData || body instanceof Blob;
   const res = await fetch(path, {
     method,
     signal,
-    // A form (file upload) sets its own Content-Type with the boundary.
-    headers: { Accept: "application/json", ...(body !== undefined && !(body instanceof FormData) ? { "Content-Type": "application/json" } : {}) },
-    body: body === undefined || body instanceof FormData ? (body as FormData | undefined) : JSON.stringify(body),
+    headers: { Accept: "application/json", ...(body !== undefined && !raw ? { "Content-Type": "application/json" } : {}) },
+    body: body === undefined || raw ? (body as FormData | Blob | undefined) : JSON.stringify(body),
   });
   if (!res.ok) {
     let message = `${res.status} ${path}`;
@@ -1476,6 +1492,12 @@ export const api = {
     get<CoverCandidates>(`/api/albums/${albumId}/cover/candidates${qs({ source })}`, signal),
   setCover: (albumId: number, pick: { candidate: string } | { source: "local" | "auto" }) =>
     request<{ coverRev: number; hasCover: boolean }>("PUT", `/api/albums/${albumId}/cover`, pick),
+  /** Makes an own picture the cover. Errors carry the code `unsupported_image` or `image_too_large`. */
+  uploadCover: (albumId: number, file: File) => {
+    const form = new FormData();
+    form.set("file", file);
+    return request<{ coverRev: number; hasCover: boolean }>("POST", `/api/albums/${albumId}/cover/upload`, form);
+  },
   retouchStatus: (signal?: AbortSignal) => get<RetouchStatus>("/api/retouch/status", signal),
   startRetouch: () => request<void>("POST", "/api/retouch/run"),
   retouchProposals: (offset: number, limit = 24, signal?: AbortSignal) =>
@@ -1596,6 +1618,8 @@ export const api = {
   login: (username: string, password: string) => request<User>("POST", "/api/auth/login", { username, password }),
   logout: () => request<void>("POST", "/api/auth/logout"),
   updateMe: (displayName: string) => request<User>("PATCH", "/api/me", { displayName }),
+  setAvatar: (image: Blob) => request<User>("PUT", "/api/me/avatar", image),
+  deleteAvatar: () => request<User>("DELETE", "/api/me/avatar"),
   changePassword: (current: string, next: string) =>
     request<void>("POST", "/api/me/password", { current, new: next }),
   appPasswords: () => get<{ items: AppPassword[]; max: number }>("/api/me/app-passwords"),

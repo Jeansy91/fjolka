@@ -208,7 +208,29 @@ func TestCoverArt(t *testing.T) {
 		}
 	}
 	e.fail(CodeMissingParam, "getCoverArt")
-	if res, _ := e.get("getAvatar", nil, "username", "jens"); res.StatusCode != 404 {
-		t.Errorf("getAvatar: %d", res.StatusCode)
+}
+
+func TestGetAvatar(t *testing.T) {
+	e := newEnv(t)
+	missing := func(name string) {
+		t.Helper()
+		res, body := e.get("getAvatar", nil, "username", name)
+		if res.StatusCode != 404 || !strings.Contains(string(body), `code="70"`) {
+			t.Errorf("getAvatar %s: %d %s", name, res.StatusCode, body)
+		}
+	}
+	missing("jens")
+	missing("nobody")
+	e.fail(CodeMissingParam, "getAvatar")
+
+	e.exec(`UPDATE users SET avatar = $1, avatar_rev = 1700000000000 WHERE username_key = 'jens'`, []byte("jpeg bytes"))
+	res, body := e.get("getAvatar", nil, "username", "JENS")
+	if res.StatusCode != 200 || string(body) != "jpeg bytes" || res.Header.Get("Content-Type") != "image/jpeg" || res.Header.Get("ETag") == "" {
+		t.Errorf("getAvatar: %d %q %v", res.StatusCode, body, res.Header)
+	}
+	// Everybody may see every picture.
+	res, body = e.rawAs(e.tokenAuth("anna", e.annaPW), "getAvatar", "username", "jens")
+	if res.StatusCode != 200 || string(body) != "jpeg bytes" {
+		t.Errorf("anna getAvatar: %d %q", res.StatusCode, body)
 	}
 }
