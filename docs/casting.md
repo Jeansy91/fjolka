@@ -51,7 +51,7 @@ another name needs your own receiver. Song title and artist are sent either way.
    console page to the device shows the serial number or reads it aloud. Wait about 15 minutes until the
    status is "Ready for Testing", then restart the device (unplug it). Publishing is not needed for your own
    devices.
-4. In Fjolka, as an admin, enter the ID under Settings, Playback, Chromecast and save.
+4. In Fjolka, as an admin, enter the ID under Administration, Chromecast and save.
 
 While the receiver is unpublished, only the devices registered for it are found. Empty the field to go back
 to the default receiver. The setting applies to everyone on the server; browsers that are already open use it

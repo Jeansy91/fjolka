@@ -1,5 +1,5 @@
 // Whether the optional retouch service is configured and answering. Only
-// admins ask; the album menu and the settings show the controls when it is.
+// admins ask; the album menu and the administration show the controls when it is.
 import { api, type RetouchStatus } from "./api";
 
 class Retouch {

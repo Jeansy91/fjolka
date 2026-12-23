@@ -23,6 +23,7 @@
   import SearchView from "./views/SearchView.svelte";
   import NotFound from "./views/NotFound.svelte";
   import Settings from "./views/Settings.svelte";
+  import Admin from "./views/Admin.svelte";
   import Login from "./views/Login.svelte";
   import { session } from "./lib/session.svelte";
   import { player } from "./lib/player.svelte";
@@ -92,6 +93,8 @@
       <RequestArtist mbid={route.mbid} />
     {:else if route.name === "settings"}
       <Settings section={route.section} />
+    {:else if route.name === "admin" && session.isAdmin}
+      <Admin section={route.section} />
     {:else}
       <NotFound />
     {/if}

@@ -15,7 +15,7 @@
 | `internal/coverfile` | Finds and reads the image the cover endpoint serves for an album (shared by retouch and cover check) |
 | `internal/covercheck` | Cover check job: image heuristics (borders, skew, resolution, upscaling, JPEG quality), review queue |
 | `internal/artistinfo` | Artist biographies and photos: Wikidata, Wikipedia, fanart.tv, the job |
-| `internal/listenbrainz` | ListenBrainz client: similar artists (labs API), top recordings (rate limit, retries) |
+| `internal/listenbrainz` | ListenBrainz client: similar artists (labs API), play counts of recordings (rate limit, retries) |
 | `internal/lastfm` | Last.fm client: similar artists and tracks (needs an API key) |
 | `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
 | `internal/discovery` | Radio engine: candidates, scoring by discovery range, sequencing, reasons; radio stations; daily mixes; fresh finds |
@@ -95,13 +95,13 @@ cd web && npm install && npm run dev
 | `FJOLKA_IMPORT_MAX_UPLOAD` | `200M` | Largest export (YouTube Takeout ZIP) a person may upload to the playlist import |
 | `FJOLKA_WIKIDATA_URL` | `https://www.wikidata.org` | Wikidata, for artist information (follows `FJOLKA_METADATA_ONLINE`) |
 | `FJOLKA_WIKIPEDIA_URL` | `https://{lang}.wikipedia.org` | Wikipedia; `{lang}` becomes `de` or `en` |
-| `FJOLKA_LISTENBRAINZ_URL` | `https://api.listenbrainz.org` | ListenBrainz API (top recordings; follows `FJOLKA_METADATA_ONLINE`) |
+| `FJOLKA_LISTENBRAINZ_URL` | `https://api.listenbrainz.org` | ListenBrainz API (play counts of recordings; follows `FJOLKA_METADATA_ONLINE`) |
 | `FJOLKA_LISTENBRAINZ_LABS_URL` | `https://labs.api.listenbrainz.org` | ListenBrainz labs API (similar artists) |
 | `FJOLKA_LISTENBRAINZ_TOKEN` | unset | Optional ListenBrainz user token, sent as `Authorization: Token <t>` |
 | `FJOLKA_LASTFM_URL` | `https://ws.audioscrobbler.com/2.0/` | Last.fm API |
-| `FJOLKA_LASTFM_KEY` | unset | Last.fm API key; an admin can also store one in Settings (that one wins). Without a key Last.fm is skipped |
+| `FJOLKA_LASTFM_KEY` | unset | Last.fm API key; an admin can also store one in the administration (that one wins). Without a key Last.fm is skipped |
 
-Prowlarr and the download clients have no environment variables: an admin enters them under Settings, Downloads.
+Prowlarr and the download clients have no environment variables: an admin enters them under Administration, Downloads.
 Tests of the acquisition package use fake Prowlarr, qBittorrent and SABnzbd servers (`httptest`) and a fake MusicBrainz that can list more release groups (`fakeMB.addGroup`) to test new releases; the release job, `RunRadar` and the weekly lists are driven by calling `releasePass`, `BuildRadar` and `BuildWeekly` directly, with the clock set through `Options.Now`. Tests that wipe the database must not share one with another running test process.
 
 ## Tests
@@ -193,7 +193,7 @@ albums also `releaseGroupMbid`.
 
 Libraries rarely have MusicBrainz IDs (MBIDs) on every file. A background job fills in
 what the tags don't provide, so MBIDs can be the stable identity for covers, bios and
-discovery. It runs after every scan and on demand (Settings → Library), one run at a time,
+discovery. It runs after every scan and on demand (Administration → Library), one run at a time,
 and stops on shutdown. Progress is logged and shown in the web app.
 
 For each album without a release ID it searches MusicBrainz by title and album artist and
@@ -238,7 +238,7 @@ MusicBrainz IDs to MusicBrainz, the Cover Art Archive (which redirects images to
 `*.archive.org`) and, with a key, fanart.tv, so it follows `FJOLKA_METADATA_ONLINE`.
 Behind a restrictive proxy these hosts must be reachable.
 
-**Preference** (Settings → Library, admin, stored in the `settings` table):
+**Preference** (Administration → Library, admin, stored in the `settings` table):
 
 - `clean` (default): use an online cover when one is marked clean; otherwise keep the local
   cover; otherwise take the best online cover.
@@ -508,13 +508,16 @@ in the library; sources `lastfm` and `local`), `track_similarity_checked` (when 
 about a track), `track_popularity` (ListenBrainz listener and listen counts per track, by recording
 MBID) and `artists.similarity_checked_at`. Rows of one source are replaced as a whole.
 
-**Job.** Runs 3 minutes after start, every 6 hours and from Settings → Library → Discovery. For every
+**Job.** Runs 3 minutes after start, every 6 hours and from Administration → Library → Discovery. For every
 library artist (not "Various Artists") that is due, i.e. never checked or not for 30 days, never
-checked first: ListenBrainz similar artists and top recordings (artists with a MusicBrainz ID),
-Last.fm `artist.getSimilar` (with a key; by MBID, falling back to the name). Then Last.fm
+checked first: ListenBrainz similar artists (artists with a MusicBrainz ID) and the play counts of
+their recordings in the library (those with a recording MBID; no token needed), Last.fm
+`artist.getSimilar` (with a key; by MBID, falling back to the name). Then Last.fm
 `track.getSimilar` for up to 200 tracks per run that someone played at least 3 times (skips don't
 count) or liked, matched to library tracks by recording MBID or folded artist and title. A failed
-request leaves the old rows and the artist due; five failures in a row stop the online part. With
+request leaves the old rows and the artist due; five failures in a row stop the online part. One
+exception: if ListenBrainz refuses the play counts with 401 or 403, the similar artists are stored
+all the same, one warning is logged and play counts are skipped for the rest of the run. With
 `FJOLKA_METADATA_ONLINE=false` only the local source runs.
 
 **ListenBrainz parsing.** The labs answer is not documented and was not checked against the live
@@ -585,6 +588,9 @@ After 10 failed logins within 15 minutes per IP or per username, logins are refu
 | `POST /api/auth/login`, `POST /api/auth/logout` | |
 | `GET /api/me`, `PATCH /api/me`, `POST /api/me/password` | Own profile and password; `PATCH` takes `displayName`, `discoveryRange` (0..4, stored per profile, default 2) and `discoveryFetch` (bool, default true: load new music for the mixes, only for people without request limits) |
 | `GET/POST /api/users`, `PATCH/DELETE /api/users/{id}` | Admin: manage accounts |
+| `PUT /api/me/avatar` | Own profile picture: the raw image as body, JPEG or PNG, square, 64–1024 px a side, at most 2 MB (413; 400 for wrong dimensions, 415 for other formats). It is always re-encoded as JPEG (drops EXIF/GPS; transparency turns white). Answers the user |
+| `DELETE /api/me/avatar` | Removes the picture (fine without one); answers the user |
+| `GET /api/users/{id}/avatar?v=` | A person's picture as JPEG, for anyone signed in (404 without one), with an ETag; `v` is `avatarRev` from the user (0 = no picture) and makes the answer cacheable for good |
 
 ### Plays and likes
 

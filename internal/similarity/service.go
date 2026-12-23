@@ -303,10 +303,10 @@ func (s *Service) runOnline(ctx context.Context, lfKey string) error {
 	}
 	s.log.Info("similarity job started", "artists", len(artists), "tracks", len(tracks))
 
-	fails := 0
+	fails, noPop := 0, false
 	for _, a := range artists {
 		s.setCurrent(a.name)
-		err := s.processArtist(ctx, a, lfKey)
+		err := s.processArtist(ctx, a, lfKey, &noPop)
 		s.processed.Add(1)
 		if err == nil {
 			fails = 0

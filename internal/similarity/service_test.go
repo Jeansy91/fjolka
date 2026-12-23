@@ -1,9 +1,14 @@
 package similarity
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -21,12 +26,13 @@ func TestRunStoresSimilarArtistsAndPopularity(t *testing.T) {
 	e.artist(t, "Various Artists", "")
 	army := e.track(t, bjork, "Army of Me", mbArmy)
 	e.track(t, bjork, "Hunter", "")
+	e.track(t, bjork, "Army of Me (again)", mbArmy)
+	e.track(t, bjork, "Unknown", mbKarma)
 
 	e.similar[mbBjork] = `[{"type":"dataset","data":[` + lbRow(mbBjork, "Björk", 9999) + `,` + lbRow(mbRadiohead, "Radiohead", 300) + `,` +
 		lbRow(mbSigurRos, "Sigur Rós", 600) + `]}]`
 	e.similar[mbRadiohead] = `{"data":[` + lbRow(mbBjork, "Björk", 40) + `]}`
-	e.top[mbBjork] = fmt.Sprintf(`[{"recording_mbid":%q,"recording_name":"Army of Me","total_listen_count":123456,"total_user_count":7890},
-		{"recording_mbid":"00000000-0000-4000-8000-000000000000","recording_name":"Unknown","total_listen_count":5,"total_user_count":1}]`, mbArmy)
+	e.pop[mbArmy] = [2]int{123456, 7890}
 	e.lfArtists[mbBjork] = `{"similarartists":{"artist":[{"name":"Portishead","mbid":"","match":"0.8"},{"name":"Sigur Rós","mbid":"` + mbSigurRos + `","match":"1"},
 		{"name":"Björk","mbid":"` + mbBjork + `","match":"1"}]}}`
 	e.lfArtists["Portishead"] = `{"similarartists":{"artist":[{"name":"Björk","mbid":"","match":"0.5"}]}}`
@@ -58,6 +64,11 @@ func TestRunStoresSimilarArtistsAndPopularity(t *testing.T) {
 		t.Errorf("listenbrainz similar requests: %d", n)
 	}
 
+	// Only artists with recording IDs are asked about, each ID once.
+	if len(e.popAsked) != 1 || !slices.Equal(e.popAsked[0], []string{mbArmy, mbKarma}) {
+		t.Errorf("popularity requests: %v", e.popAsked)
+	}
+
 	var listeners int
 	var listens int64
 	if err := e.pool.QueryRow(ctx, `SELECT listeners, listens FROM track_popularity WHERE track_id = $1`, army).Scan(&listeners, &listens); err != nil ||
@@ -66,7 +77,7 @@ func TestRunStoresSimilarArtistsAndPopularity(t *testing.T) {
 	}
 	var pops int
 	_ = e.pool.QueryRow(ctx, `SELECT count(*) FROM track_popularity`).Scan(&pops)
-	if pops != 1 {
+	if pops != 2 { // both tracks of the recording; none for the unknown one
 		t.Errorf("popular tracks: %d", pops)
 	}
 
@@ -75,7 +86,7 @@ func TestRunStoresSimilarArtistsAndPopularity(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Various Artists is not counted.
-	if c := st.Counts; c.ArtistsTotal != 3 || c.ArtistsChecked != 3 || c.ArtistEdges != 6 || c.PopularTracks != 1 {
+	if c := st.Counts; c.ArtistsTotal != 3 || c.ArtistsChecked != 3 || c.ArtistEdges != 6 || c.PopularTracks != 2 {
 		t.Errorf("counts: %+v", c)
 	}
 	if !st.Online || !st.Lastfm || st.Running || st.FinishedAt == nil || st.Processed != 3 || st.Failed != 0 || st.Error != "" {
@@ -143,6 +154,66 @@ func TestFailureKeepsOldDataAndArtistDue(t *testing.T) {
 	}
 	if e.count("lf-artist") != 0 {
 		t.Error("Last.fm used without a key")
+	}
+}
+
+func TestPopularityUnauthorized(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "", true)
+	var logs bytes.Buffer
+	e.svc.log = slog.New(slog.NewTextHandler(&logs, nil))
+	var ids []int64
+	for i := range maxFailures + 2 {
+		mbid := fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1)
+		id := e.artist(t, fmt.Sprintf("Artist %d", i), mbid)
+		e.track(t, id, "Song", fmt.Sprintf("10000000-0000-4000-8000-%012d", i+1))
+		e.similar[mbid] = `[` + lbRow(mbRadiohead, "Radiohead", 5) + `]`
+		ids = append(ids, id)
+	}
+	e.popStatus = http.StatusUnauthorized
+
+	for run := 1; run <= 2; run++ {
+		if err := e.svc.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range ids {
+			if rows := e.rows(t, id, SourceListenBrainz); len(rows) != 1 {
+				t.Errorf("run %d, artist %d: %+v", run, id, rows)
+			}
+		}
+		st, err := e.svc.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Counts.ArtistsChecked != len(ids) || st.Failed != 0 || st.Error != "" {
+			t.Errorf("run %d status: %+v", run, st)
+		}
+		// Asked once, and warned once, per run.
+		if n := e.count("lb-pop"); n != run {
+			t.Errorf("run %d popularity requests: %d", run, n)
+		}
+		if n := strings.Count(logs.String(), "level=WARN"); n != run {
+			t.Errorf("run %d warnings: %d", run, n)
+		}
+		if _, err := e.pool.Exec(ctx, `UPDATE artists SET similarity_checked_at = now() - interval '31 days'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPopularityFailureKeepsArtistDue(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "", true)
+	bjork := e.artist(t, "Björk", mbBjork)
+	e.track(t, bjork, "Army of Me", mbArmy)
+	e.similar[mbBjork] = `[` + lbRow(mbRadiohead, "Radiohead", 5) + `]`
+	e.popStatus = http.StatusBadRequest
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := e.svc.Status(ctx)
+	if st.Failed != 1 || st.Counts.ArtistsChecked != 0 || st.Counts.ArtistEdges != 0 {
+		t.Errorf("status: %+v", st)
 	}
 }
 

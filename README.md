@@ -154,7 +154,7 @@ volumes:
 ```
 
 Then run `docker compose up -d`. The first start downloads the model (about 200 MB). When
-Settings, Parental Advisory logos shows "ready", press "Check library". Fjolka has the same
+Administration, Library, Parental Advisory logos shows "ready", press "Check library". Fjolka has the same
 steps as a guide in that card. Do not publish the service's port: it has no authentication.
 
 With the `compose.yaml` of this repository the service is already defined in the profile
