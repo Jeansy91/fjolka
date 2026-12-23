@@ -178,7 +178,7 @@ func caaCandidate(im Image, rel musicbrainz.Release, q Query) Candidate {
 		nominalWidth: im.Width, smallURL: im.Small,
 		ReleaseMBID: rel.ID, Country: rel.Country, Date: rel.Date, Disambiguation: rel.Disambiguation, Status: rel.Status,
 		Comment: im.Comment, Approved: im.Approved,
-		Clean: CleanOf(rel.Disambiguation, im.Comment), Mine: rel.ID != "" && strings.EqualFold(rel.ID, q.Release),
+		Clean: LogoOf(rel.Disambiguation, im.Comment), edited: editedOf(rel.Disambiguation, im.Comment), Mine: rel.ID != "" && strings.EqualFold(rel.ID, q.Release),
 	}
 }
 
@@ -228,8 +228,8 @@ func (f *Finder) maxReleases() int {
 }
 
 // pickReleases chooses the releases to ask the Cover Art Archive about: those
-// with a front image, ranked like candidates would be (clean marked first,
-// the album's own release, official, earliest), at most n.
+// with a front image, ranked like candidates would be (no logo first, clean
+// editions, the album's own release, official, earliest), at most n.
 func pickReleases(rels []musicbrainz.Release, mine string, n int) []musicbrainz.Release {
 	var items []Candidate
 	byID := map[string]musicbrainz.Release{}
@@ -239,7 +239,7 @@ func pickReleases(rels []musicbrainz.Release, mine string, n int) []musicbrainz.
 		}
 		byID[r.ID] = r
 		items = append(items, Candidate{
-			ID: r.ID, Status: r.Status, Date: r.Date, Clean: CleanStatus(r.Disambiguation),
+			ID: r.ID, Status: r.Status, Date: r.Date, Clean: LogoStatus(r.Disambiguation), edited: editedOf(r.Disambiguation, ""),
 			Mine: strings.EqualFold(r.ID, mine),
 		})
 	}

@@ -35,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **"Clean" covers were confused with clean editions.** A wanted cover is one without the Parental Advisory logo, but Fjolka judged it by the edition of the release: the cover check flagged pictures without any logo as "explicit edition", and the picker labelled covers "Clean" or "Explicit" by their audio. Only what is said about the logo counts now. The cover check no longer reports the edition, the old marks are forgotten (migration `0035`; retouched covers keep theirs), and an online cover already in use stays. The playlist import no longer reads the cover's mark as the edition of a song.
 - **Similar artists stopped loading.** ListenBrainz now wants a token for its list of an artist's popular songs, and Fjolka threw away the similar artists along with it, then gave up after five artists. It now asks for the play counts of the songs in your own library instead, which needs no token.
 - **Small `Folder.jpg` files replaced larger covers.** Windows Media Player leaves hidden 200x200 images in album folders, and Fjolka used them although the songs hold a larger cover. A folder image below 500 px now only wins if nothing larger is embedded or in the folder. The first scan after the update looks at the affected albums again (migration `0032`); no music file is changed.
 - **Albums missing in the US store had no Apple Music cover,** and compilations were not found when a store credits "Various Artists" in its own language.

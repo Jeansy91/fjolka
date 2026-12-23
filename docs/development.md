@@ -11,7 +11,7 @@
 | `internal/auth` | Accounts, password hashing, sessions |
 | `internal/musicbrainz` | MusicBrainz web service client (rate limit, retries) |
 | `internal/metadata` | Matching job that fills in MusicBrainz IDs |
-| `internal/artwork` | Online cover art: Cover Art Archive, fanart.tv, clean-first ranking, cover job |
+| `internal/artwork` | Online cover art: Cover Art Archive, fanart.tv, logo-free-first ranking, cover job |
 | `internal/coverfile` | Finds and reads the image the cover endpoint serves for an album (shared by retouch and cover check) |
 | `internal/covercheck` | Cover check job: image heuristics (borders, skew, resolution, upscaling, JPEG quality), review queue |
 | `internal/artistinfo` | Artist biographies and photos: Wikidata, Wikipedia, fanart.tv, the job |
@@ -240,8 +240,11 @@ Behind a restrictive proxy these hosts must be reachable.
 
 **Preference** (Administration → Library, admin, stored in the `settings` table):
 
-- `clean` (default): use an online cover when one is marked clean; otherwise keep the local
-  cover; otherwise take the best online cover.
+- `clean` (default): use an online cover known to have no Parental Advisory logo; otherwise
+  keep the online cover the job chose before, if it is still offered and not known to have
+  the logo (so a later look doesn't bring back a local cover with the logo); otherwise keep
+  the local cover; otherwise take the best online cover. "Clean" is about the picture only,
+  never about the edition of the audio.
 - `fill`: local covers win; online covers only for albums without one.
 - `local`: never go online.
 
@@ -251,7 +254,7 @@ chooses "Automatic" again.
 
 **Job.** After matching (scan, then match, then artwork; also `POST /api/artwork/run`) the job
 handles albums with a release group that were never checked, and, under `clean`, albums
-without a clean cover that were checked more than 30 days ago. For each it lists the
+without a cover known to be logo-free that were checked more than 30 days ago. For each it lists the
 releases of the release group at MusicBrainz (shared rate limit), asks the Cover Art Archive
 for the front images of the best-ranked 12 releases one after another, adds fanart.tv
 covers (`/v3/music/albums/<release-group>`, only with a key), ranks them and decides by the
@@ -259,26 +262,29 @@ preference. The 1200 px image (else 500 px, else the original) is downloaded to
 `$FJOLKA_CACHE_DIR/artwork/<content hash>.<ext>`; unused files are removed after a run.
 A failed lookup leaves the album due; five failures in a row end the run.
 
-**Clean ranking** (`artwork.Rank`, a pure function). Candidates are ordered by, in this order:
+**Ranking** (`artwork.Rank`, a pure function). Candidates are ordered by, in this order:
 
-1. clean edition, then unknown, then explicit edition. Clean means the release
-   disambiguation or the image comment contains a whole word or phrase such as "clean",
-   "edited", "censored", "no content warning", "without parental advisory", "non-explicit"
-   (and German, French, Spanish, Italian, Dutch equivalents). Explicit means "explicit",
-   "with content warning", "parental advisory", or an upper-case "PA" in an image comment. Negated
-   phrases count as clean; contradicting text counts as unknown. An image comment overrides
-   the release's disambiguation.
-2. an image of the release the album is already matched to
-3. official releases
-4. approved images
-5. larger images (1000 px and more count the same)
-6. fanart.tv: more likes
-7. earlier release date
-8. Cover Art Archive before fanart.tv, then by ID
+1. known to have no Parental Advisory logo, then unknown, then known to have one. Only text
+   about the logo in the release disambiguation or the image comment counts: "parental
+   advisory", "advisory logo" (label, sticker) and an upper-case "PA"; negated ("no",
+   "without", "ohne", "sans", "sin", "senza", "zonder") it means there is none. Words such as
+   "clean", "edited", "censored", "explicit" or "content warning" say nothing about the
+   picture. Contradicting text counts as unknown. An image comment overrides the release's
+   disambiguation.
+2. images of a clean or edited edition (`edition.OfDisambiguation`, or Apple's "cleaned"),
+   which usually are printed without the logo. This is only a tie-break: it is not exposed,
+   stored or counted and replaces no local cover. An explicit edition gets no penalty.
+3. an image of the release the album is already matched to
+4. official releases
+5. approved images
+6. larger images (1000 px and more count the same)
+7. fanart.tv: more likes
+8. earlier release date
+9. Cover Art Archive before fanart.tv, then by ID
 
-fanart.tv covers have no release information, so they are neutral (clean unknown) and rank
+fanart.tv covers have no release information, so they are neutral (logo unknown) and rank
 after Cover Art Archive images of the same tier. Releases are pre-ranked the same way to
-choose the 12 to ask about, so clean editions are always among them.
+choose the 12 to ask about, so logo-free images and clean editions are always among them.
 
 **Apple Music** (picker only, `FJOLKA_APPLE_MUSIC`) is searched by artist and album title in
 the stores of `FJOLKA_APPLE_MUSIC_COUNTRY`, one after another until one has the album. The
@@ -295,7 +301,8 @@ online lookups nor a MusicBrainz match.
 **Storage.** `albums.art_source` (`local`, `caa`, `fanart`, `apple`, `upload`, `retouch`,
 null = undecided), `art_manual`,
 `art_path` (file in the artwork cache), `art_url`, `art_release_mbid`, `art_clean`
-(true, false, null = unknown), `art_checked_at` and `art_rev`. `art_rev` grows whenever the
+(true = the image is known to have no Parental Advisory logo, false = it is known to have one,
+null = unknown), `art_checked_at` and `art_rev`. `art_rev` grows whenever the
 stored image changes; the web app puts it in the cover URL (`?v=`).
 
 **Candidates.** `GET /api/albums/{id}/cover/candidates` returns `{mode, online, fanart,
@@ -305,9 +312,10 @@ asks one source (`upload` lists the uploaded cover while it is in use). Each can
 `width`/`height` when known (read from the image itself; the Cover Art Archive's thumbnail
 names don't tell), `savedWidth`/`savedHeight` when the maximum cover size will scale it down,
 release `country` (for Apple Music the store), `date`, `disambiguation`, `status`, the image
-`comment`, `clean` (true, false, null), `current`. The list is cached for ten minutes per
+`comment`, `clean` (true = no Parental Advisory logo, false = with it, null = unknown),
+`current`. The list is cached for ten minutes per
 album (a listing with unknown sizes is asked again after one) and ordered: the uploaded
-cover, clean ones, the local cover, unknown, explicit.
+cover, logo-free ones, the local cover, unknown, those with the logo.
 
 ### Artist biographies and photos
 
