@@ -26,6 +26,9 @@ func appendString(b []byte, field int, s string) []byte {
 
 // encode returns the frame of a message, length included.
 func encode(m message) ([]byte, error) {
+	if len(m.Payload) > maxFrame {
+		return nil, errFrame
+	}
 	b := make([]byte, 4, 64+len(m.Payload))
 	b = append(b, 1<<3, 0) // protocol_version CASTV2_1_0
 	b = appendString(b, 2, m.Source)
