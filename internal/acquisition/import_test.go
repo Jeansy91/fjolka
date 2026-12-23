@@ -643,8 +643,7 @@ func TestImportAfterACrash(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(album, fmt.Sprintf(".fjolka-%d-02 Paranoid Android.flac", id)), []byte("half"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	placed := `{"files":3,"tagsCleaned":0,"placed":["Radiohead/OK Computer (1997)/01 Airbag.flac","Radiohead/OK Computer (1997)/02 Paranoid Android.flac","Radiohead/OK Computer (1997)/03 Karma Police.flac"]}`
-	e.exec(t, `UPDATE downloads SET status = 'importing', import_dir = $2, import_summary = $3::jsonb WHERE id = $1`, id, album, placed)
+	e.recorded(t, id, "01 Airbag.flac")
 	e.svc.resetImports(ctx) // what Run does at start
 	e.run(t)
 	if st, code := e.status(t, id); st != "imported" {

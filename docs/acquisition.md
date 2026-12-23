@@ -448,8 +448,12 @@ Copied torrents are never removed.
 
 ### Safe against crashes
 
-A download being imported is `importing`; at start it goes back to `completed`. The folder of an import is stored
-(`import_dir`); a repeated run replaces its own files there and removes leftovers of temporary names, but never files it doesn't own.
+A download being imported is `importing`; at start it goes back to `completed`. The folder and the planned files of an import
+are stored (`import_dir`, `import_summary`), and right before the files get their names, the size and modification time of each.
+A repeated run (also "Check again") replaces only files that match this record, so only its own, and removes leftovers of temporary
+names. Files with the same names that it didn't write, or that were changed since, are treated as somebody else's
+(`target_exists`, or an upgrade moves them to its backup). The same goes for the files of an import interrupted under an earlier
+version of Fjolka, which recorded none of this: if such an import is blocked because of its own half-finished files, remove them by hand.
 When a move deleted its source before the crash, the import is finished from what is in the library. Temporary problems
 (MusicBrainz not answering, library missing or not writable) don't block: the download stays `completed` with
 `error` set (`musicbrainz_unavailable`, `library_missing`, `library_not_writable`) and is tried again after 10 or 2 minutes.
@@ -619,11 +623,11 @@ together) is refused with `fewer_tracks` (detail `14>12`), also for a release an
 
 1. The download must be better than the library copy (`not_better` blocks it for review), unless an admin picked the release by hand ("Trotzdem laden"). The old files must all be below the library folder (`upgrade_unsafe`).
 2. New names come from the same template. A target that exists and isn't one of the old files still blocks (`target_exists`). Old files that sit exactly where a new file goes are **moved to a hidden backup folder** `.fjolka-backup-<id>` in the library (the same file system, so a rename), then the new files are written and renamed into place as for any import.
-3. When writing fails, files this run created are removed and **everything is moved back**; the download is blocked with `write_failed`. Nothing is deleted on failure.
+3. When writing fails, the files the import placed are removed and **everything is moved back**; the download is blocked with `write_failed` (or `target_exists`). Files of others are neither removed nor overwritten; an old file whose place was taken meanwhile stays in the backup. After a complete rollback the stored plan is forgotten, so the next attempt runs all checks again. (Only when a repeated run fails after all files had been placed before, the new files stay and the backup is kept.)
 4. After a successful write the scanner reads the new album, then **plays, likes, ratings, bookmarks, playlist entries and album ratings move** from the old tracks to the new ones (same disc and track number, else same title), the remaining old files are moved to the backup, the folders are scanned again so the old tracks leave the database, empty folders go, then cover and lyrics as usual, and only then the **backup folder is deleted**. If moving the old files fails, the backup stays.
 5. The activity list shows "Upgrade: MP3 320 → FLAC".
 
-Limits: a crash between moving the old files and finishing leaves them in `.fjolka-backup-<id>` (hidden, ignored by the scanner); the repeated import then completes, but an import that is discarded afterwards leaves the backup in place for you to move back by hand. `.lrc` files of the old files are left alone (a new file with the same name stem uses it).
+Limits: a crash between moving the old files and finishing leaves them in `.fjolka-backup-<id>` (hidden, ignored by the scanner). The repeated import finds them there, goes on, and at the end deletes the backup or, when it fails, moves the files back. A file is never overwritten inside the backup; a second one of the same name goes to `.again-<n>` there. If the repeated import is discarded, or the library was scanned in between and no longer lists any old file of the album, the backup stays in place for you to move back or delete by hand. `.lrc` files of the old files are left alone (a new file with the same name stem uses it).
 Tracks matched by title or number can be wrong for editions with different track orders; plays and likes then follow the position.
 
 ## Release radar

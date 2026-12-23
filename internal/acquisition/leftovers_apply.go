@@ -37,8 +37,9 @@ func (s *Service) readSource(j importJob, local string) (importer.Source, error)
 	return src, err
 }
 
-// savePlan records what an import is about to write, so a repeated run may
-// replace exactly these files. Leftover jobs have a negative ID.
+// savePlan stores what an import is about to write and the record of what it
+// wrote (see import_record.go); an empty dir and nil summary forget both.
+// Leftover jobs have a negative ID.
 func (s *Service) savePlan(ctx context.Context, id int64, albumDir string, summary []byte) error {
 	if id < 0 {
 		_, err := s.pool.Exec(ctx, `UPDATE leftover_items SET import_dir = $2, summary = $3 WHERE id = $1`, -id, albumDir, summary)
@@ -810,6 +811,7 @@ func (s *Service) importLeftover(ctx context.Context, id int64) error {
 		ID: -id, MBID: it.Group, Forced: it.Release, Manual: true, Protocol: protocolFolder, ClientPath: it.Dir, Files: files,
 		Upgrade: len(c.lib.tracks) > 0 && !c.lib.conflict, Title: filepath.Base(it.Dir) + " " + it.Album,
 		Album: it.MatchAlbum, Artist: it.MatchArtist, ImportDir: it.ImportDir, Placed: it.Placed,
+		Tracked: it.Tracked, Written: it.Written, Complete: it.Complete,
 	}
 	out := s.runImport(ctx, j)
 	switch {
@@ -838,12 +840,6 @@ func (s *Service) importLeftover(ctx context.Context, id int64) error {
 		detail := ""
 		if len(out.blocked.Reasons) > 0 {
 			detail = out.blocked.Reasons[0].Code
-		}
-		// Only a failed write leaves files a repeated run may replace.
-		if !slices.ContainsFunc(out.blocked.Reasons, func(r Reason) bool { return r.Code == ReasonWriteFailed }) {
-			if _, err := s.pool.Exec(fctx, `UPDATE leftover_items SET import_dir = '', summary = NULL WHERE id = $1`, id); err != nil {
-				return err
-			}
 		}
 		s.log.Warn("leftover import needs a decision", "album", j.Album, "artist", j.Artist, "reason", detail)
 		return s.itemError(fctx, id, LeftoverOpen, "", "")

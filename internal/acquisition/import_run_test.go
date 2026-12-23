@@ -309,8 +309,7 @@ func TestImportResumesAnUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.exec(t, `UPDATE albums SET release_group_mbid = $1`, okcMBID)
-	e.exec(t, `UPDATE downloads SET status = 'importing', import_dir = $2, import_summary = $3::jsonb WHERE id = $1`, id, album,
-		`{"files":3,"placed":["Radiohead/OK Computer (1997)/01 Airbag.flac"]}`)
+	e.recorded(t, id, okcNames[0])
 	e.svc.resetImports(ctx)
 	e.run(t)
 	if st, code := e.status(t, id); st != "imported" {

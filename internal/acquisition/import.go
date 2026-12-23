@@ -173,6 +173,11 @@ type importJob struct {
 	// Placed are the files (below the library, with "/") an earlier run of
 	// this import planned to write.
 	Placed []string
+	// Tracked, Written and Complete are the earlier run's record, see
+	// import_record.go.
+	Tracked  bool
+	Written  map[string][]fileID
+	Complete bool
 	// Upgrade: the album is in the library and the files replace it.
 	Upgrade bool
 	// Title is the title of the release that was downloaded.
@@ -230,7 +235,7 @@ func (s *Service) importNext(ctx context.Context) (bool, error) {
 	if len(rawSummary) > 0 {
 		var prev ImportSummary
 		if json.Unmarshal(rawSummary, &prev) == nil {
-			j.Placed = prev.Placed
+			j.Placed, j.Tracked, j.Written, j.Complete = prev.Placed, prev.Tracked, prev.Written, prev.Complete
 		}
 	}
 	if err := s.pool.QueryRow(ctx, `SELECT title, artist_name, upgrade FROM wanted_albums WHERE release_group_mbid = $1`, j.MBID).Scan(&j.Album, &j.Artist, &j.Upgrade); err != nil {

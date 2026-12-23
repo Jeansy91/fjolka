@@ -87,6 +87,7 @@ func scanDownloadWith(row pgx.Row, extra ...any) (Download, error) {
 			d.Summary = nil
 		} else {
 			d.Summary.Placed = nil
+			d.Summary.done()
 		}
 	}
 	d.FormatLabel = release.Label(d.Format)

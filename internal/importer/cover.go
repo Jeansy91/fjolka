@@ -53,6 +53,9 @@ type CoverPlan struct {
 	Folder string
 	// Embed lists the audio files that get the cover as their only picture.
 	Embed []string
+	// BeforeReplace, when set, is asked before the audio file path is replaced
+	// by tmp, its copy with the cover. An error leaves the file as it is.
+	BeforeReplace func(path, tmp string) error
 }
 
 // Empty reports whether the plan changes nothing.
@@ -182,7 +185,7 @@ func ApplyCover(ctx context.Context, p CoverPlan, enc Encoder, id int64) (CoverR
 			if ctx.Err() != nil {
 				break
 			}
-			changed, err := embedCover(f, emb, id)
+			changed, err := embedCover(f, emb, id, p.BeforeReplace)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("embed cover in %s: %w", filepath.Base(f), err))
 				continue
@@ -232,7 +235,7 @@ func writeFileAtomic(path string, data []byte, id int64) error {
 
 // embedCover makes img the only picture of the audio file. It reports whether
 // the file changed; one that carries exactly this picture already is left alone.
-func embedCover(path string, img []byte, id int64) (bool, error) {
+func embedCover(path string, img []byte, id int64, beforeReplace func(path, tmp string) error) (bool, error) {
 	if cur, err := taglib.ReadImage(path); err == nil && bytes.Equal(cur, img) {
 		if more, err := taglib.ReadImageOptions(path, 1); err == nil && len(more) == 0 {
 			return false, nil
@@ -264,6 +267,11 @@ func embedCover(path string, img []byte, id int64) (bool, error) {
 	}
 	if st, err := os.Stat(path); err == nil {
 		_ = os.Chmod(tmp, st.Mode())
+	}
+	if beforeReplace != nil {
+		if err := beforeReplace(path, tmp); err != nil {
+			return fail(err)
+		}
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		return fail(err)

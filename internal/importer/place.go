@@ -53,6 +53,14 @@ type Item struct {
 	// Replace allows an existing regular file at Dst to be replaced. It is set
 	// only for files an earlier, interrupted run of the same import wrote.
 	Replace bool
+	// Own, when set, is asked about the file that is at Dst right before it is
+	// replaced; a file it doesn't recognise is left alone, as without Replace.
+	Own func(os.FileInfo) bool
+}
+
+// replaceable reports whether the file at Dst may be replaced.
+func (it Item) replaceable(fi os.FileInfo) bool {
+	return it.Replace && fi.Mode().IsRegular() && (it.Own == nil || it.Own(fi))
 }
 
 // TempName is the hidden name an item is written under until all items are
@@ -79,11 +87,20 @@ func CleanTemp(dir string, id int64) {
 // destination while the items are written is never overwritten.
 // It returns the number of files that were hard linked.
 func Place(id int64, items []Item) (linked int, err error) {
+	return PlaceWith(id, items, nil)
+}
+
+// PlaceWith is Place with a step in between: ready, when set, gets the
+// temporary files (in the order of items) once all of them are complete and
+// none has its final name yet. Renaming keeps a file's size and time, so what
+// ready records about them recognises the placed files later. When it fails,
+// nothing is placed.
+func PlaceWith(id int64, items []Item, ready func(temps []string) error) (linked int, err error) {
 	for _, it := range items {
 		fi, err := os.Lstat(it.Dst)
 		switch {
 		case err != nil:
-		case it.Replace && fi.Mode().IsRegular():
+		case it.replaceable(fi):
 		default:
 			return 0, fmt.Errorf("%w: %s", os.ErrExist, it.Dst)
 		}
@@ -130,8 +147,17 @@ func Place(id int64, items []Item) (linked int, err error) {
 			}
 		}
 	}
+	if ready != nil {
+		if err := ready(temps); err != nil {
+			return 0, err
+		}
+	}
 	for i, it := range items {
-		if err := moveInto(temps[i], it.Dst, it.Replace); err != nil {
+		// Asked again: the copies took a while. A free name is taken without
+		// replacing, so nothing that appears now is overwritten.
+		fi, serr := os.Lstat(it.Dst)
+		replace := serr == nil && it.replaceable(fi)
+		if err := moveInto(temps[i], it.Dst, replace); err != nil {
 			return 0, err
 		}
 		temps[i] = "" // placed, nothing to clean up
@@ -139,6 +165,10 @@ func Place(id int64, items []Item) (linked int, err error) {
 	temps = nil
 	return linked, nil
 }
+
+// MoveNoReplace moves the file src to dst on the same file system. It never
+// overwrites: when dst exists it fails with os.ErrExist and src stays.
+func MoveNoReplace(src, dst string) error { return moveInto(src, dst, false) }
 
 // moveInto makes tmp the file dst. Without replace it fails when dst exists,
 // also when it was created a moment ago: a hard link is made, which refuses to
