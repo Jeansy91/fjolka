@@ -45,7 +45,7 @@
   } = $props();
 
   const name = $derived(leftoverName(it));
-  const year = $derived(String(it.match?.date || it.year || "").slice(0, 4).replace(/^0$/, ""));
+  const year = $derived(String(it.year || it.match?.date || "").slice(0, 4).replace(/^0$/, ""));
   const format = $derived(it.formatLabel || it.format);
   const open = $derived(view === "fits" || view === "better" || view === "duplicate" || view === "unsure" || view === "unknown");
   const aria = (action: string) => m.lo_a_aria({ action, name });

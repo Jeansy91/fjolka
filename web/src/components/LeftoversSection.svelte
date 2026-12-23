@@ -350,7 +350,7 @@
         {#if view === "duplicate" && status && bytesOf("duplicate", status) > 0}<strong>{m.lo_h_duplicate_free({ size: size(bytesOf("duplicate", status)) })}</strong>{/if}
       </p>
 
-      {#if view === "trash" && status && status.trash.items > 0}
+      {#if view === "trash" && status && status.trash.files > 0}
         {#if confirmEmpty}
           <div class="confirm" role="alertdialog" aria-label={m.lo_empty_trash()}>
             <span>{m.lo_confirm_empty({ size: size(status.trash.bytes) })}</span>
@@ -361,7 +361,7 @@
           </div>
         {:else}
           <div class="trashline">
-            <span class="small num">{status.trash.items === 1 ? m.lo_trash_info_one({ size: size(status.trash.bytes) }) : m.lo_trash_info({ n: n(status.trash.items), size: size(status.trash.bytes) })}</span>
+            <span class="small num">{status.trash.items === 0 ? m.lo_trash_side_only({ size: size(status.trash.bytes) }) : status.trash.items === 1 ? m.lo_trash_info_one({ size: size(status.trash.bytes) }) : m.lo_trash_info({ n: n(status.trash.items), size: size(status.trash.bytes) })}</span>
             <button
               type="button"
               class="btn btn-flat"

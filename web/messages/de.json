@@ -1750,6 +1750,7 @@
   "lo_yes_replace": "Ja, ersetzen",
   "lo_empty_trash": "Papierkorb leeren",
   "lo_confirm_empty": "Papierkorb endgültig leeren? Das macht {size} frei. Zurückholen kannst du danach nichts mehr.",
+  "lo_trash_side_only": "Nur Begleitdateien (Cover, .nfo und Ähnliches) aus einsortierten Alben, {size}.",
   "lo_trash_info": "{n} Einträge, {size}",
   "lo_trash_info_one": "1 Eintrag, {size}",
   "lo_more": "Mehr laden",

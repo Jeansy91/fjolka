@@ -1249,7 +1249,8 @@ export interface LeftoverStatus {
   scan: LeftoverScan | null;
   clientsDown: string[];
   counts: Record<Exclude<LeftoverView, "trash">, { n: number; bytes: number }>;
-  trash: { items: number; bytes: number };
+  /** files and bytes include the side files of imported albums, items doesn't. */
+  trash: { items: number; files: number; bytes: number };
 }
 
 export interface LeftoverItem {

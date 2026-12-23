@@ -1750,6 +1750,7 @@
   "lo_yes_replace": "Yes, replace",
   "lo_empty_trash": "Empty trash",
   "lo_confirm_empty": "Empty the trash for good? This frees {size}. Nothing can be restored afterwards.",
+  "lo_trash_side_only": "Only side files (covers, .nfo and the like) of imported albums, {size}.",
   "lo_trash_info": "{n} entries, {size}",
   "lo_trash_info_one": "1 entry, {size}",
   "lo_more": "Load more",

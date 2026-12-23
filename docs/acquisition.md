@@ -494,6 +494,9 @@ it sorted. Migration `0036_leftovers.sql`; the code is in `internal/importer/gro
 
 Each item is matched to a MusicBrainz release (by the release ID in the tags, else by the tags or the folder name)
 and compared with the library. Nothing is looked up again for files that didn't change.
+A library album without a release group (tagged with a release that isn't resolved yet) is also found by artist and
+title. Such an album can make an item a `duplicate` or `unsure`, never `fits` or `better`, and the item isn't imported
+(`already_in_library`).
 
 | Verdict | Meaning |
 |---------|---------|
@@ -526,7 +529,7 @@ An import interrupted by a crash waits for the admin (`interrupted`); queued one
 
 | Endpoint | |
 |----------|-|
-| `GET /api/leftovers` | `{dirs, state, scan, clientsDown, counts, trash}` |
+| `GET /api/leftovers` | `{dirs, state, scan, clientsDown, counts, trash: {items, files, bytes}}` |
 | `POST /api/leftovers/scan`, `/scan/stop` | Start or resume (202); stop (204) |
 | `GET /api/leftovers/items?view=&offset=&limit=` | `view`: `fits`, `better`, `duplicate`, `unsure`, `unknown`, `in_use`, `ignored`, `queued`, `imported`, `trash` |
 | `GET /api/leftovers/items/{id}` | Item with `report` and `fileNames` |

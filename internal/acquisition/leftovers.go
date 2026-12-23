@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -334,20 +335,53 @@ type libraryMatch struct {
 	conflict bool
 	// loose are titles of tracks matched by artist and title only.
 	loose []string
+	// unresolved: an album found by its name only, one without a release group
+	// that planUpgrade and inLibrary don't see.
+	unresolved bool
+}
+
+// namedAlbums are the albums without a release group whose artist and title,
+// with or without the edition in brackets, are those of the match: albums
+// tagged with a release the matcher hasn't resolved yet.
+func (s *Service) namedAlbums(ctx context.Context, artist, album string) ([]int64, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT a.id, a.title, ar.name FROM albums a JOIN artists ar ON ar.id = a.artist_id WHERE a.release_group_mbid IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	wantArtist, wantTitles := textnorm.Fold(artist), titleKeys(album)
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		var title, name string
+		if err := rows.Scan(&id, &title, &name); err != nil {
+			return nil, err
+		}
+		if textnorm.Fold(name) == wantArtist && slices.ContainsFunc(titleKeys(title), func(k string) bool { return slices.Contains(wantTitles, k) }) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, rows.Err()
 }
 
 // leftoverLibrary finds what the library has of a matched release, by the
-// same rules as planUpgrade.
+// same rules as planUpgrade, and in addition by name (namedAlbums).
 func (s *Service) leftoverLibrary(ctx context.Context, group, releaseID, artist, album string) (libraryMatch, error) {
 	var out libraryMatch
 	key := textnorm.Fold(artist) + "\x1f" + textnorm.Fold(album)
+	named, err := s.namedAlbums(ctx, artist, album)
+	if err != nil {
+		return out, err
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT t.id, t.album_id, t.path, coalesce(t.disc_no, 0), coalesce(t.track_no, 0), t.title,
 		       t.format, coalesce(t.codec, ''), coalesce(t.bitrate, 0), coalesce(t.bit_depth, 0),
-		       a.title, ar.name, coalesce(a.release_group_mbid::text, '')
+		       a.title, ar.name, coalesce(a.release_group_mbid::text, ''),
+		       (a.release_group_mbid = $1::uuid OR a.mbid = $2::uuid OR a.album_key = $3 OR a.album_key = 'mb:' || $2) IS TRUE
 		  FROM tracks t JOIN albums a ON a.id = t.album_id JOIN artists ar ON ar.id = a.artist_id
-		 WHERE a.release_group_mbid = $1::uuid OR a.mbid = $2::uuid OR a.album_key = $3 OR a.album_key = 'mb:' || $2
-		 ORDER BY t.id`, group, releaseID, key)
+		 WHERE a.release_group_mbid = $1::uuid OR a.mbid = $2::uuid OR a.album_key = $3 OR a.album_key = 'mb:' || $2 OR a.id = ANY($4)
+		 ORDER BY t.id`, group, releaseID, key, named)
 	if err != nil {
 		return out, err
 	}
@@ -358,10 +392,12 @@ func (s *Service) leftoverLibrary(ctx context.Context, group, releaseID, artist,
 		var o oldTrack
 		var g fileGroup
 		var albumTitle, artistName, rg string
+		var known bool
 		if err := rows.Scan(&o.ID, &o.AlbumID, &o.Path, &o.Disc, &o.Track, &o.Title, &g.Ext, &g.Codec, &g.Bitrate, &g.BitDepth,
-			&albumTitle, &artistName, &rg); err != nil {
+			&albumTitle, &artistName, &rg, &known); err != nil {
 			return out, err
 		}
+		out.unresolved = out.unresolved || !known
 		out.tracks = append(out.tracks, o)
 		out.paths = append(out.paths, o.Path)
 		groups = append(groups, g)
@@ -477,7 +513,8 @@ func (s *Service) classify(ctx context.Context, r *leftoverRow) (classification,
 	better := release.Better(r.Format, lib.format)
 	swapClean := lib.clean && explicit
 	switch {
-	case r.Auto && r.Pairs >= lib.count && !lib.unknownFormat && titlesCover(matched, lib.loose) &&
+	// An upgrade wouldn't find the files of an album known by its name only.
+	case !lib.unresolved && r.Auto && r.Pairs >= lib.count && !lib.unknownFormat && titlesCover(matched, lib.loose) &&
 		(better || (swapClean && r.Format != "" && !release.Better(lib.format, r.Format))):
 		out.verdict = VerdictBetter
 	// Covered: every track of the item is in the library, and no file is better
@@ -502,7 +539,7 @@ func (r *leftoverRow) apply(c classification) {
 	if len(c.lib.tracks) > 0 {
 		id := c.lib.album
 		r.LibraryAlbum, r.LibraryTracks, r.LibraryFormat = &id, c.lib.count, c.lib.format
-		if c.verdict == VerdictUnsure {
+		if c.verdict == VerdictUnsure || c.lib.unresolved {
 			reasons = append(reasons, Reason{Code: ReasonInLibrary})
 		}
 	}
@@ -551,7 +588,10 @@ type LeftoverOverview struct {
 	ClientsDown []string                 `json:"clientsDown"`
 	Counts      map[string]LeftoverCount `json:"counts"`
 	Trash       struct {
+		// Items are the trashed items; Files and Bytes are all files in the
+		// trash, also the side files of imported albums.
 		Items int   `json:"items"`
+		Files int   `json:"files"`
 		Bytes int64 `json:"bytes"`
 	} `json:"trash"`
 }
@@ -598,14 +638,20 @@ func (s *Service) Leftovers(ctx context.Context) (LeftoverOverview, error) {
 			key = status
 		case LeftoverTrashed:
 			o.Trash.Items += c.N
-			o.Trash.Bytes += c.Bytes
 		}
 		if key != "" {
 			sum := o.Counts[key]
 			o.Counts[key] = LeftoverCount{N: sum.N + c.N, Bytes: sum.Bytes + c.Bytes}
 		}
 	}
-	return o, rows.Err()
+	if err := rows.Err(); err != nil {
+		return o, err
+	}
+	err = s.pool.QueryRow(ctx, `
+		SELECT count(*), coalesce(sum((f->>'size')::bigint), 0)::bigint
+		  FROM leftover_items, jsonb_array_elements(trash_files) f WHERE status IN ('trashed', 'imported') AND trash_files IS NOT NULL`).
+		Scan(&o.Trash.Files, &o.Trash.Bytes)
+	return o, err
 }
 
 // LeftoverMatch is the release an item was matched to.

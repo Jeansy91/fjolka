@@ -699,7 +699,9 @@ func (s *Service) ImportLeftovers(ctx context.Context, ids []int64, view, releas
 		if err := s.saveClass(ctx, it); err != nil {
 			return queued, err
 		}
-		if changed {
+		// Importing would put a second copy next to an album that only its name
+		// gives away; the item says already_in_library.
+		if changed || c.lib.unresolved {
 			continue // the admin looks again
 		}
 		if _, err := s.pool.Exec(ctx, `UPDATE leftover_items SET status = 'queued', queued_at = $2, retry_at = NULL, error = '', error_detail = '' WHERE id = $1`,
@@ -792,7 +794,7 @@ func (s *Service) importLeftover(ctx context.Context, id int64) error {
 	}
 	changed := worse(*it, c)
 	it.apply(c)
-	if changed {
+	if changed || c.lib.unresolved {
 		if err := s.saveClass(fctx, it); err != nil {
 			return err
 		}
@@ -895,12 +897,24 @@ func (s *Service) tidyLeftover(ctx context.Context, it *leftoverRow, use *leftov
 			s.log.Warn("record side files", "err", err)
 			return
 		}
+		var moved []leftoverFile
 		for _, f := range side {
 			if err := moveInRoot(r, f.Path, trashPath(it.ID, f.Path)); err != nil {
 				s.log.Warn("could not move a side file to the trash", "item", it.ID, "err", err)
 				continue
 			}
+			moved = append(moved, f)
 			files = append(files, filepath.Join(it.Root, filepath.FromSlash(f.Path)))
+		}
+		// What didn't move is not in the trash.
+		if len(moved) < len(side) {
+			var raw []byte
+			if len(moved) > 0 {
+				raw, _ = json.Marshal(moved)
+			}
+			if _, err := s.pool.Exec(ctx, `UPDATE leftover_items SET trash_files = $2 WHERE id = $1`, it.ID, raw); err != nil {
+				s.log.Warn("record side files", "err", err)
+			}
 		}
 	}
 	s.removeEmpty(ctx, it.Root, files)

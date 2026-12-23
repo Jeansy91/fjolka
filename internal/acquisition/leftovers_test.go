@@ -254,6 +254,89 @@ func TestLeftoverMixedFormatsAreNoDuplicate(t *testing.T) {
 	}
 }
 
+// inLibUnresolved puts an album into the library that is tagged with another
+// release the matcher hasn't resolved: no release group, album_key "mb:...".
+func (e *importEnv) inLibUnresolved(t *testing.T, a album, title, ext string) string {
+	t.Helper()
+	dir := filepath.Join(e.lib, "Radiohead", title)
+	for i, name := range trackNames {
+		testaudio.Write(t, filepath.Join(dir, fmt.Sprintf("%02d %s%s", i+1, name, ext)), map[string]string{
+			"title": a.title + " " + name, "artist": "Radiohead", "album": title, "track": fmt.Sprint(i + 1),
+			"MUSICBRAINZ_ALBUMID": "99999999-9999-4999-8999-999999999999",
+		})
+	}
+	if err := e.sc.RunPath(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM albums WHERE title = $1 AND release_group_mbid IS NULL
+		AND album_key = 'mb:99999999-9999-4999-8999-999999999999'`, title).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("unresolved album: %d %v", n, err)
+	}
+	return dir
+}
+
+func TestLeftoverUnresolvedLibraryAlbum(t *testing.T) {
+	alreadyThere := func(d LeftoverDetail) bool {
+		return slices.ContainsFunc(d.Reasons, func(r Reason) bool { return r.Code == ReasonInLibrary })
+	}
+	t.Run("duplicate", func(t *testing.T) {
+		e := newLeftoverEnv(t)
+		e.inLibUnresolved(t, lBends, "The Bends (Remastered)", ".flac")
+		old(t, filepath.Join(e.dl, "bends"), lBends, ".flac", 3)
+		e.scanLeft(t)
+		it := e.one(t, "duplicate")
+		if it.Library == nil || it.Library.Tracks != 3 {
+			t.Errorf("library: %+v", it.Library)
+		}
+		if _, err := e.svc.ImportLeftovers(context.Background(), []int64{it.ID}, "", lBends.release); !errors.Is(err, ErrLeftoverNothing) {
+			t.Errorf("import: %v", err)
+		}
+		if d := e.item(t, it.ID); d.Status != "open" || !alreadyThere(d) {
+			t.Errorf("item: %+v", d.LeftoverItem)
+		}
+		if moved, failed, err := e.svc.TrashLeftovers(context.Background(), nil, "duplicate"); err != nil || moved != 1 || failed != 0 {
+			t.Errorf("trash: %d %d %v", moved, failed, err)
+		}
+	})
+	t.Run("better is unsure", func(t *testing.T) {
+		e := newLeftoverEnv(t)
+		ctx := context.Background()
+		e.inLibUnresolved(t, lHail, lHail.title, ".mp3")
+		old(t, filepath.Join(e.dl, "hail"), lHail, ".flac", 3)
+		libBefore, before := snapshot(t, e.lib), snapshot(t, e.dl)
+		o := e.scanLeft(t)
+		it := e.one(t, "unsure")
+		if o.Counts["fits"].N != 0 || o.Counts["better"].N != 0 || !alreadyThere(e.item(t, it.ID)) {
+			t.Errorf("item: %+v %+v", it, o.Counts)
+		}
+		for _, release := range []string{"", lHail.release} {
+			if _, err := e.svc.ImportLeftovers(ctx, []int64{it.ID}, "", release); !errors.Is(err, ErrLeftoverNothing) {
+				t.Errorf("import %q: %v", release, err)
+			}
+		}
+		e.run(t)
+		if !maps.Equal(libBefore, snapshot(t, e.lib)) || !maps.Equal(before, snapshot(t, e.dl)) {
+			t.Error("files changed")
+		}
+	})
+	t.Run("appears while queued", func(t *testing.T) {
+		e := newLeftoverEnv(t)
+		old(t, filepath.Join(e.dl, "okc"), lOKC, ".flac", 3)
+		e.scanLeft(t)
+		it := e.one(t, "fits")
+		if _, err := e.svc.ImportLeftovers(context.Background(), []int64{it.ID}, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		e.inLibUnresolved(t, lOKC, lOKC.title, ".flac")
+		libBefore := snapshot(t, e.lib)
+		e.run(t)
+		if d := e.item(t, it.ID); d.Status != "open" || !alreadyThere(d) || !maps.Equal(libBefore, snapshot(t, e.lib)) {
+			t.Errorf("item: %+v", d.LeftoverItem)
+		}
+	})
+}
+
 func TestLeftoverImportFits(t *testing.T) {
 	e := newLeftoverEnv(t)
 	ctx := context.Background()
@@ -296,6 +379,17 @@ func TestLeftoverImportFits(t *testing.T) {
 		if after[f] != before[f] {
 			t.Errorf("%s is not in the trash as it was", f)
 		}
+	}
+	// Only side files are in the trash: no item, but something to empty.
+	o, err := e.svc.Leftovers(ctx)
+	if err != nil || o.Trash.Items != 0 || o.Trash.Files != len(side)+1 || o.Trash.Bytes == 0 {
+		t.Errorf("trash after the import: %+v %v", o.Trash, err)
+	}
+	if err := e.svc.EmptyLeftoverTrash(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if o, err = e.svc.Leftovers(ctx); err != nil || o.Trash.Files != 0 || o.Trash.Bytes != 0 || exists(trash) {
+		t.Errorf("trash after emptying: %+v %v", o.Trash, err)
 	}
 	if w := e.wanted(t, okcMBID); w.Status != "imported" {
 		t.Errorf("wanted: %+v", w)
