@@ -9,6 +9,7 @@
   import { player } from "../lib/player.svelte";
   import { prefs } from "../lib/prefs.svelte";
   import { requests } from "../lib/requests.svelte";
+  import { RowScroll } from "../lib/rowScroll.svelte";
   import { session } from "../lib/session.svelte";
   import { fitColumns } from "../lib/tiles";
   import { toast } from "../lib/toast.svelte";
@@ -74,6 +75,7 @@
   const MIN = 300;
   const PEEK = 28;
   let width = $state(0);
+  const rowScroll = new RowScroll();
   let windowWidth = $state(window.innerWidth);
   // As in the styles below.
   const phone = $derived(windowWidth <= 720);
@@ -147,7 +149,7 @@
   <section class="fresh" aria-labelledby="picks-title" bind:clientWidth={width}>
     <h2 class="visually-hidden" id="picks-title">{m.picks_title()}</h2>
     <p class="visually-hidden" role="status">{announcement}</p>
-    <div class="row" class:scrolls style:--column={column}>
+    <div class="row fade-row bleeds" class:scrolls style:--column={column} {@attach rowScroll.attach}>
       {#if lists}
         {#each shown as { pick, more } (pick.kind)}
           {@const kind = kinds[pick.kind]}
@@ -244,7 +246,7 @@
     /* Room for focus rings, and a little air above the scrollbar. */
     padding: 5px 5px 10px;
     margin: -5px;
-    scroll-padding-inline: 5px;
+    scroll-padding-inline: var(--fj-fade-width);
   }
   .find {
     position: relative;

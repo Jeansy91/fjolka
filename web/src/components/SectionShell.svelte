@@ -1,6 +1,7 @@
 <script lang="ts">
   // Title and side navigation of the settings and administration pages.
   import type { Snippet } from "svelte";
+  import { RowScroll } from "../lib/rowScroll.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import "./sections.css";
 
@@ -21,6 +22,7 @@
 
   // On narrow screens the section list scrolls sideways: keep the active one visible.
   let sideNav = $state<HTMLElement>();
+  const sideScroll = new RowScroll();
   $effect(() => {
     active;
     sideNav?.querySelector<HTMLElement>("a.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -31,7 +33,7 @@
   <h1 class="page-title">{title}</h1>
 
   <div class="layout">
-    <nav class="side" bind:this={sideNav} aria-label={title}>
+    <nav class="side fade-row" bind:this={sideNav} aria-label={title} {@attach sideScroll.attach}>
       {#each sections as s (s.id)}
         <a href={`${base}/${s.id}`} class:active={active === s.id} aria-current={active === s.id ? "page" : undefined}>
           <Icon name={s.icon} />
@@ -94,6 +96,7 @@
       flex-direction: row;
       overflow-x: auto;
       scrollbar-width: none;
+      scroll-padding-inline: var(--fj-fade-width);
     }
     .side a {
       flex-shrink: 0;

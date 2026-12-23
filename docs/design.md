@@ -116,3 +116,5 @@ Three themes, each with a light and a dark mode. Token names should become CSS c
 - **Cards.** `surface` background, 1 px `line` outline, 24 px radius, no drop shadows.
 - **Scrollbars.** Slim rounded thumb derived from `muted`, no track and no arrow buttons (mouse only; touch keeps the
   system overlay bars). Sideways rows also get previous/next buttons in the row head.
+- **Sideways rows.** Where a row of cards goes on beyond an edge, it fades out there (`.fade-row`), as does the
+  section strip of settings and administration. Rows that reach the screen edge on phones don't.

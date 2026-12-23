@@ -75,7 +75,7 @@
       {#each Array(4) as _, i (i)}<div class="skeleton"></div>{/each}
     </div>
   {:else}
-    <div class="theme-row" {@attach scroll.attach}>
+    <div class="theme-row fade-row bleeds" {@attach scroll.attach}>
       <button type="button" class="create" onclick={() => (creating = true)}>
         <span class="plus" aria-hidden="true"><Icon name="plus" size={26} /></span>
         <span class="title">{m.themes_new()}</span>
@@ -121,7 +121,7 @@
     /* Room for focus rings, and a little air above the scrollbar. */
     padding: 5px 5px 10px;
     margin: -5px;
-    scroll-padding-inline: 5px;
+    scroll-padding-inline: var(--fj-fade-width);
   }
   .theme-row > :global(*) {
     flex: 0 0 188px;
