@@ -64,7 +64,7 @@ disk. The review queue names the file a flagged cover comes from.
 
 ## Review queue
 
-Admins find the flagged albums under Settings. Problems come first, then hints. Each entry
+Admins find the flagged albums under Administration, Cover check. Problems come first, then hints. Each entry
 can be checked again, ignored or unignored. An ignored album stays ignored while its cover
 stays the same; a new cover (or a changed file) is checked again from scratch.
 

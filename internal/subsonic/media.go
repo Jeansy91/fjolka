@@ -1,12 +1,15 @@
 package subsonic
 
 import (
+	"bytes"
 	"errors"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -18,7 +21,35 @@ func (s *Server) registerMedia() {
 	s.registerMediaMethod("stream", s.stream)
 	s.registerMediaMethod("download", s.download)
 	s.registerMediaMethod("getCoverArt", s.getCoverArt)
-	s.registerMediaMethod("getAvatar", func(*call) error { return errNotFound("Avatar") })
+	s.registerMediaMethod("getAvatar", s.getAvatar)
+}
+
+// getAvatar serves the profile picture of the person named by username.
+// Everybody who is signed in may see every picture.
+func (s *Server) getAvatar(c *call) error {
+	name := strings.TrimSpace(c.p.str("username"))
+	if name == "" {
+		return errMissing("username")
+	}
+	var avatar []byte
+	var rev int64
+	err := s.db.QueryRow(c.ctx(), `SELECT avatar, avatar_rev FROM users WHERE username_key = $1`, strings.ToLower(name)).Scan(&avatar, &rev)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errNotFound("User")
+	}
+	if err != nil {
+		return err
+	}
+	if len(avatar) == 0 {
+		return errNotFound("Avatar")
+	}
+	c.wrote = true
+	h := c.w.Header()
+	h.Set("Content-Type", "image/jpeg")
+	h.Set("Cache-Control", "private, no-cache")
+	h.Set("ETag", `"`+strconv.FormatInt(rev, 36)+`"`)
+	http.ServeContent(c.w, c.r, "", time.UnixMilli(rev), bytes.NewReader(avatar))
+	return nil
 }
 
 // openTrack finds the file of the song in the id parameter.

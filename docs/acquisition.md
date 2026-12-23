@@ -22,10 +22,10 @@ SABnzbd), the **import** (finished downloads are matched, tagged and filed into 
    albums wanted: monitoring is about future releases, and people pick albums themselves. Whoever asks can
    choose to have the [older albums](#older-albums-of-monitored-artists) loaded too.
 
-## Rules (Settings, Requests, admin)
+## Rules (Administration, Requests)
 
 The two settings are the **defaults for everyone**. Each member can have their own override
-(Settings, People: "Wishes need approval" Default/Yes/No and "Weekly limit"
+(Administration, People: "Wishes need approval" Default/Yes/No and "Weekly limit"
 Default/Unlimited/number). Effective rule = the person's override, else the default. Admins
 are always approved and have no quota, whatever is stored.
 
@@ -96,7 +96,7 @@ Migration `0014_downloads.sql` adds `prowlarr_config` (one row), `download_clien
 are sealed with the same AES-GCM key as the Subsonic passwords (`FJOLKA_SECRET_KEY`, or the key kept in the
 database) and re-sealed at startup when the key changes. The API never returns them; it
 answers `"set": true` instead, and an empty value on update keeps the stored one.
-Everything is configured in the web app (Settings, Downloads, admin only).
+Everything is configured in the web app (Administration, Downloads, admin only).
 
 ### Pieces
 
@@ -172,7 +172,7 @@ whole-library upgrade round (`upgrades.library`) does not look for clean albums.
 
 - **Downloads and imports**: polls the clients, queues upgrades and imports finished downloads. Imports stay **one at a time**
   (the MusicBrainz rate limit and the scanner). It waits 30 s while downloads are active, else 5 min.
-- **Searches**: keeps up to **`parallelSearches`** albums searching (Settings, "Parallel searches", `search.parallel`,
+- **Searches**: keeps up to **`parallelSearches`** albums searching (Administration, Downloads, "Parallel searches", `search.parallel`,
   1 to 10, default 3; a change takes effect without restart). A free slot takes the next due album at once. An error or
   panic in one search stays with that album. The Prowlarr client still **starts** at most one request per second, shared by all searches.
 
@@ -248,11 +248,11 @@ the states `importing` and `import_blocked` to `downloads`, and `import_report`,
   `..` and symbolic links resolved; `/downloads2` does not count as `/downloads`). So does the
   folder of a download without a mapping: the import is blocked with a reason when it lies outside.
   The client dialog shows the allowed folders and Test reports a path outside. An empty
-  `FJOLKA_DOWNLOADS_DIR` switches importing off; Settings, Downloads, Import says so.
+  `FJOLKA_DOWNLOADS_DIR` switches importing off; Administration, Downloads, Import says so.
 - Fjolka needs to **read the download folder** and to **write the library folder**
   (`FJOLKA_MUSIC_DIR`). Reading music stays possible from a read-only mount; only importing needs
   write access. In the container Fjolka runs as user 1000, so that user needs write access to the
-  library (`chown`, or a mount without `:ro`). When the library isn't writable, Settings, Downloads,
+  library (`chown`, or a mount without `:ro`). When the library isn't writable, Administration, Downloads,
   Import says so and finished downloads wait; they are imported once it works.
 - A download client in another container reports paths as *it* sees them. Give the client a
   **path mapping** (client dialog): the folder as the client sees it, for example `/downloads`, and the
@@ -374,7 +374,7 @@ Written from the chosen release, the audio stays untouched: title, artist, album
 - **Protected** tags are never removed, whatever the list says (`importer.Protected`): `MUSICBRAINZ_*`, `ACOUSTID_*`, `REPLAYGAIN_*`, `R128_*`, `ISRC`, `LABEL`, `ORGANIZATION`, `PUBLISHER`,
   catalog number and barcode tags, `GENRE`, credits (`COMPOSER`, `LYRICIST`, `CONDUCTOR`, `PERFORMER*`, ...), sort tags, `RELEASETYPE`, `COMPILATION`/`TCMP`, totals and `METADATA_BLOCK_PICTURE` (the embedded picture).
   `ORGANIZATION` and `PUBLISHER` used to be removed; they are protected now because they hold the label for many taggers. The settings screen lists them.
-- The **removal list** (`import.tag_remove`, Settings, Downloads, Import, "Diese Tags entfernen") is edited as chips: add, remove, reset to defaults. Entries compare case-insensitively;
+- The **removal list** (`import.tag_remove`, Administration, Downloads, Import, "Diese Tags entfernen") is edited as chips: add, remove, reset to defaults. Entries compare case-insensitively;
   a trailing `*` matches a prefix (`COMMENT*`). The defaults are the former built-in removals plus all tags of the owner's Picard "Delete Comments" list (`DefaultRemove`, 72 entries).
   Entries that name a protected tag are refused on save.
 - **Remove unknown tags** (`import.tag_remove_unknown`, off by default): drops every tag that is neither protected nor otherwise known. An explicit switch because it deletes things nobody listed.
@@ -415,7 +415,7 @@ An MP3 gets exactly one ID3v2.4 tag; no ID3v1 and no APEv2 (see "One tag contain
 
 ### File name replacements
 
-Settings, Downloads, Import, "Ersatzzeichen für Dateinamen" (`import.replacements`, JSON `{"windows": true, "table": [{"from", "to"}]}`). The defaults follow Picard:
+Administration, Downloads, Import, "Ersatzzeichen für Dateinamen" (`import.replacements`, JSON `{"windows": true, "table": [{"from", "to"}]}`). The defaults follow Picard:
 `\` → `⧵`, `/` → `∕` (U+2215), `"` → `″`, `*` → `＊`, `:` → `꞉`, `<` → `＜`, `>` → `＞`, `?` → `？`, `|` → `ǀ`. A `/` that is part of a **title** becomes `∕` with spaces around it
 when the title already has the look-alike (Picard's rule); in artist and album names it is `∕`. Rows can be added, removed and reset. A row is valid when "from" is one printable character, used once, and "to" has at most 8 bytes,
 contains no `/`, `\` or control character (it may be empty, then the character is dropped). The switch **Windows-kompatible Dateinamen** (`windows` in the same setting, on by default) decides whether the table applies:
@@ -423,7 +423,7 @@ off, only `/` and NUL are replaced (what Linux needs). The live preview and the 
 
 ### Modes
 
-Settings, Downloads, Import (admin; stored as `import.mode_torrent`, `import.mode_usenet`, `import.template`, `import.remove_from_client`, `import.cover`, `import.tag_remove`, `import.tag_remove_unknown`, `import.replacements`):
+Administration, Downloads, Import (admin; stored as `import.mode_torrent`, `import.mode_usenet`, `import.template`, `import.remove_from_client`, `import.cover`, `import.tag_remove`, `import.tag_remove_unknown`, `import.replacements`):
 
 | Mode | What happens | Default for |
 |------|--------------|-------------|
@@ -465,7 +465,7 @@ Members see "Wird importiert" and then "In der Bibliothek" on their wishes, noth
 
 Migration `0017_radar.sql`. The job `Service.RunReleases` (started from `cmd/fjolka`) checks the monitored artists
 one at a time. An artist is due when `last_checked_at` is empty (a new artist, right away) or older than the interval
-(Settings, Downloads, "New releases and upgrades": 6, 12, 24 (default), 72 or 168 hours). Between two artists it
+(Administration, Downloads, "New releases and upgrades": 6, 12, 24 (default), 72 or 168 hours). Between two artists it
 pauses 10 seconds on top of the MusicBrainz rate limit of 1 request per second, so a long list is spread out. A failed
 check (MusicBrainz down) leaves the artist alone for an hour. With lookups off (`FJOLKA_METADATA_ONLINE=false`) nothing is checked.
 
