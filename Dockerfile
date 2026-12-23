@@ -26,7 +26,9 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # ffmpeg converts formats the browser can't play and lowers the bitrate
 # for mobile listening.
-# apk upgrade pulls security fixes the base image does not have yet.
+# apk upgrade pulls security fixes the base image does not have yet. CI sets
+# PACKAGES_DATE to the current day, so a cached layer is at most a day old.
+ARG PACKAGES_DATE
 RUN apk upgrade --no-cache \
  && apk add --no-cache ca-certificates tzdata ffmpeg \
  && adduser -D -H -u 1000 fjolka \

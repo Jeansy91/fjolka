@@ -66,6 +66,10 @@ def test_health_and_detect_and_inpaint(api):
     st, body = _post(f"{api}/inpaint?x={x}&y={y}&w={w}&h={h}", _png(img))
     assert st == 200
     assert Image.open(io.BytesIO(body)).size == (700, 700)
+    st, body = _post(f"{api}/inpaint?x={x}&y={y}&w={w}&h={h}&method=patch", _png(img))
+    assert st == 200 and Image.open(io.BytesIO(body)).size == (700, 700)
+    st, body = _post(f"{api}/inpaint?x={x}&y={y}&w={w}&h={h}&method=magic", _png(img))
+    assert st == 422 and "method" in json.loads(body)["error"]
     st, body = _post(api + "/inpaint?x=0&y=0&w=5000&h=5", _png(img))
     assert st == 422 and "error" in json.loads(body)
     st, _ = _post(api + "/detect", b"not an image")

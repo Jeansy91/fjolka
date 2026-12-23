@@ -62,7 +62,8 @@ func (s *Service) QueueAlbums(ctx context.Context, userID int64, albums []Album)
 			INSERT INTO wanted_albums (release_group_mbid, title, artist_mbid, artist_name, primary_type, first_release_date, requested_by, source)
 			SELECT $1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8
 			 WHERE NOT EXISTS (SELECT 1 FROM albums al WHERE al.release_group_mbid = $1::uuid)
-			ON CONFLICT DO NOTHING`,
+			ON CONFLICT (release_group_mbid) DO UPDATE SET source = excluded.source, requested_by = excluded.requested_by
+			 WHERE wanted_albums.source = 'catalog' AND wanted_albums.status <> 'imported'`,
 			strings.ToLower(a.MBID), a.Title, a.ArtistMBID, a.Artist, a.PrimaryType, a.FirstReleaseDate, userID, SourcePlaylist)
 		if err != nil {
 			return nil, err
