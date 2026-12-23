@@ -7,6 +7,7 @@
   import { api, coverSrcset, coverUrl, type CoverCheckQuery, type CoverCheckStatus, type CoverFlag, type CoverIssue, type CoverIssueCode } from "../lib/api";
   import { covers } from "../lib/covers.svelte";
   import { number } from "../lib/format";
+  import { poll } from "../lib/poll";
   import { prefs } from "../lib/prefs.svelte";
   import { toast } from "../lib/toast.svelte";
   import CoverLightbox from "./CoverLightbox.svelte";
@@ -42,30 +43,25 @@
 
   // Poll the status: every 2 s while a check runs, slowly otherwise.
   $effect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let stopped = false;
     let wasRunning = false;
     let first = true;
-    const poll = async () => {
-      try {
-        const s = await api.coverCheckStatus();
-        status = s;
-        if (first || (wasRunning && !s.running)) reload();
-        first = false;
-        wasRunning = s.running;
-      } catch {
-        if (first) {
+    return poll(
+      async () => {
+        try {
+          const s = await api.coverCheckStatus();
+          status = s;
+          if (first || (wasRunning && !s.running)) reload();
           first = false;
-          loadFailed = true;
+          wasRunning = s.running;
+        } catch {
+          if (first) {
+            first = false;
+            loadFailed = true;
+          }
         }
-      }
-      if (!stopped) timer = setTimeout(poll, status?.running ? 2000 : 10000);
-    };
-    poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+      },
+      () => (status?.running ? 2000 : 10000),
+    );
   });
 
   const query = (): CoverCheckQuery => ({ status: tab, severity: tab === "flagged" ? severity : undefined, issue: tab === "flagged" ? issue : undefined });

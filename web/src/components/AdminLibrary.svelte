@@ -2,6 +2,7 @@
   // Administration → Library: scan, metadata, covers and discovery.
   import { api, COVER_MAX_SIZES, type ArtworkSettings, type CoverPreference, type DiscoverySettings, type DiscoveryStatus, type MetadataStatus, type ScanStatus, type Stats } from "../lib/api";
   import { number } from "../lib/format";
+  import { poll } from "../lib/poll";
   import { m } from "../lib/paraglide/messages.js";
   import { prefs } from "../lib/prefs.svelte";
   import { toast } from "../lib/toast.svelte";
@@ -19,34 +20,29 @@
   let meta = $state<MetadataStatus | null>(null);
   let disc = $state<DiscoveryStatus | null>(null);
   $effect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let stopped = false;
     let wasRunning = false;
-    const poll = async () => {
-      try {
-        scan = await api.scanStatus();
-        if (!stats || (wasRunning && !scan.running)) stats = await api.stats();
-        wasRunning = scan.running;
-      } catch {
-        /* ignore */
-      }
-      try {
-        meta = await api.metadataStatus();
-      } catch {
-        /* ignore */
-      }
-      try {
-        disc = await api.discoveryStatus();
-      } catch {
-        /* ignore */
-      }
-      if (!stopped) timer = setTimeout(poll, scan?.running || meta?.running || meta?.artwork?.running || meta?.artwork?.shrink?.running || meta?.artistInfo?.running || disc?.running ? 1000 : 10000);
-    };
-    poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+    return poll(
+      async () => {
+        try {
+          scan = await api.scanStatus();
+          if (!stats || (wasRunning && !scan.running)) stats = await api.stats();
+          wasRunning = scan.running;
+        } catch {
+          /* ignore */
+        }
+        try {
+          meta = await api.metadataStatus();
+        } catch {
+          /* ignore */
+        }
+        try {
+          disc = await api.discoveryStatus();
+        } catch {
+          /* ignore */
+        }
+      },
+      () => (scan?.running || meta?.running || meta?.artwork?.running || meta?.artwork?.shrink?.running || meta?.artistInfo?.running || disc?.running ? 1000 : 10000),
+    );
   });
   async function startScan() {
     await api.startScan().catch(() => {});

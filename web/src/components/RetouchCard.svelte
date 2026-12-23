@@ -9,6 +9,7 @@
   import { api, coverUrl, type RetouchProposal, type RetouchStatus } from "../lib/api";
   import { covers } from "../lib/covers.svelte";
   import { number } from "../lib/format";
+  import { poll } from "../lib/poll";
   import { prefs } from "../lib/prefs.svelte";
   import { retouch } from "../lib/retouch.svelte";
   import { toast } from "../lib/toast.svelte";
@@ -45,26 +46,17 @@
 
   // Poll the status: fast while the check runs, slowly otherwise.
   $effect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let stopped = false;
     let wasRunning = false;
-    const poll = async () => {
-      try {
+    return poll(
+      async () => {
         const s = await api.retouchStatus();
         status = s;
         retouch.status = s;
         if (s.enabled && wasRunning && !s.running) reload();
         wasRunning = s.running;
-      } catch {
-        /* ignore */
-      }
-      if (!stopped) timer = setTimeout(poll, status?.running ? 1500 : 10000);
-    };
-    poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+      },
+      () => (status?.running ? 1500 : 10000),
+    );
   });
 
   // Load the first page once the service turns out to be configured.

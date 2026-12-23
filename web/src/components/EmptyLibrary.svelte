@@ -1,6 +1,7 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
   import { api, type ScanStatus } from "../lib/api";
+  import { poll } from "../lib/poll";
   import { session } from "../lib/session.svelte";
 
   // Shown when the library has no albums. Offers a scan and reports progress.
@@ -8,26 +9,17 @@
 
   let status = $state<ScanStatus | null>(null);
 
-  $effect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let stopped = false;
-    const poll = async () => {
-      try {
+  $effect(() =>
+    poll(
+      async () => {
         const s = await api.scanStatus();
         const wasRunning = status?.running;
         status = s;
         if (wasRunning && !s.running) onfinished();
-      } catch {
-        /* server unreachable; keep polling */
-      }
-      if (!stopped) timer = setTimeout(poll, status?.running ? 1000 : 5000);
-    };
-    poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  });
+      },
+      () => (status?.running ? 1000 : 5000),
+    ),
+  );
 
   async function scan() {
     await api.startScan();

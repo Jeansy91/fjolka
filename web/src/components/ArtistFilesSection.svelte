@@ -7,6 +7,7 @@
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type ArtistFilesStatus } from "../lib/api";
   import { number } from "../lib/format";
+  import { createPoller } from "../lib/poll";
   import { prefs } from "../lib/prefs.svelte";
   import { toast } from "../lib/toast.svelte";
 
@@ -18,38 +19,27 @@
   let pending = $state<{ write: boolean; language: Language } | null>(null);
   let starting = $state(false);
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let stopped = false;
-  // Bumped to drop answers of older status requests.
-  let generation = 0;
-
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
   const n = (v: number) => number(v, prefs.locale);
 
   // Poll the status: every 2 s while a run is on, slowly otherwise.
-  async function poll() {
-    clearTimeout(timer);
-    if (stopped) return;
-    const gen = ++generation;
-    try {
-      const s = await api.artistFiles();
-      if (gen !== generation || stopped) return;
-      status = s;
-      loadFailed = false;
-    } catch {
-      if (gen !== generation || stopped) return;
-      loadFailed = !status;
-    }
-    timer = setTimeout(poll, status?.running ? 2000 : 10000);
-  }
+  const poller = createPoller(
+    async (current) => {
+      try {
+        const s = await api.artistFiles();
+        if (!current()) return;
+        status = s;
+        loadFailed = false;
+      } catch {
+        if (current()) loadFailed = !status;
+      }
+    },
+    () => (status?.running ? 2000 : 10000),
+  );
 
   $effect(() => {
-    stopped = false;
-    poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+    poller.start();
+    return poller.stop;
   });
 
   const write = $derived(pending?.write ?? status?.write ?? false);
@@ -58,8 +48,7 @@
   async function save(next: { write: boolean; language: Language }) {
     if (pending) return;
     pending = next;
-    generation++;
-    clearTimeout(timer);
+    poller.hold(); // an older answer must not overwrite what is being saved
     try {
       status = await api.setArtistFiles(next);
       toast.show(m.saved());
@@ -67,7 +56,7 @@
       toast.show(m.af_failed());
     } finally {
       pending = null;
-      poll();
+      poller.now();
     }
   }
 
@@ -80,7 +69,7 @@
       // 409: already running, the status shows it.
       if (!(e instanceof ApiError && e.status === 409)) toast.show(m.af_failed());
     }
-    await poll();
+    await poller.now();
     starting = false;
   }
 

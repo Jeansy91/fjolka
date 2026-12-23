@@ -5,6 +5,7 @@
   import JobProgress from "./JobProgress.svelte";
   import { api, ApiError, cleanupCategories, type CleanupCategory, type CleanupItem, type CleanupStatus } from "../lib/api";
   import { fileSize, number } from "../lib/format";
+  import { poll } from "../lib/poll";
   import { prefs } from "../lib/prefs.svelte";
   import { toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
@@ -66,28 +67,19 @@
 
   // Poll: quickly while something runs, slowly otherwise.
   $effect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let stopped = false;
     let was = "";
     let first = true;
-    const poll = async () => {
-      try {
+    return poll(
+      async () => {
         const s = await api.cleanupStatus();
         const prev = was;
         status = s;
         was = s.running;
         if (first || (prev && !s.running)) reload();
         first = false;
-      } catch {
-        // keep the last state
-      }
-      if (!stopped) timer = setTimeout(poll, was ? 1200 : 6000);
-    };
-    poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+      },
+      () => (was ? 1200 : 6000),
+    );
   });
 
   function reload() {
