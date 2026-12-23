@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/jeansy91/fjolka/internal/db"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
 
@@ -235,7 +236,7 @@ func (s *Service) CreateRequest(ctx context.Context, who Actor, kind, mbid strin
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	// One request at a time per person, so the quota can't be beaten by
 	// sending several at once.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(13, $1::int)`, who.ID); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1::int, $2::int)`, db.RequestLockClass, who.ID); err != nil {
 		return Request{}, err
 	}
 

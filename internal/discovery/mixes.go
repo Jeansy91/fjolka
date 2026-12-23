@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/jeansy91/fjolka/internal/db"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/metadata"
 )
@@ -220,7 +221,7 @@ func (e *Engine) ensureMixes(ctx context.Context, userID int64, rng int, force b
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	// Guards against a second server process writing at the same time.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7771, $1::int)`, int32(userID&math.MaxInt32)); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1::int, $2::int)`, db.MixLockClass, int32(userID&math.MaxInt32)); err != nil {
 		return err
 	}
 	if !force {

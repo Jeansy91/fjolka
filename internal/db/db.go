@@ -88,12 +88,11 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	defer conn.Release()
 
-	const lockID = 0x666a6f6c6b61 // "fjolka"
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, lockID); err != nil {
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, MigrationLock); err != nil {
 		return err
 	}
 	defer func() {
-		if _, err := conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, lockID); err != nil {
+		if _, err := conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, MigrationLock); err != nil {
 			slog.Warn("release migration lock", "err", err)
 		}
 	}()
