@@ -43,10 +43,6 @@ var (
 	ErrForbidden = errors.New("only the owner can change a playlist")
 	// ErrConflict means the list changed since the client read it.
 	ErrConflict = errors.New("the playlist changed")
-	// ErrHidden means the playlist is somebody else's and private. It is a
-	// library.ErrNotFound, so that its existence isn't given away by callers
-	// that don't ask for it.
-	ErrHidden = fmt.Errorf("%w", library.ErrNotFound)
 )
 
 // ValidName checks a trimmed name.
@@ -279,8 +275,8 @@ func (s *Store) Create(ctx context.Context, userID int64, name string, songs []i
 }
 
 // lock locks the row of a playlist the person wants to change: not found if
-// it doesn't exist, ErrHidden (also not found) if it is private and somebody
-// else's, ErrForbidden if it is public and somebody else's.
+// it doesn't exist or is private and somebody else's (so that its existence
+// isn't given away), ErrForbidden if it is public and somebody else's.
 func lock(ctx context.Context, tx pgx.Tx, userID, id int64) error {
 	var owner int64
 	var public bool
@@ -295,7 +291,7 @@ func lock(ctx context.Context, tx pgx.Tx, userID, id int64) error {
 		if public {
 			return ErrForbidden
 		}
-		return ErrHidden
+		return library.ErrNotFound
 	}
 	return nil
 }

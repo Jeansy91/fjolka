@@ -231,7 +231,7 @@ func playlistParam(c *call, name string) (kind string, id int64, err error) {
 var errReadonly = &Error{CodeNotAuthorized, "This playlist can't be changed"}
 
 // ownPlaylist parses the id of a playlist the person is about to change:
-// mixes and playlists of others are error 50.
+// mixes are error 50. The store checks who owns a playlist.
 func ownPlaylist(c *call, name string) (int64, error) {
 	kind, id, err := playlistParam(c, name)
 	if err != nil {
@@ -306,11 +306,10 @@ func songIDParams(c *call, name string) ([]int64, error) {
 }
 
 // playlistError turns an error of the playlist store into the Subsonic one.
-// verb completes "Only the owner can ... a playlist". Unlike the web app,
-// Subsonic says so for private playlists of others too.
+// verb completes "Only the owner can ... a playlist".
 func playlistError(err error, verb string) error {
 	switch {
-	case errors.Is(err, playlists.ErrForbidden), errors.Is(err, playlists.ErrHidden):
+	case errors.Is(err, playlists.ErrForbidden):
 		return &Error{CodeNotAuthorized, "Only the owner can " + verb + " a playlist"}
 	case errors.Is(err, library.ErrNotFound):
 		return errNotFound("Playlist")

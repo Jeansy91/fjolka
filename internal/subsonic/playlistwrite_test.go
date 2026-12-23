@@ -89,7 +89,9 @@ func TestPlaylistWriteErrors(t *testing.T) {
 	failMsg(t, e, CodeGeneric, longName, "createPlaylist", v("playlistId", private, "name", long))
 	failMsg(t, e, CodeGeneric, longName, "createPlaylist", v("playlistId", "pl-99999", "name", long))
 	failMsg(t, e, CodeNotFound, noList, "createPlaylist", v("playlistId", "pl-99999"))
-	failMsg(t, e, CodeNotAuthorized, notChange, "createPlaylist", v("playlistId", private))
+	// A private playlist of somebody else answers like a missing one.
+	failMsg(t, e, CodeNotFound, noList, "createPlaylist", v("playlistId", private))
+	failMsg(t, e, CodeNotFound, noList, "createPlaylist", v("playlistId", private, "name", "x", "songId", tr("Hunter")))
 	failMsg(t, e, CodeNotAuthorized, notChange, "createPlaylist", v("playlistId", public, "songId", tr("Hunter")))
 
 	// updatePlaylist: the parameters are read first, then the playlist is
@@ -101,14 +103,16 @@ func TestPlaylistWriteErrors(t *testing.T) {
 	failMsg(t, e, CodeNotFound, noSong, "updatePlaylist", v("playlistId", private, "songIdToAdd", "junk", "songIndexToRemove", "x"))
 	failMsg(t, e, CodeGeneric, badIndex, "updatePlaylist", v("playlistId", private, "songIndexToRemove", "x"))
 	failMsg(t, e, CodeNotFound, noList, "updatePlaylist", v("playlistId", "pl-99999", "songIdToAdd", "tr-99999"))
-	failMsg(t, e, CodeNotAuthorized, notChange, "updatePlaylist", v("playlistId", private, "songIdToAdd", "tr-99999"))
+	failMsg(t, e, CodeNotFound, noList, "updatePlaylist", v("playlistId", private))
+	failMsg(t, e, CodeNotFound, noList, "updatePlaylist", v("playlistId", private, "songIdToAdd", "tr-99999"))
+	failMsg(t, e, CodeNotAuthorized, notChange, "updatePlaylist", v("playlistId", public, "songIdToAdd", "tr-99999"))
 	failMsg(t, e, CodeNotAuthorized, notChange, "updatePlaylist", v("playlistId", public))
 	failMsg(t, e, CodeNotFound, noSong, "updatePlaylist", v("playlistId", mine, "songIdToAdd", "tr-99999"))
 
 	// deletePlaylist.
 	failMsg(t, e, CodeNotAuthorized, readonly, "deletePlaylist", v("id", "mx-1"))
 	failMsg(t, e, CodeNotFound, noList, "deletePlaylist", v("id", "pl-99999"))
-	failMsg(t, e, CodeNotAuthorized, notDelete, "deletePlaylist", v("id", private))
+	failMsg(t, e, CodeNotFound, noList, "deletePlaylist", v("id", private))
 	failMsg(t, e, CodeNotAuthorized, notDelete, "deletePlaylist", v("id", public))
 	if n := count(e, `SELECT count(*) FROM playlists`); n != 3 {
 		t.Errorf("playlists = %d", n)
