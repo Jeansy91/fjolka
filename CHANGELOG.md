@@ -77,6 +77,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **The list of retouch proposals was not reloaded after closing the dialog.** Under Administration, Library, closing a proposal ran into a script error, so a preview made in the dialog did not show up.
 - **Tidy up showed "Nothing to do here" when its list could not be loaded.** It now says so and offers to try again.
 - **A fanart.tv key in `.env` had no effect with Docker Compose.** `compose.yaml` did not pass `FJOLKA_FANARTTV_KEY` to the container. If you use your own copy of the file, add the line.
+- **The cover picker and the import followed cover links out of the music folder.** They now ignore such a symlink like the app does when showing covers, so the file is neither read nor copied into an album folder. Links that stay inside the music folder keep working.
 
 ## [0.3.0] - 2026-12-18
 

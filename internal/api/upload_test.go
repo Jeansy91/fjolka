@@ -22,7 +22,8 @@ import (
 func TestCoverUpload(t *testing.T) {
 	srv, pool := setupWith(t, func(d *Deps, pool *pgxpool.Pool, log *slog.Logger) {
 		d.Artwork = artwork.New(artwork.Options{
-			Pool: pool, Settings: settings.New(pool), Dir: t.TempDir(), Online: false, Log: log,
+			MusicDir: d.MusicDir,
+			Pool:     pool, Settings: settings.New(pool), Dir: t.TempDir(), Online: false, Log: log,
 			Finder: &artwork.Finder{MB: musicbrainz.New(musicbrainz.Options{}), CAA: artwork.NewCAA("", ""), Fanart: artwork.NewFanart("", "", "")},
 		})
 	})

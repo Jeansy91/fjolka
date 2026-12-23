@@ -3,7 +3,6 @@ package artwork
 import (
 	"context"
 	"errors"
-	"os"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -45,10 +44,9 @@ func (s *Service) currentCover(ctx context.Context, albumID int64) (string, erro
 	if f := s.File(art); f != "" && fileExists(f) {
 		return f, nil
 	}
-	if local != "" {
-		if _, err := os.Stat(local); err == nil {
-			return local, nil
-		}
+	// Like the cover endpoint: a link out of the music folder doesn't count.
+	if f, err := s.covers.Find("", local); err == nil {
+		return f.Path, nil
 	}
 	return "", nil
 }
