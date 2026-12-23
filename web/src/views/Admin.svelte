@@ -1,0 +1,39 @@
+<script lang="ts">
+  import { m } from "../lib/paraglide/messages.js";
+  import type { AdminSection } from "../lib/router.svelte";
+  import type { IconName } from "../components/Icon.svelte";
+  import SectionShell from "../components/SectionShell.svelte";
+  import AdminLibrary from "../components/AdminLibrary.svelte";
+  import CoverCheckSection from "../components/CoverCheckSection.svelte";
+  import CleanupSection from "../components/CleanupSection.svelte";
+  import AdminRequests from "../components/AdminRequests.svelte";
+  import DownloadsSettings from "../components/DownloadsSettings.svelte";
+  import AdminPeople from "../components/AdminPeople.svelte";
+
+  let { section }: { section: AdminSection } = $props();
+
+  const sections = $derived<{ id: AdminSection; label: string; icon: IconName }[]>([
+    { id: "library", label: m.library_section(), icon: "disc" },
+    { id: "covers", label: m.covercheck_section(), icon: "imagecheck" },
+    { id: "cleanup", label: m.cl_section(), icon: "broom" },
+    { id: "requests", label: m.requests_section(), icon: "inbox" },
+    { id: "downloads", label: m.downloads_section(), icon: "download" },
+    { id: "people", label: m.users_section(), icon: "people" },
+  ]);
+</script>
+
+<SectionShell title={m.admin_title()} base="/admin" {sections} active={section}>
+  {#if section === "library"}
+    <AdminLibrary />
+  {:else if section === "covers"}
+    <CoverCheckSection />
+  {:else if section === "cleanup"}
+    <CleanupSection />
+  {:else if section === "requests"}
+    <AdminRequests />
+  {:else if section === "downloads"}
+    <DownloadsSettings />
+  {:else if section === "people"}
+    <AdminPeople />
+  {/if}
+</SectionShell>
