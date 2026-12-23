@@ -88,7 +88,8 @@ func IsImage(path string) bool {
 
 // Find returns the file the album's cover comes from, without reading it.
 // artPath is albums.art_path (a name in the cache dir), local is
-// albums.cover_path. It returns ErrNoCover when there is nothing to read.
+// albums.cover_path. It returns ErrNoCover when there is nothing to read; in
+// the music folder only regular files count, see statLibraryFile.
 func (l Locator) Find(artPath, local string) (File, error) {
 	if p := l.CachePath(artPath); p != "" {
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
@@ -99,7 +100,7 @@ func (l Locator) Find(artPath, local string) (File, error) {
 	if !ok {
 		return File{}, ErrNoCover
 	}
-	fi, err := os.Stat(p) //nolint:gosec // confined to the music folder by LibraryPath
+	fi, err := l.statLibraryFile(p)
 	if errors.Is(err, os.ErrNotExist) {
 		return File{}, ErrNoCover
 	}
@@ -111,6 +112,38 @@ func (l Locator) Find(artPath, local string) (File, error) {
 		f.Kind = KindLocal
 	}
 	return f, nil
+}
+
+// statLibraryFile stats a file inside the music folder (already confined by
+// LibraryPath). Only regular files qualify. A symlink is followed only if its
+// final target is still inside the music folder, so a planted
+// "cover.jpg -> /etc/passwd" is never served. A refused file is ErrNoCover.
+func (l Locator) statLibraryFile(p string) (os.FileInfo, error) {
+	li, err := os.Lstat(p) //nolint:gosec // confined to the music folder by LibraryPath
+	if err != nil {
+		return nil, err
+	}
+	if li.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			return nil, err
+		}
+		base, err := filepath.EvalSymlinks(l.MusicDir)
+		if err != nil {
+			return nil, err
+		}
+		if rel, err := filepath.Rel(base, target); err != nil || !filepath.IsLocal(rel) {
+			return nil, ErrNoCover
+		}
+	}
+	fi, err := os.Stat(p) //nolint:gosec // see above
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, ErrNoCover
+	}
+	return fi, nil
 }
 
 // Read returns the image bytes of f.

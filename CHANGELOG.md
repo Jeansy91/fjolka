@@ -70,6 +70,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Covers and artist pictures in use could be deleted.** If the database connection broke while Fjolka collected the files still in use, the clean-up after the artwork or artist information job deleted the rest, including the originals of retouched covers. It now deletes nothing unless the whole list was read.
 - **A scan started by hand did less than the automatic one.** It only read the artist files; now it also starts the MusicBrainz matching and the cover check.
 - **Subsonic apps could find out that private playlists exist.** Trying to change or delete another person's private playlist now answers "Playlist not found", as for a missing one.
+- **The cover check and cover retouch followed symlinks out of the music folder.** A cover file that is a symlink to somewhere outside is now ignored by them too, as the app already did when showing covers. Symlinked album folders keep working.
 
 ## [0.3.0] - 2026-12-18
 
