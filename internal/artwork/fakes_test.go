@@ -116,8 +116,8 @@ func newFakes(t *testing.T) *fakes {
 			switch r.URL.Query().Get("release-group") {
 			case rgDamn:
 				_, _ = fmt.Fprintf(w, `{"release-count":4,"releases":[
-				 {"id":%q,"status":"Official","country":"US","date":"2017-04-14","disambiguation":"explicit","cover-art-archive":{"front":true,"count":1}},
-				 {"id":%q,"status":"Official","country":"US","date":"2017-04-21","disambiguation":"clean","cover-art-archive":{"front":true,"count":1}},
+				 {"id":%q,"status":"Official","country":"US","date":"2017-04-14","disambiguation":"explicit, with Parental Advisory","cover-art-archive":{"front":true,"count":1}},
+				 {"id":%q,"status":"Official","country":"US","date":"2017-04-21","disambiguation":"clean, no Parental Advisory","cover-art-archive":{"front":true,"count":1}},
 				 {"id":%q,"status":"Official","country":"JP","date":"2017-05-01","disambiguation":"","cover-art-archive":{"front":false,"count":0}},
 				 {"id":%q,"status":"Official","country":"GB","date":"2017-04-14","disambiguation":"","cover-art-archive":{"front":true,"count":1}}]}`,
 					relExplicit, relClean, relNoFront, relPlain)

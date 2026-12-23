@@ -803,7 +803,7 @@
               {@const art = meta.artwork}
               {#if art.albums.eligible > 0}
                 <p class="num">
-                  <strong>{m.cover_stats({ online: number(art.albums.online, prefs.locale), total: number(art.albums.eligible, prefs.locale), clean: number(art.albums.clean, prefs.locale) })}</strong>
+                  <strong>{m.cover_stats({ online: number(art.albums.online, prefs.locale), total: number(art.albums.eligible, prefs.locale) })}</strong>
                 </p>
               {/if}
               {#if art.running}

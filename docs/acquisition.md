@@ -135,8 +135,8 @@ seeders `min(70, 10*log2(1+s))`; usenet +50; year exact +50, one off +20, two or
 
 The owner's rule: always prefer the explicit (uncensored) edition of songs and albums over a clean, edited or
 censored one. It is about the **audio**; covers are a separate matter and stay free of the Parental Advisory logo
-(see the artwork preference "clean"). The shared reader is `internal/edition`: `OfTitle` (indexer results, library
-album titles), `OfDisambiguation` (MusicBrainz release disambiguation, built on `artwork.CleanStatus`) and
+(see the artwork preference "clean"; an edition says nothing certain about the picture). The shared reader is `internal/edition`: `OfTitle` (indexer results, library
+album titles), `OfDisambiguation` (MusicBrainz release disambiguation) and
 `Kind.Rank` (explicit 2, unmarked 1, clean 0). A word like "Clean" only counts as a marker inside brackets, as a
 part between " - ", as a token of a scene name (`Artist-Album-CLEAN-WEB-2020-GRP`) or in phrases like "clean
 version" / "radio edit"; "Clean Bandit" and an album called "Clean" are no markers, and nothing is read from a title when the wanted
@@ -302,7 +302,7 @@ With the NZB key Fjolka runs in add-only mode:
 4. **Decide.** The import runs by itself when **every track has a file, every file has a track, the number of discs fits and
    the confidence is at least 0.80**. Otherwise the download becomes `import_blocked` with reasons and the
    comparison, and nothing is written. Equal releases are told apart by: the release the files are
-   tagged with, clean over unknown over explicit (as for artwork), official, CD or digital over
+   tagged with, explicit over unmarked over clean, official, CD or digital over
    vinyl, worldwide release, earliest.
 5. **Name.** The template (default `{albumartist_current}/{album} ({year})/{disc-}{track:02} {title}.{ext}`) is applied to the release,
    which gives Picard's file names: `01 Airbag.flac`, with several discs `2-03 The Tourist.flac` (`02-03 ...` from ten discs).

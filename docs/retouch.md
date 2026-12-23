@@ -6,8 +6,8 @@ unless `FJOLKA_RETOUCH_URL` is set.
 
 ## How Fjolka uses it
 
-1. Fjolka first looks for a clean edition of the cover (MusicBrainz / Cover Art Archive,
-   fanart.tv). A real clean cover always beats a reconstruction.
+1. Fjolka first looks for a cover without the logo (MusicBrainz / Cover Art Archive,
+   fanart.tv). A real logo-free cover always beats a reconstruction.
 2. Only if none exists, retouch is the fallback: the service detects the logo, you confirm
    it per album, and the logo area is filled in.
 

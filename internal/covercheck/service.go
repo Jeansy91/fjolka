@@ -428,13 +428,10 @@ func failure(err error, source string) outcome {
 	return outcome{status: StatusFailed, source: source, errMsg: msg}
 }
 
-// serviceIssues are the issues that don't come from the image: the explicit
-// edition flag and the Parental Advisory logo found by the retouch feature.
+// serviceIssues are the issues that don't come from the image: the Parental
+// Advisory logo found by the retouch feature.
 func (s *Service) serviceIssues(ctx context.Context, a album) []Issue {
 	var out []Issue
-	if a.clean != nil && !*a.clean {
-		out = append(out, Issue{Code: CodeExplicitEdition, Severity: SeverityHint})
-	}
 	if score, ok := s.advisory(ctx, a); ok {
 		out = append(out, Issue{Code: CodeParentalAdvisory, Severity: SeverityProblem, Value: round(score, 2)})
 	}

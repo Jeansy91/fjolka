@@ -29,8 +29,8 @@ The screenshots show a made-up demo library.
 - Streaming with on-the-fly transcoding (Opus/AAC, up to 320 kbit/s)
 - Multi-user accounts with likes, listening history and an editable queue
 - Synced lyrics from `.lrc` files, embedded tags or LRCLIB
-- MusicBrainz matching, with a preference for clean cover art and an optional retouch
-  of the "Parental Advisory" logo
+- MusicBrainz matching, with a preference for cover art without the "Parental Advisory"
+  logo and an optional retouch of it
 - Artist biographies and photos from Wikipedia
 - Similarity graph from ListenBrainz, Last.fm and your own listening
 - Song and artist radio, daily mixes and a discovery mix, with a reason for every song
@@ -118,9 +118,9 @@ Configuration options are listed in [docs/development.md](docs/development.md#co
 ## Optional: cover retouch
 
 Many explicit albums carry the "Parental Advisory" logo on the cover. Fjolka first looks for
-a clean edition of the cover; where none exists, the optional retouch service can paint the
-logo out. It suggests a result per album, you compare before and after, and nothing changes
-without your confirmation. The original cover is always kept.
+a cover without it; where none exists, the optional retouch service can paint the logo out.
+It suggests a result per album, you compare before and after, and nothing changes without
+your confirmation. The original cover is always kept.
 
 The service is a separate image, `ghcr.io/jeansy91/fjolka-retouch`, for amd64 and arm64
 (Raspberry Pi 5 included). It runs on the CPU, needs no GPU and about 1 GB of memory. To

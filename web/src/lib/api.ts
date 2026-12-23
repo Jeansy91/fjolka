@@ -661,8 +661,7 @@ export type CoverIssueCode =
   | "border"
   | "skewed"
   | "uneven_edges"
-  | "parental_advisory"
-  | "explicit_edition";
+  | "parental_advisory";
 
 export interface CoverIssue {
   code: CoverIssueCode;

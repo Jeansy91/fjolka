@@ -181,7 +181,7 @@ func (s *Service) SetPreference(ctx context.Context, bg context.Context, p Prefe
 
 // dueSQL selects the albums the job looks at for a preference: matched to a
 // release group, not picked by hand, and never checked or (after
-// RetryAfter) still without a clean cover.
+// RetryAfter) still without a cover known to have no logo.
 func dueSQL(p Preference) string {
 	const base = `al.release_group_mbid IS NOT NULL AND NOT al.art_manual`
 	retry := fmt.Sprintf(`now() - interval '%d seconds'`, int(RetryAfter.Seconds()))
@@ -203,7 +203,7 @@ type Counts struct {
 	Eligible int `json:"eligible"`
 	// Online albums use a downloaded cover.
 	Online int `json:"online"`
-	// Clean albums use a cover marked clean.
+	// Clean albums use a cover known to have no Parental Advisory logo.
 	Clean int `json:"clean"`
 	// Manual albums were picked by an admin.
 	Manual int `json:"manual"`
@@ -223,7 +223,7 @@ type Status struct {
 	Processed  int64      `json:"processed"`
 	Queued     int64      `json:"queued"`
 	// Chosen and Clean count the online covers picked in this run, and how
-	// many of them are marked clean.
+	// many of them are known to have no Parental Advisory logo.
 	Chosen int64  `json:"chosenNow"`
 	Clean  int64  `json:"cleanNow"`
 	Failed int64  `json:"failed"`
@@ -393,7 +393,7 @@ func (s *Service) run(ctx context.Context) (err error) {
 		for _, a := range batch {
 			last = a.id
 			s.setCurrent(a.artist + " – " + a.title)
-			_, err := s.process(ctx, a, pref)
+			_, err := s.process(ctx, a, pref, a.artURL)
 			s.processed.Add(1)
 			if err == nil {
 				fails = 0
@@ -413,7 +413,9 @@ func (s *Service) run(ctx context.Context) (err error) {
 }
 
 // process decides the cover of one album by looking online and stores it.
-func (s *Service) process(ctx context.Context, a albumRow, pref Preference) (Decision, error) {
+// current is the URL of the online cover chosen automatically before, "" if
+// there is none (see Decide).
+func (s *Service) process(ctx context.Context, a albumRow, pref Preference, current string) (Decision, error) {
 	var cands []Candidate
 	if pref != PrefLocal && a.rg != "" && (pref != PrefFill || !a.hasLocal) {
 		var err error
@@ -422,7 +424,7 @@ func (s *Service) process(ctx context.Context, a albumRow, pref Preference) (Dec
 			return Decision{}, err
 		}
 	}
-	return s.apply(ctx, a, Decide(pref, a.hasLocal, cands))
+	return s.apply(ctx, a, Decide(pref, a.hasLocal, current, cands))
 }
 
 // apply stores an automatic decision. It never touches albums picked by hand.

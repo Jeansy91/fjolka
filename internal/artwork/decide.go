@@ -1,6 +1,9 @@
 package artwork
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Preference says which covers the server uses.
 type Preference string
@@ -10,8 +13,9 @@ const (
 	PrefLocal Preference = "local"
 	// PrefFill uses local covers and looks online only for albums without one.
 	PrefFill Preference = "fill"
-	// PrefClean prefers an online cover when one is marked clean, otherwise
-	// keeps the local cover, otherwise takes the best online cover.
+	// PrefClean prefers an online cover known to have no Parental Advisory
+	// logo, otherwise keeps the local cover, otherwise takes the best online
+	// cover.
 	PrefClean Preference = "clean"
 )
 
@@ -48,13 +52,18 @@ type Decision struct {
 
 // Decide picks the cover of an album automatically. ranked holds the online
 // candidates, best first (see Rank); hasLocal says whether the music folder
-// has a cover.
+// has a cover; current is the image URL (albums.art_url) of the online cover
+// an earlier automatic run chose, "" if there is none.
 //
 //   - local: never online.
 //   - fill: the local cover if there is one, else the best online candidate.
-//   - clean: the best candidate marked clean; otherwise the local cover;
-//     otherwise the best online candidate.
-func Decide(pref Preference, hasLocal bool, ranked []Candidate) Decision {
+//   - clean: the best candidate known to have no logo; otherwise the current
+//     online cover, if it is still offered and not known to have the logo;
+//     otherwise the local cover; otherwise the best online candidate.
+//
+// Keeping the current cover stops a later look from going back to the local
+// one, which may well carry the logo.
+func Decide(pref Preference, hasLocal bool, current string, ranked []Candidate) Decision {
 	local := func() Decision {
 		if hasLocal {
 			return Decision{Kind: KeepLocal}
@@ -82,8 +91,37 @@ func Decide(pref Preference, hasLocal bool, ranked []Candidate) Decision {
 			}
 		}
 		if hasLocal {
+			if c, ok := findCurrent(ranked, current); ok && (c.Clean == nil || *c.Clean) {
+				return Decision{Kind: UseOnline, Candidate: c}
+			}
 			return local()
 		}
 		return best()
 	}
+}
+
+// findCurrent returns the candidate whose image is the one at url. A Cover Art
+// Archive release is also offered by its redirect URL (front-1200) when its
+// image list can't be read, so either form of such a pair counts.
+func findCurrent(ranked []Candidate, url string) (Candidate, bool) {
+	if url == "" {
+		return Candidate{}, false
+	}
+	for _, c := range ranked {
+		if c.URL == url {
+			return c, true
+		}
+	}
+	for _, c := range ranked {
+		if c.Source != SourceCAA || c.ReleaseMBID == "" {
+			continue
+		}
+		dir := "/release/" + c.ReleaseMBID + "/"
+		redirect := dir + "front-1200"
+		if strings.Contains(c.URL, dir) && strings.Contains(url, dir) &&
+			(strings.HasSuffix(c.URL, redirect) || strings.HasSuffix(url, redirect)) {
+			return c, true
+		}
+	}
+	return Candidate{}, false
 }

@@ -348,14 +348,8 @@ func appleCandidates(results []appleResult, artist, sortName, title, store strin
 		if name := strings.TrimSpace(res.CollectionName); !strings.EqualFold(name, strings.TrimSpace(title)) {
 			c.Disambiguation = name
 		}
-		switch res.Explicitness {
-		case "cleaned":
-			t := true
-			c.Clean = &t
-		case "explicit":
-			f := false
-			c.Clean = &f
-		}
+		// Apple tells the edition of the audio, not what the picture shows.
+		c.edited = res.Explicitness == "cleaned"
 		out = append(out, c)
 		if len(out) >= maxApple {
 			break
@@ -540,4 +534,26 @@ func appleMatches(r appleResult, artist, sortName, title string) bool {
 		hasWords(sortName) && (sameArtist(r.ArtistName, sortName) || appleParenMatches(r.ArtistName, sortName))
 	return artistOK && sameTitle(r.CollectionName, title) ||
 		isVariousArtists(r.ArtistName) && exactTitle(r.CollectionName, title)
+}
+
+// words turns text into a space-padded, folded string so phrases can be
+// found as whole words.
+func words(s string) string {
+	s = textnorm.Fold(s)
+	var b strings.Builder
+	b.WriteByte(' ')
+	space := true
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+			space = false
+		} else if !space {
+			b.WriteByte(' ')
+			space = true
+		}
+	}
+	if !space {
+		b.WriteByte(' ')
+	}
+	return b.String()
 }
