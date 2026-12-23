@@ -351,7 +351,7 @@ func TestMatchArtists(t *testing.T) {
 	if mbid, _, st := artistOf(t, pool, a2); mbid != "" || st != "unmatched" {
 		t.Errorf("ambiguous Nirvana: %s %s", mbid, st)
 	}
-	if mbid, _, _ := artistOf(t, pool, a3); mbid != VariousArtistsMBID {
+	if mbid, _, _ := artistOf(t, pool, a3); mbid != musicbrainz.VariousArtistsID {
 		t.Errorf("Various Artists: %s", mbid)
 	}
 	if mbid, _, st := artistOf(t, pool, a4); mbid != "" || st != "unmatched" {

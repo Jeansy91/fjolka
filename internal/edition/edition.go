@@ -168,28 +168,6 @@ var (
 	}
 )
 
-// words turns text into a space-padded, folded string so phrases can be
-// found as whole words.
-func words(s string) string {
-	s = textnorm.Fold(s)
-	var b strings.Builder
-	b.WriteByte(' ')
-	space := true
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			b.WriteRune(r)
-			space = false
-		} else if !space {
-			b.WriteByte(' ')
-			space = true
-		}
-	}
-	if !space {
-		b.WriteByte(' ')
-	}
-	return b.String()
-}
-
 // removePhrases deletes every whole-word occurrence of the phrases from w and
 // reports whether there was one.
 func removePhrases(w string, phrases []string) (string, bool) {
@@ -212,7 +190,7 @@ func removePhrases(w string, phrases []string) (string, bool) {
 // clean, not explicit. A bare "PA" (upper case only) is explicit. Both kinds
 // in one text, or none, is Unknown.
 func OfDisambiguation(s string) Kind {
-	rest, clean := removePhrases(words(s), cleanPhrases)
+	rest, clean := removePhrases(textnorm.Words(s), cleanPhrases)
 	_, explicit := removePhrases(rest, explicitPhrases)
 	if !explicit {
 		for _, f := range strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {

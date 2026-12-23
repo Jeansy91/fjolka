@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/jeansy91/fjolka/internal/db"
 	"github.com/jeansy91/fjolka/internal/library"
 )
 
@@ -56,7 +57,6 @@ const (
 	themeArtistMaxRelaxed, themeAlbumRelx = 6, 4
 	// themeRepeatPenalty is repeatPenalty for tracks of yesterday's playlist.
 	themeRepeatPenalty = 0.2
-	themeLockClass     = 7772
 )
 
 // themeDiscoveryShare is the share of tracks the person never played per
@@ -545,7 +545,7 @@ func (e *Engine) KeepTheme(ctx context.Context, userID, id int64, lang string) (
 }
 
 func lockThemes(ctx context.Context, tx pgx.Tx, userID int64) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1::int, $2::int)`, int32(themeLockClass), int32(userID&math.MaxInt32))
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1::int, $2::int)`, db.ThemeLockClass, int32(userID&math.MaxInt32))
 	return err
 }
 

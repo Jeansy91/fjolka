@@ -15,6 +15,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/importer"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/release"
+	"github.com/jeansy91/fjolka/internal/scanner"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
 
@@ -642,7 +643,7 @@ func (s *Service) scanDone(ctx context.Context, dir string, reread bool) {
 }
 
 func isScanBusy(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "scan already running")
+	return errors.Is(err, scanner.ErrRunning)
 }
 
 // removeSource deletes what a move took over. The download folder itself

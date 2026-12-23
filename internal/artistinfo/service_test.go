@@ -210,7 +210,7 @@ func TestJobOnlyHandlesEligibleArtists(t *testing.T) {
 	e := newEnv(t, "")
 	e.artist(t, "No ID", "", false)
 	e.artist(t, "No album", mbBjork, true)
-	e.artist(t, "Various Artists", variousArtists, false)
+	e.artist(t, "Various Artists", musicbrainz.VariousArtistsID, false)
 	if err := e.run(t); err != nil {
 		t.Fatal(err)
 	}

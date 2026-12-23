@@ -32,3 +32,18 @@ func TestSortKey(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestWords(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                       " ",
+		"  -- ":                  " ",
+		"Björk":                  " bjork ",
+		"Hip-Hop (Clean) 2":      " hip hop clean 2 ",
+		"[Parental  Advisory]!":  " parental advisory ",
+		"Children's Song & More": " children s song more ",
+	} {
+		if got := Words(in); got != want {
+			t.Errorf("Words(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

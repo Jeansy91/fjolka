@@ -12,18 +12,6 @@ import (
 	"github.com/jeansy91/fjolka/internal/logsafe"
 )
 
-// writeCode sends an error with a machine-readable code next to the message.
-// extra fields are added to the object.
-func writeCode(w http.ResponseWriter, status int, code, msg string, extra map[string]any) {
-	body := map[string]any{"error": msg, "code": code}
-	for k, v := range extra {
-		body[k] = v
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
-}
-
 // acquisitionCounts are the numbers for the badges and tabs of the wishes page.
 //
 //	GET /api/acquisition/counts → {"pending", "blocked", "wanted", "downloads", "active", "monitored", "releases", "arrivals"}
@@ -43,57 +31,57 @@ func (s *Server) acqFail(w http.ResponseWriter, r *http.Request, err error) {
 	var qe *acquisition.QuotaError
 	switch {
 	case errors.As(err, &qe):
-		writeCode(w, http.StatusTooManyRequests, "quota_exceeded", err.Error(),
+		writeCodeExtra(w, http.StatusTooManyRequests, "quota_exceeded", err.Error(),
 			map[string]any{"limit": qe.Limit, "used": qe.Used, "resetsAt": qe.ResetsAt})
 	case errors.Is(err, acquisition.ErrOffline):
-		writeCode(w, http.StatusServiceUnavailable, "offline", err.Error(), nil)
+		writeCode(w, http.StatusServiceUnavailable, "offline", err.Error())
 	case errors.Is(err, acquisition.ErrUnavailable):
-		writeCode(w, http.StatusBadGateway, "unavailable", err.Error(), nil)
+		writeCode(w, http.StatusBadGateway, "unavailable", err.Error())
 	case errors.Is(err, acquisition.ErrNotFound):
-		writeCode(w, http.StatusNotFound, "not_found", "not found", nil)
+		writeCode(w, http.StatusNotFound, "not_found", "not found")
 	case errors.Is(err, acquisition.ErrBadID), errors.Is(err, acquisition.ErrBadKind), errors.Is(err, acquisition.ErrBadSettings),
 		errors.Is(err, acquisition.ErrBadCursor), errors.Is(err, acquisition.ErrBadFilter):
-		writeCode(w, http.StatusBadRequest, "bad_request", err.Error(), nil)
+		writeCode(w, http.StatusBadRequest, "bad_request", err.Error())
 	case errors.Is(err, acquisition.ErrInLibrary):
-		writeCode(w, http.StatusConflict, "already_in_library", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "already_in_library", err.Error())
 	case errors.Is(err, acquisition.ErrWanted):
-		writeCode(w, http.StatusConflict, "already_wanted", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "already_wanted", err.Error())
 	case errors.Is(err, acquisition.ErrRequested):
-		writeCode(w, http.StatusConflict, "already_requested", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "already_requested", err.Error())
 	case errors.Is(err, acquisition.ErrMonitored):
-		writeCode(w, http.StatusConflict, "already_monitored", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "already_monitored", err.Error())
 	case errors.Is(err, acquisition.ErrNotPending):
-		writeCode(w, http.StatusConflict, "not_pending", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "not_pending", err.Error())
 	case errors.Is(err, acquisition.ErrNotConfigured):
-		writeCode(w, http.StatusConflict, "not_configured", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "not_configured", err.Error())
 	case errors.Is(err, acquisition.ErrNoClient):
-		writeCode(w, http.StatusConflict, "no_client", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "no_client", err.Error())
 	case errors.Is(err, acquisition.ErrExpired):
-		writeCode(w, http.StatusConflict, "expired", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "expired", err.Error())
 	case errors.Is(err, acquisition.ErrActiveDownload):
-		writeCode(w, http.StatusConflict, "download_active", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "download_active", err.Error())
 	case errors.Is(err, acquisition.ErrNotBlocked):
-		writeCode(w, http.StatusConflict, "not_blocked", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "not_blocked", err.Error())
 	case errors.Is(err, acquisition.ErrNotBelowCutoff):
-		writeCode(w, http.StatusConflict, "not_below_cutoff", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "not_below_cutoff", err.Error())
 	case errors.Is(err, acquisition.ErrUnknownQuality):
-		writeCode(w, http.StatusConflict, "unknown_quality", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "unknown_quality", err.Error())
 	case errors.Is(err, acquisition.ErrNoMBID):
-		writeCode(w, http.StatusConflict, "no_mbid", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "no_mbid", err.Error())
 	case errors.Is(err, acquisition.ErrNotCancellable):
-		writeCode(w, http.StatusConflict, "not_cancellable", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "not_cancellable", err.Error())
 	case errors.Is(err, acquisition.ErrDuplicateName):
-		writeCode(w, http.StatusConflict, "name_taken", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "name_taken", err.Error())
 	case errors.Is(err, acquisition.ErrDefaultProfile):
-		writeCode(w, http.StatusConflict, "default_profile", err.Error(), nil)
+		writeCode(w, http.StatusConflict, "default_profile", err.Error())
 	case errors.As(err, new(acquisition.ErrOutsideDownloads)):
 		var od acquisition.ErrOutsideDownloads
 		errors.As(err, &od)
-		writeCode(w, http.StatusBadRequest, "outside_downloads", err.Error(), map[string]any{"dirs": od.Dirs})
+		writeCodeExtra(w, http.StatusBadRequest, "outside_downloads", err.Error(), map[string]any{"dirs": od.Dirs})
 	case errors.Is(err, acquisition.ErrSecretRequired):
-		writeCode(w, http.StatusBadRequest, "secret_required", err.Error(), nil)
+		writeCode(w, http.StatusBadRequest, "secret_required", err.Error())
 	case errors.Is(err, acquisition.ErrNoKey):
-		writeCode(w, http.StatusServiceUnavailable, "no_secret_key", err.Error(), nil)
+		writeCode(w, http.StatusServiceUnavailable, "no_secret_key", err.Error())
 	default:
 		var bi acquisition.ErrBadImportSettings
 		var bp acquisition.ErrBadProfile
@@ -101,18 +89,18 @@ func (s *Server) acqFail(w http.ResponseWriter, r *http.Request, err error) {
 		var up *acquisition.UpstreamError
 		switch {
 		case errors.As(err, &bi):
-			writeCode(w, http.StatusBadRequest, "bad_request", bi.Error(), nil)
+			writeCode(w, http.StatusBadRequest, "bad_request", bi.Error())
 			return
 		case errors.As(err, &bp):
-			writeCode(w, http.StatusBadRequest, "bad_request", bp.Error(), nil)
+			writeCode(w, http.StatusBadRequest, "bad_request", bp.Error())
 			return
 		case errors.As(err, &bc):
-			writeCode(w, http.StatusBadRequest, "bad_request", bc.Error(), nil)
+			writeCode(w, http.StatusBadRequest, "bad_request", bc.Error())
 			return
 		case errors.As(err, &up):
 			// The message comes from the clients, which keep URLs and keys out of it.
 			s.log.Warn("indexer or download client failed", "err", logsafe.Err(err))
-			writeCode(w, http.StatusBadGateway, "upstream", up.Error(), nil)
+			writeCode(w, http.StatusBadGateway, "upstream", up.Error())
 			return
 		}
 		s.fail(w, r, err)
@@ -295,8 +283,7 @@ func (s *Server) createRequest(w http.ResponseWriter, r *http.Request) {
 		MBID string `json:"mbid"`
 		Past bool   `json:"past"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeSmall(w, r, &body) {
 		return
 	}
 	req, err := s.acq.CreateRequest(r.Context(), actor(r), strings.TrimSpace(body.Kind), strings.TrimSpace(body.MBID), body.Past)
@@ -357,8 +344,7 @@ func (s *Server) decideRequest(approve bool) http.HandlerFunc {
 			Note string `json:"note"`
 		}
 		if r.ContentLength != 0 {
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
-				writeError(w, http.StatusBadRequest, "invalid request body")
+			if !readBody(w, r, &body, bodyRule{limit: 4 << 10, invalid: "invalid request body"}) {
 				return
 			}
 		}
@@ -481,8 +467,7 @@ func (s *Server) setRequestSettings(w http.ResponseWriter, r *http.Request) {
 		Approval    *string `json:"approval"`
 		WeeklyQuota *int    `json:"weeklyQuota"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeSmall(w, r, &body) {
 		return
 	}
 	if err := s.acq.SetSettings(r.Context(), body.Approval, body.WeeklyQuota); err != nil {
@@ -516,8 +501,7 @@ func (s *Server) setRequestUserOverride(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var body acquisition.Override
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeSmall(w, r, &body) {
 		return
 	}
 	if err := s.acq.SetUserOverride(r.Context(), id, body); err != nil {

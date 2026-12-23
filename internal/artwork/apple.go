@@ -398,7 +398,7 @@ func stripEdition(s string) string {
 // nameKey folds a name to lowercase words, so punctuation and accents don't
 // matter. Names without letters or digits ("†††") fall back to plain folding.
 func nameKey(s string) string {
-	if k := strings.TrimSpace(words(s)); k != "" {
+	if k := strings.TrimSpace(textnorm.Words(s)); k != "" {
 		return k
 	}
 	return textnorm.Fold(s)
@@ -432,7 +432,7 @@ func sameArtist(a, b string) bool {
 }
 
 // hasWords reports whether s has any letter or digit.
-func hasWords(s string) bool { return strings.TrimSpace(words(s)) != "" }
+func hasWords(s string) bool { return strings.TrimSpace(textnorm.Words(s)) != "" }
 
 // plainWords turns punctuation into spaces and keeps the letters and digits
 // as written ("Goodnight, God Bless." becomes "Goodnight God Bless").
@@ -534,26 +534,4 @@ func appleMatches(r appleResult, artist, sortName, title string) bool {
 		hasWords(sortName) && (sameArtist(r.ArtistName, sortName) || appleParenMatches(r.ArtistName, sortName))
 	return artistOK && sameTitle(r.CollectionName, title) ||
 		isVariousArtists(r.ArtistName) && exactTitle(r.CollectionName, title)
-}
-
-// words turns text into a space-padded, folded string so phrases can be
-// found as whole words.
-func words(s string) string {
-	s = textnorm.Fold(s)
-	var b strings.Builder
-	b.WriteByte(' ')
-	space := true
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			b.WriteRune(r)
-			space = false
-		} else if !space {
-			b.WriteByte(' ')
-			space = true
-		}
-	}
-	if !space {
-		b.WriteByte(' ')
-	}
-	return b.String()
 }

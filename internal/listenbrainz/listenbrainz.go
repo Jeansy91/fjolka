@@ -20,8 +20,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/jeansy91/fjolka/internal/httppace"
 )
 
 const (
@@ -73,9 +74,7 @@ type Client struct {
 	retries               int
 	backoff               time.Duration
 
-	interval time.Duration
-	mu       sync.Mutex
-	next     time.Time
+	pacer httppace.Pacer
 }
 
 // maxRetryWait caps the server's wait hint so a bad value can't stall a job.
@@ -108,8 +107,8 @@ func New(o Options) *Client {
 	}
 	return &Client{
 		base: strings.TrimRight(o.BaseURL, "/"), labs: strings.TrimRight(o.LabsURL, "/"), token: o.Token,
-		ua:   "Fjolka/" + o.Version + " ( https://github.com/Jeansy91/fjolka )",
-		http: &http.Client{Timeout: o.Timeout}, retries: o.Retries, backoff: o.Backoff, interval: o.Interval,
+		ua:   httppace.UserAgent(o.Version),
+		http: &http.Client{Timeout: o.Timeout}, retries: o.Retries, backoff: o.Backoff, pacer: httppace.Pacer{Interval: o.Interval},
 	}
 }
 
@@ -294,7 +293,7 @@ func (c *Client) RecordingPopularity(ctx context.Context, mbids []string) ([]Rec
 func (c *Client) request(ctx context.Context, method, u string, payload []byte) ([]byte, error) {
 	wait := c.backoff
 	for attempt := 0; ; attempt++ {
-		if err := c.pace(ctx); err != nil {
+		if err := c.pacer.Wait(ctx); err != nil {
 			return nil, err
 		}
 		var rd io.Reader
@@ -388,26 +387,4 @@ func retryHint(h http.Header) time.Duration {
 		}
 	}
 	return 0
-}
-
-// pace blocks until the next request may be sent.
-func (c *Client) pace(ctx context.Context) error {
-	if c.interval <= 0 {
-		return ctx.Err()
-	}
-	c.mu.Lock()
-	at := c.next
-	if now := time.Now(); at.Before(now) {
-		at = now
-	}
-	c.next = at.Add(c.interval)
-	c.mu.Unlock()
-	if d := time.Until(at); d > 0 {
-		select {
-		case <-time.After(d):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	return ctx.Err()
 }
