@@ -132,6 +132,14 @@ func (s *Service) Online() bool { return s.online }
 // FanartEnabled reports whether a fanart.tv key is set.
 func (s *Service) FanartEnabled() bool { return s.finder != nil && s.finder.Fanart.Enabled() }
 
+// Dir returns the directory of the downloaded covers, "" if there is none.
+func (s *Service) Dir() string {
+	if s == nil {
+		return ""
+	}
+	return s.dir
+}
+
 // File returns the path of a stored cover by its file name, or "" if the
 // name is empty or there is no cache directory.
 func (s *Service) File(name string) string {

@@ -19,6 +19,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/cast"
 	"github.com/jeansy91/fjolka/internal/cleanup"
 	"github.com/jeansy91/fjolka/internal/covercheck"
+	"github.com/jeansy91/fjolka/internal/coverfile"
 	"github.com/jeansy91/fjolka/internal/discovery"
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
@@ -184,14 +185,18 @@ func New(ctx context.Context, d Deps) *Server {
 }
 
 // libraryPath checks that a path from the database lies inside the music
-// folder. The check is lexical on purpose: symlinks inside the library that
-// point elsewhere (a common setup) keep working.
+// folder, see coverfile.Locator.LibraryPath.
 func (s *Server) libraryPath(path string) (string, bool) {
-	rel, err := filepath.Rel(s.musicDir, filepath.Clean(path))
-	if err != nil || !filepath.IsLocal(rel) {
-		return "", false
+	return coverfile.Locator{MusicDir: s.musicDir}.LibraryPath(path)
+}
+
+// covers returns where the cover files of the albums are.
+func (s *Server) covers() coverfile.Locator {
+	dir := s.art.Dir()
+	if dir == "" {
+		dir = s.retouch.Dir() // retouched covers live in the same directory
 	}
-	return filepath.Join(s.musicDir, rel), true
+	return coverfile.Locator{CacheDir: dir, MusicDir: s.musicDir}
 }
 
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {

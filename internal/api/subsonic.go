@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/jeansy91/fjolka/internal/coverfile"
+	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/library"
 )
 
@@ -16,14 +18,14 @@ type subsonicMedia struct{ s *Server }
 func (m subsonicMedia) LibraryPath(p string) (string, bool) { return m.s.libraryPath(p) }
 
 func (m subsonicMedia) ServeAlbumCover(w http.ResponseWriter, r *http.Request, albumID int64, px int) bool {
-	p, fi, _, err := m.s.albumCoverSource(r.Context(), albumID)
+	f, err := m.s.albumCoverSource(r.Context(), albumID)
 	if err != nil {
-		if !errors.Is(err, errNoCover) && !errors.Is(err, library.ErrNotFound) {
+		if !errors.Is(err, coverfile.ErrNoCover) && !errors.Is(err, library.ErrNotFound) {
 			m.s.log.Warn("subsonic cover", "album", albumID, "err", err)
 		}
 		return false
 	}
-	m.s.serveImageSized(w, r, p, fi, false, px)
+	m.s.serveImageSized(w, r, imageSource(f), false, px)
 	return true
 }
 
@@ -40,6 +42,6 @@ func (m subsonicMedia) ServeArtistImage(w http.ResponseWriter, r *http.Request, 
 	if p == "" || err != nil || !fi.Mode().IsRegular() {
 		return false
 	}
-	m.s.serveImageSized(w, r, p, fi, false, px)
+	m.s.serveImageSized(w, r, imaging.Source{Path: p, ModTime: fi.ModTime(), Size: fi.Size()}, false, px)
 	return true
 }

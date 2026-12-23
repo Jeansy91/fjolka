@@ -12,6 +12,7 @@ import (
 
 	"go.senan.xyz/taglib"
 
+	"github.com/jeansy91/fjolka/internal/coverfile"
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/transcode"
 )
@@ -108,8 +109,8 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	p, fi, downloaded, err := s.albumCoverSource(r.Context(), id)
-	if errors.Is(err, errNoCover) {
+	f, err := s.albumCoverSource(r.Context(), id)
+	if errors.Is(err, coverfile.ErrNoCover) {
 		writeError(w, http.StatusNotFound, "cover missing")
 		return
 	}
@@ -117,67 +118,27 @@ func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.serveImage(w, r, p, fi, downloaded && r.URL.Query().Get("v") != "")
+	s.serveImage(w, r, imageSource(f), f.Kind == coverfile.KindStored && r.URL.Query().Get("v") != "")
 }
 
-var errNoCover = errors.New("cover missing")
-
-// albumCoverSource finds the cover image of an album: a downloaded or
-// retouched cover if there is one, else the one in the music folder.
-// downloaded is true for the former, whose file name changes with its content.
-// errNoCover means the album has no usable cover file.
-func (s *Server) albumCoverSource(ctx context.Context, id int64) (path string, fi os.FileInfo, downloaded bool, err error) {
+// albumCoverSource finds the file of the album's cover, see
+// coverfile.Locator.Find. The name of a stored cover changes with its content.
+// coverfile.ErrNoCover means the album has no usable cover file.
+func (s *Server) albumCoverSource(ctx context.Context, id int64) (coverfile.File, error) {
 	c, err := s.lib.AlbumCover(ctx, id)
 	if err != nil {
-		return "", nil, false, err
+		return coverfile.File{}, err
 	}
-	p := s.art.File(c.Art)
-	if p == "" {
-		p = s.retouch.File(c.Art) // retouched covers live in the same directory
+	f, err := s.covers().Find(c.Art, c.Local)
+	if err != nil {
+		// A file that can't be looked at is missing for the listener.
+		return coverfile.File{}, coverfile.ErrNoCover
 	}
-	if p != "" {
-		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
-			return p, fi, true, nil
-		}
-	}
-	local, ok := s.libraryPath(c.Local)
-	if !ok || c.Local == "" {
-		return "", nil, false, errNoCover
-	}
-	fi, ok = s.localFile(local)
-	if !ok {
-		return "", nil, false, errNoCover
-	}
-	return local, fi, false, nil
+	return f, nil
 }
 
-// localFile stats a file inside the music folder (already confined by
-// libraryPath). Only regular files qualify. A symlink is followed only if its
-// final target is still inside the music folder, so a planted
-// "cover.jpg -> /etc/passwd" is never served.
-func (s *Server) localFile(p string) (os.FileInfo, bool) {
-	li, err := os.Lstat(p) //nolint:gosec // confined to the music folder by libraryPath
-	if err != nil {
-		return nil, false
-	}
-	if li.Mode()&os.ModeSymlink != 0 {
-		target, err := filepath.EvalSymlinks(p)
-		if err != nil {
-			return nil, false
-		}
-		base, err := filepath.EvalSymlinks(s.musicDir)
-		if err != nil {
-			return nil, false
-		}
-		if rel, err := filepath.Rel(base, target); err != nil || !filepath.IsLocal(rel) {
-			return nil, false
-		}
-	}
-	fi, err := os.Stat(p) //nolint:gosec // see above
-	if err != nil || !fi.Mode().IsRegular() {
-		return nil, false
-	}
-	return fi, true
+func imageSource(f coverfile.File) imaging.Source {
+	return imaging.Source{Path: f.Path, ModTime: f.ModTime, Size: f.Size}
 }
 
 // artistImage serves the artist's photo, or a thumbnail of it with ?size=. A
@@ -199,43 +160,38 @@ func (s *Server) artistImage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "image missing")
 		return
 	}
-	s.serveImage(w, r, p, fi, r.URL.Query().Get("v") != "")
+	s.serveImage(w, r, imaging.Source{Path: p, ModTime: fi.ModTime(), Size: fi.Size()}, r.URL.Query().Get("v") != "")
 }
 
 // serveLocalCover serves a cover from the music folder.
 func (s *Server) serveLocalCover(w http.ResponseWriter, r *http.Request, local string) {
-	path, ok := s.libraryPath(local)
-	if !ok || local == "" {
+	f, err := s.covers().Find("", local)
+	if err != nil {
 		writeError(w, http.StatusNotFound, "cover missing")
 		return
 	}
-	fi, ok := s.localFile(path)
-	if !ok {
-		writeError(w, http.StatusNotFound, "cover missing")
-		return
-	}
-	s.serveImage(w, r, path, fi, false)
+	s.serveImage(w, r, imageSource(f), false)
 }
 
-// serveImage sends the image at path, or a thumbnail of it. immutable
+// serveImage sends the image at src.Path, or a thumbnail of it. immutable
 // tells browsers the URL never changes its content (downloaded covers are
 // named after their content and the URL carries the revision).
-func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, path string, fi os.FileInfo, immutable bool) {
+func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, src imaging.Source, immutable bool) {
 	px, _ := strconv.Atoi(r.URL.Query().Get("size"))
 	if px != 0 && !imaging.ValidSize(px) {
 		writeError(w, http.StatusBadRequest, "size must be one of 64, 128, 256, 512")
 		return
 	}
-	s.serveImageSized(w, r, path, fi, immutable, px)
+	s.serveImageSized(w, r, src, immutable, px)
 }
 
 // serveImageSized is serveImage with the size (0 = original) already checked.
-func (s *Server) serveImageSized(w http.ResponseWriter, r *http.Request, path string, fi os.FileInfo, immutable bool, px int) {
+func (s *Server) serveImageSized(w http.ResponseWriter, r *http.Request, src imaging.Source, immutable bool, px int) {
 	// Thumbnails are made (or found in the cache) before the ETag check,
 	// because the ETag says which of the two variants is sent.
 	scaled := ""
 	if px != 0 && s.img.Available() {
-		if p, err := s.img.Scaled(r.Context(), imaging.Source{Path: path, ModTime: fi.ModTime(), Size: fi.Size()}, px); err == nil {
+		if p, err := s.img.Scaled(r.Context(), src, px); err == nil {
 			scaled = p
 		}
 	}
@@ -244,7 +200,8 @@ func (s *Server) serveImageSized(w http.ResponseWriter, r *http.Request, path st
 	} else {
 		w.Header().Set("Cache-Control", "private, max-age=86400")
 	}
-	etag := strconv.FormatInt(fi.ModTime().UnixMicro(), 36) + "-" + strconv.FormatInt(fi.Size(), 36)
+	path := src.Path
+	etag := strconv.FormatInt(src.ModTime.UnixMicro(), 36) + "-" + strconv.FormatInt(src.Size, 36)
 	if scaled != "" {
 		etag += "-" + strconv.Itoa(px)
 	}
@@ -258,7 +215,7 @@ func (s *Server) serveImageSized(w http.ResponseWriter, r *http.Request, path st
 		if f, err := os.Open(scaled); err == nil { //nolint:gosec // path built by imaging inside its cache dir
 			defer f.Close()
 			w.Header().Set("Content-Type", "image/webp")
-			http.ServeContent(w, r, "", fi.ModTime(), f)
+			http.ServeContent(w, r, "", src.ModTime, f)
 			return
 		}
 	}
@@ -284,7 +241,7 @@ func (s *Server) serveImageSized(w http.ResponseWriter, r *http.Request, path st
 			return
 		}
 		w.Header().Set("Content-Type", ct)
-		http.ServeContent(w, r, "", fi.ModTime(), f)
+		http.ServeContent(w, r, "", src.ModTime, f)
 		return
 	}
 	img, err := taglib.ReadImage(path)

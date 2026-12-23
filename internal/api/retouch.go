@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/retouch"
 )
@@ -186,5 +187,5 @@ func (s *Server) retouchImage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no retouched image")
 		return
 	}
-	s.serveImage(w, r, path, fi, r.URL.Query().Get("v") != "")
+	s.serveImage(w, r, imaging.Source{Path: path, ModTime: fi.ModTime(), Size: fi.Size()}, r.URL.Query().Get("v") != "")
 }

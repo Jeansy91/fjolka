@@ -1,8 +1,8 @@
 // Package coverfile finds and reads the image the cover endpoint serves for
 // an album: the stored cover in the artwork cache directory (downloaded or
 // retouched) if there is one, else the folder image in the music folder, else
-// the art embedded in an audio file. The cover retouch and cover check
-// features share it, so both look at exactly what listeners see.
+// the art embedded in an audio file. The cover endpoint, cover retouch and
+// cover check share it, so the latter two look at exactly what listeners see.
 package coverfile
 
 import (
@@ -63,8 +63,9 @@ func (l Locator) CachePath(name string) string {
 	return filepath.Join(l.CacheDir, filepath.Base(name))
 }
 
-// LibraryPath checks that a path lies inside the music folder (lexically,
-// like the cover endpoint, so symlinks inside the library keep working).
+// LibraryPath checks that a path from the database lies inside the music
+// folder. The check is lexical on purpose: symlinks inside the library that
+// point elsewhere (a common setup) keep working.
 func (l Locator) LibraryPath(p string) (string, bool) {
 	if l.MusicDir == "" || p == "" {
 		return "", false
