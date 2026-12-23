@@ -1,13 +1,20 @@
 package scanner
 
 import (
+	"bytes"
+	"image"
+	_ "image/jpeg" // registers the JPEG decoder
+	_ "image/png"  // registers the PNG decoder
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"go.senan.xyz/taglib"
+	_ "golang.org/x/image/webp" // registers the WebP decoder
 )
 
 // audioExts lists the file types the scanner picks up.
@@ -20,10 +27,18 @@ var audioExts = map[string]bool{
 
 var imageExts = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true}
 
-// coverNames are preferred folder images, in order of preference.
+// coverNames are preferred folder images, in order of preference. Below them
+// rank the names starting with "albumart" (Windows Media Player leaves
+// AlbumArtSmall.jpg and AlbumArt_{GUID}_Large.jpg), then any other image.
 var coverNames = []string{"cover", "folder", "front", "album", "albumart"}
 
 const (
+	// goodCoverSide is the shorter side in pixels from which the preferred
+	// folder image is used without looking any further.
+	goodCoverSide = 500
+	// maxArtProbes is how many audio files of a folder are asked for embedded art.
+	maxArtProbes = 3
+
 	unknownArtist  = "Unknown Artist"
 	unknownAlbum   = "Unknown Album"
 	variousArtists = "Various Artists"
@@ -64,9 +79,12 @@ type trackMeta struct {
 	mbid             string
 	releaseTrackMBID string
 	coverPath        string
+	// coverSmall marks a folder image below goodCoverSide, which loses against
+	// the covers of the album's other folders.
+	coverSmall bool
 }
 
-func readTrack(f fileInfo, coverFor func(dir string) string) (trackMeta, error) {
+func readTrack(f fileInfo, coverFor func(dir string) folderCover) (trackMeta, error) {
 	tags, err := taglib.ReadTags(f.path)
 	if err != nil {
 		return trackMeta{}, err
@@ -144,43 +162,108 @@ func readTrack(f fileInfo, coverFor func(dir string) string) (trackMeta, error) 
 	if m.album == "" {
 		m.album = unknownAlbum
 	}
-	if c := coverFor(filepath.Dir(f.path)); c != "" {
-		m.coverPath = c
+	if c := coverFor(filepath.Dir(f.path)); c.path != "" {
+		m.coverPath, m.coverSmall = c.path, c.small
 	} else if len(props.Images) > 0 {
 		m.coverPath = f.path
 	}
 	return m, nil
 }
 
-// findCover returns the best image file in dir, or "".
-func findCover(dir string) string {
-	entries, err := os.ReadDir(dir)
+// folderCover is the cover all tracks of a folder with an image share.
+type folderCover struct {
+	// path is a folder image, or an audio file whose embedded art is larger
+	// than the folder images; "" if the folder has no image.
+	path string
+	// small is set for a folder image known to be below goodCoverSide.
+	small bool
+}
+
+// findCover chooses the cover of the folder dir. The best named image wins if
+// it is large enough or its size can't be read. A small one is compared with
+// the other named images and the art embedded in the audio files: the largest
+// shorter side wins, ties go to the better ranked folder image.
+func findCover(dir string) folderCover {
+	entries, err := os.ReadDir(dir) // sorted by name
 	if err != nil {
-		return ""
+		return folderCover{}
 	}
-	best, bestRank := "", len(coverNames)+1
+	unnamed := len(coverNames) + 1
+	ranked := make([][]string, unnamed+1) // image paths by rank
+	var audio []string
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
 		}
 		name := e.Name()
 		ext := strings.ToLower(filepath.Ext(name))
+		if audioExts[ext] && !strings.HasPrefix(name, ".") {
+			audio = append(audio, filepath.Join(dir, name))
+		}
 		if !imageExts[ext] {
 			continue
 		}
 		stem := strings.ToLower(strings.TrimSuffix(name, filepath.Ext(name)))
-		rank := len(coverNames)
-		for i, c := range coverNames {
-			if stem == c {
-				rank = i
-				break
-			}
+		rank := slices.Index(coverNames, stem)
+		switch {
+		case rank >= 0:
+		case strings.HasPrefix(stem, "albumart"):
+			rank = len(coverNames)
+		default:
+			rank = unnamed
 		}
-		if rank < bestRank || (rank == bestRank && name < filepath.Base(best)) {
-			best, bestRank = filepath.Join(dir, name), rank
+		ranked[rank] = append(ranked[rank], filepath.Join(dir, name))
+	}
+	images := slices.Concat(ranked...)
+	if len(images) == 0 {
+		return folderCover{}
+	}
+	best := images[0]
+	side := imageSide(best)
+	if side == 0 || side >= goodCoverSide {
+		return folderCover{path: best}
+	}
+	// Only named images compete; others may well be back covers.
+	for _, p := range slices.Concat(ranked[:unnamed]...) {
+		if n := imageSide(p); n > side {
+			best, side = p, n
 		}
 	}
-	return best
+	for _, p := range audio[:min(len(audio), maxArtProbes)] {
+		b, err := taglib.ReadImage(p)
+		if err != nil {
+			continue
+		}
+		if n := shorterSide(bytes.NewReader(b)); n > 0 {
+			if n > side {
+				return folderCover{path: p}
+			}
+			break
+		}
+	}
+	return folderCover{path: best, small: side < goodCoverSide}
+}
+
+// imageSide is the shorter side of an image file in pixels, 0 if unknown.
+func imageSide(path string) int {
+	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
+		return 0
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	return shorterSide(f)
+}
+
+// shorterSide reads only the header of an image; 0 if it can't be decoded.
+func shorterSide(r io.Reader) int {
+	c, _, err := image.DecodeConfig(r)
+	if err != nil {
+		return 0
+	}
+	return max(0, min(c.Width, c.Height))
 }
 
 var leadingDigits = regexp.MustCompile(`^\s*(\d+)`)

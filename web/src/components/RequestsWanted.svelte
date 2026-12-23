@@ -30,7 +30,7 @@
   ]);
 
   // While something is being searched or downloaded, look again every few seconds.
-  const busy = $derived(!!list.items?.some((w) => w.status === "searching" || (w.download && (isLive(w.download) || isImporting(w.download)))));
+  const busy = $derived(!!list.items?.some((w) => w.status === "searching" || (w.status === "wanted" && w.detail === "trying_next") || (w.download && (isLive(w.download) || isImporting(w.download)))));
   $effect(() => {
     if (!busy) return;
     const timer = setInterval(() => {
@@ -126,7 +126,7 @@
                 {:else if w.status === "failed"}
                   <button type="button" class="btn btn-secondary" aria-label={m.dl_retry_aria({ title: w.title })} onclick={() => retry(w)}>{m.dl_retry()}</button>
                 {/if}
-                {#if !d || d.status === "failed"}
+                {#if !d || d.status === "failed" || d.status === "set_aside"}
                   <button type="button" class="btn btn-secondary" aria-label={m.dl_manual_search_aria({ title: w.title })} onclick={() => (searchFor = w)}>{m.dl_manual_search()}</button>
                 {/if}
                 <button type="button" class="btn btn-quiet" aria-label={m.req_remove_aria({ name: w.title })} onclick={() => removeWanted(w)}>{m.req_remove()}</button>

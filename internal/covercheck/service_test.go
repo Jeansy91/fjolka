@@ -135,7 +135,7 @@ func TestRunStoresResults(t *testing.T) {
 	}
 
 	f := e.flag(t, clean)
-	if f.Status != StatusOK || f.Severity != nil || len(f.Issues) != 0 || f.Width != 700 || f.Format != "jpeg" || f.Source != "local" || f.Title != "Clean" || f.Artist != "Artist Clean" {
+	if f.Status != StatusOK || f.Severity != nil || len(f.Issues) != 0 || f.Width != 700 || f.Format != "jpeg" || f.Source != "local" || f.File != "Clean.jpg" || f.Title != "Clean" || f.Artist != "Artist Clean" {
 		t.Errorf("clean: %+v", f)
 	}
 	if b, _ := json.Marshal(f); !bytes.Contains(b, []byte(`"severity":null`)) || !bytes.Contains(b, []byte(`"issues":[]`)) {
@@ -506,5 +506,21 @@ func TestCoverIsNeverChanged(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(path); !bytes.Equal(got, data) {
 		t.Error("cover file changed")
+	}
+}
+
+func TestFlagFile(t *testing.T) {
+	for _, c := range []struct{ source, path, want string }{
+		{"local", "/music/A/B/Folder.jpg", "Folder.jpg"},
+		{"embedded", "/music/A/B/01 Song.mp3", "01 Song.mp3"},
+		{"online", "/music/A/B/Folder.jpg", ""},
+		{"retouch", "/music/A/B/Folder.jpg", ""},
+		{"local", "/music/A/B/01 Song.mp3", ""},
+		{"embedded", "/music/A/B/Folder.jpg", ""},
+		{"local", "", ""},
+	} {
+		if got := fileName(c.source, c.path); got != c.want {
+			t.Errorf("fileName(%q, %q) = %q, want %q", c.source, c.path, got, c.want)
+		}
 	}
 }

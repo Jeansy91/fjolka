@@ -219,9 +219,9 @@
   const codeText = (code: CoverIssueCode) =>
     issueText({ code, severity: "hint", value: undefined, sides: undefined }).split(" · ")[0];
 
-  const sourceText = { local: () => m.cc_source_local(), embedded: () => m.cc_source_embedded(), online: () => m.cc_source_online(), retouch: () => m.cc_source_retouch() };
+  const sourceText = { local: () => m.cc_source_local(), embedded: () => m.cc_source_embedded(), online: () => m.cc_source_online(), upload: () => m.cc_source_upload(), retouch: () => m.cc_source_retouch() };
   const meta = (f: CoverFlag) =>
-    [f.width && f.height ? `${n(f.width)} × ${n(f.height)}` : "", f.format.toUpperCase(), sourceText[f.source]?.()].filter(Boolean).join(" · ");
+    [f.width && f.height ? `${n(f.width)} × ${n(f.height)}` : "", f.format.toUpperCase(), sourceText[f.source]?.(), f.file].filter(Boolean).join(" · ");
 
   const canRetouch = (f: CoverFlag) => f.issues.some((i) => i.code === "parental_advisory") || !!status?.paDetection;
 
@@ -322,7 +322,7 @@
               <a href={`/albums/${f.albumId}`}><strong>{f.title}</strong></a>
               <a class="muted artist" href={`/artists/${f.artistId}`}>{f.artist}</a>
             </div>
-            <p class="muted small num">{meta(f)}</p>
+            <p class="muted small num meta">{meta(f)}</p>
             {#if f.status === "failed"}
               <p class="small">{f.error}</p>
             {:else}
@@ -595,6 +595,9 @@
   .who a:hover {
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+  .meta {
+    overflow-wrap: anywhere;
   }
   .reasons .chip {
     cursor: default;

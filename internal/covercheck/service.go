@@ -163,8 +163,11 @@ type Flag struct {
 	Width    int     `json:"width"`
 	Height   int     `json:"height"`
 	Format   string  `json:"format"`
-	// Source is "local", "embedded", "online" or "retouch".
-	Source    string    `json:"source"`
+	// Source is "local", "embedded", "online", "upload" or "retouch".
+	Source string `json:"source"`
+	// File is the base name of the file in the music folder the cover comes
+	// from (source "local" or "embedded"), so leftovers can be recognised.
+	File      string    `json:"file,omitempty"`
 	Issues    []Issue   `json:"issues"`
 	Error     string    `json:"error,omitempty"`
 	CheckedAt time.Time `json:"checkedAt"`
@@ -173,7 +176,7 @@ type Flag struct {
 const flagSelect = `
 	SELECT al.id, al.title, ar.name, ar.id, al.art_rev, al.release_group_mbid IS NOT NULL, al.art_source IS NOT DISTINCT FROM 'retouch',
 	       cc.status, cc.severity, coalesce(cc.width, 0), coalesce(cc.height, 0), coalesce(cc.format, ''), coalesce(cc.source, ''),
-	       cc.issues, coalesce(cc.error, ''), cc.checked_at
+	       cc.issues, coalesce(cc.error, ''), cc.checked_at, coalesce(al.cover_path, '')
 	  FROM cover_check cc JOIN albums al ON al.id = cc.album_id JOIN artists ar ON ar.id = al.artist_id`
 
 // currentCond selects the results that belong to the album's current cover
@@ -183,12 +186,24 @@ const currentCond = `(al.cover_path IS NOT NULL OR al.art_path IS NOT NULL)
 
 func scanFlag(row pgx.Row) (Flag, error) {
 	var f Flag
+	var local string
 	err := row.Scan(&f.AlbumID, &f.Title, &f.Artist, &f.ArtistID, &f.Rev, &f.HasRelease, &f.Retouched,
-		&f.Status, &f.Severity, &f.Width, &f.Height, &f.Format, &f.Source, &f.Issues, &f.Error, &f.CheckedAt)
+		&f.Status, &f.Severity, &f.Width, &f.Height, &f.Format, &f.Source, &f.Issues, &f.Error, &f.CheckedAt, &local)
+	f.File = fileName(f.Source, local)
 	if f.Issues == nil {
 		f.Issues = []Issue{}
 	}
 	return f, err
+}
+
+// fileName is the base name of the album's cover_path, if it is the kind of
+// file the result was made from.
+func fileName(source, coverPath string) string {
+	if coverPath == "" || (source != "local" && source != "embedded") ||
+		coverfile.IsImage(coverPath) != (source == "local") {
+		return ""
+	}
+	return filepath.Base(coverPath)
 }
 
 // Flag returns the current result for an album, ErrNotChecked if there is none.
@@ -342,6 +357,9 @@ func sourceOf(a album, f coverfile.File) string {
 	case coverfile.KindStored:
 		if a.artSource == retouch.SourceRetouch {
 			return "retouch"
+		}
+		if a.artSource == "upload" { // artwork.SourceUpload
+			return "upload"
 		}
 		return "online"
 	case coverfile.KindEmbedded:

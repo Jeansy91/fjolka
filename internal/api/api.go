@@ -358,6 +358,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/scan", s.admin(s.startScan))
 	api.HandleFunc("POST /api/metadata/match", s.admin(s.startMatching))
 	api.HandleFunc("PUT /api/albums/{id}/cover", s.admin(s.setCover))
+	api.HandleFunc("POST /api/albums/{id}/cover/upload", s.admin(s.uploadCover))
 	api.HandleFunc("GET /api/settings/artwork", s.admin(s.artworkSettings))
 	api.HandleFunc("PUT /api/settings/artwork", s.admin(s.setArtworkSettings))
 	api.HandleFunc("POST /api/artwork/run", s.admin(s.runArtwork))
