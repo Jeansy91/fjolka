@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -63,10 +65,17 @@ func loadMigrations() ([]migration, error) {
 		out = append(out, migration{version: v, name: name, sql: string(b)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].version < out[j].version })
+	for i := 1; i < len(out); i++ {
+		if out[i].version == out[i-1].version {
+			return nil, fmt.Errorf("migrations %q and %q have the same version", out[i-1].name, out[i].name)
+		}
+	}
 	return out, nil
 }
 
-// Migrate applies all pending migrations, each in its own transaction.
+// Migrate applies all pending migrations, each in its own transaction. A
+// migration is pending when its version isn't recorded, also when a later one
+// is: branches that are developed side by side may be merged out of order.
 // An advisory lock keeps concurrent instances from migrating at the same time.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	migrations, err := loadMigrations()
@@ -94,12 +103,16 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		return err
 	}
-	var current int
-	if err := conn.QueryRow(ctx, `SELECT coalesce(max(version), 0) FROM schema_migrations`).Scan(&current); err != nil {
+	rows, err := conn.Query(ctx, `SELECT version FROM schema_migrations`)
+	if err != nil {
+		return err
+	}
+	versions, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	if err != nil {
 		return err
 	}
 	for _, m := range migrations {
-		if m.version <= current {
+		if slices.Contains(versions, m.version) {
 			continue
 		}
 		tx, err := conn.Begin(ctx)

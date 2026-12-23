@@ -259,12 +259,15 @@ func TestOlderAlbumsAreSearchedLast(t *testing.T) {
 	add(newAlbum, "request", "1990", time.Minute) // added last, still first
 	var order []string
 	for {
-		did, err := e.svc.searchNext(ctx)
+		claimed, ok, err := e.svc.claimSearch(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !did {
+		if !ok {
 			break
+		}
+		if err := e.svc.searchAlbum(ctx, claimed); err != nil {
+			t.Fatal(err)
 		}
 		var mbid string
 		if err := e.pool.QueryRow(ctx, `SELECT release_group_mbid::text FROM wanted_albums WHERE status_detail <> '' AND NOT release_group_mbid::text = ANY($1)`,

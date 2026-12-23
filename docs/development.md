@@ -85,7 +85,7 @@ cd web && npm install && npm run dev
 | `FJOLKA_COVERART_URL` | `https://coverartarchive.org` | Cover Art Archive (also used when `FJOLKA_METADATA_ONLINE` is on) |
 | `FJOLKA_FANARTTV_KEY` | unset | fanart.tv API key; without it fanart.tv is skipped |
 | `FJOLKA_APPLE_MUSIC` | `true` | Offer Apple Music (iTunes Search API, no key) as a cover source in the manual cover picker; sends artist and album title; follows `FJOLKA_METADATA_ONLINE` |
-| `FJOLKA_APPLE_MUSIC_COUNTRY` | `us` | Two-letter Apple Music store searched for covers |
+| `FJOLKA_APPLE_MUSIC_COUNTRY` | `us,de,gb,fr` | Two-letter Apple Music stores, comma-separated and searched in this order until one has the album (a single code works too) |
 | `FJOLKA_APPLE_MUSIC_URL` | `https://itunes.apple.com` | iTunes Search API, for mirrors and testing |
 | `FJOLKA_DEEZER_URL` | `https://api.deezer.com` | Deezer API for the playlist import, for mirrors and testing |
 | `FJOLKA_SPOTIFY_URL` | `https://open.spotify.com` | Spotify web player (embed pages) for the playlist import |
@@ -145,6 +145,7 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/albums/{id}/cover?size=&v=` | Cover image (a chosen online cover, else the local one); with `size` 64, 128, 256 or 512 a square WebP thumbnail. `v` is the album's `coverRev`: a new value busts caches, and with online art the answer is cached as immutable |
 | `GET /api/albums/{id}/cover/candidates` | Covers the album could have, live: the local one and online ones, see below |
 | `PUT /api/albums/{id}/cover` | Admin: `{"candidate": "<id>"}`, `{"source": "local"}` or `{"source": "auto"}` |
+| `POST /api/albums/{id}/cover/upload` | Admin: multipart with `file` (JPEG, PNG or WebP, 20 MB), answers like `PUT`; errors `unsupported_image` (415) and `image_too_large` (413) |
 | `GET/PUT /api/settings/artwork` | Admin: `{"preference": "clean"\|"fill"\|"local", "maxSize": 0\|500\|600\|800\|1000\|1200\|1400}` (PUT takes either or both), plus `fanart` (key set) and `online`. `maxSize` is the longest edge in px that downloaded covers are scaled to (0 = no limit) |
 | `POST /api/artwork/run` | Admin: run the artwork job now |
 | `POST /api/artwork/shrink` | Admin: downscale stored downloaded covers to `maxSize` in the background (progress in `artwork.shrink` of the metadata status) |
@@ -277,17 +278,34 @@ fanart.tv covers have no release information, so they are neutral (clean unknown
 after Cover Art Archive images of the same tier. Releases are pre-ranked the same way to
 choose the 12 to ask about, so clean editions are always among them.
 
-**Storage.** `albums.art_source` (`local`, `caa`, `fanart`, null = undecided), `art_manual`,
+**Apple Music** (picker only, `FJOLKA_APPLE_MUSIC`) is searched by artist and album title in
+the stores of `FJOLKA_APPLE_MUSIC_COUNTRY`, one after another until one has the album. The
+first store takes at most 5 requests, a whole lookup at most 10 (Apple allows about 20 a
+minute per IP address). Artist IDs are the same in every store, so once the artist is found
+the following stores only list the artist's albums. Compilations (artist "Various Artists",
+"Verschiedene Interpreten", "VA" ...) are searched by title.
+
+**Own cover.** An admin can upload a picture (`POST /api/albums/{id}/cover/upload`): JPEG, PNG
+or WebP (judged by content), at most 20 MB and 50 megapixels. A JPEG with an EXIF orientation
+is turned upright, the maximum cover size applies, and the pick is manual. It needs neither
+online lookups nor a MusicBrainz match.
+
+**Storage.** `albums.art_source` (`local`, `caa`, `fanart`, `apple`, `upload`, `retouch`,
+null = undecided), `art_manual`,
 `art_path` (file in the artwork cache), `art_url`, `art_release_mbid`, `art_clean`
 (true, false, null = unknown), `art_checked_at` and `art_rev`. `art_rev` grows whenever the
 stored image changes; the web app puts it in the cover URL (`?v=`).
 
 **Candidates.** `GET /api/albums/{id}/cover/candidates` returns `{mode, online, fanart,
-candidates}`; `mode` is `manual` after an admin pick. Each candidate has `id`, `source`
-(`local`, `caa`, `fanart`), `previewUrl` (served by this server, so browsers never contact
-the services), `width`/`height` when known, release `country`, `date`, `disambiguation`,
-`status`, the image `comment`, `clean` (true, false, null), `current`. The list is cached for
-ten minutes per album and ordered: clean ones, the local cover, unknown, explicit.
+candidates}`; `mode` is `manual` after an admin pick. `?source=upload|local|caa|apple|fanart`
+asks one source (`upload` lists the uploaded cover while it is in use). Each candidate has
+`id`, `source`, `previewUrl` (served by this server, so browsers never contact the services),
+`width`/`height` when known (read from the image itself; the Cover Art Archive's thumbnail
+names don't tell), `savedWidth`/`savedHeight` when the maximum cover size will scale it down,
+release `country` (for Apple Music the store), `date`, `disambiguation`, `status`, the image
+`comment`, `clean` (true, false, null), `current`. The list is cached for ten minutes per
+album (a listing with unknown sizes is asked again after one) and ordered: the uploaded
+cover, clean ones, the local cover, unknown, explicit.
 
 ### Artist biographies and photos
 

@@ -341,3 +341,37 @@ func TestFormats(t *testing.T) {
 		t.Error("ValidFormat or Label")
 	}
 }
+
+func TestUpgradeEditionAndSize(t *testing.T) {
+	cases := []struct {
+		name, library, release string
+		bonus                  int
+	}{
+		{"same word", "OK Computer (Deluxe Edition)", "Radiohead - OK Computer Deluxe [FLAC]", EditionBonus},
+		{"once for two words", "OK Computer (Deluxe Edition)", "Radiohead - OK Computer (Deluxe Edition) [FLAC]", EditionBonus},
+		{"other word", "OK Computer (Anniversary)", "Radiohead - OK Computer Deluxe [FLAC]", 0},
+		{"plain library title", "OK Computer", "Radiohead - OK Computer Deluxe [FLAC]", 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cand := Candidate{Title: c.release, Size: 300 * mb}
+			w := okc
+			plain := Evaluate(w, cand, lossless).Score
+			w.Editions = EditionWords(c.library)
+			if got := Evaluate(w, cand, lossless).Score - plain; got != c.bonus {
+				t.Errorf("bonus %d, want %d", got, c.bonus)
+			}
+		})
+	}
+	// An upgrade knows the playing time of the library: too small is refused,
+	// longer releases than that are not.
+	w := okc
+	w.Minutes, w.AtLeast = 60, true
+	if r := Evaluate(w, Candidate{Title: "Radiohead - OK Computer [FLAC]", Size: 100 * mb}, lossless); r.Accepted() || r.Rejections[0].Code != TooSmall {
+		t.Errorf("small: %+v", r.Rejections)
+	}
+	w.Minutes = 10
+	if r := Evaluate(w, Candidate{Title: "Radiohead - OK Computer [FLAC]", Size: 500 * mb}, lossless); !r.Accepted() {
+		t.Errorf("full album for a partial one: %+v", r.Rejections)
+	}
+}
