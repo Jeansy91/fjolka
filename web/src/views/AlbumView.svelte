@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
-  import StatusChip from "../components/StatusChip.svelte";
+  import StatusChip from "../components/ui/StatusChip.svelte";
   import { api, ApiError, type AlbumDetail, type Track, type UpgradeState } from "../lib/api";
   import { covers } from "../lib/covers.svelte";
   import { retouch } from "../lib/retouch.svelte";
@@ -9,14 +9,14 @@
   import { duration } from "../lib/format";
   import { player } from "../lib/player.svelte";
   import { session } from "../lib/session.svelte";
-  import Cover from "../components/Cover.svelte";
-  import CoverPicker from "../components/CoverPicker.svelte";
-  import RetouchDialog from "../components/RetouchDialog.svelte";
-  import Icon from "../components/Icon.svelte";
-  import TrackMenu from "../components/TrackMenu.svelte";
-  import LikeButton from "../components/LikeButton.svelte";
-  import AlbumCard from "../components/AlbumCard.svelte";
-  import InfoDialog from "../components/InfoDialog.svelte";
+  import Cover from "../components/library/Cover.svelte";
+  import CoverPicker from "../components/library/CoverPicker.svelte";
+  import RetouchDialog from "../components/library/RetouchDialog.svelte";
+  import Icon from "../components/ui/Icon.svelte";
+  import TrackMenu from "../components/library/TrackMenu.svelte";
+  import LikeButton from "../components/library/LikeButton.svelte";
+  import AlbumCard from "../components/library/AlbumCard.svelte";
+  import InfoDialog from "../components/library/InfoDialog.svelte";
   import NotFound from "./NotFound.svelte";
 
   let { id }: { id: number } = $props();

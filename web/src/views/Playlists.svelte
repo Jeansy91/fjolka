@@ -5,10 +5,10 @@
   import { playPlaylist } from "../lib/playlists";
   import { router } from "../lib/router.svelte";
   import { toast } from "../lib/toast.svelte";
-  import Icon from "../components/Icon.svelte";
-  import PlaylistCard from "../components/PlaylistCard.svelte";
-  import PlaylistImportDialog from "../components/PlaylistImportDialog.svelte";
-  import PlaylistNameDialog from "../components/PlaylistNameDialog.svelte";
+  import Icon from "../components/ui/Icon.svelte";
+  import PlaylistCard from "../components/playlists/PlaylistCard.svelte";
+  import PlaylistImportDialog from "../components/playlists/PlaylistImportDialog.svelte";
+  import PlaylistNameDialog from "../components/playlists/PlaylistNameDialog.svelte";
 
   let items = $state<Playlist[] | null>(null);
   let failed = $state(false);

@@ -3,9 +3,9 @@
   import { accountError } from "../lib/api";
   import { prefs } from "../lib/prefs.svelte";
   import { session } from "../lib/session.svelte";
-  import Icon from "../components/Icon.svelte";
-  import LoginBackdrop from "../components/LoginBackdrop.svelte";
-  import LogoMark from "../components/LogoMark.svelte";
+  import Icon from "../components/ui/Icon.svelte";
+  import LoginBackdrop from "../components/shell/LoginBackdrop.svelte";
+  import LogoMark from "../components/shell/LogoMark.svelte";
 
   // One form for both first-run setup and normal sign-in.
   let { mode }: { mode: "setup" | "login" } = $props();

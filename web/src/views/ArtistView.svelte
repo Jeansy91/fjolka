@@ -5,12 +5,12 @@
   import { prefs } from "../lib/prefs.svelte";
   import { RowScroll } from "../lib/rowScroll.svelte";
   import { toast } from "../lib/toast.svelte";
-  import AlbumRow from "../components/AlbumRow.svelte";
-  import ArtistAvatar from "../components/ArtistAvatar.svelte";
-  import Icon from "../components/Icon.svelte";
-  import InfoDialog from "../components/InfoDialog.svelte";
-  import MissingAlbums from "../components/MissingAlbums.svelte";
-  import TrackRow from "../components/TrackRow.svelte";
+  import AlbumRow from "../components/library/AlbumRow.svelte";
+  import ArtistAvatar from "../components/library/ArtistAvatar.svelte";
+  import Icon from "../components/ui/Icon.svelte";
+  import InfoDialog from "../components/library/InfoDialog.svelte";
+  import MissingAlbums from "../components/requests/MissingAlbums.svelte";
+  import TrackRow from "../components/library/TrackRow.svelte";
   import NotFound from "./NotFound.svelte";
 
   let { id }: { id: number } = $props();

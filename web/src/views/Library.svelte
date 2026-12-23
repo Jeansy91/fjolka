@@ -6,12 +6,12 @@
   import { player } from "../lib/player.svelte";
   import { prefs } from "../lib/prefs.svelte";
   import type { LibraryTab } from "../lib/router.svelte";
-  import AlbumCard from "../components/AlbumCard.svelte";
-  import ArtistAvatar from "../components/ArtistAvatar.svelte";
-  import Icon from "../components/Icon.svelte";
-  import LoadMore from "../components/LoadMore.svelte";
-  import TrackRow from "../components/TrackRow.svelte";
-  import VirtualList from "../components/VirtualList.svelte";
+  import AlbumCard from "../components/library/AlbumCard.svelte";
+  import ArtistAvatar from "../components/library/ArtistAvatar.svelte";
+  import Icon from "../components/ui/Icon.svelte";
+  import LoadMore from "../components/ui/LoadMore.svelte";
+  import TrackRow from "../components/library/TrackRow.svelte";
+  import VirtualList from "../components/ui/VirtualList.svelte";
 
   let { tab, sort }: { tab: LibraryTab; sort: "title" | "recent" } = $props();
 
