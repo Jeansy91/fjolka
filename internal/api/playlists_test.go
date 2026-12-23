@@ -261,6 +261,21 @@ func TestPlaylistsOwnership(t *testing.T) {
 			t.Errorf("%s %s: %d, want %d", c.method, c.url, res.StatusCode, c.want)
 		}
 	}
+	// The patch is validated before the playlist is looked up, and a private
+	// playlist of somebody else reads like one that doesn't exist.
+	if res := send(t, client, "PATCH", priv, map[string]any{"name": ""}); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("empty name on a foreign playlist: %d", res.StatusCode)
+	}
+	for _, u := range []string{priv, base + "/999999"} {
+		var e struct {
+			Error string `json:"error"`
+		}
+		res := send(t, client, "DELETE", u, nil)
+		decodeBody(t, res, &e)
+		if res.StatusCode != http.StatusNotFound || e.Error != "not found" {
+			t.Errorf("DELETE %s: %d %q", u, res.StatusCode, e.Error)
+		}
+	}
 	client = main
 	// The owner doesn't see their own playlists in the shared list, and
 	// toggling public takes the playlist out of it.

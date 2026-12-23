@@ -8,6 +8,8 @@
   import RetouchCard from "./RetouchCard.svelte";
   import ArtistFilesSection from "./ArtistFilesSection.svelte";
   import Select from "./Select.svelte";
+  import JobProgress from "./JobProgress.svelte";
+  import HintNotice from "./HintNotice.svelte";
 
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
 
@@ -157,6 +159,9 @@
     </p>
     {#if scan?.error}<p class="note">{scan.error}</p>{/if}
     <p class="muted">{m.scan_hint()}</p>
+    {#if scan?.running}
+      <JobProgress label={m.scan_progress()} detail={m.scan_files({ seen: number(scan.seen, prefs.locale) })} />
+    {/if}
     <div class="row">
       <button type="button" class="btn btn-primary" disabled={scan?.running} onclick={startScan}>
         {scan?.running ? m.scan_running({ seen: String(scan.seen) }) : m.scan_now()}
@@ -175,23 +180,20 @@
       </p>
       {#if meta.artistInfo && meta.artistInfo.artists.eligible > 0}
         {@const info = meta.artistInfo}
-        <p class="muted num" role={info.running ? "status" : undefined}>
-          {#if info.running}
-            {m.artistinfo_running({ done: number(info.processed, prefs.locale), total: number(info.queued, prefs.locale) })}
-          {:else}
+        {#if info.running}
+          <JobProgress label={m.artistinfo_running()} done={info.processed} total={info.queued} />
+        {:else}
+          <p class="muted num">
             {m.artistinfo_stats({ bios: number(info.artists.withBio, prefs.locale), total: number(info.artists.eligible, prefs.locale), images: number(info.artists.withImage, prefs.locale) })}
-          {/if}
-        </p>
+          </p>
+        {/if}
         {#if info.error}<p class="note">{info.error}</p>{/if}
       {/if}
       {#if meta.albums.unmatched + meta.artists.unmatched > 0}
         <p class="muted num">{m.metadata_unmatched({ count: number(meta.albums.unmatched + meta.artists.unmatched, prefs.locale) })}</p>
       {/if}
       {#if meta.running}
-        <p class="muted num" role="status">
-          {m.metadata_running({ done: number(meta.processed, prefs.locale), total: number(meta.queued, prefs.locale) })}
-          {#if meta.current}<br />{m.metadata_current({ name: meta.current })}{/if}
-        </p>
+        <JobProgress label={m.metadata_running()} done={meta.processed} total={meta.queued} current={meta.current ?? ""} />
       {:else if meta.finishedAt}
         <p class="muted">{m.metadata_last({ date: dateFmt.format(new Date(meta.finishedAt)) })}</p>
       {/if}
@@ -242,14 +244,20 @@
         <p class="muted">{m.cover_max_size_warn({ min: number(coverCheckMin, prefs.locale) })}</p>
       {/if}
       {#if meta?.artwork?.shrink?.running}
-        <p class="muted num" role="status">{m.cover_shrink_running({ done: number(meta.artwork.shrink.processed, prefs.locale), total: number(meta.artwork.shrink.total, prefs.locale) })}</p>
+        <JobProgress label={m.cover_shrink_running()} done={meta.artwork.shrink.processed} total={meta.artwork.shrink.total} />
       {/if}
       <div class="row">
         <button type="button" class="btn btn-quiet shrinkbtn" disabled={artSettings.maxSize === 0 || meta?.artwork?.shrink?.running} onclick={shrinkCovers}>
           {m.cover_shrink_run()}
         </button>
       </div>
-      <p class="muted">{artSettings.fanart ? m.cover_fanart_on() : m.cover_fanart_off()}</p>
+      {#if artSettings.fanart}
+        <p class="muted">{m.cover_fanart_on()}</p>
+      {:else}
+        <HintNotice title={m.cover_fanart_off_title()}>
+          {m.cover_fanart_off_pre()}<code>FJOLKA_FANARTTV_KEY</code>{m.cover_fanart_off_post()}
+        </HintNotice>
+      {/if}
       {#if meta?.artwork}
         {@const art = meta.artwork}
         {#if art.albums.eligible > 0}
@@ -258,10 +266,7 @@
           </p>
         {/if}
         {#if art.running}
-          <p class="muted num" role="status">
-            {m.cover_running({ done: number(art.processed, prefs.locale), total: number(art.queued, prefs.locale) })}
-            {#if art.current}<br />{m.metadata_current({ name: art.current })}{/if}
-          </p>
+          <JobProgress label={m.cover_running()} done={art.processed} total={art.queued} current={art.current ?? ""} />
         {:else}
           {#if art.albums.pending > 0}<p class="muted num">{m.cover_pending({ count: number(art.albums.pending, prefs.locale) })}</p>{/if}
           {#if art.finishedAt}<p class="muted">{m.cover_last({ date: dateFmt.format(new Date(art.finishedAt)) })}</p>{/if}
@@ -281,19 +286,17 @@
     <h2>{m.discovery_section()}</h2>
     {#if disc}
       {@const c = disc.counts}
+      {@const lastfmOn = discSettings?.lastfm ?? disc.lastfm}
       <div class="progress" role="progressbar" aria-label={m.discovery_section()} aria-valuemin={0} aria-valuemax={100} aria-valuenow={c.artistsTotal > 0 ? Math.round((c.artistsChecked / c.artistsTotal) * 100) : 0}>
         <span style:width={`${c.artistsTotal > 0 ? Math.round((c.artistsChecked / c.artistsTotal) * 100) : 0}%`}></span>
       </div>
       <p class="num">
         <strong>{m.discovery_stats({ checked: number(c.artistsChecked, prefs.locale), total: number(c.artistsTotal, prefs.locale) })}</strong>
-        <span class="muted"> · {discSettings?.lastfm ?? disc.lastfm ? m.discovery_lastfm_on() : m.discovery_lastfm_off()}</span>
+        {#if lastfmOn}<span class="muted"> · {m.discovery_lastfm_on()}</span>{/if}
       </p>
       <p class="muted num">{m.discovery_edges({ artists: number(c.artistEdges, prefs.locale), tracks: number(c.trackEdges, prefs.locale), popular: number(c.popularTracks, prefs.locale) })}</p>
       {#if disc.running}
-        <p class="muted num" role="status">
-          {m.discovery_running({ done: number(disc.processed, prefs.locale), total: number(disc.queued, prefs.locale) })}
-          {#if disc.current}<br />{m.metadata_current({ name: disc.current })}{/if}
-        </p>
+        <JobProgress label={m.discovery_running()} done={disc.processed} total={disc.queued} current={disc.current ?? ""} />
       {:else if disc.finishedAt}
         <p class="muted">{m.discovery_last({ date: dateFmt.format(new Date(disc.finishedAt)) })}</p>
       {/if}
@@ -303,6 +306,9 @@
       <div class="row">
         <button type="button" class="btn btn-primary" disabled={disc.running} onclick={startDiscovery}>{m.discovery_run()}</button>
       </div>
+      {#if !lastfmOn}
+        <HintNotice title={m.discovery_lastfm_off_title()}>{m.discovery_lastfm_off_body()}</HintNotice>
+      {/if}
       <form onsubmit={saveLastfmKey}>
         <label>
           <span>{m.discovery_lastfm_label()}</span>

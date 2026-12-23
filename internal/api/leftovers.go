@@ -28,20 +28,19 @@ func (s *Server) leftoverFail(w http.ResponseWriter, r *http.Request, err error)
 }
 
 // leftoverRoutes are the endpoints for old music in the downloads folders; admins only.
-func (s *Server) leftoverRoutes(api *http.ServeMux) {
-	route := func(pattern string, h http.HandlerFunc) { api.HandleFunc(pattern, s.admin(s.acqRoute(h))) }
-	route("GET /api/leftovers", s.leftovers)
-	route("POST /api/leftovers/scan", s.leftoverScan)
-	route("POST /api/leftovers/scan/stop", s.leftoverStop)
-	route("GET /api/leftovers/items", s.leftoverItems)
-	route("GET /api/leftovers/items/{id}", s.leftoverItem)
-	route("GET /api/leftovers/items/{id}/search", s.leftoverSearch)
-	route("POST /api/leftovers/items/{id}/match", s.leftoverMatch)
-	route("POST /api/leftovers/import", s.leftoverImport)
-	route("POST /api/leftovers/trash", s.leftoverTrash)
-	route("POST /api/leftovers/restore", s.leftoverRestore)
-	route("POST /api/leftovers/trash/empty", s.leftoverEmptyTrash)
-	route("POST /api/leftovers/ignore", s.leftoverIgnore)
+func (s *Server) leftoverRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/leftovers", s.admin(s.acqRoute(s.leftovers)))
+	mux.HandleFunc("POST /api/leftovers/scan", s.admin(s.acqRoute(s.leftoverScan)))
+	mux.HandleFunc("POST /api/leftovers/scan/stop", s.admin(s.acqRoute(s.leftoverStop)))
+	mux.HandleFunc("GET /api/leftovers/items", s.admin(s.acqRoute(s.leftoverItems)))
+	mux.HandleFunc("GET /api/leftovers/items/{id}", s.admin(s.acqRoute(s.leftoverItem)))
+	mux.HandleFunc("GET /api/leftovers/items/{id}/search", s.admin(s.acqRoute(s.leftoverSearch)))
+	mux.HandleFunc("POST /api/leftovers/items/{id}/match", s.admin(s.acqRoute(s.leftoverMatch)))
+	mux.HandleFunc("POST /api/leftovers/import", s.admin(s.acqRoute(s.leftoverImport)))
+	mux.HandleFunc("POST /api/leftovers/trash", s.admin(s.acqRoute(s.leftoverTrash)))
+	mux.HandleFunc("POST /api/leftovers/restore", s.admin(s.acqRoute(s.leftoverRestore)))
+	mux.HandleFunc("POST /api/leftovers/trash/empty", s.admin(s.acqRoute(s.leftoverEmptyTrash)))
+	mux.HandleFunc("POST /api/leftovers/ignore", s.admin(s.acqRoute(s.leftoverIgnore)))
 }
 
 func (s *Server) leftovers(w http.ResponseWriter, r *http.Request) {

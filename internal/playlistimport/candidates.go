@@ -346,27 +346,13 @@ func (s *Service) groupStates(ctx context.Context, ids []string) (map[string]gro
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for _, q := range []struct{ sql, status string }{
-		{`SELECT release_group_mbid::text FROM wanted_albums WHERE release_group_mbid = ANY($1::uuid[])`, acquisition.StatusWanted},
-		{`SELECT release_group_mbid::text FROM requests WHERE kind = 'album' AND status = 'pending' AND release_group_mbid = ANY($1::uuid[])`, acquisition.StatusRequested},
-	} {
-		rows, err := s.pool.Query(ctx, q.sql, ids)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if _, ok := out[id]; !ok {
-				out[id] = groupState{status: q.status}
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, err
+	states, err := acquisition.AlbumStates(ctx, s.pool, ids)
+	if err != nil {
+		return nil, err
+	}
+	for id, status := range states {
+		if _, ok := out[id]; !ok {
+			out[id] = groupState{status: status}
 		}
 	}
 	return out, nil

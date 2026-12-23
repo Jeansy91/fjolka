@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/coverfile"
+	"github.com/jeansy91/fjolka/internal/job"
 	"github.com/jeansy91/fjolka/internal/retouch"
 	"github.com/jeansy91/fjolka/internal/settings"
 )
@@ -93,9 +94,9 @@ type Service struct {
 	covers   coverfile.Locator
 	log      *slog.Logger
 
-	running atomic.Bool
-	mu      sync.Mutex
-	st      Progress
+	runner job.Runner
+	mu     sync.Mutex
+	st     Progress
 
 	processed, queued, flagged, failed atomic.Int64
 	current                            atomic.Value

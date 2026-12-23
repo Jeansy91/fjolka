@@ -1,8 +1,8 @@
 // Package coverfile finds and reads the image the cover endpoint serves for
 // an album: the stored cover in the artwork cache directory (downloaded or
 // retouched) if there is one, else the folder image in the music folder, else
-// the art embedded in an audio file. The cover retouch and cover check
-// features share it, so both look at exactly what listeners see.
+// the art embedded in an audio file. The cover endpoint, cover retouch and
+// cover check share it, so the latter two look at exactly what listeners see.
 package coverfile
 
 import (
@@ -63,8 +63,9 @@ func (l Locator) CachePath(name string) string {
 	return filepath.Join(l.CacheDir, filepath.Base(name))
 }
 
-// LibraryPath checks that a path lies inside the music folder (lexically,
-// like the cover endpoint, so symlinks inside the library keep working).
+// LibraryPath checks that a path from the database lies inside the music
+// folder. The check is lexical on purpose: symlinks inside the library that
+// point elsewhere (a common setup) keep working.
 func (l Locator) LibraryPath(p string) (string, bool) {
 	if l.MusicDir == "" || p == "" {
 		return "", false
@@ -88,7 +89,8 @@ func IsImage(path string) bool {
 
 // Find returns the file the album's cover comes from, without reading it.
 // artPath is albums.art_path (a name in the cache dir), local is
-// albums.cover_path. It returns ErrNoCover when there is nothing to read.
+// albums.cover_path. It returns ErrNoCover when there is nothing to read; in
+// the music folder only regular files count, see statLibraryFile.
 func (l Locator) Find(artPath, local string) (File, error) {
 	if p := l.CachePath(artPath); p != "" {
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
@@ -99,7 +101,7 @@ func (l Locator) Find(artPath, local string) (File, error) {
 	if !ok {
 		return File{}, ErrNoCover
 	}
-	fi, err := os.Stat(p) //nolint:gosec // confined to the music folder by LibraryPath
+	fi, err := l.statLibraryFile(p)
 	if errors.Is(err, os.ErrNotExist) {
 		return File{}, ErrNoCover
 	}
@@ -111,6 +113,38 @@ func (l Locator) Find(artPath, local string) (File, error) {
 		f.Kind = KindLocal
 	}
 	return f, nil
+}
+
+// statLibraryFile stats a file inside the music folder (already confined by
+// LibraryPath). Only regular files qualify. A symlink is followed only if its
+// final target is still inside the music folder, so a planted
+// "cover.jpg -> /etc/passwd" is never served. A refused file is ErrNoCover.
+func (l Locator) statLibraryFile(p string) (os.FileInfo, error) {
+	li, err := os.Lstat(p) //nolint:gosec // confined to the music folder by LibraryPath
+	if err != nil {
+		return nil, err
+	}
+	if li.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			return nil, err
+		}
+		base, err := filepath.EvalSymlinks(l.MusicDir)
+		if err != nil {
+			return nil, err
+		}
+		if rel, err := filepath.Rel(base, target); err != nil || !filepath.IsLocal(rel) {
+			return nil, ErrNoCover
+		}
+	}
+	fi, err := os.Stat(p) //nolint:gosec // see above
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, ErrNoCover
+	}
+	return fi, nil
 }
 
 // Read returns the image bytes of f.

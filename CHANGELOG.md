@@ -53,6 +53,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The setup guides in the app show commands, environment variables and image names as inline code that no longer breaks in the middle of an option such as `--profile`.
 - **Upgrades never lose tracks.** A better copy with fewer tracks than the album in the library is refused, also when chosen by hand. The import prefers the MusicBrainz release the library has, and the search skips postings that are too small for the album.
 - On the album page, the "Look for upgrade" button stays in place while a better release is searched: it keeps its size, shows "Finding upgrade" with a softly pulsing dot and no longer turns into loose text. On phones the row no longer runs past the edge of the screen.
+- **Clearer progress in Administration.** Every background job under Administration (library scan, matching, artist info, cover search, downscaling and check, discovery, retouch, artist folders, library cleanup) now shows a pulse, a progress bar, "done of total" and, set apart, what it is working on right now. Missing API keys (fanart.tv, Last.fm) and the retouch service show a short notice that says what you gain and where to set it up.
 - Artist names in the release cards (release radar, weekly discovery, search) are links: to the artist in the library, or to the MusicBrainz discography when the artist isn't there yet. Albums in the API carry an optional `artistLibraryId`.
 
 ### Fixed
@@ -69,6 +70,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Ghost logo after retouching small covers.** On covers smaller than the 512 px model window (every 300 px cover) the fill padded the context with a mirrored copy of the logo, and the model painted that copy back next to the hole. Small windows are now scaled up to the model size instead of padded; only the masked pixels are pasted back, so everything outside the mask is still byte-identical.
 - **The retouch service found no logo on real covers.** Real logos on 300 px covers are small, soft and have no thin inner border line, so the template match and the structure check rejected them. Detection now has a second path that looks for the dark / bright / dark band layout and the regular rhythm of the lettering anywhere in the image. `retouch/tools/evaluate.py` runs the detector over a folder of covers and reports hits, misses and timing.
 - **Downloads with scene file names were not recognized.** Files without a title tag and a name such as `Artist-Title-16BIT-44-KHZ-WEB-FLAC-2024-GROUP.flac` now match their track: artist, album, release details and group are no longer compared with the title.
+- **Covers and artist pictures in use could be deleted.** If the database connection broke while Fjolka collected the files still in use, the clean-up after the artwork or artist information job deleted the rest, including the originals of retouched covers. It now deletes nothing unless the whole list was read.
+- **A scan started by hand did less than the automatic one.** It only read the artist files; now it also starts the MusicBrainz matching and the cover check.
+- **Subsonic apps could find out that private playlists exist.** Trying to change or delete another person's private playlist now answers "Playlist not found", as for a missing one.
+- **The cover check and cover retouch followed symlinks out of the music folder.** A cover file that is a symlink to somewhere outside is now ignored by them too, as the app already did when showing covers. Symlinked album folders keep working.
 
 ## [0.3.0] - 2026-12-18
 

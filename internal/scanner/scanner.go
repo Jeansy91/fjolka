@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/job"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
 
@@ -49,7 +50,7 @@ type Scanner struct {
 	workers int
 	log     *slog.Logger
 
-	running atomic.Bool
+	runner job.Runner // held while a scan runs or scans are held back
 	// after is called when a scan started with Start has ended.
 	after  func(context.Context)
 	mu     sync.Mutex
@@ -83,19 +84,17 @@ func (s *Scanner) Status() Status {
 
 // Start runs a scan in the background. It returns ErrRunning if one is active.
 func (s *Scanner) Start(ctx context.Context, full bool) error {
-	if !s.running.CompareAndSwap(false, true) {
-		return ErrRunning
-	}
-	go func() {
+	return s.runner.Start(ErrRunning, func() func() {
 		err := s.run(ctx, full, "")
-		s.running.Store(false)
-		if err != nil {
-			s.log.Error("library scan failed", "err", err)
-		} else if s.after != nil && ctx.Err() == nil {
-			s.after(ctx)
+		return func() {
+			// Unlike the other jobs, also logged when ctx was cancelled.
+			if err != nil {
+				s.log.Error("library scan failed", "err", err)
+			} else if s.after != nil && ctx.Err() == nil {
+				s.after(ctx)
+			}
 		}
-	}()
-	return nil
+	})
 }
 
 // Hold keeps scans from starting until the returned function is called, so
@@ -103,22 +102,18 @@ func (s *Scanner) Start(ctx context.Context, full bool) error {
 // ErrRunning if a scan is active; scans that are asked for meanwhile get
 // ErrRunning too.
 func (s *Scanner) Hold() (release func(), err error) {
-	if !s.running.CompareAndSwap(false, true) {
+	if !s.runner.TryAcquire() {
 		return nil, ErrRunning
 	}
-	return func() { s.running.Store(false) }, nil
+	return s.runner.Release, nil
 }
 
 // Busy reports whether a scan is running or scans are held back with Hold.
-func (s *Scanner) Busy() bool { return s.running.Load() }
+func (s *Scanner) Busy() bool { return s.runner.Running() }
 
 // Run scans synchronously. It returns ErrRunning if a scan is active.
 func (s *Scanner) Run(ctx context.Context, full bool) error {
-	if !s.running.CompareAndSwap(false, true) {
-		return ErrRunning
-	}
-	defer s.running.Store(false)
-	return s.run(ctx, full, "")
+	return s.runner.Run(ErrRunning, func() error { return s.run(ctx, full, "") })
 }
 
 // RunPath scans one folder of the library synchronously, for example the
@@ -142,11 +137,7 @@ func (s *Scanner) runPath(ctx context.Context, dir string, full bool) error {
 	if rel, err := filepath.Rel(root, dir); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("%q is outside the music folder", dir)
 	}
-	if !s.running.CompareAndSwap(false, true) {
-		return ErrRunning
-	}
-	defer s.running.Store(false)
-	return s.run(ctx, full, dir)
+	return s.runner.Run(ErrRunning, func() error { return s.run(ctx, full, dir) })
 }
 
 type known struct {

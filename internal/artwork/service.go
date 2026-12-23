@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/job"
 	"github.com/jeansy91/fjolka/internal/safehttp"
 	"github.com/jeansy91/fjolka/internal/settings"
 )
@@ -83,7 +84,7 @@ type Service struct {
 	http   *http.Client
 	ua     string
 
-	running   atomic.Bool
+	runner    job.Runner
 	shrinking atomic.Bool
 	shrinkSt  ShrinkStatus
 	mu        sync.Mutex
@@ -130,6 +131,14 @@ func (s *Service) Online() bool { return s.online }
 
 // FanartEnabled reports whether a fanart.tv key is set.
 func (s *Service) FanartEnabled() bool { return s.finder != nil && s.finder.Fanart.Enabled() }
+
+// Dir returns the directory of the downloaded covers, "" if there is none.
+func (s *Service) Dir() string {
+	if s == nil {
+		return ""
+	}
+	return s.dir
+}
 
 // File returns the path of a stored cover by its file name, or "" if the
 // name is empty or there is no cache directory.
@@ -240,7 +249,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	st.Shrink = s.shrinkSt
 	s.mu.Unlock()
 	st.Online, st.Fanart = s.online, s.FanartEnabled()
-	st.Running = s.running.Load()
+	st.Running = s.runner.Running()
 	if st.Running {
 		st.Processed, st.Queued = s.processed.Load(), s.queued.Load()
 		st.Chosen, st.Clean, st.Failed = s.chosen.Load(), s.clean.Load(), s.failed.Load()
@@ -266,20 +275,18 @@ func (s *Service) Start(ctx context.Context) error {
 	if !s.online {
 		return ErrOffline
 	}
-	if !s.running.CompareAndSwap(false, true) {
-		return ErrRunning
-	}
-	go func() {
+	return s.runner.Start(ErrRunning, func() func() {
 		err := s.run(ctx)
-		s.running.Store(false)
-		if err != nil && ctx.Err() == nil {
-			s.log.Error("artwork job failed", "err", err)
+		return func() {
+			if err != nil && ctx.Err() == nil {
+				s.log.Error("artwork job failed", "err", err)
+			}
+			// The follow-up also comes after a failed job.
+			if s.after != nil && ctx.Err() == nil {
+				s.after(ctx)
+			}
 		}
-		if s.after != nil && ctx.Err() == nil {
-			s.after(ctx)
-		}
-	}()
-	return nil
+	})
 }
 
 // Run does the job synchronously, for tests.
@@ -287,11 +294,7 @@ func (s *Service) Run(ctx context.Context) error {
 	if !s.online {
 		return ErrOffline
 	}
-	if !s.running.CompareAndSwap(false, true) {
-		return ErrRunning
-	}
-	defer s.running.Store(false)
-	return s.run(ctx)
+	return s.runner.Run(ErrRunning, func() error { return s.run(ctx) })
 }
 
 func (s *Service) setCurrent(c string) {

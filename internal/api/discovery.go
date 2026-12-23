@@ -8,12 +8,17 @@ import (
 	"github.com/jeansy91/fjolka/internal/similarity"
 )
 
+// discoveryRoutes registers the routes of this file.
+func (s *Server) discoveryRoutes(mux *http.ServeMux) {
+	available := s.sim != nil
+	mux.HandleFunc("GET /api/discovery/status", s.authed(optional(available, s.discoveryStatus)))
+	mux.HandleFunc("POST /api/discovery/sync", s.admin(optional(available, s.syncDiscovery)))
+	mux.HandleFunc("GET /api/settings/discovery", s.admin(optional(available, s.discoverySettings)))
+	mux.HandleFunc("PUT /api/settings/discovery", s.admin(optional(available, s.setDiscoverySettings)))
+}
+
 // discoveryStatus reports the similarity job and the size of the graph.
 func (s *Server) discoveryStatus(w http.ResponseWriter, r *http.Request) {
-	if s.sim == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	st, err := s.sim.Status(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
@@ -24,10 +29,6 @@ func (s *Server) discoveryStatus(w http.ResponseWriter, r *http.Request) {
 
 // syncDiscovery starts the similarity job now.
 func (s *Server) syncDiscovery(w http.ResponseWriter, r *http.Request) {
-	if s.sim == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	switch err := s.sim.Start(s.baseCtx); {
 	case errors.Is(err, similarity.ErrRunning):
 		writeError(w, http.StatusConflict, err.Error())
@@ -56,10 +57,6 @@ func (s *Server) currentDiscoverySettings(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) discoverySettings(w http.ResponseWriter, r *http.Request) {
-	if s.sim == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	s.currentDiscoverySettings(w, r)
 }
 
@@ -67,10 +64,6 @@ func (s *Server) discoverySettings(w http.ResponseWriter, r *http.Request) {
 // {"lastfmKey": "<key>"}; an empty string removes the stored key, and a
 // missing field changes nothing.
 func (s *Server) setDiscoverySettings(w http.ResponseWriter, r *http.Request) {
-	if s.sim == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	var body struct {
 		LastfmKey *string `json:"lastfmKey"`
 	}

@@ -345,7 +345,7 @@ func TestJobStopsWhenCancelled(t *testing.T) {
 	if e.info(t, id).Found {
 		t.Error("cancelled artist recorded")
 	}
-	if e.svc.running.Load() {
+	if e.svc.runner.Running() {
 		t.Error("still marked running")
 	}
 }
@@ -356,7 +356,7 @@ func TestOfflineAndRunningGuards(t *testing.T) {
 	if err := off.Start(context.Background()); !errors.Is(err, ErrOffline) {
 		t.Errorf("offline: %v", err)
 	}
-	e.svc.running.Store(true)
+	e.svc.runner.TryAcquire()
 	if err := e.svc.Start(context.Background()); !errors.Is(err, ErrRunning) {
 		t.Errorf("running: %v", err)
 	}

@@ -7,9 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/jeansy91/fjolka/internal/discovery"
+	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/playlists"
 )
 
@@ -232,7 +231,7 @@ func playlistParam(c *call, name string) (kind string, id int64, err error) {
 var errReadonly = &Error{CodeNotAuthorized, "This playlist can't be changed"}
 
 // ownPlaylist parses the id of a playlist the person is about to change:
-// mixes and playlists of others are error 50.
+// mixes are error 50. The store checks who owns a playlist.
 func ownPlaylist(c *call, name string) (int64, error) {
 	kind, id, err := playlistParam(c, name)
 	if err != nil {
@@ -306,22 +305,31 @@ func songIDParams(c *call, name string) ([]int64, error) {
 	return out, nil
 }
 
-// checkSongs fails with error 70 unless every id is a song.
-func checkSongs(ctx context.Context, q interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, ids []int64) error {
-	if err := playlists.CheckSongs(ctx, q, ids); errors.Is(err, playlists.ErrUnknownSong) {
+// playlistError turns an error of the playlist store into the Subsonic one.
+// verb completes "Only the owner can ... a playlist".
+func playlistError(err error, verb string) error {
+	switch {
+	case errors.Is(err, playlists.ErrForbidden):
+		return &Error{CodeNotAuthorized, "Only the owner can " + verb + " a playlist"}
+	case errors.Is(err, library.ErrNotFound):
+		return errNotFound("Playlist")
+	case errors.Is(err, playlists.ErrUnknownSong):
 		return errNotFound("Song")
-	} else if err != nil {
-		return err
+	case errors.Is(err, playlists.ErrTooMany):
+		return errGeneric("Too many playlists")
+	case errors.Is(err, playlists.ErrTooLong):
+		return errGeneric("The playlist would get too long")
 	}
-	return nil
+	return err
 }
 
-// replaceSongs writes the songs of a playlist anew inside the caller's
-// transaction (see package playlists).
-func replaceSongs(ctx context.Context, tx pgx.Tx, id int64, songs []int64) error {
-	return playlists.ReplaceSongs(ctx, tx, id, songs)
+// songsFirst returns err unless one of the songs is unknown: createPlaylist
+// reports that before anything about the playlist or its name.
+func (s *Server) songsFirst(ctx context.Context, songs []int64, err error) error {
+	if serr := playlists.CheckSongs(ctx, s.db, songs); serr != nil {
+		return playlistError(serr, "change")
+	}
+	return err
 }
 
 func validName(s string) error {
@@ -350,69 +358,27 @@ func (s *Server) createPlaylist(c *call) error {
 		return err
 	}
 	name := strings.TrimSpace(c.p.str("name"))
-	tx, err := s.db.Begin(c.ctx())
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(c.ctx()) //nolint:errcheck // no-op after commit
-	if err := checkSongs(c.ctx(), tx, songs); err != nil {
-		return err
-	}
 	var id int64
 	if c.p.has("playlistId") {
-		if id, err = ownPlaylist(c, "playlistId"); err != nil {
-			return err
+		var rename *string
+		id, err = ownPlaylist(c, "playlistId")
+		if err == nil && name != "" {
+			rename, err = &name, validName(name)
 		}
-		if name != "" {
-			if err := validName(name); err != nil {
-				return err
-			}
+		if err != nil {
+			return s.songsFirst(c.ctx(), songs, err)
 		}
-		if err := lockOwned(c, tx, id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(c.ctx(), `UPDATE playlists SET name = coalesce(nullif($2, ''), name), updated_at = now() WHERE id = $1`, id, name); err != nil {
-			return err
-		}
+		err = s.playlists.Overwrite(c.ctx(), c.user.ID, id, rename, songs)
 	} else {
 		if err := validName(name); err != nil {
-			return err
+			return s.songsFirst(c.ctx(), songs, err)
 		}
-		var n int
-		if err := tx.QueryRow(c.ctx(), `SELECT count(*) FROM playlists WHERE user_id = $1`, c.user.ID).Scan(&n); err != nil {
-			return err
-		}
-		if n >= maxPlaylists {
-			return errGeneric("Too many playlists")
-		}
-		if err := tx.QueryRow(c.ctx(), `INSERT INTO playlists (user_id, name) VALUES ($1, $2) RETURNING id`, c.user.ID, name).Scan(&id); err != nil {
-			return err
-		}
-	}
-	if err := replaceSongs(c.ctx(), tx, id, songs); err != nil {
-		return err
-	}
-	if err := tx.Commit(c.ctx()); err != nil {
-		return err
-	}
-	return s.readPlaylist(c, id)
-}
-
-// lockOwned locks a playlist row for the transaction and checks that the
-// person owns it (error 70 if it doesn't exist, 50 if it is someone else's).
-func lockOwned(c *call, tx pgx.Tx, id int64) error {
-	var owner int64
-	err := tx.QueryRow(c.ctx(), `SELECT user_id FROM playlists WHERE id = $1 FOR UPDATE`, id).Scan(&owner)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errNotFound("Playlist")
+		id, err = s.playlists.Create(c.ctx(), c.user.ID, name, songs)
 	}
 	if err != nil {
-		return err
+		return playlistError(err, "change")
 	}
-	if owner != c.user.ID {
-		return &Error{CodeNotAuthorized, "Only the owner can change a playlist"}
-	}
-	return nil
+	return s.readPlaylist(c, id)
 }
 
 // updatePlaylist changes name, comment and visibility and adds songs
@@ -459,74 +425,13 @@ func (s *Server) updatePlaylist(c *call) error {
 		remove[i] = true
 	}
 
-	tx, err := s.db.Begin(c.ctx())
+	err = s.playlists.Edit(c.ctx(), c.user.ID, id, playlists.Changes{
+		Patch: playlists.Patch{Name: name, Comment: comment, Public: public}, Remove: remove, Add: add,
+	})
 	if err != nil {
-		return err
+		return playlistError(err, "change")
 	}
-	defer tx.Rollback(c.ctx()) //nolint:errcheck // no-op after commit
-	if err := lockOwned(c, tx, id); err != nil {
-		return err
-	}
-	if err := checkSongs(c.ctx(), tx, add); err != nil {
-		return err
-	}
-	var count int
-	var last *int
-	if err := tx.QueryRow(c.ctx(), `SELECT count(*), max(position) FROM playlist_tracks WHERE playlist_id = $1`, id).Scan(&count, &last); err != nil {
-		return err
-	}
-	switch {
-	case len(remove) > 0:
-		// Indexes count the entries as listed (songs that are gone from the
-		// library are skipped by getPlaylist, so they are skipped here too).
-		rows, err := tx.Query(c.ctx(), `
-			SELECT pt.track_id FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
-			 WHERE pt.playlist_id = $1 ORDER BY pt.position`, id)
-		if err != nil {
-			return err
-		}
-		var kept []int64
-		for i := 0; rows.Next(); i++ {
-			var t int64
-			if err := rows.Scan(&t); err != nil {
-				rows.Close()
-				return err
-			}
-			if !remove[i] {
-				kept = append(kept, t)
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		kept = append(kept, add...)
-		if len(kept) > maxPlaylistSongs {
-			return errGeneric("The playlist would get too long")
-		}
-		if err := replaceSongs(c.ctx(), tx, id, kept); err != nil {
-			return err
-		}
-	case len(add) > 0:
-		if count+len(add) > maxPlaylistSongs {
-			return errGeneric("The playlist would get too long")
-		}
-		next := 0
-		if last != nil {
-			next = *last + 1
-		}
-		if _, err := tx.Exec(c.ctx(), `
-			INSERT INTO playlist_tracks (playlist_id, position, track_id)
-			SELECT $1, $3::int + (w.ord - 1)::int, w.id FROM unnest($2::bigint[]) WITH ORDINALITY AS w(id, ord)`, id, add, next); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.Exec(c.ctx(), `
-		UPDATE playlists SET name = coalesce($2, name), comment = coalesce($3, comment), public = coalesce($4, public), updated_at = now()
-		 WHERE id = $1`, id, name, comment, public); err != nil {
-		return err
-	}
-	return tx.Commit(c.ctx())
+	return nil
 }
 
 // deletePlaylist removes one of the person's playlists.
@@ -535,17 +440,8 @@ func (s *Server) deletePlaylist(c *call) error {
 	if err != nil {
 		return err
 	}
-	var owner int64
-	err = s.db.QueryRow(c.ctx(), `SELECT user_id FROM playlists WHERE id = $1`, id).Scan(&owner)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errNotFound("Playlist")
+	if err := s.playlists.Delete(c.ctx(), c.user.ID, id); err != nil {
+		return playlistError(err, "delete")
 	}
-	if err != nil {
-		return err
-	}
-	if owner != c.user.ID {
-		return &Error{CodeNotAuthorized, "Only the owner can delete a playlist"}
-	}
-	_, err = s.db.Exec(c.ctx(), `DELETE FROM playlists WHERE id = $1 AND user_id = $2`, id, c.user.ID)
-	return err
+	return nil
 }

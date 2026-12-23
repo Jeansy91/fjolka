@@ -75,7 +75,7 @@ func (s *Service) QueueAlbums(ctx context.Context, userID int64, albums []Album)
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT release_group_mbid::text FROM wanted_albums
-		 WHERE release_group_mbid = ANY($1::uuid[]) AND status IN ('wanted', 'searching', 'downloading')`, ids)
+		 WHERE release_group_mbid = ANY($1::uuid[]) AND status IN `+ActiveWantedSQL, ids)
 	if err != nil {
 		return nil, err
 	}

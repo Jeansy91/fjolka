@@ -11,11 +11,15 @@ import (
 // App passwords belong to one person; nobody (not even an admin) can list or
 // revoke those of others, and a secret is only ever shown once, on creation.
 
+// appPasswordRoutes registers the routes of this file.
+func (s *Server) appPasswordRoutes(mux *http.ServeMux) {
+	available := s.apps != nil
+	mux.HandleFunc("GET /api/me/app-passwords", s.authed(optional(available, s.listAppPasswords)))
+	mux.HandleFunc("POST /api/me/app-passwords", s.authed(optional(available, s.createAppPassword)))
+	mux.HandleFunc("DELETE /api/me/app-passwords/{id}", s.authed(optional(available, s.deleteAppPassword)))
+}
+
 func (s *Server) listAppPasswords(w http.ResponseWriter, r *http.Request) {
-	if s.apps == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	items, err := s.apps.List(r.Context(), currentUser(r).ID)
 	if err != nil {
 		s.fail(w, r, err)
@@ -26,10 +30,6 @@ func (s *Server) listAppPasswords(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) createAppPassword(w http.ResponseWriter, r *http.Request) {
-	if s.apps == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	var body struct {
 		Name string `json:"name"`
 	}
@@ -58,10 +58,6 @@ func (s *Server) createAppPassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteAppPassword(w http.ResponseWriter, r *http.Request) {
-	if s.apps == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
 		writeError(w, http.StatusBadRequest, "invalid id")

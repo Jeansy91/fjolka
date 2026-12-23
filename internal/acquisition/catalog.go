@@ -317,11 +317,7 @@ func (s *Service) markAlbums(ctx context.Context, albums []Album, byTitle []libr
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	wanted, err := s.idSet(ctx, `SELECT release_group_mbid::text FROM wanted_albums WHERE release_group_mbid = ANY($1::uuid[])`, ids)
-	if err != nil {
-		return err
-	}
-	requested, err := s.idSet(ctx, `SELECT release_group_mbid::text FROM requests WHERE kind = 'album' AND status = 'pending' AND release_group_mbid = ANY($1::uuid[])`, ids)
+	states, err := AlbumStates(ctx, s.pool, ids)
 	if err != nil {
 		return err
 	}
@@ -344,10 +340,8 @@ func (s *Service) markAlbums(ctx context.Context, albums []Album, byTitle []libr
 			a.Status, a.Library = StatusLibrary, &l
 		} else if l, ok := titles[titleKey(a.Title)]; ok && len(titles) > 0 {
 			a.Status, a.Library = StatusLibrary, &l
-		} else if wanted[a.MBID] {
-			a.Status = StatusWanted
-		} else if requested[a.MBID] {
-			a.Status = StatusRequested
+		} else if st, ok := states[a.MBID]; ok {
+			a.Status = st
 		}
 	}
 	return nil

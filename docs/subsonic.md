@@ -198,11 +198,12 @@ Fjolka's radio is the engine behind the "radio" or "instant mix" button of most 
 
 ### Playlists
 
-- IDs are `pl-12`. A playlist belongs to one person, who alone can change or delete it (error 50 for
-  everybody else, admins included). The songs can be in a playlist more than once, up to 10,000 songs and 1,000
-  playlists per person. `getPlaylists` lists your playlists and the public ones of others (`readonly: true`, as
-  the OpenSubsonic field says, for the ones you can't change); admins can ask for another person's with
-  `username`, and see all of that person's playlists.
+- IDs are `pl-12`. A playlist belongs to one person, who alone can change or delete it. Everybody else,
+  admins included, gets error 50 for a public playlist and error 70 (not found) for a private one. The songs
+  can be in a playlist more than once, up to 10,000 songs and 1,000 playlists per person. `getPlaylists` lists
+  your playlists and the public ones of others (`readonly: true`, as the OpenSubsonic field says, for the ones
+  you can't change); admins can ask for another person's with `username`, and see all of that person's
+  playlists.
 - `createPlaylist` makes a playlist (`name`, `songId`...) or, with `playlistId`, replaces the songs of one of
   yours (and renames it if `name` is given). `updatePlaylist` takes `name`, `comment`, `public`, `songIdToAdd`
   and `songIndexToRemove` (0-based, counting the songs as `getPlaylist` lists them; removals happen before adds).

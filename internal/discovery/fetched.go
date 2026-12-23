@@ -4,6 +4,8 @@ import (
 	"context"
 	"sort"
 	"time"
+
+	"github.com/jeansy91/fjolka/internal/acquisition"
 )
 
 // Fresh fetched music: albums the person wished for or that were loaded for
@@ -46,9 +48,10 @@ func (e *Engine) freshFetched(ctx context.Context, userID int64) (map[int64]fres
 		  JOIN tracks t ON t.album_id = al.id
 		  LEFT JOIN track_popularity pop ON pop.track_id = t.id
 		  LEFT JOIN LATERAL (SELECT via_name FROM weekly_picks p
-		                      WHERE p.user_id = $1 AND p.release_group_mbid = w.release_group_mbid AND w.source = 'discovery'
+		                      WHERE p.user_id = $1 AND p.release_group_mbid = w.release_group_mbid AND w.source = '`+acquisition.SourceDiscovery+`'
 		                      ORDER BY p.week DESC LIMIT 1) wp ON true
-		 WHERE w.requested_by = $1 AND w.status = 'imported' AND w.source IN ('discovery', 'request', 'new_release')
+		 WHERE w.requested_by = $1 AND w.status = '`+acquisition.WantedStatusImported+`'
+		   AND w.source IN ('`+acquisition.SourceDiscovery+`', '`+acquisition.SourceRequest+`', '`+acquisition.SourceNewRelease+`')
 		   AND w.status_changed_at > $2`, userID, e.now().Add(-freshWindow))
 	if err != nil {
 		return nil, err
