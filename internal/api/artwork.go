@@ -18,13 +18,14 @@ import (
 
 // artworkRoutes registers the routes of this file.
 func (s *Server) artworkRoutes(mux *http.ServeMux) {
+	available := s.art != nil
 	mux.HandleFunc("GET /api/albums/{id}/cover/candidates", s.admin(s.coverCandidates))
 	mux.HandleFunc("PUT /api/albums/{id}/cover", s.admin(s.setCover))
 	mux.HandleFunc("POST /api/albums/{id}/cover/upload", s.admin(s.uploadCover))
-	mux.HandleFunc("GET /api/settings/artwork", s.admin(s.artworkSettings))
-	mux.HandleFunc("PUT /api/settings/artwork", s.admin(s.setArtworkSettings))
-	mux.HandleFunc("POST /api/artwork/run", s.admin(s.runArtwork))
-	mux.HandleFunc("POST /api/artwork/shrink", s.admin(s.shrinkArtwork))
+	mux.HandleFunc("GET /api/settings/artwork", s.admin(optional(available, s.artworkSettings)))
+	mux.HandleFunc("PUT /api/settings/artwork", s.admin(optional(available, s.setArtworkSettings)))
+	mux.HandleFunc("POST /api/artwork/run", s.admin(optional(available, s.runArtwork)))
+	mux.HandleFunc("POST /api/artwork/shrink", s.admin(optional(available, s.shrinkArtwork)))
 }
 
 // artFail maps errors of the artwork service to HTTP answers.
@@ -370,10 +371,6 @@ func (s *Server) currentArtworkSettings(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) artworkSettings(w http.ResponseWriter, r *http.Request) {
-	if s.art == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	s.currentArtworkSettings(w, r)
 }
 
@@ -382,10 +379,6 @@ func (s *Server) artworkSettings(w http.ResponseWriter, r *http.Request) {
 // background when the preference changes; covers picked by hand stay. The
 // maximum size applies to later downloads only.
 func (s *Server) setArtworkSettings(w http.ResponseWriter, r *http.Request) {
-	if s.art == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	var body struct {
 		Preference *string `json:"preference"`
 		MaxSize    *int    `json:"maxSize"`
@@ -426,10 +419,6 @@ func (s *Server) setArtworkSettings(w http.ResponseWriter, r *http.Request) {
 
 // runArtwork starts the artwork job now.
 func (s *Server) runArtwork(w http.ResponseWriter, r *http.Request) {
-	if s.art == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	if err := s.art.Start(s.baseCtx); err != nil {
 		s.artFail(w, r, err)
 		return
@@ -440,10 +429,6 @@ func (s *Server) runArtwork(w http.ResponseWriter, r *http.Request) {
 // shrinkArtwork starts the pass that downscales stored covers to the maximum
 // cover size. It answers 202, 409 while a pass runs and 400 without a limit.
 func (s *Server) shrinkArtwork(w http.ResponseWriter, r *http.Request) {
-	if s.art == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	switch err := s.art.StartShrink(s.baseCtx); {
 	case err == nil:
 		w.WriteHeader(http.StatusAccepted)

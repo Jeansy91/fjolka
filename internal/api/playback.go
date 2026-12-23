@@ -31,17 +31,13 @@ func (s *Server) playbackRoutes(mux *http.ServeMux) {
 // playbackRoute answers 404 without a playback service and 400 for a device ID
 // in the path that can't be one.
 func (s *Server) playbackRoute(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.playback == nil {
-			writeError(w, http.StatusNotFound, "not found")
-			return
-		}
+	return optional(s.playback != nil, func(w http.ResponseWriter, r *http.Request) {
 		if id := r.PathValue("id"); id != "" && !playback.ValidID(id) {
 			writeError(w, http.StatusBadRequest, "invalid device id")
 			return
 		}
 		next(w, r)
-	}
+	})
 }
 
 func (s *Server) playbackFail(w http.ResponseWriter, r *http.Request, err error) {

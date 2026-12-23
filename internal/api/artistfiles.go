@@ -9,16 +9,13 @@ import (
 
 // artistFilesRoutes registers the routes of this file.
 func (s *Server) artistFilesRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/artistfiles", s.admin(s.artistFilesStatus))
-	mux.HandleFunc("PUT /api/artistfiles/settings", s.admin(s.setArtistFilesSettings))
-	mux.HandleFunc("POST /api/artistfiles/run", s.admin(s.runArtistFiles))
+	available := s.files != nil
+	mux.HandleFunc("GET /api/artistfiles", s.admin(optional(available, s.artistFilesStatus)))
+	mux.HandleFunc("PUT /api/artistfiles/settings", s.admin(optional(available, s.setArtistFilesSettings)))
+	mux.HandleFunc("POST /api/artistfiles/run", s.admin(optional(available, s.runArtistFiles)))
 }
 
 func (s *Server) artistFilesStatus(w http.ResponseWriter, r *http.Request) {
-	if s.files == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	st, err := s.files.Status(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
@@ -30,10 +27,6 @@ func (s *Server) artistFilesStatus(w http.ResponseWriter, r *http.Request) {
 
 // setArtistFilesSettings stores the settings; switching writing on starts the job.
 func (s *Server) setArtistFilesSettings(w http.ResponseWriter, r *http.Request) {
-	if s.files == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	var body struct {
 		Write    *bool  `json:"write"`
 		Language string `json:"language"`
@@ -60,10 +53,6 @@ func (s *Server) setArtistFilesSettings(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) runArtistFiles(w http.ResponseWriter, r *http.Request) {
-	if s.files == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	if err := s.files.Start(s.baseCtx); err != nil {
 		if errors.Is(err, artistfiles.ErrRunning) {
 			writeError(w, http.StatusConflict, err.Error())

@@ -18,18 +18,12 @@ func (s *Server) themeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/themes/{id}", s.authed(s.discRoute(s.renameTheme)))
 	mux.HandleFunc("DELETE /api/themes/{id}", s.authed(s.discRoute(s.deleteTheme)))
 	mux.HandleFunc("POST /api/themes/{id}/keep", s.authed(s.discRoute(s.keepTheme)))
-	mux.HandleFunc("POST /api/themes/{id}/playlist", s.authed(s.discRoute(s.themePlaylist)))
+	mux.HandleFunc("POST /api/themes/{id}/playlist", s.authed(s.discRoute(s.playlistRoute(s.themePlaylist))))
 }
 
 // discRoute answers 404 when the server has no discovery engine.
 func (s *Server) discRoute(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.disc == nil {
-			writeError(w, http.StatusNotFound, "not found")
-			return
-		}
-		next(w, r)
-	}
+	return optional(s.disc != nil, next)
 }
 
 // themeLang is the language of the names the server sends: the "lang" query
@@ -214,10 +208,6 @@ func (s *Server) keepTheme(w http.ResponseWriter, r *http.Request) {
 //
 //	POST /api/themes/{id}/playlist {"name": "optional"} → 201 {"playlistId": 7}
 func (s *Server) themePlaylist(w http.ResponseWriter, r *http.Request) {
-	if s.playlists == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	id, ok := pathID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid id")

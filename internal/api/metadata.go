@@ -11,15 +11,12 @@ import (
 
 // metadataRoutes registers the routes of this file.
 func (s *Server) metadataRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/metadata/status", s.authed(s.metadataStatus))
-	mux.HandleFunc("POST /api/metadata/match", s.admin(s.startMatching))
+	matching := s.meta != nil
+	mux.HandleFunc("GET /api/metadata/status", s.authed(optional(matching, s.metadataStatus)))
+	mux.HandleFunc("POST /api/metadata/match", s.admin(optional(matching, s.startMatching)))
 }
 
 func (s *Server) metadataStatus(w http.ResponseWriter, r *http.Request) {
-	if s.meta == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	st, err := s.meta.Status(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
@@ -55,10 +52,6 @@ func (s *Server) metadataStatus(w http.ResponseWriter, r *http.Request) {
 // {"retryUnmatched": true} also retries albums and artists that were
 // recently marked unmatched.
 func (s *Server) startMatching(w http.ResponseWriter, r *http.Request) {
-	if s.meta == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	var body struct {
 		RetryUnmatched bool `json:"retryUnmatched"`
 	}

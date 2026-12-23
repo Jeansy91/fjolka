@@ -54,7 +54,7 @@ func (s *Server) Handler() http.Handler {
 	root.HandleFunc("GET /api/albums/{id}/retouch/image", s.admin(s.retouchImage))
 	root.HandleFunc("GET /api/artists/{id}/image", s.authed(s.artistImage))
 	root.HandleFunc("GET /api/users/{id}/avatar", s.authed(s.avatar))
-	root.HandleFunc("GET /api/acquisition/cover/{mbid}", s.authed(s.acquisitionCover))
+	root.HandleFunc("GET /api/acquisition/cover/{mbid}", s.authed(s.acqRoute(s.acquisitionCover)))
 	root.HandleFunc("GET /api/albums/{id}/cover/candidates/{candidate}/preview", s.admin(s.coverPreview))
 	root.Handle("/api/", gzhttp.GzipHandler(api))
 	// The Subsonic API sends audio and covers itself and compresses its own

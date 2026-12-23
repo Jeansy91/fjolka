@@ -43,6 +43,19 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// optional is the handler of a route that needs an optional service: without it
+// the route answers 404. New sets the services and nothing changes them later,
+// so this is decided when the route is registered. It goes inside authed or
+// admin, so that the session is checked first.
+func optional(available bool, next http.HandlerFunc) http.HandlerFunc {
+	if available {
+		return next
+	}
+	return func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "not found")
+	}
+}
+
 type ctxKey struct{}
 
 // timing records the request start so responses can report Server-Timing,

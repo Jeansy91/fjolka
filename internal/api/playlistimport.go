@@ -39,13 +39,7 @@ func (s *Server) playlistImportRoutes(mux *http.ServeMux) {
 
 // pimportRoute answers 404 when the server has no playlist import.
 func (s *Server) pimportRoute(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.pimport == nil || s.playlists == nil {
-			writeError(w, http.StatusNotFound, "not found")
-			return
-		}
-		next(w, r)
-	}
+	return optional(s.pimport != nil && s.playlists != nil, next)
 }
 
 // importFail maps the errors of the playlist import to HTTP responses. The

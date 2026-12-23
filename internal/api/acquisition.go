@@ -138,13 +138,7 @@ func actor(r *http.Request) acquisition.Actor {
 
 // acqRoute wraps a handler so it answers 404 when there is no acquisition service.
 func (s *Server) acqRoute(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.acq == nil {
-			writeError(w, http.StatusNotFound, "not found")
-			return
-		}
-		next(w, r)
-	}
+	return optional(s.acq != nil, next)
 }
 
 // acquisitionInfo tells what request buttons may do for the person.
@@ -238,10 +232,6 @@ func (s *Server) missingAlbums(w http.ResponseWriter, r *http.Request) {
 //
 //	GET /api/acquisition/cover/{mbid}?size=250|500
 func (s *Server) acquisitionCover(w http.ResponseWriter, r *http.Request) {
-	if s.acq == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	data, typ, err := s.acq.Cover(r.Context(), r.PathValue("mbid"), queryInt(r, "size"))
 	switch {
 	case errors.Is(err, acquisition.ErrNoCover), errors.Is(err, acquisition.ErrOffline):

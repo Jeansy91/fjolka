@@ -23,13 +23,7 @@ func (s *Server) spotifyRoutes(mux *http.ServeMux) {
 
 // spotifyRoute answers 404 when the server has no Spotify accounts.
 func (s *Server) spotifyRoute(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.spotify == nil {
-			writeError(w, http.StatusNotFound, "not found")
-			return
-		}
-		next(w, r)
-	}
+	return optional(s.spotify != nil, next)
 }
 
 // spotifyFail maps the errors of the Spotify accounts to {"error", "code"}.

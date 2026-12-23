@@ -7,11 +7,11 @@ import (
 
 // mixRoutes registers the routes of this file.
 func (s *Server) mixRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/mixes", s.authed(s.listMixes))
-	mux.HandleFunc("POST /api/mixes/refresh", s.authed(s.refreshMixes))
-	mux.HandleFunc("GET /api/mixes/{id}", s.authed(s.mix))
-	mux.HandleFunc("GET /api/discover/fresh", s.authed(s.freshAlbums))
-	mux.HandleFunc("GET /api/discover/rediscover", s.authed(s.rediscoverAlbums))
+	mux.HandleFunc("GET /api/mixes", s.authed(s.discRoute(s.listMixes)))
+	mux.HandleFunc("POST /api/mixes/refresh", s.authed(s.discRoute(s.refreshMixes)))
+	mux.HandleFunc("GET /api/mixes/{id}", s.authed(s.discRoute(s.mix)))
+	mux.HandleFunc("GET /api/discover/fresh", s.authed(s.discRoute(s.freshAlbums)))
+	mux.HandleFunc("GET /api/discover/rediscover", s.authed(s.discRoute(s.rediscoverAlbums)))
 }
 
 // listMixes returns the mixes of the signed-in person, regenerating them
@@ -19,10 +19,6 @@ func (s *Server) mixRoutes(mux *http.ServeMux) {
 //
 //	GET /api/mixes → {"items": [...]}
 func (s *Server) listMixes(w http.ResponseWriter, r *http.Request) {
-	if s.disc == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	u := currentUser(r)
 	mixes, err := s.disc.Mixes(r.Context(), u.ID, u.DiscoveryRange)
 	if err != nil {
@@ -35,10 +31,6 @@ func (s *Server) listMixes(w http.ResponseWriter, r *http.Request) {
 
 // refreshMixes regenerates the mixes now.
 func (s *Server) refreshMixes(w http.ResponseWriter, r *http.Request) {
-	if s.disc == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	u := currentUser(r)
 	mixes, err := s.disc.RefreshMixes(r.Context(), u.ID, u.DiscoveryRange)
 	if err != nil {
@@ -52,10 +44,6 @@ func (s *Server) refreshMixes(w http.ResponseWriter, r *http.Request) {
 // mix returns one mix with its tracks and reasons. Mixes of other people
 // are not found.
 func (s *Server) mix(w http.ResponseWriter, r *http.Request) {
-	if s.disc == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	id, ok := pathID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid id")
@@ -75,10 +63,6 @@ func (s *Server) mix(w http.ResponseWriter, r *http.Request) {
 //
 //	GET /api/discover/fresh?limit=7
 func (s *Server) freshAlbums(w http.ResponseWriter, r *http.Request) {
-	if s.disc == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	limit := 7
 	if v := r.URL.Query().Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -102,10 +86,6 @@ func (s *Server) freshAlbums(w http.ResponseWriter, r *http.Request) {
 //
 //	GET /api/discover/rediscover?limit=5
 func (s *Server) rediscoverAlbums(w http.ResponseWriter, r *http.Request) {
-	if s.disc == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	limit := 5
 	if v := r.URL.Query().Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)

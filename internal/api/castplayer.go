@@ -70,14 +70,10 @@ func (s *Server) Close() {
 }
 
 func (s *Server) castRoute(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.cast == nil {
-			writeError(w, http.StatusNotFound, "not found")
-			return
-		}
+	return optional(s.cast != nil, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		next(w, r)
-	}
+	})
 }
 
 func (s *Server) castError(w http.ResponseWriter, r *http.Request, err error) {

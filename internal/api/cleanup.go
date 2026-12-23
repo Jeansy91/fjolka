@@ -10,15 +10,16 @@ import (
 
 // cleanupRoutes registers the routes of this file.
 func (s *Server) cleanupRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/cleanup", s.admin(s.cleanupStatus))
-	mux.HandleFunc("POST /api/cleanup/scan", s.admin(s.cleanupScan))
-	mux.HandleFunc("POST /api/cleanup/scan/pause", s.admin(s.cleanupPause))
-	mux.HandleFunc("POST /api/cleanup/scan/resume", s.admin(s.cleanupResume))
-	mux.HandleFunc("GET /api/cleanup/items", s.admin(s.cleanupItems))
-	mux.HandleFunc("POST /api/cleanup/ignore", s.admin(s.cleanupIgnore))
-	mux.HandleFunc("POST /api/cleanup/apply", s.admin(s.cleanupApply))
-	mux.HandleFunc("POST /api/cleanup/undo", s.admin(s.cleanupUndo))
-	mux.HandleFunc("POST /api/cleanup/trash/empty", s.admin(s.cleanupEmptyTrash))
+	available := s.cleanup != nil
+	mux.HandleFunc("GET /api/cleanup", s.admin(optional(available, s.cleanupStatus)))
+	mux.HandleFunc("POST /api/cleanup/scan", s.admin(optional(available, s.cleanupScan)))
+	mux.HandleFunc("POST /api/cleanup/scan/pause", s.admin(optional(available, s.cleanupPause)))
+	mux.HandleFunc("POST /api/cleanup/scan/resume", s.admin(optional(available, s.cleanupResume)))
+	mux.HandleFunc("GET /api/cleanup/items", s.admin(optional(available, s.cleanupItems)))
+	mux.HandleFunc("POST /api/cleanup/ignore", s.admin(optional(available, s.cleanupIgnore)))
+	mux.HandleFunc("POST /api/cleanup/apply", s.admin(optional(available, s.cleanupApply)))
+	mux.HandleFunc("POST /api/cleanup/undo", s.admin(optional(available, s.cleanupUndo)))
+	mux.HandleFunc("POST /api/cleanup/trash/empty", s.admin(optional(available, s.cleanupEmptyTrash)))
 }
 
 // cleanupFail maps errors of the library cleanup to HTTP answers.
@@ -41,14 +42,6 @@ func (s *Server) cleanupFail(w http.ResponseWriter, r *http.Request, err error) 
 	}
 }
 
-func (s *Server) cleanupRoute(w http.ResponseWriter) bool {
-	if s.cleanup == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return false
-	}
-	return true
-}
-
 func started(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusAccepted)
@@ -60,9 +53,6 @@ func started(w http.ResponseWriter) {
 //
 //	GET /api/cleanup
 func (s *Server) cleanupStatus(w http.ResponseWriter, r *http.Request) {
-	if !s.cleanupRoute(w) {
-		return
-	}
 	st, err := s.cleanup.Status(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
@@ -76,9 +66,6 @@ func (s *Server) cleanupStatus(w http.ResponseWriter, r *http.Request) {
 //
 //	POST /api/cleanup/scan {"checkCover": false}
 func (s *Server) cleanupScan(w http.ResponseWriter, r *http.Request) {
-	if !s.cleanupRoute(w) {
-		return
-	}
 	var in struct {
 		CheckCover bool `json:"checkCover"`
 	}
@@ -93,17 +80,11 @@ func (s *Server) cleanupScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) cleanupPause(w http.ResponseWriter, _ *http.Request) {
-	if !s.cleanupRoute(w) {
-		return
-	}
 	s.cleanup.Pause()
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) cleanupResume(w http.ResponseWriter, r *http.Request) {
-	if !s.cleanupRoute(w) {
-		return
-	}
 	if err := s.cleanup.Resume(s.baseCtx); err != nil {
 		s.cleanupFail(w, r, err)
 		return
@@ -115,9 +96,6 @@ func (s *Server) cleanupResume(w http.ResponseWriter, r *http.Request) {
 //
 //	GET /api/cleanup/items?category=rename&status=&offset=0&limit=50 → {"items": [...], "total": n}
 func (s *Server) cleanupItems(w http.ResponseWriter, r *http.Request) {
-	if !s.cleanupRoute(w) {
-		return
-	}
 	q := r.URL.Query()
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	limit, _ := strconv.Atoi(q.Get("limit"))
@@ -137,9 +115,6 @@ func (s *Server) cleanupItems(w http.ResponseWriter, r *http.Request) {
 //
 //	POST /api/cleanup/ignore {"ids": [1, 2], "ignore": true}
 func (s *Server) cleanupIgnore(w http.ResponseWriter, r *http.Request) {
-	if !s.cleanupRoute(w) {
-		return
-	}
 	var in struct {
 		IDs    []int64 `json:"ids"`
 		Ignore bool    `json:"ignore"`
@@ -159,9 +134,6 @@ func (s *Server) cleanupIgnore(w http.ResponseWriter, r *http.Request) {
 //
 //	POST /api/cleanup/apply {"category": "rename", "ids": []}
 func (s *Server) cleanupApply(w http.ResponseWriter, r *http.Request) {
-	if !s.cleanupRoute(w) {
-		return
-	}
 	var in struct {
 		Category string  `json:"category"`
 		IDs      []int64 `json:"ids"`
@@ -180,9 +152,6 @@ func (s *Server) cleanupApply(w http.ResponseWriter, r *http.Request) {
 //
 //	POST /api/cleanup/undo
 func (s *Server) cleanupUndo(w http.ResponseWriter, r *http.Request) {
-	if !s.cleanupRoute(w) {
-		return
-	}
 	if err := s.cleanup.Undo(s.baseCtx); err != nil {
 		s.cleanupFail(w, r, err)
 		return
@@ -194,9 +163,6 @@ func (s *Server) cleanupUndo(w http.ResponseWriter, r *http.Request) {
 //
 //	POST /api/cleanup/trash/empty
 func (s *Server) cleanupEmptyTrash(w http.ResponseWriter, r *http.Request) {
-	if !s.cleanupRoute(w) {
-		return
-	}
 	if err := s.cleanup.EmptyTrash(s.baseCtx); err != nil {
 		s.cleanupFail(w, r, err)
 		return

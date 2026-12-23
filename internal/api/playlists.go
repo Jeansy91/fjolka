@@ -45,13 +45,7 @@ func (s *Server) playlistFail(w http.ResponseWriter, r *http.Request, err error)
 
 // playlistRoute answers 404 when the server has no playlist store.
 func (s *Server) playlistRoute(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.playlists == nil {
-			writeError(w, http.StatusNotFound, "not found")
-			return
-		}
-		next(w, r)
-	}
+	return optional(s.playlists != nil, next)
 }
 
 // listPlaylists returns the playlists of the signed-in person.
