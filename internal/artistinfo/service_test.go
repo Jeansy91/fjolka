@@ -404,3 +404,53 @@ func TestDeletingArtistRemovesInfo(t *testing.T) {
 		t.Error("info outlived the artist")
 	}
 }
+
+// A picture from the artist folder (package artistfiles) is neither replaced
+// nor downloaded over, also when it appears while the job runs.
+func TestJobKeepsLocalPicture(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "")
+	id := e.artist(t, "Björk", mbBjork, false)
+	local := `INSERT INTO artist_info (artist_id, image_source, image_path, image_rev, nfo_bio, checked_at)
+		VALUES ($1, 'local', 'abc.jpg', 3, 'From the NFO', 'epoch')
+		ON CONFLICT (artist_id) DO UPDATE SET image_source = 'local', image_path = 'abc.jpg', image_url = NULL, image_rev = 3`
+	if _, err := e.pool.Exec(ctx, local, id); err != nil {
+		t.Fatal(err)
+	}
+	ended := 0
+	e.svc.OnFinish(func(context.Context) { ended++ })
+	if err := e.run(t); err != nil {
+		t.Fatal(err)
+	}
+	in := e.info(t, id)
+	if str(in.Source) != "local" || str(in.Path) != "abc.jpg" || in.URL != nil || in.Rev != 3 || in.BioEN == nil || e.count("/img/") != 0 {
+		t.Errorf("stored: %+v, %d picture requests", in, e.count("/img/"))
+	}
+	if err := e.run(t); err != nil || ended != 2 { // nothing was due the second time
+		t.Errorf("finish hook: %d %v", ended, err)
+	}
+
+	// Loaded before the local picture appeared.
+	stale, err := e.svc.load(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.imgSource, stale.imgPath, stale.imgURL = "wikipedia", "online.png", "u"
+	if err := e.svc.save(ctx, id, stale); err != nil {
+		t.Fatal(err)
+	}
+	if in = e.info(t, id); str(in.Path) != "abc.jpg" || str(in.Source) != "local" {
+		t.Errorf("replaced by a later save: %+v", in)
+	}
+	// Loaded with a local picture that went away meanwhile.
+	stale.imgSource, stale.imgPath, stale.imgURL = "local", "abc.jpg", ""
+	if _, err := e.pool.Exec(ctx, `UPDATE artist_info SET image_source = NULL, image_path = NULL, checked_at = 'epoch'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.save(ctx, id, stale); err != nil {
+		t.Fatal(err)
+	}
+	if in = e.info(t, id); in.Path != nil || in.Checked.Year() != 1970 {
+		t.Errorf("brought back: %+v", in)
+	}
+}

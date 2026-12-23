@@ -52,6 +52,14 @@ func TestOfDisambiguation(t *testing.T) {
 		{"explicit", Explicit}, {"Deluxe edition, explicit", Explicit}, {"Parental Advisory", Explicit},
 		{"without parental advisory", Clean}, {"radio edit", Clean},
 		{"", Unknown}, {"deluxe", Unknown}, {"cleaner", Unknown}, {"clean and explicit", Unknown},
+		// Moved from the artwork package together with the matching.
+		{"deluxe edition", Unknown}, {"Clean Version", Clean}, {"no content warning", Clean},
+		{"No Content Warning", Clean}, {"non-explicit", Clean}, {"sans avertissement", Clean},
+		{"bereinigte Version, bereinigt", Clean}, {"versión limpia, limpio", Clean},
+		{"Explicit Version", Explicit}, {"with content warning", Explicit}, {"with Parental Advisory logo", Explicit},
+		{"mit Parental Advisory", Explicit}, {"explizit", Explicit}, {"PA", Explicit}, {"front cover with PA logo", Explicit},
+		{"front (PA)", Explicit}, {"pa", Unknown}, {"unedited", Unknown}, {"clean, explicit", Unknown},
+		{"clean (not explicit)", Clean}, {"Clean / No Parental Advisory", Clean},
 	}
 	for _, tc := range tests {
 		if got := OfDisambiguation(tc.s); got != tc.want {

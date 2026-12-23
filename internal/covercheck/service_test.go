@@ -114,7 +114,9 @@ func TestRunStoresResults(t *testing.T) {
 	}
 	none := e.album(t, "None", nil, "")
 	explicit := e.album(t, "Explicit", encodeJPEG(t, artwork(700, 700, 4), 95), ".jpg")
-	e.exec(t, `UPDATE albums SET art_clean = false WHERE id = $1`, explicit)
+	// An explicit edition says nothing about the picture: no issue.
+	e.exec(t, `UPDATE albums SET art_clean = false, art_source = 'local' WHERE id = $1`, explicit)
+	wide := e.album(t, "Wide", encodeJPEG(t, artwork(700, 600, 5), 95), ".jpg") // a hint
 
 	if err := e.svc.Run(ctx); err != nil {
 		t.Fatal(err)
@@ -123,14 +125,14 @@ func TestRunStoresResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Running || st.Progress.Processed != 6 || st.Progress.Queued != 6 || st.Progress.Flagged != 3 || st.Progress.Failed != 2 ||
+	if st.Running || st.Progress.Processed != 7 || st.Progress.Queued != 7 || st.Progress.Flagged != 3 || st.Progress.Failed != 2 ||
 		st.Progress.StartedAt == nil || st.Progress.FinishedAt == nil || st.Progress.Error != "" {
 		t.Errorf("progress: %+v", st.Progress)
 	}
-	if c := st.Counts; c.Flagged != 3 || c.Problems != 2 || c.Hints != 1 || c.OK != 1 || c.Failed != 2 || c.Ignored != 0 || c.Pending != 0 {
+	if c := st.Counts; c.Flagged != 3 || c.Problems != 2 || c.Hints != 1 || c.OK != 2 || c.Failed != 2 || c.Ignored != 0 || c.Pending != 0 {
 		t.Errorf("counts: %+v", c)
 	}
-	if st.Issues[CodeBorder] != 1 || st.Issues[CodeLowResolution] != 1 || st.Issues[CodeExplicitEdition] != 1 || st.Settings.MinSize != 500 || st.PADetection {
+	if st.Issues[CodeBorder] != 1 || st.Issues[CodeLowResolution] != 1 || st.Issues[CodeNotSquare] != 1 || st.Issues["explicit_edition"] != 0 || st.Settings.MinSize != 500 || st.PADetection {
 		t.Errorf("status: %+v", st)
 	}
 
@@ -150,8 +152,12 @@ func TestRunStoresResults(t *testing.T) {
 		t.Errorf("small: %+v", f)
 	}
 	f = e.flag(t, explicit)
-	if f.Status != StatusFlagged || *f.Severity != SeverityHint || !hasIssue(f, CodeExplicitEdition) || len(f.Issues) != 1 {
+	if f.Status != StatusOK || f.Severity != nil || len(f.Issues) != 0 {
 		t.Errorf("explicit: %+v", f)
+	}
+	f = e.flag(t, wide)
+	if f.Status != StatusFlagged || *f.Severity != SeverityHint || !hasIssue(f, CodeNotSquare) || len(f.Issues) != 1 {
+		t.Errorf("wide: %+v", f)
 	}
 	if f = e.flag(t, broken); f.Status != StatusFailed || f.Error == "" || f.Severity != nil {
 		t.Errorf("broken: %+v", f)
@@ -165,10 +171,10 @@ func TestRunStoresResults(t *testing.T) {
 
 	// Problems first, then hints.
 	items, total, err := e.svc.List(ctx, ListFilter{})
-	if err != nil || total != 3 || len(items) != 3 || items[2].AlbumID != explicit || items[0].Artist != "Artist Border" || items[1].Artist != "Artist Small" {
+	if err != nil || total != 3 || len(items) != 3 || items[2].AlbumID != wide || items[0].Artist != "Artist Border" || items[1].Artist != "Artist Small" {
 		t.Errorf("list: %v %d %+v", err, total, items)
 	}
-	if items, total, _ = e.svc.List(ctx, ListFilter{Severity: SeverityHint}); total != 1 || items[0].AlbumID != explicit {
+	if items, total, _ = e.svc.List(ctx, ListFilter{Severity: SeverityHint}); total != 1 || items[0].AlbumID != wide {
 		t.Errorf("hints: %d %+v", total, items)
 	}
 	if items, total, _ = e.svc.List(ctx, ListFilter{Issue: CodeBorder}); total != 1 || items[0].AlbumID != border {

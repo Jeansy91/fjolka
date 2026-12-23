@@ -121,13 +121,13 @@ func TestAppleAlbums(t *testing.T) {
 	c := got[0]
 	if c.Source != SourceApple || !strings.HasPrefix(c.ID, "apple-") || c.URL != fmt.Sprintf(u, "a")[:len(fmt.Sprintf(u, "a"))-len("100x100bb.jpg")]+"3000x3000bb.jpg" ||
 		!strings.HasSuffix(c.PreviewURL, "/file.jpg/600x600bb.jpg") || c.Width != 0 || c.Country != "DE" || c.Date != "2017-04-14" ||
-		c.Disambiguation != "DAMN. (Deluxe Edition)" || c.Clean == nil || *c.Clean {
+		c.Disambiguation != "DAMN. (Deluxe Edition)" || c.Clean != nil || c.edited {
 		t.Errorf("first: %+v", c)
 	}
-	if c := got[1]; c.Clean == nil || !*c.Clean || c.Disambiguation != "" {
+	if c := got[1]; c.Clean != nil || !c.edited || c.Disambiguation != "" {
 		t.Errorf("cleaned result: %+v", c)
 	}
-	if c := got[2]; c.Clean != nil || c.Disambiguation != "DAMN. COLLECTORS EDITION." {
+	if c := got[2]; c.Clean != nil || c.edited || c.Disambiguation != "DAMN. COLLECTORS EDITION." {
 		t.Errorf("not explicit result: %+v", c)
 	}
 }
@@ -351,7 +351,7 @@ func TestAppleArtistLookup(t *testing.T) {
 		if err != nil || len(got) != 1 {
 			t.Fatalf("%v %v", got, err)
 		}
-		if got[0].Clean == nil || *got[0].Clean || !strings.Contains(got[0].URL, "093624872153.jpg/3000x3000bb.jpg") {
+		if got[0].Clean != nil || got[0].edited || !strings.Contains(got[0].URL, "093624872153.jpg/3000x3000bb.jpg") {
 			t.Errorf("candidate: %+v", got[0])
 		}
 		if n > maxAppleSearches || n != 2 {

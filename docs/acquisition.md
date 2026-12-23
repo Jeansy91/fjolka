@@ -139,8 +139,8 @@ seeders `min(70, 10*log2(1+s))`; usenet +50; year exact +50, one off +20, two or
 
 The owner's rule: always prefer the explicit (uncensored) edition of songs and albums over a clean, edited or
 censored one. It is about the **audio**; covers are a separate matter and stay free of the Parental Advisory logo
-(see the artwork preference "clean"). The shared reader is `internal/edition`: `OfTitle` (indexer results, library
-album titles), `OfDisambiguation` (MusicBrainz release disambiguation, built on `artwork.CleanStatus`) and
+(see the artwork preference "clean"; an edition says nothing certain about the picture). The shared reader is `internal/edition`: `OfTitle` (indexer results, library
+album titles), `OfDisambiguation` (MusicBrainz release disambiguation) and
 `Kind.Rank` (explicit 2, unmarked 1, clean 0). A word like "Clean" only counts as a marker inside brackets, as a
 part between " - ", as a token of a scene name (`Artist-Album-CLEAN-WEB-2020-GRP`) or in phrases like "clean
 version" / "radio edit"; "Clean Bandit" and an album called "Clean" are no markers, and nothing is read from a title when the wanted

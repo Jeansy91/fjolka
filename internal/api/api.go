@@ -22,6 +22,7 @@ import (
 	"go.senan.xyz/taglib"
 
 	"github.com/jeansy91/fjolka/internal/acquisition"
+	"github.com/jeansy91/fjolka/internal/artistfiles"
 	"github.com/jeansy91/fjolka/internal/artistinfo"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
@@ -52,6 +53,8 @@ type Server struct {
 	meta    *metadata.Matcher
 	art     *artwork.Service
 	info    *artistinfo.Service
+	// files is nil without the artist files job; its endpoints answer 404.
+	files   *artistfiles.Service
 	sim     *similarity.Service
 	disc    *discovery.Engine
 	retouch *retouch.Service
@@ -107,6 +110,8 @@ type Deps struct {
 	Artwork *artwork.Service
 	// ArtistInfo is optional; without it artists have no photos or biographies.
 	ArtistInfo *artistinfo.Service
+	// ArtistFiles is optional; without it the artist files endpoints answer 404.
+	ArtistFiles *artistfiles.Service
 	// Similarity is optional; without it the discovery endpoints answer 404.
 	Similarity *similarity.Service
 	// Discovery is optional; without it the radio endpoints answer 404.
@@ -165,7 +170,7 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	srv := &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, cleanup: d.Cleanup, disc: d.Discovery, playlists: d.Playlists, pimport: d.PlaylistImport, spotify: d.Spotify, playback: d.Playback, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, files: d.ArtistFiles, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, cleanup: d.Cleanup, disc: d.Discovery, playlists: d.Playlists, pimport: d.PlaylistImport, spotify: d.Spotify, playback: d.Playback, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords, keys: d.Keys,
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
@@ -400,6 +405,9 @@ func (s *Server) Handler() http.Handler {
 		return c.Unignore(r.Context(), id)
 	})))
 	api.HandleFunc("POST /api/artistinfo/run", s.admin(s.runArtistInfo))
+	api.HandleFunc("GET /api/artistfiles", s.admin(s.artistFilesStatus))
+	api.HandleFunc("PUT /api/artistfiles/settings", s.admin(s.setArtistFilesSettings))
+	api.HandleFunc("POST /api/artistfiles/run", s.admin(s.runArtistFiles))
 	api.HandleFunc("POST /api/discovery/sync", s.admin(s.syncDiscovery))
 	api.HandleFunc("GET /api/settings/discovery", s.admin(s.discoverySettings))
 	api.HandleFunc("PUT /api/settings/discovery", s.admin(s.setDiscoverySettings))

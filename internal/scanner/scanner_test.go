@@ -222,3 +222,18 @@ func TestRescanPathFindsNewFolderCover(t *testing.T) {
 		t.Error("a folder outside the library was scanned")
 	}
 }
+
+func TestBusyWhileHeld(t *testing.T) {
+	s := New(nil, t.TempDir(), 1, nil)
+	if s.Busy() {
+		t.Error("busy at the start")
+	}
+	release, err := s.Hold()
+	if err != nil || !s.Busy() {
+		t.Errorf("held: %v %v", s.Busy(), err)
+	}
+	release()
+	if s.Busy() {
+		t.Error("busy after the release")
+	}
+}

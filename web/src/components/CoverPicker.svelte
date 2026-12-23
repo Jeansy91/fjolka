@@ -1,6 +1,6 @@
 <script lang="ts">
   // Admin dialog to choose an album's cover: an own picture to upload, the
-  // cover from the music folder and the online sources (clean editions first),
+  // cover from the music folder and the online sources (covers without the logo first),
   // or "Automatic". Every source is asked on its own, so a slow or failing one
   // doesn't hide the rest.
   import { onMount } from "svelte";
