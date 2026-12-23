@@ -153,6 +153,7 @@ type known struct {
 	id      int64
 	size    int64
 	mtimeUS int64
+	cover   string
 }
 
 // run scans the whole library, or only the folder sub (an absolute path
@@ -250,6 +251,21 @@ func (s *Scanner) run(ctx context.Context, full bool, sub string) (err error) {
 	}()
 
 	seenPaths := make(map[string]struct{}, len(existing))
+	// A track may take its cover from another audio file of the folder. When
+	// that one is gone, the track has to be read again.
+	missingCovers := map[string]bool{}
+	lostCover := func(path, cover string) bool {
+		if cover == "" || cover == path || !audioExts[strings.ToLower(filepath.Ext(cover))] {
+			return false
+		}
+		lost, ok := missingCovers[cover]
+		if !ok {
+			_, err := os.Stat(cover)
+			lost = errors.Is(err, fs.ErrNotExist)
+			missingCovers[cover] = lost
+		}
+		return lost
+	}
 	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if path == root {
@@ -281,7 +297,7 @@ func (s *Scanner) run(ctx context.Context, full bool, sub string) (err error) {
 		s.seen.Add(1)
 		seenPaths[path] = struct{}{}
 		f := fileInfo{path: path, size: info.Size(), mtimeUS: info.ModTime().UnixMicro()}
-		if k, ok := existing[path]; ok && !full && k.size == f.size && k.mtimeUS == f.mtimeUS {
+		if k, ok := existing[path]; ok && !full && k.size == f.size && k.mtimeUS == f.mtimeUS && !lostCover(path, k.cover) {
 			return nil
 		}
 		select {
@@ -323,7 +339,7 @@ func (s *Scanner) run(ctx context.Context, full bool, sub string) (err error) {
 }
 
 func (s *Scanner) loadKnown(ctx context.Context) (map[string]known, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, path, size, mtime_us FROM tracks`)
+	rows, err := s.pool.Query(ctx, `SELECT id, path, size, mtime_us, coalesce(cover_path, '') FROM tracks`)
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +348,7 @@ func (s *Scanner) loadKnown(ctx context.Context) (map[string]known, error) {
 	for rows.Next() {
 		var k known
 		var path string
-		if err := rows.Scan(&k.id, &path, &k.size, &k.mtimeUS); err != nil {
+		if err := rows.Scan(&k.id, &path, &k.size, &k.mtimeUS, &k.cover); err != nil {
 			return nil, err
 		}
 		out[path] = k
@@ -515,10 +531,10 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 			INSERT INTO tracks (path, size, mtime_us, title, album_id, artist_id, disc_no, track_no,
 			                    year, genre, duration_ms, format, codec, bitrate, sample_rate,
 			                    bit_depth, channels, mbid, release_track_mbid, cover_path, search_key,
-			                    mb_source, title_key)
+			                    mb_source, title_key, cover_small)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
 			        $18::uuid, $19::uuid, $20, $21,
-			        CASE WHEN $18::uuid IS NULL AND $19::uuid IS NULL THEN NULL ELSE 'tags' END, $22)
+			        CASE WHEN $18::uuid IS NULL AND $19::uuid IS NULL THEN NULL ELSE 'tags' END, $22, $23)
 			ON CONFLICT (path) DO UPDATE SET
 			    size = excluded.size, mtime_us = excluded.mtime_us, title = excluded.title,
 			    album_id = excluded.album_id, artist_id = excluded.artist_id,
@@ -539,8 +555,8 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 			        WHEN excluded.mbid IS NOT NULL OR excluded.release_track_mbid IS NOT NULL THEN 'tags'
 			        WHEN tracks.album_id = excluded.album_id AND tracks.title = excluded.title
 			            THEN tracks.mb_source END,
-			    cover_path = excluded.cover_path, search_key = excluded.search_key,
-			    title_key = excluded.title_key,
+			    cover_path = excluded.cover_path, cover_small = excluded.cover_small,
+			    search_key = excluded.search_key, title_key = excluded.title_key,
 			    updated_at = now()
 			RETURNING (xmax = 0)`,
 			m.path, m.size, m.mtimeUS, m.title, albumID, artistID, m.discNo, m.trackNo,
@@ -548,7 +564,7 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 			nullableInt(m.bitrate), nullableInt(m.sampleRate), nullableInt(m.bitDepth),
 			nullableInt(m.channels), nullable(m.mbid), nullable(m.releaseTrackMBID),
 			nullable(m.coverPath), textnorm.Fold(m.title+" "+m.artist+" "+m.album),
-			textnorm.Fold(m.title),
+			textnorm.Fold(m.title), m.coverSmall,
 		).QueryRow(func(row pgx.Row) error {
 			var inserted bool
 			if err := row.Scan(&inserted); err != nil {
@@ -583,12 +599,18 @@ func (s *Scanner) refreshAggregates(ctx context.Context) error {
 	stmts := []string{
 		`UPDATE albums a
 		    SET track_count = s.n, duration_ms = s.d, cover_path = s.cover,
+		        -- Another local cover in use: clients reload it, and retouch
+		        -- proposals for the old one no longer apply.
+		        art_rev = a.art_rev + (a.art_path IS NULL AND a.cover_path IS NOT NULL
+		                               AND a.cover_path IS DISTINCT FROM s.cover)::int,
 		        year = coalesce(a.year, s.year)
 		   FROM (SELECT album_id,
 		                count(*) AS n,
 		                coalesce(sum(duration_ms), 0) AS d,
 		                min(year) AS year,
+		                -- Small folder images last, else images before embedded art.
 		                (array_agg(cover_path ORDER BY
+		                     cover_small,
 		                     (cover_path ~* '\.(jpe?g|png|webp)$') DESC,
 		                     disc_no NULLS LAST, track_no NULLS LAST, id)
 		                 FILTER (WHERE cover_path IS NOT NULL))[1] AS cover
@@ -609,24 +631,22 @@ func (s *Scanner) refreshAggregates(ctx context.Context) error {
 	return tx.Commit(ctx)
 }
 
-// coverCache remembers the folder image of each directory during a scan.
+// coverCache remembers the cover of each directory during a scan, so every
+// directory is looked at once however many readers ask.
 type coverCache struct {
 	mu   sync.Mutex
-	dirs map[string]string
+	dirs map[string]func() folderCover
 }
 
-func newCoverCache() *coverCache { return &coverCache{dirs: map[string]string{}} }
+func newCoverCache() *coverCache { return &coverCache{dirs: map[string]func() folderCover{}} }
 
-func (c *coverCache) get(dir string) string {
+func (c *coverCache) get(dir string) folderCover {
 	c.mu.Lock()
-	v, ok := c.dirs[dir]
-	c.mu.Unlock()
-	if ok {
-		return v
+	resolve, ok := c.dirs[dir]
+	if !ok {
+		resolve = sync.OnceValue(func() folderCover { return findCover(dir) })
+		c.dirs[dir] = resolve
 	}
-	v = findCover(dir)
-	c.mu.Lock()
-	c.dirs[dir] = v
 	c.mu.Unlock()
-	return v
+	return resolve()
 }

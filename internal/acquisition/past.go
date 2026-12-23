@@ -89,8 +89,10 @@ func (s *Service) queuePast(ctx context.Context, tx pgx.Tx, mbid string, c pastC
 // happened to yet. Running downloads, imported albums, upgrades and albums
 // somebody has an approved request for stay. Albums that credit another
 // monitored artist with monitor_past are handed over to that artist first, so
-// switching that one off removes them.
-func dropWaitingCatalog(ctx context.Context, tx pgx.Tx, mbid string) error {
+// switching that one off removes them. It returns the releases set aside for the
+// deleted albums; the caller removes them from their clients (removeDropped)
+// after the transaction is committed.
+func dropWaitingCatalog(ctx context.Context, tx pgx.Tx, mbid string) ([]clientItem, error) {
 	if _, err := tx.Exec(ctx, `
 		UPDATE wanted_albums w SET artist_mbid = o.artist_mbid, requested_by = o.added_by
 		  FROM (SELECT DISTINCT ON (c.mbid) c.mbid, m.artist_mbid, m.added_by
@@ -99,15 +101,16 @@ func dropWaitingCatalog(ctx context.Context, tx pgx.Tx, mbid string) error {
 		         ORDER BY c.mbid, m.added_at, m.artist_mbid) o
 		 WHERE o.mbid = w.release_group_mbid AND w.artist_mbid = $1::uuid AND w.source = $2
 		   AND NOT w.upgrade AND w.status <> 'imported'`, mbid, SourceCatalog); err != nil {
-		return err
+		return nil, err
 	}
-	_, err := tx.Exec(ctx, `
-		DELETE FROM wanted_albums w
+	return clientItems(tx.Query(ctx, `
+		WITH gone AS (DELETE FROM wanted_albums w
 		 WHERE w.artist_mbid = $1::uuid AND w.source = $2 AND NOT w.upgrade
 		   AND w.status IN ('wanted', 'searching', 'failed')
 		   AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.kind = 'album' AND r.status = 'approved'
-		                    AND r.removed_at IS NULL AND r.release_group_mbid = w.release_group_mbid)`, mbid, SourceCatalog)
-	return err
+		                    AND r.removed_at IS NULL AND r.release_group_mbid = w.release_group_mbid)
+		 RETURNING w.release_group_mbid)
+		SELECT d.client_id, d.client_ref FROM downloads d JOIN gone USING (release_group_mbid) WHERE d.status = 'set_aside'`, mbid, SourceCatalog))
 }
 
 // SetMonitorPast switches loading the older albums of a monitored artist.
@@ -137,14 +140,16 @@ func (s *Service) SetMonitorPast(ctx context.Context, mbid string, on bool) erro
 	if _, err := tx.Exec(ctx, `UPDATE monitored_artists SET monitor_past = $2, past_loaded_at = NULL WHERE artist_mbid = $1`, mbid, on); err != nil {
 		return err
 	}
+	var aside []clientItem
 	if !on {
-		if err := dropWaitingCatalog(ctx, tx, mbid); err != nil {
+		if aside, err = dropWaitingCatalog(ctx, tx, mbid); err != nil {
 			return err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	s.removeDropped(ctx, aside)
 	if on {
 		s.KickReleases()
 	}

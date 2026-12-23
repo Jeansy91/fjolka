@@ -587,7 +587,7 @@ export interface ArtworkSettings {
   online: boolean;
 }
 
-export type CoverSource = "local" | "caa" | "apple" | "fanart";
+export type CoverSource = "upload" | "local" | "caa" | "apple" | "fanart";
 
 export interface CoverCandidate {
   id: string;
@@ -595,6 +595,9 @@ export interface CoverCandidate {
   previewUrl: string;
   width?: number;
   height?: number;
+  /** What the stored file will measure when the maximum cover size scales it down. */
+  savedWidth?: number;
+  savedHeight?: number;
   releaseMbid?: string;
   country?: string;
   date?: string;
@@ -704,7 +707,9 @@ export interface CoverFlag {
   width: number;
   height: number;
   format: "jpeg" | "png" | "webp" | "";
-  source: "local" | "embedded" | "online" | "retouch";
+  source: "local" | "embedded" | "online" | "upload" | "retouch";
+  /** Base name of the music folder file the cover comes from (source "local" or "embedded"). */
+  file?: string;
   issues: CoverIssue[];
   error?: string;
   checkedAt: string;
@@ -948,10 +953,11 @@ export type WantedDetail =
   | "send_failed"
   | "not_configured"
   | "download_failed"
+  | "trying_next"
   | "upgrade_none"
   | "cancelled";
 
-export type DownloadStatus = "queued" | "downloading" | "completed" | "importing" | "import_blocked" | "failed" | "imported";
+export type DownloadStatus = "queued" | "downloading" | "completed" | "importing" | "import_blocked" | "set_aside" | "failed" | "imported";
 
 /** The current download of a wanted album, as everybody sees it. */
 export interface WantedDownload {
@@ -973,6 +979,8 @@ export interface Download {
   mbid: string;
   album: string;
   artist: string;
+  /** The library album of the release group (imported downloads only). */
+  albumId?: number;
   title?: string;
   indexer?: string;
   protocol: "torrent" | "usenet";
@@ -1266,6 +1274,8 @@ export interface ReleaseSettings {
   checkHours: number;
   autoEps: boolean;
   upgradeLibrary: boolean;
+  /** How many wished albums are searched at the same time (1 to 10). */
+  parallelSearches: number;
 }
 
 export interface UpgradeState {
@@ -1497,6 +1507,12 @@ export const api = {
     get<CoverCandidates>(`/api/albums/${albumId}/cover/candidates${qs({ source })}`, signal),
   setCover: (albumId: number, pick: { candidate: string } | { source: "local" | "auto" }) =>
     request<{ coverRev: number; hasCover: boolean }>("PUT", `/api/albums/${albumId}/cover`, pick),
+  /** Makes an own picture the cover. Errors carry the code `unsupported_image` or `image_too_large`. */
+  uploadCover: (albumId: number, file: File) => {
+    const form = new FormData();
+    form.set("file", file);
+    return request<{ coverRev: number; hasCover: boolean }>("POST", `/api/albums/${albumId}/cover/upload`, form);
+  },
   retouchStatus: (signal?: AbortSignal) => get<RetouchStatus>("/api/retouch/status", signal),
   startRetouch: () => request<void>("POST", "/api/retouch/run"),
   retouchProposals: (offset: number, limit = 24, signal?: AbortSignal) =>

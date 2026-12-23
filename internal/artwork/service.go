@@ -47,7 +47,10 @@ const (
 	maxFailures = 5
 	// candidateTTL is how long a live candidate list is reused.
 	candidateTTL = 10 * time.Minute
-	maxCached    = 64
+	// incompleteTTL is how long a list with unknown sizes is shown again.
+	// Previews and picks keep using it for candidateTTL.
+	incompleteTTL = time.Minute
+	maxCached     = 64
 
 	preferenceKey = "artwork.preference"
 	// LocalID is the ID of the local cover among the candidates.
@@ -87,6 +90,8 @@ type Service struct {
 	st        Status
 	after     func(context.Context)
 	cache     map[cacheKey]cached
+	// probeCap caps the size probes of one source (probeTotal).
+	probeCap time.Duration
 
 	processed, queued, chosen, clean, failed atomic.Int64
 }
@@ -94,6 +99,8 @@ type Service struct {
 type cached struct {
 	at    time.Time
 	cands []Candidate
+	// incomplete: a size couldn't be read, so listings try again soon.
+	incomplete bool
 }
 
 // New creates the service.
@@ -110,7 +117,7 @@ func New(o Options) *Service {
 		}
 	}
 	return &Service{pool: o.Pool, finder: o.Finder, set: o.Settings, dir: o.Dir, online: o.Online, log: o.Log, http: hc, ua: userAgent(o.Version),
-		cache: map[cacheKey]cached{}}
+		cache: map[cacheKey]cached{}, probeCap: probeTotal}
 }
 
 // OnFinish sets a function that Start calls in the background after every
@@ -305,6 +312,9 @@ type albumRow struct {
 	artPath  string
 	artURL   string
 	artClean *bool
+	// artSource and rev are only read for the cover picker (see album).
+	artSource string
+	rev       int
 }
 
 const albumSelect = `

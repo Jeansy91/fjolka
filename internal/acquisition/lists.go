@@ -104,10 +104,15 @@ func (s *Service) RemoveMonitored(ctx context.Context, mbid string) error {
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	if err := dropWaitingCatalog(ctx, tx, mbid); err != nil {
+	aside, err := dropWaitingCatalog(ctx, tx, mbid)
+	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.removeDropped(ctx, aside)
+	return nil
 }
 
 // Wanted is an album Fjolka should get.
@@ -121,7 +126,8 @@ type Wanted struct {
 	// Status is wanted, searching, downloading, imported or failed.
 	Status string `json:"status"`
 	// Detail says why an album waits or failed: no_results, only_rejected,
-	// search_error, send_failed, not_configured, download_failed, cancelled.
+	// search_error, send_failed, not_configured, download_failed, cancelled,
+	// trying_next (a release didn't fit, the next one is searched).
 	Detail string `json:"detail"`
 	// Attempts is the number of fruitless searches; NextSearchAt when the next is due.
 	Attempts     int        `json:"attempts"`
@@ -207,7 +213,8 @@ func (s *Service) WantedPage(ctx context.Context, o WantedOptions) (Paged[Wanted
 		       d.id, d.status, d.progress, d.speed, d.eta, d.format, count(*) OVER()
 		  FROM wanted_albums w LEFT JOIN users u ON u.id = w.requested_by
 		  LEFT JOIN LATERAL (SELECT * FROM downloads x WHERE x.release_group_mbid = w.release_group_mbid
-		                        AND x.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked', 'imported') ORDER BY x.id DESC LIMIT 1) d ON true
+		                        AND x.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked', 'set_aside', 'imported')
+		                      ORDER BY (x.status = 'set_aside'), x.id DESC LIMIT 1) d ON true
 		 WHERE ($3::text[] IS NULL OR w.status = ANY($3)) AND ($4::text[] IS NULL OR w.release_group_mbid::text = ANY($4))
 		 ORDER BY w.added_at DESC, w.release_group_mbid LIMIT $1 OFFSET $2`, p.sqlLimit(), p.offset, statuses, mbids)
 	if err != nil {
