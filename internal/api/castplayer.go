@@ -26,6 +26,17 @@ const (
 	maxCastKey    = 64
 )
 
+// castPlayerRoutes registers the routes of this file.
+func (s *Server) castPlayerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/cast/devices", s.authed(s.castRoute(s.castDevices)))
+	mux.HandleFunc("POST /api/cast/devices", s.admin(s.castRoute(s.castAddDevice)))
+	mux.HandleFunc("DELETE /api/cast/devices/{id}", s.admin(s.castRoute(s.castDeleteDevice)))
+	mux.HandleFunc("GET /api/cast/player", s.authed(s.castRoute(s.castPlayer)))
+	mux.HandleFunc("PUT /api/cast/player", s.authed(s.castRoute(s.castPlay)))
+	mux.HandleFunc("PUT /api/cast/player/queue", s.authed(s.castRoute(s.castSetQueue)))
+	mux.HandleFunc("POST /api/cast/player/command", s.authed(s.castRoute(s.castCommand)))
+}
+
 // newCastManager needs the settings, the library and the keys for Cast tokens.
 func (s *Server) newCastManager(ctx context.Context, d Deps) *cast.Manager {
 	if d.Pool == nil || d.Keys == nil || d.Library == nil {

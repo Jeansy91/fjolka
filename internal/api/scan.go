@@ -7,6 +7,12 @@ import (
 	"github.com/jeansy91/fjolka/internal/scanner"
 )
 
+// scanRoutes registers the routes of this file.
+func (s *Server) scanRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/scan", s.authed(s.scanStatus))
+	mux.HandleFunc("POST /api/scan", s.admin(s.startScan))
+}
+
 func (s *Server) scanStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, s.scanner.Status())
 }

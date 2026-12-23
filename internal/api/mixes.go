@@ -5,6 +5,15 @@ import (
 	"strconv"
 )
 
+// mixRoutes registers the routes of this file.
+func (s *Server) mixRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/mixes", s.authed(s.listMixes))
+	mux.HandleFunc("POST /api/mixes/refresh", s.authed(s.refreshMixes))
+	mux.HandleFunc("GET /api/mixes/{id}", s.authed(s.mix))
+	mux.HandleFunc("GET /api/discover/fresh", s.authed(s.freshAlbums))
+	mux.HandleFunc("GET /api/discover/rediscover", s.authed(s.rediscoverAlbums))
+}
+
 // listMixes returns the mixes of the signed-in person, regenerating them
 // first when they are from another day or another discovery range.
 //

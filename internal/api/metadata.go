@@ -9,6 +9,12 @@ import (
 	"github.com/jeansy91/fjolka/internal/metadata"
 )
 
+// metadataRoutes registers the routes of this file.
+func (s *Server) metadataRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/metadata/status", s.authed(s.metadataStatus))
+	mux.HandleFunc("POST /api/metadata/match", s.admin(s.startMatching))
+}
+
 func (s *Server) metadataStatus(w http.ResponseWriter, r *http.Request) {
 	if s.meta == nil {
 		writeError(w, http.StatusNotFound, "not found")

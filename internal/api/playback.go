@@ -18,6 +18,16 @@ const (
 	playbackEvents    = "/api/playback/events"
 )
 
+// playbackRoutes registers the routes of this file.
+func (s *Server) playbackRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/playback/devices", s.authed(s.playbackRoute(s.playbackDevices)))
+	mux.HandleFunc("PUT /api/playback/devices/{id}", s.authed(s.playbackRoute(s.putPlaybackDevice)))
+	mux.HandleFunc("PATCH /api/playback/devices/{id}", s.authed(s.playbackRoute(s.renamePlaybackDevice)))
+	mux.HandleFunc("DELETE /api/playback/devices/{id}", s.authed(s.playbackRoute(s.deletePlaybackDevice)))
+	mux.HandleFunc("GET /api/playback/devices/{id}/state", s.authed(s.playbackRoute(s.playbackState)))
+	mux.HandleFunc("POST /api/playback/devices/{id}/commands", s.authed(s.playbackRoute(s.playbackCommand)))
+}
+
 // playbackRoute answers 404 without a playback service and 400 for a device ID
 // in the path that can't be one.
 func (s *Server) playbackRoute(next http.HandlerFunc) http.HandlerFunc {

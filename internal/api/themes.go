@@ -8,6 +8,19 @@ import (
 	"github.com/jeansy91/fjolka/internal/discovery"
 )
 
+// themeRoutes registers the routes of this file.
+func (s *Server) themeRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/themes", s.authed(s.discRoute(s.listThemes)))
+	mux.HandleFunc("GET /api/themes/preview", s.authed(s.discRoute(s.previewTheme)))
+	mux.HandleFunc("POST /api/themes", s.authed(s.discRoute(s.createTheme)))
+	mux.HandleFunc("GET /api/themes/{id}", s.authed(s.discRoute(s.theme)))
+	mux.HandleFunc("POST /api/themes/{id}/refresh", s.authed(s.discRoute(s.refreshTheme)))
+	mux.HandleFunc("PATCH /api/themes/{id}", s.authed(s.discRoute(s.renameTheme)))
+	mux.HandleFunc("DELETE /api/themes/{id}", s.authed(s.discRoute(s.deleteTheme)))
+	mux.HandleFunc("POST /api/themes/{id}/keep", s.authed(s.discRoute(s.keepTheme)))
+	mux.HandleFunc("POST /api/themes/{id}/playlist", s.authed(s.discRoute(s.themePlaylist)))
+}
+
 // discRoute answers 404 when the server has no discovery engine.
 func (s *Server) discRoute(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

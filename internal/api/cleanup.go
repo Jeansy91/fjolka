@@ -8,6 +8,19 @@ import (
 	"github.com/jeansy91/fjolka/internal/cleanup"
 )
 
+// cleanupRoutes registers the routes of this file.
+func (s *Server) cleanupRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/cleanup", s.admin(s.cleanupStatus))
+	mux.HandleFunc("POST /api/cleanup/scan", s.admin(s.cleanupScan))
+	mux.HandleFunc("POST /api/cleanup/scan/pause", s.admin(s.cleanupPause))
+	mux.HandleFunc("POST /api/cleanup/scan/resume", s.admin(s.cleanupResume))
+	mux.HandleFunc("GET /api/cleanup/items", s.admin(s.cleanupItems))
+	mux.HandleFunc("POST /api/cleanup/ignore", s.admin(s.cleanupIgnore))
+	mux.HandleFunc("POST /api/cleanup/apply", s.admin(s.cleanupApply))
+	mux.HandleFunc("POST /api/cleanup/undo", s.admin(s.cleanupUndo))
+	mux.HandleFunc("POST /api/cleanup/trash/empty", s.admin(s.cleanupEmptyTrash))
+}
+
 // cleanupFail maps errors of the library cleanup to HTTP answers.
 func (s *Server) cleanupFail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {

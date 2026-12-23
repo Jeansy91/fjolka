@@ -16,6 +16,19 @@ import (
 // ids with separators.
 const maxPlaylistBody = 256 << 10
 
+// playlistRoutes registers the routes of this file.
+func (s *Server) playlistRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/playlists", s.authed(s.playlistRoute(s.listPlaylists)))
+	mux.HandleFunc("GET /api/playlists/shared", s.authed(s.playlistRoute(s.sharedPlaylists)))
+	mux.HandleFunc("POST /api/playlists", s.authed(s.playlistRoute(s.createPlaylist)))
+	mux.HandleFunc("GET /api/playlists/{id}", s.authed(s.playlistRoute(s.playlist)))
+	mux.HandleFunc("PATCH /api/playlists/{id}", s.authed(s.playlistRoute(s.updatePlaylist)))
+	mux.HandleFunc("DELETE /api/playlists/{id}", s.authed(s.playlistRoute(s.deletePlaylist)))
+	mux.HandleFunc("POST /api/playlists/{id}/tracks", s.authed(s.playlistRoute(s.addPlaylistTracks)))
+	mux.HandleFunc("DELETE /api/playlists/{id}/tracks/{position}", s.authed(s.playlistRoute(s.removePlaylistTrack)))
+	mux.HandleFunc("GET /api/playlists/{id}/suggestions", s.authed(s.playlistRoute(s.playlistSuggestions)))
+}
+
 // playlistFail maps playlist errors to HTTP responses.
 func (s *Server) playlistFail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {

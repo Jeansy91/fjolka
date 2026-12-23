@@ -7,6 +7,13 @@ import (
 	"github.com/jeansy91/fjolka/internal/artistfiles"
 )
 
+// artistFilesRoutes registers the routes of this file.
+func (s *Server) artistFilesRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/artistfiles", s.admin(s.artistFilesStatus))
+	mux.HandleFunc("PUT /api/artistfiles/settings", s.admin(s.setArtistFilesSettings))
+	mux.HandleFunc("POST /api/artistfiles/run", s.admin(s.runArtistFiles))
+}
+
 func (s *Server) artistFilesStatus(w http.ResponseWriter, r *http.Request) {
 	if s.files == nil {
 		writeError(w, http.StatusNotFound, "not found")

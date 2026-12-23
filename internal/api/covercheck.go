@@ -7,6 +7,26 @@ import (
 	"github.com/jeansy91/fjolka/internal/covercheck"
 )
 
+// coverCheckRoutes registers the routes of this file.
+func (s *Server) coverCheckRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/covercheck/status", s.admin(s.coverCheckStatus))
+	mux.HandleFunc("POST /api/covercheck/run", s.admin(s.runCoverCheck))
+	mux.HandleFunc("PUT /api/covercheck/settings", s.admin(s.setCoverCheckSettings))
+	mux.HandleFunc("GET /api/covercheck/albums", s.admin(s.coverCheckAlbums))
+	mux.HandleFunc("GET /api/albums/{id}/covercheck", s.admin(s.albumCoverCheck(func(c *covercheck.Service, r *http.Request, id int64) (covercheck.Flag, error) {
+		return c.Flag(r.Context(), id)
+	})))
+	mux.HandleFunc("POST /api/albums/{id}/covercheck", s.admin(s.albumCoverCheck(func(c *covercheck.Service, r *http.Request, id int64) (covercheck.Flag, error) {
+		return c.Check(r.Context(), id)
+	})))
+	mux.HandleFunc("POST /api/albums/{id}/covercheck/ignore", s.admin(s.albumCoverCheck(func(c *covercheck.Service, r *http.Request, id int64) (covercheck.Flag, error) {
+		return c.Ignore(r.Context(), id)
+	})))
+	mux.HandleFunc("POST /api/albums/{id}/covercheck/unignore", s.admin(s.albumCoverCheck(func(c *covercheck.Service, r *http.Request, id int64) (covercheck.Flag, error) {
+		return c.Unignore(r.Context(), id)
+	})))
+}
+
 // coverCheckFail maps errors of the cover check to HTTP answers.
 func (s *Server) coverCheckFail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {

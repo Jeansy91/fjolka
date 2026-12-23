@@ -9,6 +9,36 @@ import (
 	"github.com/jeansy91/fjolka/internal/release"
 )
 
+// downloadRoutes registers the routes of this file.
+func (s *Server) downloadRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/downloads", s.authed(s.acqRoute(s.downloads)))
+	mux.HandleFunc("GET /api/settings/prowlarr", s.admin(s.acqRoute(s.prowlarrConfig)))
+	mux.HandleFunc("PUT /api/settings/prowlarr", s.admin(s.acqRoute(s.setProwlarrConfig)))
+	mux.HandleFunc("POST /api/settings/prowlarr/test", s.admin(s.acqRoute(s.testProwlarr)))
+	mux.HandleFunc("GET /api/download-clients", s.admin(s.acqRoute(s.downloadClients)))
+	mux.HandleFunc("POST /api/download-clients", s.admin(s.acqRoute(s.createDownloadClient)))
+	mux.HandleFunc("POST /api/download-clients/test", s.admin(s.acqRoute(s.testDownloadClient)))
+	mux.HandleFunc("PATCH /api/download-clients/{id}", s.admin(s.acqRoute(s.updateDownloadClient)))
+	mux.HandleFunc("DELETE /api/download-clients/{id}", s.admin(s.acqRoute(s.deleteDownloadClient)))
+	mux.HandleFunc("GET /api/quality-profiles", s.admin(s.acqRoute(s.qualityProfiles)))
+	mux.HandleFunc("POST /api/quality-profiles", s.admin(s.acqRoute(s.createQualityProfile)))
+	mux.HandleFunc("PATCH /api/quality-profiles/{id}", s.admin(s.acqRoute(s.updateQualityProfile)))
+	mux.HandleFunc("DELETE /api/quality-profiles/{id}", s.admin(s.acqRoute(s.deleteQualityProfile)))
+	mux.HandleFunc("POST /api/quality-profiles/{id}/default", s.admin(s.acqRoute(s.defaultQualityProfile)))
+	mux.HandleFunc("DELETE /api/downloads/{id}", s.admin(s.acqRoute(s.cancelDownload)))
+	mux.HandleFunc("GET /api/settings/import", s.admin(s.acqRoute(s.importSettings)))
+	mux.HandleFunc("PUT /api/settings/import", s.admin(s.acqRoute(s.setImportSettings)))
+	mux.HandleFunc("POST /api/settings/import/preview", s.admin(s.acqRoute(s.previewImportTemplate)))
+	mux.HandleFunc("GET /api/imports", s.admin(s.acqRoute(s.importReview)))
+	mux.HandleFunc("POST /api/downloads/{id}/import", s.admin(s.acqRoute(s.importWith)))
+	mux.HandleFunc("POST /api/downloads/{id}/recheck", s.admin(s.acqRoute(s.recheckImport)))
+	mux.HandleFunc("POST /api/downloads/{id}/discard", s.admin(s.acqRoute(s.discardImport)))
+	mux.HandleFunc("POST /api/wanted/{mbid}/search", s.admin(s.acqRoute(s.searchWanted)))
+	mux.HandleFunc("POST /api/wanted/{mbid}/grab", s.admin(s.acqRoute(s.grabWanted)))
+	mux.HandleFunc("POST /api/wanted/{mbid}/retry", s.admin(s.acqRoute(s.retryWanted)))
+	mux.HandleFunc("PUT /api/wanted/{mbid}/profile", s.admin(s.acqRoute(s.setWantedProfile)))
+}
+
 // prowlarrConfig is how Prowlarr is set up (admin). The key is never returned.
 //
 //	GET /api/settings/prowlarr → {"url", "apiKeySet", "enabled"}

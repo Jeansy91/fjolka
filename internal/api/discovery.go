@@ -8,6 +8,14 @@ import (
 	"github.com/jeansy91/fjolka/internal/similarity"
 )
 
+// discoveryRoutes registers the routes of this file.
+func (s *Server) discoveryRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/discovery/status", s.authed(s.discoveryStatus))
+	mux.HandleFunc("POST /api/discovery/sync", s.admin(s.syncDiscovery))
+	mux.HandleFunc("GET /api/settings/discovery", s.admin(s.discoverySettings))
+	mux.HandleFunc("PUT /api/settings/discovery", s.admin(s.setDiscoverySettings))
+}
+
 // discoveryStatus reports the similarity job and the size of the graph.
 func (s *Server) discoveryStatus(w http.ResponseWriter, r *http.Request) {
 	if s.sim == nil {

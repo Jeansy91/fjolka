@@ -17,6 +17,13 @@ type radioItem struct {
 	Reason discovery.Reason `json:"reason"`
 }
 
+// radioRoutes registers the routes of this file.
+func (s *Server) radioRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/radio", s.authed(s.radio))
+	mux.HandleFunc("GET /api/radio/stations", s.authed(s.radioStations))
+	mux.HandleFunc("GET /api/radio/stations/liked", s.authed(s.radioLikedStations))
+}
+
 // parseSeed reads "track:123" or "artist:45".
 func parseSeed(s string) (discovery.Seed, bool) {
 	kind, id, ok := strings.Cut(s, ":")

@@ -7,6 +7,11 @@ import (
 	"github.com/jeansy91/fjolka/internal/artistinfo"
 )
 
+// artistInfoRoutes registers the routes of this file.
+func (s *Server) artistInfoRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/artistinfo/run", s.admin(s.runArtistInfo))
+}
+
 // runArtistInfo starts the biography and photo job now.
 func (s *Server) runArtistInfo(w http.ResponseWriter, r *http.Request) {
 	if s.info == nil {

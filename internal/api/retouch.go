@@ -11,6 +11,19 @@ import (
 	"github.com/jeansy91/fjolka/internal/retouch"
 )
 
+// retouchRoutes registers the routes of this file.
+func (s *Server) retouchRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/retouch/status", s.admin(s.retouchStatus))
+	mux.HandleFunc("POST /api/retouch/run", s.admin(s.runRetouch))
+	mux.HandleFunc("GET /api/retouch/proposals", s.admin(s.retouchProposals))
+	mux.HandleFunc("GET /api/albums/{id}/retouch", s.admin(s.albumRetouch()))
+	mux.HandleFunc("POST /api/albums/{id}/retouch/detect", s.admin(s.retouchAction(s.retouch.Detect)))
+	mux.HandleFunc("POST /api/albums/{id}/retouch/render", s.admin(s.retouchRender))
+	mux.HandleFunc("POST /api/albums/{id}/retouch/accept", s.admin(s.retouchAction(s.retouch.Accept)))
+	mux.HandleFunc("POST /api/albums/{id}/retouch/reject", s.admin(s.retouchAction(s.retouch.Reject)))
+	mux.HandleFunc("POST /api/albums/{id}/retouch/restore", s.admin(s.retouchActionIf(s.retouch.Restore, func() bool { return s.retouch != nil })))
+}
+
 // retouchFail maps errors of the retouch service to HTTP answers.
 func (s *Server) retouchFail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {

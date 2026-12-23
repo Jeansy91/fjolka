@@ -6,6 +6,17 @@ import (
 	"github.com/jeansy91/fjolka/internal/library"
 )
 
+// activityRoutes registers the routes of this file.
+func (s *Server) activityRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/tracks/lookup", s.authed(s.lookupTracks))
+	mux.HandleFunc("POST /api/plays", s.authed(s.recordPlay))
+	mux.HandleFunc("GET /api/plays", s.authed(s.history))
+	mux.HandleFunc("GET /api/plays/albums", s.authed(s.recentAlbums))
+	mux.HandleFunc("GET /api/likes", s.authed(s.likedTracks))
+	mux.HandleFunc("PUT /api/likes/{id}", s.authed(s.like))
+	mux.HandleFunc("DELETE /api/likes/{id}", s.authed(s.unlike))
+}
+
 func (s *Server) recordPlay(w http.ResponseWriter, r *http.Request) {
 	var p library.Play
 	if !readJSON(w, r, &p) {

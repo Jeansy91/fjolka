@@ -6,6 +6,18 @@ import (
 	"github.com/jeansy91/fjolka/internal/acquisition"
 )
 
+// radarRoutes registers the routes of this file.
+func (s *Server) radarRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/releases", s.authed(s.acqRoute(s.releaseList)))
+	mux.HandleFunc("GET /api/discover/radar", s.authed(s.acqRoute(s.radar)))
+	mux.HandleFunc("GET /api/discover/weekly", s.authed(s.acqRoute(s.weekly)))
+	mux.HandleFunc("GET /api/arrivals", s.authed(s.acqRoute(s.arrivals)))
+	mux.HandleFunc("GET /api/settings/releases", s.admin(s.acqRoute(s.releaseSettings)))
+	mux.HandleFunc("PUT /api/settings/releases", s.admin(s.acqRoute(s.setReleaseSettings)))
+	mux.HandleFunc("GET /api/albums/{id}/upgrade", s.admin(s.acqRoute(s.albumUpgrade)))
+	mux.HandleFunc("POST /api/albums/{id}/upgrade", s.admin(s.acqRoute(s.requestUpgrade)))
+}
+
 // releaseList shows upcoming and recent releases of the monitored artists.
 //
 //	GET /api/releases → {"upcoming": [...], "recent": [...]}

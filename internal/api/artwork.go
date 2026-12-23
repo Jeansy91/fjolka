@@ -16,6 +16,17 @@ import (
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
 
+// artworkRoutes registers the routes of this file.
+func (s *Server) artworkRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/albums/{id}/cover/candidates", s.admin(s.coverCandidates))
+	mux.HandleFunc("PUT /api/albums/{id}/cover", s.admin(s.setCover))
+	mux.HandleFunc("POST /api/albums/{id}/cover/upload", s.admin(s.uploadCover))
+	mux.HandleFunc("GET /api/settings/artwork", s.admin(s.artworkSettings))
+	mux.HandleFunc("PUT /api/settings/artwork", s.admin(s.setArtworkSettings))
+	mux.HandleFunc("POST /api/artwork/run", s.admin(s.runArtwork))
+	mux.HandleFunc("POST /api/artwork/shrink", s.admin(s.shrinkArtwork))
+}
+
 // artFail maps errors of the artwork service to HTTP answers.
 func (s *Server) artFail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {

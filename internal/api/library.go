@@ -7,6 +7,19 @@ import (
 	"github.com/jeansy91/fjolka/internal/lyrics"
 )
 
+// libraryRoutes registers the routes of this file.
+func (s *Server) libraryRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/stats", s.authed(s.stats))
+	mux.HandleFunc("GET /api/artists", s.authed(s.artists))
+	mux.HandleFunc("GET /api/artists/{id}", s.authed(s.artist))
+	mux.HandleFunc("GET /api/artists/{id}/tracks", s.authed(s.artistTracks))
+	mux.HandleFunc("GET /api/albums", s.authed(s.albums))
+	mux.HandleFunc("GET /api/albums/random", s.authed(s.randomAlbums))
+	mux.HandleFunc("GET /api/albums/{id}", s.authed(s.album))
+	mux.HandleFunc("GET /api/search", s.authed(s.search))
+	mux.HandleFunc("GET /api/tracks/{id}/lyrics", s.authed(s.trackLyrics))
+}
+
 func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	st, err := s.lib.Stats(r.Context())
 	if err != nil {

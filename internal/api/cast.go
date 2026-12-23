@@ -36,6 +36,13 @@ type castConfig struct {
 	AppID string `json:"appId"`
 }
 
+// castRoutes registers the routes of this file.
+func (s *Server) castRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/cast/session", s.authed(s.castSession))
+	mux.HandleFunc("GET /api/cast/config", s.authed(s.castConfig))
+	mux.HandleFunc("PUT /api/settings/cast", s.admin(s.setCastSettings))
+}
+
 // castConfig tells the web app which receiver to start (GET /api/cast/config).
 func (s *Server) castConfig(w http.ResponseWriter, r *http.Request) {
 	var c castConfig

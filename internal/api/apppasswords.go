@@ -11,6 +11,13 @@ import (
 // App passwords belong to one person; nobody (not even an admin) can list or
 // revoke those of others, and a secret is only ever shown once, on creation.
 
+// appPasswordRoutes registers the routes of this file.
+func (s *Server) appPasswordRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/me/app-passwords", s.authed(s.listAppPasswords))
+	mux.HandleFunc("POST /api/me/app-passwords", s.authed(s.createAppPassword))
+	mux.HandleFunc("DELETE /api/me/app-passwords/{id}", s.authed(s.deleteAppPassword))
+}
+
 func (s *Server) listAppPasswords(w http.ResponseWriter, r *http.Request) {
 	if s.apps == nil {
 		writeError(w, http.StatusNotFound, "not found")
