@@ -21,6 +21,7 @@
 | `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
 | `internal/discovery` | Radio engine: candidates, scoring by discovery range, sequencing, reasons; radio stations; daily mixes; fresh finds |
 | `internal/playlistimport` | Playlist import from Spotify, Deezer, YouTube Music and CSV files: providers, matching, loading of missing albums, background job (see [playlist-import.md](playlist-import.md)) |
+| `internal/playback` | Devices of a person: the last playback state of every browser, the event stream and commands between them |
 | `internal/playlists` | Playlists of a person (songs, name, visibility, suggestions switch), shared by the JSON API and the Subsonic API |
 | `internal/acquisition` | Wishes and downloads: MusicBrainz catalog cache, requests, approval and quota, monitored artists, wanted albums, Prowlarr search, download clients, quality profiles, the search and poll job, the release job, upgrades, the release radar and weekly discovery, see [acquisition.md](acquisition.md) |
 | `internal/prowlarr` | Prowlarr client: search, indexer list, release fetch (rate limit) |
@@ -28,6 +29,7 @@
 | `internal/release` | Release title parsing, quality profiles, scoring and rejection reasons |
 | `internal/importer` | Import of finished downloads: reading the files, matching them to a MusicBrainz release, tags and tag policy, one tag block per file, file name template, cover files, copy, move or hard link, path mapping, replacement table, lyrics files (files only, no database) |
 | `internal/cleanup` | Library cleanup: background scan into a plan table, preview, apply with undo log, trash, see [library-cleanup.md](library-cleanup.md) |
+| `internal/cast` | Chromecasts found and controlled by the server: mDNS, CASTV2, play sessions (see [casting.md](casting.md#devices-found-by-the-server)) |
 | `internal/settings` | Server-wide settings stored in the database |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
@@ -72,6 +74,7 @@ cd web && npm install && npm run dev
 | `FJOLKA_SETUP_TOKEN` | random | One-time token for the first-run setup in the web app (at least 16 characters; dashes, spaces and case are ignored). Without it a random token is generated on each start and printed to the log (`docker compose logs fjolka`). Held in memory only, invalid after the setup, ignored when an account exists or `FJOLKA_ADMIN_USER` is set. A configured token is not printed. |
 | `FJOLKA_TRUSTED_PROXIES` | loopback and private ranges | Comma-separated IPs/CIDRs whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed (login rate limit, Secure cookie). `none` trusts nobody |
 | `FJOLKA_SECURE_COOKIES` | `auto` | `auto` sets the Secure flag on the session cookie when the request came over HTTPS (also via a trusted proxy); `true` always sets it, `false` never forces it |
+| `FJOLKA_CAST_URL` | address of the request | Address Chromecasts controlled by the server fetch songs and covers from, e.g. `http://192.168.1.10:8090`, see [casting.md](casting.md#devices-found-by-the-server) |
 | `FJOLKA_SECRET_KEY` | generated, kept in the database | Base64 32-byte key for the Subsonic app passwords and the Prowlarr and download client secrets, see [subsonic.md](subsonic.md) |
 | `FJOLKA_FFMPEG` | `ffmpeg` | ffmpeg binary for transcoding |
 | `FJOLKA_CACHE_DIR` | user cache dir + `/fjolka` (`/cache` in Docker) | Transcodes and cover thumbnails |
@@ -108,7 +111,7 @@ Tests of the acquisition package use fake Prowlarr, qBittorrent and SABnzbd serv
 createdb fjolka_test   # a dedicated database: tests wipe it
 FJOLKA_TEST_DATABASE_URL=postgres://fjolka:fjolka@localhost:5432/fjolka_test \
   go test -p 1 ./...
-cd web && npm run check && npm run build
+cd web && npm run check && npm test && npm run build
 ```
 
 `-p 1` is needed because the database tests share one database.
@@ -152,6 +155,7 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/tracks/{id}/stream` | Original audio file, supports `Range` |
 | `GET /api/tracks/{id}/stream?format=opus\|aac\|mp3&bitrate=&start=` | Transcoded audio, see below |
 | `GET /api/tracks/{id}/lyrics` | Lyrics, see below |
+| `POST /api/tracks/lookup` | `{"ids": [1,2,3]}` (at most 5,000, else 400) answers `{"items": [Track]}` in that order, once per occurrence; unknown and deleted IDs are left out. The web player restores its queue with it |
 | `GET /api/search?q=&limit=&type=&offset=` | Artists, albums and tracks; case- and accent-insensitive. Without `type`, albums also match by album artist and tracks by artist and album, title matches first. With `type=artists\|albums\|tracks` only that kind is searched, by the artist name, album title or song title alone; `offset` pages through it and `total` is the number of matches |
 | `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan (admin) |
 | `GET /api/metadata/status` | MusicBrainz matching: counts of matched, unmatched and pending albums and artists, running state, current item |
@@ -642,6 +646,11 @@ with `trackId`, `startedAt`, `playedMs`, `durationMs`, `skipped`, `context`). On
 actually listened counts, seeking doesn't. A play is `skipped` when the listener left before
 90 % of the track. Plays keep title, artist and album text, so history survives when a file
 is removed. These are the per-user signals for discovery later on.
+
+A second report with the same `trackId` and `startedAt` is the same play: it updates the
+listening time, duration and `skipped`, unless it has less listening time than the stored
+one. The web app relies on this when a page is reloaded during a song. A `startedAt` the
+server replaces (missing, in the future or older than a year) never matches.
 
 | Endpoint | |
 |----------|-|

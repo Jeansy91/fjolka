@@ -1,11 +1,22 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
+  import { devices } from "../lib/devices.svelte";
+  import { player } from "../lib/player.svelte";
   import { session } from "../lib/session.svelte";
   import Icon from "./Icon.svelte";
   import UserAvatar from "./UserAvatar.svelte";
 
   let open = $state(false);
   const user = $derived(session.user);
+
+  async function logout() {
+    open = false;
+    // First the devices (they need the session and what plays), then stop.
+    const left = devices.signOut();
+    player.signOut();
+    await left;
+    await session.logout();
+  }
 
   function onFocusOut(e: FocusEvent) {
     const next = e.relatedTarget as Node | null;
@@ -37,7 +48,7 @@
         <a role="menuitem" href="/admin" onclick={() => (open = false)}><Icon name="shield" />{m.admin_title()}</a>
       {/if}
       <div class="separator" role="separator"></div>
-      <button role="menuitem" type="button" onclick={() => session.logout()}><Icon name="logout" />{m.logout()}</button>
+      <button role="menuitem" type="button" onclick={logout}><Icon name="logout" />{m.logout()}</button>
     </div>
   {/if}
 </div>

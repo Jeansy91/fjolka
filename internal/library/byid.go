@@ -73,3 +73,10 @@ func (l *Library) AlbumsByIDs(ctx context.Context, ids []int64) ([]Album, error)
 	}
 	return collectAlbums(rows)
 }
+
+// AlbumArtist returns the name of an album's artist.
+func (l *Library) AlbumArtist(ctx context.Context, albumID int64) (string, error) {
+	var name string
+	err := l.pool.QueryRow(ctx, `SELECT ar.name FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = $1`, albumID).Scan(&name)
+	return name, err
+}
