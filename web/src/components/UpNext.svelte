@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The upcoming songs. Songs can be reordered by dragging the handle (mouse
+  // The whole queue in play order, like a playlist. Upcoming songs can be reordered by dragging the handle (mouse
   // or touch) or with the arrow keys on it, and removed one by one.
   import { m } from "../lib/paraglide/messages.js";
   import { player } from "../lib/player.svelte";
@@ -7,6 +7,7 @@
   import { toast } from "../lib/toast.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
+  import TrackMenu from "./TrackMenu.svelte";
   import RadioChip from "./RadioChip.svelte";
   import SuggestionChip from "./SuggestionChip.svelte";
   import { reasonText } from "../lib/reasons";
@@ -14,11 +15,89 @@
   // `onclose` turns the panel into the floating queue opened from the player.
   let { onclose }: { onclose?: () => void } = $props();
 
-  const LIMIT = 100;
+  // The whole queue is reachable, but rendered in chunks: everything up to the
+  // current song plus CHUNK more; the next chunk is appended when the end
+  // sentinel comes near the bottom of the scroll area.
+  const CHUNK = 100;
+  let shown = $state(CHUNK);
+  let bodyEl = $state<HTMLElement>();
+  let sentinel = $state<HTMLElement>();
   const items = $derived(
-    player.upNext.slice(0, LIMIT).map((track, i) => ({ track, index: player.index + 1 + i, key: player.keys[player.index + 1 + i] })),
+    player.queue.slice(0, player.index + 1 + shown).map((track, index) => ({ track, index, key: player.keys[index] })),
   );
-  const more = $derived(Math.max(player.upNext.length - LIMIT, 0));
+  const upcoming = $derived(player.queue.length - player.index - 1);
+
+  // The page the queue came from, if the context names one that has a route.
+  const source = $derived.by(() => {
+    const [kind, id] = player.context.split(":");
+    if (!/^\d+$/.test(id ?? "")) return undefined;
+    switch (kind) {
+      case "album":
+        return { href: `/albums/${id}`, label: m.queue_source_album() };
+      case "artist":
+        return { href: `/artists/${id}`, label: m.queue_source_artist() };
+      case "playlist":
+        return { href: `/playlists/${id}`, label: m.queue_source_playlist() };
+      case "mix":
+        return { href: `/mixes/${id}`, label: m.queue_source_mix() };
+      case "theme":
+        return { href: `/themes/${id}`, label: m.queue_source_theme() };
+      default:
+        return undefined;
+    }
+  });
+
+  // When the floating queue opens, the current song is centred in it. Only
+  // there: in the side panel this must not move anything.
+  let centered = false;
+  $effect(() => {
+    if (!onclose || centered || !bodyEl || !items.length) return;
+    const row = bodyEl.querySelector<HTMLElement>("li.current");
+    if (!row) return;
+    centered = true;
+    const b = bodyEl.getBoundingClientRect();
+    const r = row.getBoundingClientRect();
+    bodyEl.scrollTop += r.top - b.top - (b.height - r.height) / 2;
+  });
+
+  // Mobile sheet: dragging the grab bar or header down closes it.
+  let sheetDy = $state(0);
+  let sheetDragging = $state(false);
+  function sheetDown(e: PointerEvent) {
+    if (!onclose || e.button !== 0 || (e.target as HTMLElement).closest("button, a")) return;
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const startY = e.clientY;
+    sheetDragging = true;
+    const move = (ev: PointerEvent) => (sheetDy = Math.max(ev.clientY - startY, 0));
+    const up = (ev: PointerEvent) => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      const dy = ev.clientY - startY;
+      sheetDragging = false;
+      sheetDy = 0;
+      if (ev.type === "pointerup" && dy > 60) onclose?.();
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  }
+
+  const hasMore = $derived(player.queue.length > player.index + 1 + shown);
+  $effect(() => {
+    // Reading `shown` re-creates the observer, so a still-visible sentinel loads the next chunk too.
+    shown;
+    if (!sentinel || !bodyEl) return;
+    const io = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && (shown += CHUNK), {
+      root: bodyEl,
+      rootMargin: "600px 0px",
+    });
+    io.observe(sentinel);
+    return () => io.disconnect();
+  });
+  // While casting, a 24 px strip sits above the player bar; the sheet stays clear of it.
+  const strip = $derived(player.casting || player.airplayActive);
 
   // Dragging state: which queue index is moving, by how far, and where it would land.
   let drag = $state<{ from: number; dy: number; row: number; to: number } | null>(null);
@@ -70,71 +149,107 @@
   }
 </script>
 
-<aside class="card upnext" class:floating={!!onclose} aria-label={m.queue()}>
-  <div class="head">
-    <h2>{m.up_next()}</h2>
-    <div class="head-actions">
-      {#if items.length}
-        <button type="button" class="link" onclick={() => player.clearUpcoming()}>{m.queue_clear()}</button>
-      {:else if !player.radio}
-        <span class="muted small">{m.radio_off()}</span>
-      {/if}
-      <button
-        type="button"
-        class="icon-btn shuffle"
-        class:on={player.shuffled}
-        aria-label={m.shuffle()}
-        title={player.shuffled ? m.shuffle_off() : m.shuffle_on()}
-        aria-pressed={player.shuffled}
-        disabled={!player.current || !!player.radio}
-        onclick={() => player.toggleShuffle()}
-      >
-        <Icon name="shuffle" />
-      </button>
-      {#if onclose}
-        <button type="button" class="icon-btn" aria-label={m.close()} onclick={onclose}><Icon name="close" /></button>
-      {/if}
+{#if onclose}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="backdrop" style:--strip={strip ? "24px" : "0px"} onclick={onclose}></div>
+{/if}
+<aside
+  class="card upnext"
+  class:floating={!!onclose}
+  class:dragging-sheet={sheetDragging}
+  aria-label={m.queue()}
+  style:transform={sheetDy ? `translateY(${sheetDy}px)` : undefined}
+  style:--strip={strip ? "24px" : "0px"}
+>
+  <div class="top" onpointerdown={sheetDown} role="presentation">
+    {#if onclose}<span class="grab" aria-hidden="true"></span>{/if}
+    <div class="head">
+      <h2>{m.queue()}</h2>
+      <div class="head-actions">
+        {#if source}
+          <a class="link source" href={source.href} onclick={onclose}>{source.label}</a>
+        {/if}
+        {#if upcoming > 0}
+          <button type="button" class="link" onclick={() => player.clearUpcoming()}>{m.queue_clear()}</button>
+        {/if}
+        <button
+          type="button"
+          class="icon-btn on-tint shuffle"
+          class:on={player.shuffled}
+          aria-label={m.shuffle()}
+          title={player.shuffled ? m.shuffle_off() : m.shuffle_on()}
+          aria-pressed={player.shuffled}
+          disabled={!player.current || !!player.radio}
+          onclick={() => player.toggleShuffle()}
+        >
+          <Icon name="shuffle" />
+        </button>
+        {#if onclose}
+          <button type="button" class="icon-btn on-tint" aria-label={m.close()} onclick={onclose}><Icon name="close" /></button>
+        {/if}
+      </div>
     </div>
   </div>
-  <RadioChip />
-  {#if items.length === 0}
-    <p class="muted">{m.up_next_empty()}</p>
-  {:else}
-    <ol class:dragging={!!drag}>
-      {#each items as { track: t, index, key } (key)}
-        {@const sug = player.suggestionAt(index)}
-        {@const why = reasonText(sug ?? player.reasonAt(index))}
-        <li class:lifted={drag?.from === index} class:suggestion={!!sug} style:transform={shift(index)}>
-          <button
-            type="button"
-            class="handle"
-            data-handle={key}
-            aria-label={m.queue_move({ title: t.title })}
-            onpointerdown={(e) => onpointerdown(e, index)}
-            onkeydown={(e) => onkeydown(e, index, t.title)}
+  <div class="body" bind:this={bodyEl}>
+    <RadioChip />
+    {#if player.queue.length === 0}
+      <p class="muted">{m.up_next_empty()}</p>
+    {:else}
+      <ol class:dragging={!!drag}>
+        {#each items as { track: t, index, key } (key)}
+          {@const isNow = index === player.index}
+          {@const isNext = index > player.index}
+          {@const sug = isNext ? player.suggestionAt(index) : undefined}
+          {@const why = isNext ? reasonText(sug ?? player.reasonAt(index)) : undefined}
+          <li
+            class:current={isNow}
+            class:played={index < player.index}
+            class:lifted={drag?.from === index}
+            class:suggestion={!!sug}
+            style:transform={shift(index)}
           >
-            <Icon name="grip" />
-          </button>
-          <button type="button" class="song" onclick={() => player.playAt(index)}>
-            <Cover albumId={t.album.id} hasCover={t.hasCover} rev={t.coverRev} size="44px" radius="10px" />
-            <span class="meta">
-              <span class="head">
-                <span class="title">{t.title}</span>
-                {#if sug}<SuggestionChip />{/if}
+            {#if isNext}
+              <button
+                type="button"
+                class="handle"
+                data-handle={key}
+                aria-label={m.queue_move({ title: t.title })}
+                onpointerdown={(e) => onpointerdown(e, index)}
+                onkeydown={(e) => onkeydown(e, index, t.title)}
+              >
+                <Icon name="grip" />
+              </button>
+            {:else}
+              <span class="spacer" aria-hidden="true"></span>
+            {/if}
+            <button type="button" class="song" aria-current={isNow ? "true" : undefined} onclick={() => player.playAt(index)}>
+              <Cover albumId={t.album.id} hasCover={t.hasCover} rev={t.coverRev} size="44px" radius="10px" />
+              <span class="meta">
+                <span class="head">
+                  <span class="title">{t.title}</span>
+                  {#if sug}<SuggestionChip />{/if}
+                </span>
+                <span class="muted small">{t.artist.name}</span>
+                {#if why}<span class="why">{why}</span>{/if}
               </span>
-              <span class="muted small">{t.artist.name}</span>
-              {#if why}<span class="why">{why}</span>{/if}
-            </span>
-            <span class="muted small num">{duration(t.durationMs)}</span>
-          </button>
-          <button type="button" class="remove" aria-label={m.queue_remove({ title: t.title })} onclick={() => player.remove(index)}>
-            <Icon name="close" size={16} />
-          </button>
-        </li>
-      {/each}
-    </ol>
-    {#if more}<p class="muted small">+ {more}</p>{/if}
-  {/if}
+              {#if isNow}<span class="bars" class:paused={!player.playing} aria-hidden="true"><i></i><i></i><i></i></span>{/if}
+              <span class="muted small num">{duration(t.durationMs)}</span>
+            </button>
+            {#if isNow}
+              <TrackMenu tracks={[t]} label={t.title} />
+            {:else if isNext}
+              <button type="button" class="remove" aria-label={m.queue_remove({ title: t.title })} onclick={() => player.remove(index)}>
+                <Icon name="close" size={16} />
+              </button>
+            {:else}
+              <span class="spacer wide" aria-hidden="true"></span>
+            {/if}
+          </li>
+        {/each}
+      </ol>
+      {#if hasMore}<div class="sentinel" bind:this={sentinel} aria-hidden="true"></div>{/if}
+    {/if}
+  </div>
 </aside>
 
 <style>
@@ -149,7 +264,88 @@
     position: sticky;
     top: calc(var(--fj-header-h) + 28px);
     max-height: calc(100vh - var(--fj-header-h) - var(--fj-player-h) - 56px);
+    overflow: hidden;
+  }
+  .top {
+    flex-shrink: 0;
+  }
+  .body {
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-right: 6px;
+  }
+  .sentinel {
+    height: 1px;
+    flex-shrink: 0;
+  }
+  .grab,
+  .backdrop {
+    display: none;
+  }
+  .source {
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    background: var(--fj-tint);
+    color: var(--fj-text);
+  }
+  .spacer {
+    width: 32px;
+    flex-shrink: 0;
+  }
+  .spacer.wide {
+    width: 40px;
+  }
+  li.played .title,
+  li.played .muted,
+  li.played :global(.cover) {
+    opacity: 0.6;
+  }
+  li.current {
+    background: var(--fj-tint);
+  }
+  /* Long played parts stay cheap; the current row keeps its menu uncut. */
+  li:not(.current, .lifted) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 58px;
+  }
+  .bars {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+  .bars i {
+    width: 3px;
+    height: 100%;
+    border-radius: 1.5px;
+    background: var(--fj-text);
+    transform-origin: bottom;
+    animation: bar 0.9s ease-in-out infinite;
+  }
+  .bars i:nth-child(2) {
+    animation-delay: -0.3s;
+  }
+  .bars i:nth-child(3) {
+    animation-delay: -0.6s;
+  }
+  .bars.paused i {
+    animation-play-state: paused;
+    transform: scaleY(0.4);
+  }
+  @keyframes bar {
+    0%,
+    100% {
+      transform: scaleY(0.3);
+    }
+    50% {
+      transform: scaleY(1);
+    }
   }
   .floating {
     position: fixed;
@@ -160,6 +356,56 @@
     max-height: min(640px, calc(100vh - var(--fj-player-h) - var(--fj-header-h) - 24px));
     z-index: 40;
     box-shadow: 0 24px 60px -20px rgb(0 0 0 / 0.4);
+  }
+  @media (max-width: 900px) {
+    .backdrop {
+      display: block;
+      position: fixed;
+      inset: 0 0 calc(var(--fj-player-h) + var(--strip, 0px)) 0;
+      z-index: 39;
+      background: rgb(0 0 0 / 0.4);
+    }
+    .floating {
+      left: 0;
+      right: 0;
+      bottom: calc(var(--fj-player-h) + var(--strip, 0px));
+      width: auto;
+      max-height: 75vh;
+      border-radius: 24px 24px 0 0;
+      box-shadow: none;
+      padding: 8px 10px 12px 16px;
+      animation: sheet-up 0.22s ease-out;
+    }
+    .floating.dragging-sheet {
+      transition: none;
+    }
+    .floating .top {
+      touch-action: none;
+      cursor: grab;
+    }
+    .grab {
+      display: block;
+      width: 40px;
+      height: 5px;
+      border-radius: 3px;
+      margin: 4px auto 0;
+      background: color-mix(in srgb, var(--fj-muted) 45%, transparent);
+    }
+  }
+  @keyframes sheet-up {
+    from {
+      transform: translateY(40%);
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .floating {
+      animation: none;
+    }
+    .bars i {
+      animation: none;
+      transform: scaleY(0.6);
+    }
   }
   .head {
     display: flex;
@@ -287,8 +533,10 @@
     background: transparent;
     text-align: left;
   }
-  .song:hover {
-    background: var(--fj-tint);
+  @media (hover: hover) {
+    .song:hover {
+      background: var(--fj-tint);
+    }
   }
   .meta {
     flex: 1;
@@ -320,5 +568,25 @@
     -webkit-line-clamp: 2;
     line-clamp: 2;
     overflow: hidden;
+  }
+  /* The head keeps to one line on narrow phones. */
+  @media (max-width: 480px) {
+    .head-actions {
+      gap: 2px;
+    }
+    .head-actions .link {
+      white-space: nowrap;
+      padding: 6px 5px;
+    }
+    .head-actions .icon-btn {
+      width: 38px;
+      height: 38px;
+    }
+    .head-actions .shuffle {
+      margin-right: 4px;
+    }
+    .top h2 {
+      font-size: 16px;
+    }
   }
 </style>
