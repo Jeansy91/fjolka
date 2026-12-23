@@ -1,26 +1,67 @@
 # Casting: Chromecast and AirPlay
 
-The web app can play on a Chromecast or an AirPlay speaker. Both are on the device you play from; nothing
-is set up on the server beyond HTTPS for Chromecast.
+The web app can play on a Chromecast or an AirPlay speaker. The cast button lists the Chromecasts the server
+[finds on its network](#devices-found-by-the-server); this works in every browser. **Other device** in that
+list, and AirPlay, use the browser you play from.
 
 ## AirPlay (Safari, iPhone, iPad, Mac)
 
 Nothing to set up. When Safari finds an AirPlay device, an AirPlay icon appears in the player bar. The sound
 still comes from the browser's own audio, so the queue, radio and listening history work as always.
 
-## Chromecast (Chrome, Edge, Chrome on Android)
+## Chromecast through the browser: "Other device" (Chrome, Edge, Chrome on Android)
 
 1. **Serve Fjolka over HTTPS.** Google's Cast SDK only works on secure pages. Use a reverse proxy
    (Caddy, Traefik, nginx) with a certificate, or Tailscale HTTPS. See "Exposing Fjolka" in the README.
 2. **Open Fjolka through that address**, not through `localhost` or an IP address. The Chromecast fetches the
    songs itself, so it must be able to reach the server on your network.
-3. **Put the Chromecast on the same Wi-Fi** as your device and tap the cast icon in the player bar.
+3. **Put the Chromecast on the same Wi-Fi** as your device and tap "Devices" in the player bar, then **Other device**.
 
 In Chromium on an `http://` address, Settings, Playback shows a short guide for these steps.
 
 While casting, the player bar says "Playing on <device>". Play, pause, seek, volume, next and previous work
 from the web app. The queue stays in the web app and the receiver gets one song at a time, so the web page
-has to stay open. When you stop casting, playback continues on the device at the same position.
+has to stay open. When you stop casting, playback continues on the device at the same position. A song the
+receiver can't load or play is tried once more as a transcode, then skipped.
+
+### Reloading the page
+
+The receiver keeps playing while the page reloads. The web app brings back the queue it stored in the
+browser and resumes the Cast session (`resumeSavedSession`): if the receiver plays the current song or
+another one of the queue, the app takes it over without loading it again; if the song ended meanwhile, the
+next one starts. The device itself stays silent while the session comes back; if none does within 8 seconds,
+the queue is left paused. A short network dropout only re-syncs the state; if the receiver has nothing left
+and the song had time to end, the next one starts.
+
+Only one tab drives the receiver (Web Locks, lock `fjolka.cast`). Another tab that joins the session stays
+paused and leaves the receiver alone; pressing play or choosing a song there takes the receiver over, and the
+first tab falls silent.
+
+### Your own receiver name
+
+By default the device shows "Default Media Receiver". Google decides that name from the application ID, so
+another name needs your own receiver. Song title and artist are sent either way.
+
+1. Open the [Google Cast SDK Developer Console](https://cast.google.com/publish) and sign in with a Google
+   account. Google charges a one-time, non-refundable $5 developer registration fee.
+2. **Add New Application**, then **Styled Media Receiver**. Name: `Fjolka` (the device shows this name). Leave
+   the skin URL empty. Tick **Supports casting to audio-only devices**, otherwise speakers and soundbars are
+   not found. Save and note the application ID.
+3. **Add New Device**: enter the serial number of each Chromecast or speaker and a description. Casting the
+   console page to the device shows the serial number or reads it aloud. Wait about 15 minutes until the
+   status is "Ready for Testing", then restart the device (unplug it). Publishing is not needed for your own
+   devices.
+4. In Fjolka, as an admin, enter the ID under Administration, Chromecast and save.
+
+While the receiver is unpublished, only the devices registered for it are found. Empty the field to go back
+to the default receiver. The setting applies to everyone on the server; browsers that are already open use it
+after a reload.
+
+### A device shows up twice
+
+The list of devices you pick from belongs to the browser and Google. Fjolka neither builds that list nor can
+filter it, so it cannot hide duplicate entries. The list of
+[devices found by the server](#devices-found-by-the-server) has each device once.
 
 ### Privacy
 
@@ -58,3 +99,61 @@ https://fjolka.example/api/cast/{token}/albums/{id}/cover
 
 The content security policy allows scripts from `https://www.gstatic.com` and from Chrome's built-in Cast
 extension for this; nothing else.
+
+## Devices found by the server
+
+Besides the browser route above, the Fjolka server can find and control Chromecasts itself. It then holds the
+queue, so **playback goes on with the browser closed**, records the listening history and sends title, artist,
+album and cover to the device. Pick a device behind the cast button in the player bar.
+
+- **Finding devices.** When the list is asked for, the server sends one mDNS query (`_googlecast._tcp.local`) on
+  every network interface and listens for about two seconds. There is no permanent traffic. A device that
+  answers on several interfaces or addresses is listed once; one that stops answering drops out after a few
+  minutes. Speaker groups are listed too.
+- **Home network only.** The server can only reach devices in its own network. From outside (mobile data, a
+  friend's Wi-Fi) you can control what plays at home, but not find devices where you are; use the browser route
+  for those.
+- **Who sees what.** Everybody sees and controls only their own playback. A device somebody else uses is shown
+  as in use; starting on it takes it over. When another app takes a device over, Fjolka lets go of it without
+  stopping that app.
+- **Formats** are chosen as described under [Formats](#formats). A song the device refuses is retried once as
+  MP3 and then skipped; after three failed songs in a row playback stops.
+- **Radio** is not refilled by the server: it plays the queue it was given.
+- A server restart ends the playback.
+
+### Docker
+
+A container in Docker's default (bridge) network does not receive multicast, so the server finds no device.
+Either:
+
+- **Enter the device in Fjolka** (as an admin) by IP address or host name. Give the device a fixed address in
+  your router, or the entry goes stale. Only private network addresses are accepted. Or
+- **run Fjolka with host networking** (`network_mode: host`, without `ports`). The container then no longer
+  resolves `postgres`, so the database must be reachable via `localhost`: publish it with
+  `ports: ["127.0.0.1:5432:5432"]` and use `@localhost:5432` in `FJOLKA_DATABASE_URL`.
+
+### The address the device fetches from
+
+The device loads songs and covers from the address you started the playback with (scheme from a trusted proxy's
+`X-Forwarded-Proto`, host from the `Host` header, which the proxy must pass on; nginx:
+`proxy_set_header Host $host;`). That address must work for the device: `localhost` and loopback addresses are
+refused with the code `local_address`. If the device can't resolve or reach your address, set
+`FJOLKA_CAST_URL`, e.g. `http://192.168.1.10:8090`; it is then used for everybody. With HTTPS the certificate
+must be one the Chromecast trusts (a self-signed one does not work).
+
+### API
+
+All routes need a login.
+
+| Endpoint | |
+|----------|-|
+| `GET /api/cast/devices?refresh=1` | `{"items": [{"id", "name", "model", "kind": "video"\|"audio"\|"group", "manual", "inUse", "host" (admins only)}], "discovery": "ok"\|"none"}`; `none` means the query could not be sent or nothing ever answered |
+| `POST /api/cast/devices` | Admin: `{"host", "name"?}` adds a device by address |
+| `DELETE /api/cast/devices/{id}` | Admin: removes a device added by address |
+| `GET /api/cast/player?queue=1` | `{"session": null}` or `{"session": {"deviceId", "deviceName", "status": "connecting"\|"playing"\|"paused"\|"buffering"\|"ended"\|"error", "error", "index", "position", "duration", "volume", "muted", "queueVersion", "context", "updatedAt", "startedAt", "listenedMs"}}`; with `queue=1` also `tracks` and `keys` |
+| `PUT /api/cast/player` | `{"deviceId", "trackIds", "keys", "index", "position", "play", "quality", "context", "startedAt"?, "listenedMs"?}` starts or moves a session (at most 5000 tracks). `startedAt` and `listenedMs` continue a play that began in the browser |
+| `PUT /api/cast/player/queue` | `{"trackIds", "keys", "index", "version"}` replaces the queue; the current song goes on if its key stays. 409 `stale` for an old `version` |
+| `POST /api/cast/player/command` | `{"action": "play"\|"pause"\|"next"\|"previous"\|"jump"\|"seek"\|"volume"\|"stop", "value"?}`. `stop` answers `{"session": null, "last": {"trackId", "index", "position", "startedAt", "listenedMs", "playing"}}`; with `"value": 1` the client goes on with that play and the server does not record it |
+
+The session's `error` is `connect_failed`, `launch_failed`, `playback_failed` or `connection_lost`. Errors of a
+request carry a `code`, among them `too_many`, `local_address`, `device_unreachable` and `stale`.

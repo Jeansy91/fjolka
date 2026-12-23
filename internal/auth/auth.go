@@ -417,6 +417,16 @@ func (s *Service) Authenticate(ctx context.Context, token string) (u User, refre
 	return u, refreshed, nil
 }
 
+// SessionAlive reports whether the session of a token still exists. It asks
+// the database, not the cache, and does not extend the session, so long-lived
+// responses can check it without taking away the renewal of the cookie.
+func (s *Service) SessionAlive(ctx context.Context, token string) (bool, error) {
+	th := hashToken(token)
+	var alive bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = $1 AND expires_at > now())`, th[:]).Scan(&alive)
+	return alive, err
+}
+
 func (s *Service) Logout(ctx context.Context, token string) error {
 	th := hashToken(token)
 	s.mu.Lock()

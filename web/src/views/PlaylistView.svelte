@@ -6,7 +6,7 @@
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type ImportGap, type Playlist, type PlaylistImport, type Suggestion, type Track } from "../lib/api";
   import { duration } from "../lib/format";
-  import { blendedEntries, blendEvery, insertGaps, interleave, playEntries, suggestionCount, type Entry, type Placed } from "../lib/playlists";
+  import { blendEvery, insertGaps, interleave, playBlended, playEntries, suggestionCount, type Entry, type Placed } from "../lib/playlists";
   import { importErrorText } from "../lib/playlistImport";
   import { reasonText } from "../lib/reasons";
   import { router } from "../lib/router.svelte";
@@ -391,14 +391,11 @@
   }
 
   function shuffle() {
-    playEntries(
-      blendedEntries(
-        tracks,
-        placed.map((p) => p.suggestion),
-        active ? every : 0,
-        true,
-      ),
-      0,
+    playBlended(
+      tracks,
+      placed.map((p) => p.suggestion),
+      active ? every : 0,
+      true,
       id,
     );
   }

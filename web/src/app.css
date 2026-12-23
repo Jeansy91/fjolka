@@ -9,6 +9,13 @@
   --fj-gutter: 40px;
 }
 
+/* The player bar has two rows on phones (PlayerBar.svelte). */
+@media (max-width: 640px) {
+  :root {
+    --fj-player-h: 116px;
+  }
+}
+
 *,
 *::before,
 *::after {

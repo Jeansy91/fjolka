@@ -1,0 +1,259 @@
+<script lang="ts">
+  // The Chromecasts the server found on its network, and Google's chooser for
+  // devices elsewhere. Admins can add a device by its address.
+  import { onMount } from "svelte";
+  import { m } from "../lib/paraglide/messages.js";
+  import { ApiError, type CastDevice } from "../lib/api";
+  import { cast } from "../lib/cast.svelte";
+  import { player } from "../lib/player.svelte";
+  import { serverCast } from "../lib/serverCast.svelte";
+  import { session } from "../lib/session.svelte";
+  import { toast } from "../lib/toast.svelte";
+  import GuideWizard, { type Step } from "./GuideWizard.svelte";
+  import Icon, { type IconName } from "./Icon.svelte";
+
+  /** `onpicked` is called once a device was chosen. */
+  let { onpicked }: { onpicked: () => void } = $props();
+
+  const icons: Record<CastDevice["kind"], IconName> = { video: "tv", audio: "speaker", group: "speakers" };
+
+  const activeId = $derived(serverCast.session && serverCast.session.status !== "error" ? serverCast.session.deviceId : "");
+  // Google's chooser only works in Chromium on https, with its script loaded.
+  const chooser = $derived(cast.enabled && cast.supported && cast.state !== "off" && cast.state !== "loading");
+
+  let adding = $state(false);
+
+  onMount(() => {
+    serverCast.loadDevices();
+    serverCast.refresh();
+  });
+
+  function pick(id: string) {
+    // The one that already runs: take control, keep its queue.
+    if (id === activeId) {
+      if (!player.remote) player.joinSession();
+    } else void player.castTo(id);
+    onpicked();
+  }
+
+  // The Chromecast can't reach an address that only this computer knows.
+  function other() {
+    if (!cast.connected && cast.localAddress) toast.show(m.cast_local_toast());
+    onpicked();
+    cast.toggleSession();
+  }
+
+  async function remove(d: CastDevice) {
+    try {
+      await serverCast.removeDevice(d.id);
+    } catch {
+      toast.show(m.scast_remove_failed());
+    }
+  }
+
+  const steps: Step[] = $derived([
+    { title: m.scast_w1_title(), items: [m.scast_w1_a(), m.scast_w1_b(), m.scast_w1_c()] },
+    { title: m.scast_w2_title(), text: m.scast_w2_text() },
+  ]);
+
+  async function add(value: string | File): Promise<string | null> {
+    try {
+      await serverCast.addDevice(String(value));
+    } catch (e) {
+      const code = e instanceof ApiError ? e.code : "";
+      if (code === "too_many_devices") return m.scast_list_full();
+      return code === "address_not_allowed" ? m.scast_w_address() : m.scast_w_failed();
+    }
+    adding = false;
+    return null;
+  }
+</script>
+
+<section aria-label="Chromecast">
+  <div class="head">
+    <h3>Chromecast</h3>
+    <button type="button" class="quiet" disabled={serverCast.loading} onclick={() => serverCast.loadDevices(true)}>{m.scast_refresh()}</button>
+  </div>
+
+  {#if serverCast.loading && !serverCast.devices.length}
+    <p class="muted note" role="status">{m.scast_loading()}</p>
+  {:else if serverCast.loadFailed}
+    <p class="muted note" role="alert">{m.scast_load_failed()}</p>
+  {:else if !serverCast.devices.length}
+    <p class="muted note">{m.scast_empty()}</p>
+  {/if}
+
+  <ul>
+    {#each serverCast.devices as d (d.id)}
+      {@const active = d.id === activeId}
+      <li class:active>
+        <button type="button" class="device" aria-current={active ? "true" : undefined} onclick={() => pick(d.id)}>
+          <Icon name={icons[d.kind] ?? "tv"} size={22} />
+          <span class="text">
+            <span class="name">{d.name}</span>
+            {#if d.model}<span class="muted model">{d.model}</span>{/if}
+          </span>
+          {#if d.inUse && !active}<span class="muted used">{m.scast_in_use()}</span>{/if}
+        </button>
+        {#if active}
+          <button type="button" class="quiet" onclick={() => player.stopCasting()}>{m.devices_cast_end()}</button>
+        {/if}
+        {#if d.manual && session.isAdmin}
+          <button type="button" class="remove" aria-label={m.scast_remove({ name: d.name })} title={m.scast_remove({ name: d.name })} onclick={() => remove(d)}>
+            <Icon name="close" size={16} />
+          </button>
+        {/if}
+      </li>
+    {/each}
+    {#if chooser}
+      <li class:active={cast.connected}>
+        <button type="button" class="device" onclick={other}>
+          <Icon name="cast" size={22} />
+          <span class="text">
+            <span class="name">{cast.connected ? cast.deviceName || m.scast_other() : m.scast_other()}</span>
+            <span class="muted model">{cast.connected ? m.devices_cast_end() : m.scast_other_hint()}</span>
+          </span>
+        </button>
+      </li>
+    {/if}
+  </ul>
+
+  {#if session.isAdmin}
+    {#if serverCast.discovery === "none"}<p class="muted note">{m.scast_none_hint()}</p>{/if}
+    <button type="button" class="quiet add" class:loud={serverCast.discovery === "none"} onclick={() => (adding = true)}>
+      <Icon name="plus" size={16} />{m.scast_add()}
+    </button>
+  {/if}
+</section>
+
+{#if adding}
+  <GuideWizard
+    title={m.scast_w_title()}
+    {steps}
+    field={{ kind: "text", label: m.scast_w_label(), placeholder: "192.168.1.50", submit: m.scast_w_submit(), busy: m.scast_w_busy() }}
+    onsubmit={add}
+    onclose={() => (adding = false)}
+  />
+{/if}
+
+<style>
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  h3 {
+    margin: 0;
+    padding-left: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fj-muted);
+    letter-spacing: 0;
+  }
+  .note {
+    margin: 0;
+    line-height: 1.45;
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  /* Flat fills only, no outlines. */
+  li {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 16px;
+  }
+  li.active {
+    background: var(--fj-tint);
+    padding-right: 6px;
+  }
+  li:not(.active) .device:hover {
+    background: var(--fj-bg);
+  }
+  .device {
+    flex: 1;
+    min-width: 0;
+    min-height: 56px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 16px;
+    background: transparent;
+    text-align: left;
+  }
+  .device :global(svg) {
+    flex-shrink: 0;
+  }
+  .text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .model,
+  .used {
+    font-size: 13px;
+  }
+  .used {
+    flex-shrink: 0;
+  }
+  .quiet {
+    min-height: 40px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 20px;
+    background: transparent;
+    font-size: 14px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .quiet:hover {
+    background: var(--fj-bg);
+  }
+  .quiet:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .add {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .add.loud,
+  .add.loud:hover {
+    background: var(--fj-tint);
+  }
+  .remove {
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 20px;
+    background: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .remove:hover {
+    background: var(--fj-bg);
+  }
+</style>
