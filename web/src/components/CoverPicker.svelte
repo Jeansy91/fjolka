@@ -8,7 +8,7 @@
   import { api, ApiError, type CoverCandidate, type CoverCandidates, type CoverSource } from "../lib/api";
   import { covers } from "../lib/covers.svelte";
   import { toast } from "../lib/toast.svelte";
-  import Icon from "./Icon.svelte";
+  import Modal from "./Modal.svelte";
 
   let {
     albumId,
@@ -31,7 +31,7 @@
 
   type Section = { status: "loading" | "done" | "error"; data?: CoverCandidates; code?: string; detail?: string };
 
-  let dialog: HTMLDialogElement;
+  let dialog: Modal;
   let sections = $state<Record<CoverSource, Section>>({
     upload: { status: "loading" },
     local: { status: "loading" },
@@ -61,7 +61,6 @@
 
   let maxSize = $state(0);
   onMount(() => {
-    dialog.showModal();
     for (const s of SOURCES) load(s);
     api.artworkSettings().then((a) => (maxSize = a.maxSize)).catch(() => {});
     return () => {
@@ -180,11 +179,6 @@
 
   const count = (n: number) => (n === 1 ? m.cover_count_one() : m.cover_count_other({ count: String(n) }));
 
-  // Close when the backdrop is clicked.
-  function backdrop(e: MouseEvent) {
-    if (e.target === dialog) dialog.close();
-  }
-
   // An image that was cached may be complete before the load handler is attached.
   function track(id: string) {
     return (img: HTMLImageElement) => {
@@ -232,179 +226,123 @@
   </li>
 {/snippet}
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Escape closes a modal dialog natively) -->
-<dialog bind:this={dialog} class="picker card sheet" aria-labelledby="cover-picker-title" onclose={onclose} onclick={backdrop} ondragover={ignoreFiles} ondrop={ignoreFiles}>
-  <header>
-    <div>
-      <h2 id="cover-picker-title">{m.cover_picker_title()}</h2>
-      <p class="muted album">{title}</p>
+<Modal bind:this={dialog} sheet class="picker" title={m.cover_picker_title()} subtitle={title} width={780} {onclose} ondragover={ignoreFiles} ondrop={ignoreFiles}>
+  <p class="muted hint">
+    {m.cover_picker_hint()}
+    {#if maxSize > 0}{m.cover_picker_max({ px: String(maxSize) })}{/if}
+  </p>
+
+  <div class="progress muted" class:on={searching.length > 0} role="status" aria-live="polite">
+    {#if searching.length}
+      <span class="spinner" aria-hidden="true"></span>
+      <span>{m.cover_progress({ sources: searching.join(", ") })}</span>
+    {/if}
+  </div>
+
+  <button type="button" class="auto" class:on={meta?.mode === "auto"} aria-pressed={meta?.mode === "auto"} disabled={busy || !meta} onclick={() => choose({ source: "auto" })}>
+    <strong>{m.cover_auto()}</strong>
+    <span class="muted">{m.cover_auto_hint()}</span>
+  </button>
+
+  <section class="source" aria-labelledby="cover-src-upload" aria-busy={uploading}>
+    <div class="sec-head">
+      <h3 id="cover-src-upload">{sourceName("upload")}</h3>
     </div>
-    <button type="button" class="close" aria-label={m.cover_close()} onclick={() => dialog.close()}><Icon name="close" /></button>
-  </header>
-
-  <div class="body">
-    <p class="muted hint">
-      {m.cover_picker_hint()}
-      {#if maxSize > 0}{m.cover_picker_max({ px: String(maxSize) })}{/if}
-    </p>
-
-    <div class="progress muted" class:on={searching.length > 0} role="status" aria-live="polite">
-      {#if searching.length}
+    <input bind:this={fileInput} type="file" accept={UPLOAD_TYPES.join(",")} hidden onchange={picked} />
+    <button
+      type="button"
+      class="drop"
+      class:over={dragging}
+      disabled={busy}
+      onclick={() => fileInput.click()}
+      ondragenter={dragOver}
+      ondragover={dragOver}
+      ondragleave={() => (dragging = false)}
+      ondrop={drop}
+    >
+      {#if uploading}
         <span class="spinner" aria-hidden="true"></span>
-        <span>{m.cover_progress({ sources: searching.join(", ") })}</span>
+        <strong>{m.cover_uploading()}</strong>
+      {:else}
+        <strong>{m.cover_upload_button()}</strong>
+        <span class="muted">{m.cover_upload_hint()}</span>
       {/if}
-    </div>
-
-    <button type="button" class="auto" class:on={meta?.mode === "auto"} aria-pressed={meta?.mode === "auto"} disabled={busy || !meta} onclick={() => choose({ source: "auto" })}>
-      <strong>{m.cover_auto()}</strong>
-      <span class="muted">{m.cover_auto_hint()}</span>
     </button>
+    {#if uploadError}<p class="note error" role="alert">{uploadError}</p>{/if}
+    {#if uploaded.length}
+      <ul class="grid">
+        {#each uploaded as c (c.id)}
+          {@render tile(c)}
+        {/each}
+      </ul>
+    {/if}
+  </section>
 
-    <section class="source" aria-labelledby="cover-src-upload" aria-busy={uploading}>
+  {#if offline}<p class="note" role="status">{m.cover_offline()}</p>{/if}
+
+  {#each shown as source (source)}
+    {@const sec = sections[source]}
+    {@const list = sec.data?.candidates ?? []}
+    {@const unavailable = sec.data && !sec.data.available}
+    <section class="source" aria-labelledby="cover-src-{source}" aria-busy={sec.status === "loading"}>
       <div class="sec-head">
-        <h3 id="cover-src-upload">{sourceName("upload")}</h3>
+        <h3 id="cover-src-{source}">{sourceName(source)}</h3>
+        <span class="status muted">
+          {#if sec.status === "loading"}
+            <span class="spinner" aria-hidden="true"></span>{m.cover_searching()}
+          {:else if sec.status === "done" && !unavailable && list.length > 0}
+            {count(list.length)}
+          {/if}
+        </span>
       </div>
-      <input bind:this={fileInput} type="file" accept={UPLOAD_TYPES.join(",")} hidden onchange={picked} />
-      <button
-        type="button"
-        class="drop"
-        class:over={dragging}
-        disabled={busy}
-        onclick={() => fileInput.click()}
-        ondragenter={dragOver}
-        ondragover={dragOver}
-        ondragleave={() => (dragging = false)}
-        ondrop={drop}
-      >
-        {#if uploading}
-          <span class="spinner" aria-hidden="true"></span>
-          <strong>{m.cover_uploading()}</strong>
-        {:else}
-          <strong>{m.cover_upload_button()}</strong>
-          <span class="muted">{m.cover_upload_hint()}</span>
-        {/if}
-      </button>
-      {#if uploadError}<p class="note error" role="alert">{uploadError}</p>{/if}
-      {#if uploaded.length}
+
+      {#if sec.status === "error"}
+        <div class="fail" role="alert">
+          <span class="why">
+            <span>{errorText(sec.code)}</span>
+            {#if sec.detail && sec.code !== "musicbrainz_busy"}<small class="muted">{sec.detail}</small>{/if}
+          </span>
+          <button type="button" class="retry" onclick={() => load(source)}>{m.cover_retry()}</button>
+        </div>
+      {:else if sec.status === "loading"}
+        <ul class="grid" aria-hidden="true">
+          {#each [0, 1, 2, 3] as n (n)}
+            <li class="skeleton">
+              <span class="art ph"></span>
+              <span class="bar ph"></span>
+              <span class="bar short ph"></span>
+            </li>
+          {/each}
+        </ul>
+      {:else if unavailable}
+        <p class="muted line">{reasonText(sec.data?.reason ?? "")}</p>
+      {:else if list.length === 0}
+        <p class="muted line">{m.cover_nothing()}</p>
+      {:else}
         <ul class="grid">
-          {#each uploaded as c (c.id)}
+          {#each list as c (c.id)}
             {@render tile(c)}
           {/each}
         </ul>
       {/if}
     </section>
-
-    {#if offline}<p class="note" role="status">{m.cover_offline()}</p>{/if}
-
-    {#each shown as source (source)}
-      {@const sec = sections[source]}
-      {@const list = sec.data?.candidates ?? []}
-      {@const unavailable = sec.data && !sec.data.available}
-      <section class="source" aria-labelledby="cover-src-{source}" aria-busy={sec.status === "loading"}>
-        <div class="sec-head">
-          <h3 id="cover-src-{source}">{sourceName(source)}</h3>
-          <span class="status muted">
-            {#if sec.status === "loading"}
-              <span class="spinner" aria-hidden="true"></span>{m.cover_searching()}
-            {:else if sec.status === "done" && !unavailable && list.length > 0}
-              {count(list.length)}
-            {/if}
-          </span>
-        </div>
-
-        {#if sec.status === "error"}
-          <div class="fail" role="alert">
-            <span class="why">
-              <span>{errorText(sec.code)}</span>
-              {#if sec.detail && sec.code !== "musicbrainz_busy"}<small class="muted">{sec.detail}</small>{/if}
-            </span>
-            <button type="button" class="retry" onclick={() => load(source)}>{m.cover_retry()}</button>
-          </div>
-        {:else if sec.status === "loading"}
-          <ul class="grid" aria-hidden="true">
-            {#each [0, 1, 2, 3] as n (n)}
-              <li class="skeleton">
-                <span class="art ph"></span>
-                <span class="bar ph"></span>
-                <span class="bar short ph"></span>
-              </li>
-            {/each}
-          </ul>
-        {:else if unavailable}
-          <p class="muted line">{reasonText(sec.data?.reason ?? "")}</p>
-        {:else if list.length === 0}
-          <p class="muted line">{m.cover_nothing()}</p>
-        {:else}
-          <ul class="grid">
-            {#each list as c (c.id)}
-              {@render tile(c)}
-            {/each}
-          </ul>
-        {/if}
-      </section>
-    {/each}
-  </div>
-</dialog>
+  {/each}
+</Modal>
 
 <style>
-  .picker {
-    padding: 0;
-    border: 0;
-    color: var(--fj-text);
-    width: min(780px, calc(100vw - 32px));
-    max-height: min(86dvh, 900px);
-    flex-direction: column;
-    overflow: hidden;
+  :global(.modal.picker) {
+    --modal-max-height: min(86dvh, 900px);
+    --modal-max-height-phone: 92dvh;
+    --modal-body-bottom: 24px;
+    --modal-body-bottom-phone: calc(20px + env(safe-area-inset-bottom));
   }
-  .picker[open] {
-    display: flex;
-  }
-  .picker::backdrop {
-    background: rgb(0 0 0 / 0.5);
-  }
-  header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 20px 20px 8px 24px;
-  }
-  h2 {
-    font-size: 22px;
-  }
-  .album {
-    margin: 2px 0 0;
-    overflow-wrap: anywhere;
-  }
-  .close {
-    flex-shrink: 0;
-    width: 44px;
-    height: 44px;
-    border: 0;
-    border-radius: 22px;
-    background: transparent;
-    color: var(--fj-muted);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .close:hover {
-    background: var(--fj-bg);
-    color: var(--fj-text);
-  }
-  .body {
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 4px 24px 24px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-  .body > * {
+  :global(.modal.picker .body > *) {
     flex-shrink: 0;
   }
-  .hint,
-  .body > p {
+  p.hint {
+    margin: 0;
+  }
+  p.note {
     margin: 0;
   }
   .progress {
@@ -696,20 +634,6 @@
     overflow-wrap: anywhere;
   }
   @media (max-width: 720px) {
-    /* A sheet from the bottom edge. */
-    .picker {
-      width: 100%;
-      max-width: none;
-      max-height: 92dvh;
-      margin: auto 0 0;
-      border-radius: 24px 24px 0 0;
-    }
-    header {
-      padding: 14px 8px 4px 20px;
-    }
-    .body {
-      padding: 4px 16px calc(20px + env(safe-area-inset-bottom));
-    }
     .grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 12px 10px;

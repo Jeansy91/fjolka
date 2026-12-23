@@ -5,6 +5,8 @@
   import JobProgress from "./JobProgress.svelte";
   import { api, ApiError, cleanupCategories, type CleanupCategory, type CleanupItem, type CleanupStatus } from "../lib/api";
   import { fileSize, number } from "../lib/format";
+  import { OffsetItems } from "../lib/paged.svelte";
+  import { poll } from "../lib/poll";
   import { prefs } from "../lib/prefs.svelte";
   import { toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
@@ -15,16 +17,12 @@
   let status = $state<CleanupStatus | null>(null);
   let category = $state<CleanupCategory>("rename");
   let filter = $state<Filter>("open");
-  let items = $state<CleanupItem[]>([]);
-  let total = $state(0);
-  let loading = $state(false);
-  let ended = $state(false);
   let selected = $state<Set<number>>(new Set());
   let checkCover = $state(false);
   let confirm = $state<{ ids: number[]; n: number } | null>(null);
   let confirmTrash = $state(false);
   let busy = $state(false);
-  let generation = 0;
+  const list = new OffsetItems<CleanupItem>((offset, limit) => api.cleanupItems(category, filters.find((x) => x.id === filter)!.status, offset, limit), PAGE);
 
   const n = (v: number) => number(v, prefs.locale);
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
@@ -66,56 +64,24 @@
 
   // Poll: quickly while something runs, slowly otherwise.
   $effect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let stopped = false;
     let was = "";
     let first = true;
-    const poll = async () => {
-      try {
+    return poll(
+      async () => {
         const s = await api.cleanupStatus();
         const prev = was;
         status = s;
         was = s.running;
         if (first || (prev && !s.running)) reload();
         first = false;
-      } catch {
-        // keep the last state
-      }
-      if (!stopped) timer = setTimeout(poll, was ? 1200 : 6000);
-    };
-    poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+      },
+      () => (was ? 1200 : 6000),
+    );
   });
 
   function reload() {
-    generation++;
-    items = [];
-    total = 0;
-    ended = false;
-    loading = false;
     selected = new Set();
-    more();
-  }
-
-  async function more() {
-    if (loading || ended) return;
-    loading = true;
-    const gen = generation;
-    try {
-      const f = filters.find((x) => x.id === filter)!;
-      const page = await api.cleanupItems(category, f.status, items.length, PAGE);
-      if (gen !== generation) return;
-      items = [...items, ...page.items];
-      total = page.total;
-      ended = page.items.length < PAGE || items.length >= page.total;
-    } catch {
-      if (gen === generation) ended = true;
-    } finally {
-      if (gen === generation) loading = false;
-    }
+    list.reload();
   }
 
   function pick(c: CleanupCategory) {
@@ -179,7 +145,7 @@
     reload();
   }
 
-  const selectable = $derived(items.filter((i) => i.status !== "applied"));
+  const selectable = $derived(list.items.filter((i) => i.status !== "applied"));
   const allOnPage = $derived(selectable.length > 0 && selectable.every((i) => selected.has(i.id)));
   function toggle(id: number) {
     const s = new Set(selected);
@@ -343,7 +309,7 @@
         </div>
       {/if}
 
-      {#if items.length > 0}
+      {#if list.items.length > 0}
         <label class="check small all">
           <input type="checkbox" checked={allOnPage} disabled={selectable.length === 0} onchange={toggleAll} />
           <span>{m.cl_select_page()}</span>
@@ -351,7 +317,7 @@
       {/if}
 
       <ul class="list">
-        {#each items as it (it.id)}
+        {#each list.items as it (it.id)}
           <li class="item" class:ignored={it.status === "ignored"}>
             {#if it.status !== "applied"}
               <input type="checkbox" class="pick" checked={selected.has(it.id)} onchange={() => toggle(it.id)} aria-label={m.cl_select_item({ path: it.path })} />
@@ -412,13 +378,13 @@
           </li>
         {/each}
       </ul>
-      {#if items.length === 0 && !loading}
+      {#if list.items.length === 0 && !list.loading}
         <p class="muted empty">{filter === "open" ? m.cl_empty() : m.cl_empty_list()}</p>
       {/if}
-      {#if !ended}
-        <div class="row"><button type="button" class="btn btn-secondary" disabled={loading} onclick={more}>{m.cl_more()}</button></div>
-      {:else if total > items.length}
-        <span class="muted small num">{n(items.length)} / {n(total)}</span>
+      {#if !list.ended}
+        <div class="row"><button type="button" class="btn btn-secondary" disabled={list.loading} onclick={() => list.more()}>{m.cl_more()}</button></div>
+      {:else if list.total > list.items.length}
+        <span class="muted small num">{n(list.items.length)} / {n(list.total)}</span>
       {/if}
     </div>
   {/if}

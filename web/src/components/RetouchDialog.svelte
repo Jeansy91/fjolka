@@ -10,6 +10,7 @@
   import { covers } from "../lib/covers.svelte";
   import { toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
+  import Modal from "./Modal.svelte";
 
   let {
     albumId,
@@ -34,7 +35,7 @@
 
   const MIN = 8; // smallest frame side in cover pixels
 
-  let dialog: HTMLDialogElement;
+  let dialog: Modal;
   let stage = $state<HTMLDivElement>();
   let proposal = $state<RetouchProposal | null>(null);
   let failed = $state(false);
@@ -52,7 +53,6 @@
   const stageRatio = $derived(nat ? nat.w / nat.h : 1);
 
   onMount(() => {
-    dialog.showModal();
     ctrl = new AbortController();
     const signal = ctrl.signal;
     api
@@ -248,187 +248,123 @@
     return { s: zoom, tx: t((box.x + box.w / 2) / nat.w), ty: t((box.y + box.h / 2) / nat.h) };
   });
   const zoomStyle = $derived(`transform: translate(${zoomed.tx * 100}%, ${zoomed.ty * 100}%) scale(${zoomed.s})`);
-
-  function backdrop(e: MouseEvent) {
-    if (e.target === dialog) dialog.close();
-  }
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Escape closes a modal dialog natively) -->
-<dialog bind:this={dialog} class="retouch card sheet" aria-labelledby="retouch-title" {onclose} onclick={backdrop}>
-  <header>
-    <div>
-      <h2 id="retouch-title">{m.retouch_title()}</h2>
-      <p class="muted album">{title}</p>
-    </div>
-    <button type="button" class="close" aria-label={m.cover_close()} onclick={() => dialog.close()}><Icon name="close" /></button>
-  </header>
+{#snippet actions()}
+  {#if step === "edit"}
+    <button type="button" class="btn btn-secondary" disabled={!!busy || !nat} onclick={detect}>{m.retouch_detect()}</button>
+    <button type="button" class="btn btn-primary" disabled={!!busy || !box} onclick={preview}>{m.retouch_preview()}</button>
+  {:else}
+    <button type="button" class="btn btn-quiet" disabled={!!busy} onclick={discard}>{m.retouch_discard()}</button>
+    <button type="button" class="btn btn-secondary" disabled={!!busy} onclick={() => (step = "edit")}>{m.retouch_adjust()}</button>
+    <button type="button" class="btn btn-primary" disabled={!!busy} onclick={apply}>{m.retouch_apply()}</button>
+  {/if}
+{/snippet}
 
-  <div class="body">
-    {#if failed}
-      <p class="note" role="alert">{m.retouch_err_generic()}</p>
-    {:else if !proposal}
-      <p class="muted" role="status">{m.retouch_loading()}</p>
-    {:else if proposal.retouched}
-      <p class="note" role="status">{m.retouch_note()}</p>
-    {:else}
-      <p class="muted hint">{step === "edit" ? m.retouch_hint() : m.retouch_compare_hint()}</p>
+<Modal bind:this={dialog} sheet class="retouch" title={m.retouch_title()} subtitle={title} width={860} footer={proposal && !proposal.retouched ? actions : undefined} {onclose}>
+  {#if failed}
+    <p class="note" role="alert">{m.retouch_err_generic()}</p>
+  {:else if !proposal}
+    <p class="muted" role="status">{m.retouch_loading()}</p>
+  {:else if proposal.retouched}
+    <p class="note" role="status">{m.retouch_note()}</p>
+  {:else}
+    <p class="muted hint">{step === "edit" ? m.retouch_hint() : m.retouch_compare_hint()}</p>
 
-      <!-- svelte-ignore a11y_no_static_element_interactions (pointer drawing; the frame and the divider have keyboard handlers) -->
-      <div
-        class="stage"
-        class:compare={step === "compare"}
-        bind:this={stage}
-        style:--ratio={stageRatio}
-        onpointerdown={down}
-        onpointermove={move}
-        onpointerup={up}
-        onpointercancel={up}
-      >
-        {#if step === "edit"}
-          <div class="layer">
-            <img
-              src={coverSrc}
-              alt={m.retouch_cover_alt({ title })}
-              draggable="false"
-              onload={measure}
-            />
-          </div>
-          {#if box && nat}
-            <!-- svelte-ignore a11y_no_noninteractive_tabindex (the frame is a focusable group: arrow keys move it) -->
-            <div
-              class="frame"
-              role="group"
-              tabindex="0"
-              aria-label={m.retouch_box_label()}
-              data-handle="body"
-              style:left={pct(box.x, nat.w)}
-              style:top={pct(box.y, nat.h)}
-              style:width={pct(box.w, nat.w)}
-              style:height={pct(box.h, nat.h)}
-              onkeydown={frameKey}
-            >
-              {#each ["nw", "ne", "sw", "se"] as h (h)}
-                <span class="handle {h}" data-handle={h}></span>
-              {/each}
-            </div>
-          {/if}
-        {:else}
-          <div class="layer">
-            <div class="zoom" style={zoomStyle}><img src={coverSrc} alt={m.retouch_original()} draggable="false" onload={measure} /></div>
-          </div>
-          <div class="layer" style:clip-path={`inset(0 0 0 ${pos}%)`}>
-            <div class="zoom" style={zoomStyle}><img src={proposal.imageUrl} alt={m.retouch_retouched()} draggable="false" /></div>
-          </div>
-          <span class="tag left">{m.retouch_original()}</span>
-          <span class="tag right">{m.retouch_retouched()}</span>
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (ARIA slider; arrow keys move the divider) -->
+    <!-- svelte-ignore a11y_no_static_element_interactions (pointer drawing; the frame and the divider have keyboard handlers) -->
+    <div
+      class="stage"
+      class:compare={step === "compare"}
+      bind:this={stage}
+      style:--ratio={stageRatio}
+      onpointerdown={down}
+      onpointermove={move}
+      onpointerup={up}
+      onpointercancel={up}
+    >
+      {#if step === "edit"}
+        <div class="layer">
+          <img
+            src={coverSrc}
+            alt={m.retouch_cover_alt({ title })}
+            draggable="false"
+            onload={measure}
+          />
+        </div>
+        {#if box && nat}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (the frame is a focusable group: arrow keys move it) -->
           <div
-            class="divider"
-            role="slider"
+            class="frame"
+            role="group"
             tabindex="0"
-            aria-label={m.retouch_compare_label()}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(pos)}
-            style:left={`${pos}%`}
-            onkeydown={dividerKey}
+            aria-label={m.retouch_box_label()}
+            data-handle="body"
+            style:left={pct(box.x, nat.w)}
+            style:top={pct(box.y, nat.h)}
+            style:width={pct(box.w, nat.w)}
+            style:height={pct(box.h, nat.h)}
+            onkeydown={frameKey}
           >
-            <span class="grip" aria-hidden="true"><Icon name="grip" size={16} /></span>
+            {#each ["nw", "ne", "sw", "se"] as h (h)}
+              <span class="handle {h}" data-handle={h}></span>
+            {/each}
           </div>
         {/if}
-
-        {#if busy === "detect" || busy === "render"}
-          <div class="overlay" role="status">
-            <span class="spinner" aria-hidden="true"></span>
-            <span>{busy === "detect" ? m.retouch_detecting() : m.retouch_rendering()}</span>
-          </div>
-        {/if}
-      </div>
-
-      {#if step === "compare"}
-        <div class="zoom-row" role="group" aria-label={m.retouch_zoom()}>
-          <span class="muted">{m.retouch_zoom()}</span>
-          {#each [1, 2, 4] as z (z)}
-            <button type="button" class="chip" aria-pressed={zoom === z} onclick={() => (zoom = z as 1 | 2 | 4)}>{m.retouch_zoom_level({ level: String(z) })}</button>
-          {/each}
+      {:else}
+        <div class="layer">
+          <div class="zoom" style={zoomStyle}><img src={coverSrc} alt={m.retouch_original()} draggable="false" onload={measure} /></div>
+        </div>
+        <div class="layer" style:clip-path={`inset(0 0 0 ${pos}%)`}>
+          <div class="zoom" style={zoomStyle}><img src={proposal.imageUrl} alt={m.retouch_retouched()} draggable="false" /></div>
+        </div>
+        <span class="tag left">{m.retouch_original()}</span>
+        <span class="tag right">{m.retouch_retouched()}</span>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (ARIA slider; arrow keys move the divider) -->
+        <div
+          class="divider"
+          role="slider"
+          tabindex="0"
+          aria-label={m.retouch_compare_label()}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(pos)}
+          style:left={`${pos}%`}
+          onkeydown={dividerKey}
+        >
+          <span class="grip" aria-hidden="true"><Icon name="grip" size={16} /></span>
         </div>
       {/if}
 
-      {#if msg}<p class="note" role="alert">{msg}</p>{/if}
-      <p class="muted small">{m.retouch_note()}</p>
-    {/if}
-  </div>
-
-  {#if proposal && !proposal.retouched}
-    <footer>
-      {#if step === "edit"}
-        <button type="button" class="btn btn-secondary" disabled={!!busy || !nat} onclick={detect}>{m.retouch_detect()}</button>
-        <button type="button" class="btn btn-primary" disabled={!!busy || !box} onclick={preview}>{m.retouch_preview()}</button>
-      {:else}
-        <button type="button" class="btn btn-quiet" disabled={!!busy} onclick={discard}>{m.retouch_discard()}</button>
-        <button type="button" class="btn btn-secondary" disabled={!!busy} onclick={() => (step = "edit")}>{m.retouch_adjust()}</button>
-        <button type="button" class="btn btn-primary" disabled={!!busy} onclick={apply}>{m.retouch_apply()}</button>
+      {#if busy === "detect" || busy === "render"}
+        <div class="overlay" role="status">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>{busy === "detect" ? m.retouch_detecting() : m.retouch_rendering()}</span>
+        </div>
       {/if}
-    </footer>
+    </div>
+
+    {#if step === "compare"}
+      <div class="zoom-row" role="group" aria-label={m.retouch_zoom()}>
+        <span class="muted">{m.retouch_zoom()}</span>
+        {#each [1, 2, 4] as z (z)}
+          <button type="button" class="chip" aria-pressed={zoom === z} onclick={() => (zoom = z as 1 | 2 | 4)}>{m.retouch_zoom_level({ level: String(z) })}</button>
+        {/each}
+      </div>
+    {/if}
+
+    {#if msg}<p class="note" role="alert">{msg}</p>{/if}
+    <p class="muted small">{m.retouch_note()}</p>
   {/if}
-</dialog>
+</Modal>
 
 <style>
-  .retouch {
-    padding: 0;
-    border: 0;
-    color: var(--fj-text);
-    width: min(860px, calc(100vw - 32px));
-    max-height: min(94dvh, 980px);
-    flex-direction: column;
-    overflow: hidden;
+  :global(.modal.retouch) {
+    --modal-max-height: min(94dvh, 980px);
+    --modal-max-height-phone: 96dvh;
+    --modal-body-bottom: 16px;
+    --modal-body-bottom-phone: 12px;
   }
-  .retouch[open] {
-    display: flex;
-  }
-  .retouch::backdrop {
-    background: rgb(0 0 0 / 0.5);
-  }
-  header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 20px 20px 8px 24px;
-  }
-  h2 {
-    font-size: 22px;
-  }
-  .album {
-    margin: 2px 0 0;
-    overflow-wrap: anywhere;
-  }
-  .close {
-    flex-shrink: 0;
-    width: 44px;
-    height: 44px;
-    border: 0;
-    border-radius: 22px;
-    background: transparent;
-    color: var(--fj-muted);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .close:hover {
-    background: var(--fj-bg);
-    color: var(--fj-text);
-  }
-  .body {
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 4px 24px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-  .body > p {
+  p {
     margin: 0;
   }
   .small {
@@ -439,14 +375,6 @@
     padding: 10px 14px;
     border-radius: 12px;
     font-size: 14px;
-  }
-  footer {
-    display: flex;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 10px;
-    padding: 12px 24px 20px;
-    border-top: 1px solid var(--fj-line);
   }
   .btn-quiet {
     background: transparent;
@@ -689,27 +617,10 @@
   }
 
   @media (max-width: 720px) {
-    /* A sheet from the bottom edge. */
-    .retouch {
-      width: 100%;
-      max-width: none;
-      max-height: 96dvh;
-      margin: auto 0 0;
-      border-radius: 24px 24px 0 0;
-    }
-    header {
-      padding: 14px 8px 4px 20px;
-    }
-    .body {
-      padding: 4px 16px 12px;
-    }
     .stage {
       --max-h: 46dvh;
     }
-    footer {
-      padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
-    }
-    footer .btn {
+    :global(.retouch footer .btn) {
       flex: 1 1 auto;
     }
   }

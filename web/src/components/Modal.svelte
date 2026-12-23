@@ -1,6 +1,7 @@
 <script lang="ts">
   // A modal dialog: title, scrolling body, optional footer with the actions.
-  // Escape and a click on the backdrop close it.
+  // Escape and a click on the backdrop close it. With `sheet` it sits at the bottom edge on phones
+  // and leaves its height to the caller (--modal-max-height and friends).
   import { onMount, type Snippet } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
   import Icon from "./Icon.svelte";
@@ -12,6 +13,10 @@
     onclose,
     children,
     footer,
+    sheet = false,
+    class: extra = "",
+    ondragover,
+    ondrop,
   }: {
     title: string;
     subtitle?: string;
@@ -20,6 +25,11 @@
     onclose: () => void;
     children: Snippet;
     footer?: Snippet;
+    sheet?: boolean;
+    /** For the caller's own styles. */
+    class?: string;
+    ondragover?: (e: DragEvent) => void;
+    ondrop?: (e: DragEvent) => void;
   } = $props();
 
   let dialog: HTMLDialogElement;
@@ -29,13 +39,17 @@
     dialog.showModal();
   });
 
+  export function close() {
+    dialog.close();
+  }
+
   function backdrop(e: MouseEvent) {
     if (e.target === dialog) dialog.close();
   }
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Escape closes a modal dialog natively) -->
-<dialog bind:this={dialog} class="modal card" style:--w="{width}px" aria-labelledby={id} {onclose} onclick={backdrop}>
+<dialog bind:this={dialog} class={["modal card", sheet && "sheet", extra]} style:--w="{width}px" aria-labelledby={id} {onclose} onclick={backdrop} {ondragover} {ondrop}>
   <header>
     <div class="titles">
       <h2 {id}>{title}</h2>
@@ -127,6 +141,44 @@
     }
     footer {
       padding: 12px 18px 16px;
+    }
+  }
+
+  .sheet {
+    width: min(var(--w), calc(100vw - 32px));
+    max-height: var(--modal-max-height);
+  }
+  .sheet header {
+    padding: 20px 20px 8px 24px;
+  }
+  .sheet h2 {
+    overflow-wrap: normal;
+  }
+  .sheet .body {
+    padding: 4px 24px var(--modal-body-bottom);
+    gap: 14px;
+  }
+  .sheet footer {
+    gap: 10px;
+    padding: 12px 24px 20px;
+  }
+  @media (max-width: 720px) {
+    /* A sheet from the bottom edge. */
+    .modal.sheet {
+      width: 100%;
+      max-width: none;
+      max-height: var(--modal-max-height-phone);
+      margin: auto 0 0;
+      border-radius: 24px 24px 0 0;
+    }
+    .sheet header {
+      padding: 14px 8px 4px 20px;
+    }
+    .sheet .body {
+      padding: 4px 16px var(--modal-body-bottom-phone);
+    }
+    .sheet footer {
+      padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
     }
   }
 </style>

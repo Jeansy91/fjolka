@@ -1,4 +1,5 @@
-// A list that is loaded page by page from a cursor API, for the tabs of the wishes page.
+// Lists that are loaded page by page: from a cursor API (the tabs of the wishes page, search)
+// or from an offset API (the review lists of the administration).
 import type { PagedList as Page } from "./api";
 
 export const PAGE_SIZE = 50;
@@ -72,4 +73,54 @@ export class PagedItems<T> {
       if (gen === this.generation) this.loading = false;
     }
   }
+}
+
+/** A list that is loaded page by page from an offset API, until a short page or the total is reached. */
+export class OffsetItems<T> {
+  items = $state<T[]>([]);
+  total = $state(0);
+  loading = $state(false);
+  failed = $state(false);
+  /** No further page: the list is complete, or loading it failed. */
+  ended = $state(false);
+
+  // Bumped to drop answers of an older list request.
+  private generation = 0;
+
+  constructor(
+    private fetchPage: (offset: number, limit: number) => Promise<{ items: T[]; total: number }>,
+    private pageSize: number,
+  ) {}
+
+  /** Starts over with the first page, for example after a filter change. */
+  reload() {
+    this.generation++;
+    this.items = [];
+    this.total = 0;
+    this.ended = false;
+    this.failed = false;
+    this.loading = false;
+    this.more();
+  }
+
+  async more() {
+    if (this.loading || this.ended) return;
+    this.loading = true;
+    const gen = this.generation;
+    try {
+      const p = await this.fetchPage(this.items.length, this.pageSize);
+      if (gen !== this.generation) return;
+      this.items = [...this.items, ...p.items];
+      this.total = p.total;
+      this.ended = p.items.length < this.pageSize || this.items.length >= p.total;
+    } catch {
+      if (gen === this.generation) {
+        this.failed = true;
+        this.ended = true;
+      }
+    } finally {
+      if (gen === this.generation) this.loading = false;
+    }
+  }
+
 }

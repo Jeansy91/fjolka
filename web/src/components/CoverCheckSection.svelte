@@ -7,6 +7,8 @@
   import { api, coverSrcset, coverUrl, type CoverCheckQuery, type CoverCheckStatus, type CoverFlag, type CoverIssue, type CoverIssueCode } from "../lib/api";
   import { covers } from "../lib/covers.svelte";
   import { number } from "../lib/format";
+  import { OffsetItems } from "../lib/paged.svelte";
+  import { poll } from "../lib/poll";
   import { prefs } from "../lib/prefs.svelte";
   import { toast } from "../lib/toast.svelte";
   import CoverLightbox from "./CoverLightbox.svelte";
@@ -21,11 +23,6 @@
   type Tab = CoverCheckQuery["status"];
 
   let status = $state<CoverCheckStatus | null>(null);
-  let items = $state<CoverFlag[]>([]);
-  let total = $state(0);
-  let loading = $state(false);
-  let loadFailed = $state(false);
-  let ended = $state(false);
   let busyId = $state<number | null>(null);
   let tab = $state<Tab>("flagged");
   let severity = $state<"problem" | "hint" | undefined>(undefined);
@@ -33,8 +30,7 @@
   let previewing = $state<CoverFlag | null>(null);
   let picking = $state<CoverFlag | null>(null);
   let retouching = $state<CoverFlag | null>(null);
-  // Bumped to drop answers of an older list request.
-  let generation = 0;
+  const list = new OffsetItems<CoverFlag>((offset, limit) => api.coverCheckAlbums(query(), offset, limit), PAGE);
 
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
   const decimal = $derived(new Intl.NumberFormat(prefs.locale, { maximumFractionDigits: 1 }));
@@ -42,92 +38,57 @@
 
   // Poll the status: every 2 s while a check runs, slowly otherwise.
   $effect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    let stopped = false;
     let wasRunning = false;
     let first = true;
-    const poll = async () => {
-      try {
-        const s = await api.coverCheckStatus();
-        status = s;
-        if (first || (wasRunning && !s.running)) reload();
-        first = false;
-        wasRunning = s.running;
-      } catch {
-        if (first) {
+    return poll(
+      async () => {
+        try {
+          const s = await api.coverCheckStatus();
+          status = s;
+          if (first || (wasRunning && !s.running)) list.reload();
           first = false;
-          loadFailed = true;
+          wasRunning = s.running;
+        } catch {
+          if (first) {
+            first = false;
+            list.failed = true;
+          }
         }
-      }
-      if (!stopped) timer = setTimeout(poll, status?.running ? 2000 : 10000);
-    };
-    poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+      },
+      () => (status?.running ? 2000 : 10000),
+    );
   });
 
   const query = (): CoverCheckQuery => ({ status: tab, severity: tab === "flagged" ? severity : undefined, issue: tab === "flagged" ? issue : undefined });
-
-  function reload() {
-    generation++;
-    items = [];
-    total = 0;
-    ended = false;
-    loadFailed = false;
-    loading = false;
-    more();
-  }
-
-  async function more() {
-    if (loading || ended) return;
-    loading = true;
-    const gen = generation;
-    try {
-      const page = await api.coverCheckAlbums(query(), items.length, PAGE);
-      if (gen !== generation) return;
-      items = [...items, ...page.items];
-      total = page.total;
-      ended = page.items.length < PAGE || items.length >= page.total;
-    } catch {
-      if (gen === generation) {
-        loadFailed = true;
-        ended = true;
-      }
-    } finally {
-      if (gen === generation) loading = false;
-    }
-  }
 
   const refreshStatus = () => api.coverCheckStatus().then((s) => (status = s)).catch(() => {});
 
   function setTab(t: Tab) {
     if (tab === t) return;
     tab = t;
-    reload();
+    list.reload();
   }
   function setSeverity(s: "problem" | "hint" | undefined) {
     if (severity === s) return;
     severity = s;
-    reload();
+    list.reload();
   }
   function toggleIssue(code: CoverIssueCode) {
     issue = issue === code ? undefined : code;
-    reload();
+    list.reload();
   }
 
   const fits = (f: CoverFlag) => f.status === tab && (tab !== "flagged" || ((!severity || f.severity === severity) && (!issue || f.issues.some((i) => i.code === issue))));
 
   /** Show a changed flag in place, or drop the row when it no longer belongs in this list. */
   function applyFlag(f: CoverFlag) {
-    const i = items.findIndex((x) => x.albumId === f.albumId);
+    const i = list.items.findIndex((x) => x.albumId === f.albumId);
     if (i < 0) return;
     if (fits(f)) {
-      items[i] = f;
+      list.items[i] = f;
     } else {
-      items.splice(i, 1);
-      total = Math.max(0, total - 1);
+      list.items.splice(i, 1);
+      list.total = Math.max(0, list.total - 1);
     }
     refreshStatus();
   }
@@ -152,7 +113,7 @@
   /** The cover changed in a dialog: show the new one right away, then check it again. */
   async function changed(albumId: number, rev: number) {
     covers.set(albumId, rev);
-    const f = items.find((x) => x.albumId === albumId);
+    const f = list.items.find((x) => x.albumId === albumId);
     if (!f) return;
     busyId = albumId;
     try {
@@ -263,7 +224,7 @@
       <button type="button" class="btn btn-primary" disabled={status.running} onclick={run}>{m.cc_run()}</button>
     </div>
     {#if !status.paDetection}<p class="muted small">{m.cc_pa_needs_retouch()}</p>{/if}
-  {:else if loadFailed}
+  {:else if list.failed}
     <p class="note" role="alert">{m.cc_load_failed()}</p>
   {/if}
 </section>
@@ -296,14 +257,14 @@
       </div>
     {/if}
 
-    {#if loadFailed && items.length === 0}
+    {#if list.failed && list.items.length === 0}
       <p class="note" role="alert">{m.cc_load_failed()}</p>
-    {:else if items.length === 0 && !loading}
+    {:else if list.items.length === 0 && !list.loading}
       <p class="muted empty">{emptyText}</p>
     {/if}
 
     <ul class="list">
-      {#each items as f (f.albumId)}
+      {#each list.items as f (f.albumId)}
         {@const rev = covers.rev(f.albumId, f.rev)}
         {@const busy = busyId !== null}
         <li class:busy={busyId === f.albumId}>
@@ -343,9 +304,9 @@
         </li>
       {/each}
     </ul>
-    {#if !ended}<LoadMore onvisible={more} />{/if}
-    {#if total > items.length}
-      <p class="muted num small">{m.cc_more({ shown: n(items.length), total: n(total) })}</p>
+    {#if !list.ended}<LoadMore onvisible={() => list.more()} />{/if}
+    {#if list.total > list.items.length}
+      <p class="muted num small">{m.cc_more({ shown: n(list.items.length), total: n(list.total) })}</p>
     {/if}
   </section>
 {/if}
