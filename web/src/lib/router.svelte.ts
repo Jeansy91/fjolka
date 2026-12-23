@@ -3,8 +3,8 @@
 
 export type SettingsSection = "profile" | "appearance" | "playback" | "password" | "apps" | "spotify";
 const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "password", "apps", "spotify"];
-export type AdminSection = "library" | "covers" | "cleanup" | "requests" | "downloads" | "people";
-const adminSections: AdminSection[] = ["library", "covers", "cleanup", "requests", "downloads", "people"];
+export type AdminSection = "library" | "covers" | "cleanup" | "requests" | "downloads" | "chromecast" | "people";
+const adminSections: AdminSection[] = ["library", "covers", "cleanup", "requests", "downloads", "chromecast", "people"];
 export type LibraryTab = "albums" | "artists" | "liked" | "history";
 const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history"];
 

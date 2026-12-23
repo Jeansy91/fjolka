@@ -45,6 +45,7 @@ The screenshots show a made-up demo library.
 - Library cleanup (names, tags, covers, orphaned lyrics) and a cover check
 - Subsonic/OpenSubsonic API with per-app passwords
 - Play on Chromecast and AirPlay devices (see [docs/casting.md](docs/casting.md))
+- See what plays on your other devices, continue there or here, and control them from any of your browsers
 - German and English interface, three themes in light and dark
 - Images for amd64 and arm64, including Raspberry Pi 5
 

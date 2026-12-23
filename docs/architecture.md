@@ -61,6 +61,10 @@ The Go binary is split into internal packages with clear boundaries, so a module
 - **importer**: matches finished downloads against MusicBrainz, writes tags, renames and moves files into the library.
 - **jobs**: scheduled and queued work (scans, metadata refresh, similarity sync, mix generation, release checks).
 
+## Playback across devices
+
+Every browser of a profile is a "device" (`internal/playback`, table `playback_devices`). It reports its queue and state with `PUT /api/playback/devices/{id}`; the server keeps the last state but does not interpret queue or progress. Each open app listens on `GET /api/playback/events?device=…&tab=…` (server-sent events, not gzip-compressed): `devices` carries the list of the profile's devices when something visible changes (not on plain progress ticks), `command` tells a device to play, pause, skip, seek or take over another device's queue (`POST /api/playback/devices/{id}/commands`). `GET …/{id}/state` returns queue and position for taking over. Open streams are held in memory (one server process); everything is bound to the signed-in user.
+
 ## Discovery
 
 Three signals are combined:

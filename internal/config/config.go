@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -104,6 +105,9 @@ type Config struct {
 	// RetouchURL is the optional cover retouch service (see docs/retouch.md);
 	// empty switches the feature off.
 	RetouchURL string
+	// CastURL is the address Chromecasts fetch music from when the server
+	// controls them; empty uses the address of the request.
+	CastURL string
 	// TrustedProxies lists the peers (IPs or CIDRs, comma-separated) whose
 	// X-Forwarded-For and X-Forwarded-Proto are believed; "none" trusts nobody.
 	// Empty: loopback and private ranges.
@@ -164,6 +168,12 @@ func Load() (Config, error) {
 	}
 	c.TrustedProxies = strings.TrimSpace(os.Getenv("FJOLKA_TRUSTED_PROXIES"))
 	var err error
+	if c.CastURL = strings.TrimRight(strings.TrimSpace(os.Getenv("FJOLKA_CAST_URL")), "/"); c.CastURL != "" {
+		u, err := url.Parse(c.CastURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return c, fmt.Errorf("FJOLKA_CAST_URL: must be an http or https address such as http://192.168.1.10:8090")
+		}
+	}
 	if v := strings.TrimSpace(os.Getenv("FJOLKA_SECURE_COOKIES")); v != "" && !strings.EqualFold(v, "auto") {
 		if c.SecureCookies, err = strconv.ParseBool(v); err != nil {
 			return c, fmt.Errorf("FJOLKA_SECURE_COOKIES: must be auto, true or false")

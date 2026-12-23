@@ -9,6 +9,7 @@
   import AdminRequests from "../components/AdminRequests.svelte";
   import DownloadsSettings from "../components/DownloadsSettings.svelte";
   import AdminPeople from "../components/AdminPeople.svelte";
+  import AdminCast from "../components/AdminCast.svelte";
 
   let { section }: { section: AdminSection } = $props();
 
@@ -18,6 +19,7 @@
     { id: "cleanup", label: m.cl_section(), icon: "broom" },
     { id: "requests", label: m.requests_section(), icon: "inbox" },
     { id: "downloads", label: m.downloads_section(), icon: "download" },
+    { id: "chromecast", label: m.cast_section(), icon: "cast" },
     { id: "people", label: m.users_section(), icon: "people" },
   ]);
 </script>
@@ -33,6 +35,8 @@
     <AdminRequests />
   {:else if section === "downloads"}
     <DownloadsSettings />
+  {:else if section === "chromecast"}
+    <AdminCast />
   {:else if section === "people"}
     <AdminPeople />
   {/if}

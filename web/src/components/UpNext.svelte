@@ -172,6 +172,18 @@
         {#if upcoming > 0}
           <button type="button" class="link" onclick={() => player.clearUpcoming()}>{m.queue_clear()}</button>
         {/if}
+        <button
+          type="button"
+          class="icon-btn on-tint shuffle"
+          class:on={player.shuffled}
+          aria-label={m.shuffle()}
+          title={player.shuffled ? m.shuffle_off() : m.shuffle_on()}
+          aria-pressed={player.shuffled}
+          disabled={!player.current || !!player.radio}
+          onclick={() => player.toggleShuffle()}
+        >
+          <Icon name="shuffle" />
+        </button>
         {#if onclose}
           <button type="button" class="icon-btn on-tint" aria-label={m.close()} onclick={onclose}><Icon name="close" /></button>
         {/if}
@@ -406,6 +418,13 @@
     align-items: center;
     gap: 8px;
   }
+  .shuffle.on {
+    background: var(--fj-tint);
+  }
+  .shuffle:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
   h2 {
     font-size: 18px;
     font-weight: 600;
@@ -549,5 +568,25 @@
     -webkit-line-clamp: 2;
     line-clamp: 2;
     overflow: hidden;
+  }
+  /* The head keeps to one line on narrow phones. */
+  @media (max-width: 480px) {
+    .head-actions {
+      gap: 2px;
+    }
+    .head-actions .link {
+      white-space: nowrap;
+      padding: 6px 5px;
+    }
+    .head-actions .icon-btn {
+      width: 38px;
+      height: 38px;
+    }
+    .head-actions .shuffle {
+      margin-right: 4px;
+    }
+    .top h2 {
+      font-size: 16px;
+    }
   }
 </style>

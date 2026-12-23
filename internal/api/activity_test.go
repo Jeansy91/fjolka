@@ -1,9 +1,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -117,4 +120,135 @@ func TestPlaysAndLikes(t *testing.T) {
 	if artist.AppearsOn == nil || a1.MoreByArtist == nil {
 		t.Error("lists should be empty arrays, not null")
 	}
+}
+
+func TestTrackLookup(t *testing.T) {
+	srv, pool := setup(t)
+	loginAdmin(t, srv)
+	admin := client
+
+	var albums library.Page[library.Album]
+	getJSON(t, srv.URL+"/api/albums?limit=2", &albums)
+	var a1, a2 library.AlbumDetail
+	getJSON(t, fmt.Sprintf("%s/api/albums/%d", srv.URL, albums.Items[0].ID), &a1)
+	getJSON(t, fmt.Sprintf("%s/api/albums/%d", srv.URL, albums.Items[1].ID), &a2)
+	t1, t2 := a1.Tracks[0].ID, a2.Tracks[0].ID
+	send(t, admin, "PUT", fmt.Sprintf("%s/api/likes/%d", srv.URL, t1), nil)
+
+	lookup := func(ids []int64) []library.Track {
+		t.Helper()
+		res := send(t, admin, "POST", srv.URL+"/api/tracks/lookup", map[string]any{"ids": ids})
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("lookup: %d", res.StatusCode)
+		}
+		var out struct{ Items []library.Track }
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		if out.Items == nil {
+			t.Fatal("items is null")
+		}
+		return out.Items
+	}
+	got := lookup([]int64{t2, 999999, t1, t2})
+	if len(got) != 3 || got[0].ID != t2 || got[1].ID != t1 || got[2].ID != t2 || !got[1].Liked || got[0].Liked {
+		t.Fatalf("lookup = %+v", got)
+	}
+	if got := lookup([]int64{}); len(got) != 0 {
+		t.Errorf("empty = %+v", got)
+	}
+	// The most IDs allowed, with the longest ones readJSON has to take.
+	many := make([]int64, maxLookupIDs)
+	for i := range many {
+		many[i] = 9_999_999_999
+	}
+	many[len(many)-1] = t1
+	if got := lookup(many); len(got) != 1 {
+		t.Errorf("5000 ids = %d tracks", len(got))
+	}
+	if res := send(t, admin, "POST", srv.URL+"/api/tracks/lookup", map[string]any{"ids": make([]int64, maxLookupIDs+1)}); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("too many ids: %d", res.StatusCode)
+	}
+	if res := send(t, newClient(t), "POST", srv.URL+"/api/tracks/lookup", map[string]any{"ids": []int64{t1}}); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("anonymous: %d", res.StatusCode)
+	}
+	if _, err := pool.Exec(context.Background(), `DELETE FROM tracks WHERE id = $1`, t2); err != nil {
+		t.Fatal(err)
+	}
+	if got := lookup([]int64{t2, t1}); len(got) != 1 || got[0].ID != t1 {
+		t.Errorf("after delete = %+v", got)
+	}
+}
+
+func TestPlayReportedTwice(t *testing.T) {
+	srv, pool := setup(t)
+	loginAdmin(t, srv)
+	admin := client
+
+	var albums library.Page[library.Album]
+	getJSON(t, srv.URL+"/api/albums?limit=1", &albums)
+	var a library.AlbumDetail
+	getJSON(t, fmt.Sprintf("%s/api/albums/%d", srv.URL, albums.Items[0].ID), &a)
+	id := a.Tracks[0].ID
+
+	report := func(c *http.Client, at time.Time, played int, skipped bool) {
+		t.Helper()
+		res := send(t, c, "POST", srv.URL+"/api/plays", library.Play{
+			TrackID: id, StartedAt: at, PlayedMS: played, DurationMS: 1000, Skipped: skipped,
+		})
+		if res.StatusCode != http.StatusNoContent {
+			t.Fatalf("record play: %d", res.StatusCode)
+		}
+	}
+	check := func(wantRows, wantPlayed int, wantSkipped bool) {
+		t.Helper()
+		var rows, played int
+		var skipped bool
+		if err := pool.QueryRow(context.Background(), `
+			SELECT count(*), max(played_ms), bool_or(skipped) FROM plays`).Scan(&rows, &played, &skipped); err != nil {
+			t.Fatal(err)
+		}
+		if rows != wantRows || played != wantPlayed || skipped != wantSkipped {
+			t.Fatalf("rows %d played %d skipped %v, want %d %d %v", rows, played, skipped, wantRows, wantPlayed, wantSkipped)
+		}
+	}
+
+	// Sub-microsecond digits don't get in the way of matching.
+	at := time.Now().Add(-time.Minute).Truncate(time.Second).Add(123456789 * time.Nanosecond)
+	report(admin, at, 300, true)
+	report(admin, at, 950, false)
+	check(1, 950, false)
+	report(admin, at, 100, true) // a late, shorter report changes nothing
+	check(1, 950, false)
+
+	// Another start time, or another person, is another play.
+	report(admin, at.Add(time.Millisecond), 200, false)
+	check(2, 950, false)
+	send(t, admin, "POST", srv.URL+"/api/users", map[string]string{"username": "anna", "password": "anna-password"})
+	anna := newClient(t)
+	send(t, anna, "POST", srv.URL+"/api/auth/login", map[string]string{"username": "anna", "password": "anna-password"})
+	report(anna, at, 200, false)
+	check(3, 950, false)
+
+	// Reports arriving together still make one play.
+	var wg sync.WaitGroup
+	together := at.Add(time.Second)
+	for range 8 {
+		wg.Go(func() {
+			res, err := admin.Post(srv.URL+"/api/plays", "application/json", strings.NewReader(
+				fmt.Sprintf(`{"trackId":%d,"startedAt":%q,"playedMs":500,"durationMs":1000}`, id, together.Format(time.RFC3339Nano))))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			res.Body.Close()
+		})
+	}
+	wg.Wait()
+	check(4, 950, false)
+
+	// A replaced start time never matches.
+	report(admin, time.Time{}, 400, false)
+	report(admin, time.Time{}, 400, false)
+	check(6, 950, false)
 }
