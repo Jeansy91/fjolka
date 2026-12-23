@@ -537,39 +537,12 @@ func (s *Service) fetch(ctx context.Context, url string, limit int64) ([]byte, s
 	return b, http.DetectContentType(b), nil
 }
 
-// sweep deletes downloaded covers no album uses any more. Files younger
-// than an hour are kept, they may be about to be stored. Retouched covers
+// sweep deletes downloaded covers no album uses any more. Retouched covers
 // (retouch proposals and, for accepted ones, the original to restore) live in
 // the same directory and are kept too.
 func (s *Service) sweep(ctx context.Context) {
-	if s.dir == "" {
-		return
-	}
-	rows, err := s.pool.Query(ctx, `
+	SweepUnused(ctx, s.pool, s.dir, `
 		SELECT art_path FROM albums WHERE art_path IS NOT NULL
 		UNION SELECT image_path FROM cover_retouch WHERE image_path IS NOT NULL
 		UNION SELECT base_path FROM cover_retouch WHERE status = 'accepted' AND base_path IS NOT NULL`)
-	if err != nil {
-		return
-	}
-	used := map[string]bool{}
-	for rows.Next() {
-		var n string
-		if rows.Scan(&n) == nil {
-			used[n] = true
-		}
-	}
-	rows.Close()
-	entries, err := os.ReadDir(s.dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if e.IsDir() || used[e.Name()] {
-			continue
-		}
-		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > time.Hour {
-			_ = os.Remove(filepath.Join(s.dir, e.Name()))
-		}
-	}
 }

@@ -513,34 +513,7 @@ func (s *Service) download(ctx context.Context, url string) (string, error) {
 	return name, nil
 }
 
-// sweep deletes pictures no artist uses any more. Files younger than an
-// hour are kept, they may be about to be stored.
+// sweep deletes pictures no artist uses any more.
 func (s *Service) sweep(ctx context.Context) {
-	if s.dir == "" {
-		return
-	}
-	rows, err := s.pool.Query(ctx, `SELECT image_path FROM artist_info WHERE image_path IS NOT NULL`)
-	if err != nil {
-		return
-	}
-	used := map[string]bool{}
-	for rows.Next() {
-		var n string
-		if rows.Scan(&n) == nil {
-			used[n] = true
-		}
-	}
-	rows.Close()
-	entries, err := os.ReadDir(s.dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if e.IsDir() || used[e.Name()] {
-			continue
-		}
-		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > time.Hour {
-			_ = os.Remove(filepath.Join(s.dir, e.Name()))
-		}
-	}
+	artwork.SweepUnused(ctx, s.pool, s.dir, `SELECT image_path FROM artist_info WHERE image_path IS NOT NULL`)
 }
