@@ -264,7 +264,7 @@ func TestAppleAlbumsFallbackTerms(t *testing.T) {
 	t.Run("wrong artist is not accepted", func(t *testing.T) {
 		var hits []string
 		srv := termServer(t, map[string]string{"Goodnight God Bless I Love U Delete": other}, &hits)
-		got, err := NewApple(srv.URL, "", "test").Albums(context.Background(), "Kreuze", "", title)
+		got, err := NewApple(srv.URL, "us", "test").Albums(context.Background(), "Kreuze", "", title)
 		if err != nil || len(got) != 0 {
 			t.Fatalf("%v %v", got, err)
 		}
@@ -362,7 +362,7 @@ func TestAppleArtistLookup(t *testing.T) {
 		artists := `{"resultCount":2,"results":[` + appleArtist(321438343, "Three Crosses") + `,` + appleArtist(1434812014, "Crosses Producer") + `]}`
 		var n int
 		srv := artistServer(t, "crosses", artists, "321438343", collections("Three Crosses"), &n)
-		got, err := NewApple(srv.URL, "", "test").Albums(context.Background(), "†††", "Crosses", title)
+		got, err := NewApple(srv.URL, "us", "test").Albums(context.Background(), "†††", "Crosses", title)
 		if err != nil || len(got) != 0 {
 			t.Fatalf("%v %v", got, err)
 		}

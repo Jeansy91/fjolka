@@ -36,11 +36,19 @@ type fakeProwlarr struct {
 	queries  []string
 	down     bool
 	badFiles map[string]bool
+	// onSearch, if set, runs before a search is answered; several can be in it at once.
+	onSearch func(ctx context.Context, query string)
 }
 
 func newFakeProwlarr(t *testing.T) *fakeProwlarr {
 	f := &fakeProwlarr{results: map[string][]map[string]any{}, badFiles: map[string]bool{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		hook := f.onSearch
+		f.mu.Unlock()
+		if hook != nil && r.URL.Path == "/api/v1/search" {
+			hook(r.Context(), r.URL.Query().Get("query"))
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if strings.HasPrefix(r.URL.Path, "/dl/") {
@@ -1047,7 +1055,7 @@ func TestGrabProblems(t *testing.T) {
 	if w := d.wanted(t, okcMBID); w.Status != "wanted" || w.Download != nil {
 		t.Errorf("album after bad file: %+v", w)
 	}
-	if bl, _ := d.svc.blocklist(ctx, okcMBID); !bl[releaseKey(1, "guid-3")] {
+	if bl, _ := d.svc.blocklist(ctx, okcMBID); !bl.keys[releaseKey(1, "guid-3")] {
 		t.Error("the bad release is not blocklisted")
 	}
 	// qBittorrent down: nothing is left behind and the release is not blocklisted.

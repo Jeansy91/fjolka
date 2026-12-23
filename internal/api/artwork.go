@@ -31,6 +31,10 @@ func (s *Server) artFail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, artwork.ErrNoCache), errors.Is(err, artwork.ErrNotImage):
 		s.log.Warn("artwork failed", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
 		writeError(w, http.StatusBadGateway, "the cover could not be stored")
+	case errors.Is(err, artwork.ErrUnsupportedImage):
+		writeCode(w, http.StatusUnsupportedMediaType, codeUnsupportedImage, err.Error(), nil)
+	case errors.Is(err, artwork.ErrImageTooLarge):
+		writeCode(w, http.StatusRequestEntityTooLarge, codeImageTooLarge, err.Error(), nil)
 	case errors.Is(err, artwork.ErrBadSource):
 		writeError(w, http.StatusBadRequest, "unknown cover source")
 	default:
@@ -114,7 +118,7 @@ func lookupDetail(err error) string {
 
 // coverCandidates lists the covers an album could have, fetched live.
 //
-//	GET /api/albums/{id}/cover/candidates[?source=local|caa|apple|fanart]
+//	GET /api/albums/{id}/cover/candidates[?source=upload|local|caa|apple|fanart]
 //	→ {"mode", "online", "fanart", "apple", "source", "available", "reason", "candidates", "failed"}
 //
 // With ?source only that source is asked: "available" is false with a
@@ -161,7 +165,11 @@ func (s *Server) coverCandidates(w http.ResponseWriter, r *http.Request) {
 	}
 	base := "/api/albums/" + strconv.FormatInt(id, 10) + "/cover/candidates/"
 	for _, c := range l.Candidates {
-		out.Candidates = append(out.Candidates, candidateJSON{Candidate: c, Preview: base + c.ID + "/preview"})
+		preview := base + c.ID + "/preview"
+		if c.ID == artwork.SourceUpload {
+			preview += "?v=" + strconv.Itoa(c.Rev) // a new upload is a new picture
+		}
+		out.Candidates = append(out.Candidates, candidateJSON{Candidate: c, Preview: preview})
 	}
 	writeJSON(w, r, out)
 }
@@ -175,6 +183,22 @@ func (s *Server) coverPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cid := r.PathValue("candidate")
+	if cid == artwork.SourceUpload {
+		has, err := s.art.HasUpload(r.Context(), id)
+		if err != nil {
+			s.artFail(w, r, err)
+			return
+		}
+		if !has {
+			s.artFail(w, r, artwork.ErrNoCandidate)
+			return
+		}
+		q := r.URL.Query()
+		q.Set("size", "256")
+		r.URL.RawQuery = q.Encode()
+		s.cover(w, r) // the uploaded picture is the album's cover
+		return
+	}
 	if cid == artwork.LocalID {
 		c, err := s.lib.AlbumCover(r.Context(), id)
 		if err != nil {
@@ -230,12 +254,84 @@ func (s *Server) setCover(w http.ResponseWriter, r *http.Request) {
 		s.artFail(w, r, err)
 		return
 	}
+	s.writeCoverState(w, r, id)
+}
+
+// writeCoverState answers a cover change with the album's new cover revision.
+func (s *Server) writeCoverState(w http.ResponseWriter, r *http.Request, id int64) {
 	rev, has, err := s.art.State(r.Context(), id)
 	if err != nil {
 		s.artFail(w, r, err)
 		return
 	}
 	writeJSON(w, r, map[string]any{"coverRev": rev, "hasCover": has})
+}
+
+// Codes of rejected cover uploads, read by the web app.
+const (
+	codeUnsupportedImage = "unsupported_image"
+	codeImageTooLarge    = "image_too_large"
+)
+
+// uploadCover makes an uploaded picture the album's cover.
+//
+//	POST /api/albums/{id}/cover/upload multipart/form-data with "file" → {"coverRev", "hasCover"}
+//
+// JPEG, PNG and WebP up to artwork.MaxUpload bytes and 50 megapixels are
+// accepted, judged by their content.
+func (s *Server) uploadCover(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok || s.art == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if _, _, err := s.art.State(r.Context(), id); err != nil { // before reading the body
+		s.artFail(w, r, err)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, artwork.MaxUpload+64<<10) // room for the form around it
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid upload")
+		return
+	}
+	broken := func(err error) {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			s.artFail(w, r, artwork.ErrImageTooLarge)
+			return
+		}
+		writeError(w, http.StatusBadRequest, "invalid upload")
+	}
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "the part \"file\" is missing")
+			return
+		}
+		if err != nil {
+			broken(err)
+			return
+		}
+		if part.FormName() != "file" {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(part, artwork.MaxUpload+1))
+		if err != nil {
+			broken(err)
+			return
+		}
+		if len(data) > artwork.MaxUpload {
+			s.artFail(w, r, artwork.ErrImageTooLarge)
+			return
+		}
+		if err := s.art.Upload(r.Context(), id, data); err != nil {
+			s.artFail(w, r, err)
+			return
+		}
+		s.writeCoverState(w, r, id)
+		return
+	}
 }
 
 type artworkSettings struct {

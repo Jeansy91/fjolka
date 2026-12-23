@@ -197,7 +197,7 @@ func (s *Service) waitForFolder(ctx context.Context, items []activeRef, now time
 // progress is -1 until the job shows up in the completed folder.
 func (s *Service) progressUnknown(ctx context.Context, id int64, now time.Time) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE downloads SET status = 'downloading', progress = -1, speed = 0, eta = -1, updated_at = $2 WHERE id = $1`, id, now)
+		UPDATE downloads SET status = 'downloading', progress = -1, speed = 0, eta = -1, updated_at = $2 WHERE id = $1 AND status IN ('queued', 'downloading')`, id, now)
 	return err
 }
 
