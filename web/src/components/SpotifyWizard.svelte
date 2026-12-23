@@ -8,7 +8,7 @@
   import { importErrorText } from "../lib/playlistImport";
   import { toast } from "../lib/toast.svelte";
   import Icon from "./Icon.svelte";
-  import Modal from "./Modal.svelte";
+  import WizardFrame from "./WizardFrame.svelte";
 
   let { onclose, onpick, ondone }: { onclose: () => void; onpick?: () => void; ondone?: () => void } = $props();
 
@@ -160,19 +160,10 @@
   );
 </script>
 
-<Modal title={m.sp_w_title()} subtitle={step >= 1 && step <= TOTAL ? m.sp_w_step({ n: String(step), total: String(TOTAL) }) : ""} width={520} {onclose}>
+<WizardFrame title={m.sp_w_title()} {step} total={TOTAL} heading={step > 0 ? title : ""} {onclose}>
   {#if failedLoad}
     <p class="error" role="alert">{m.error_generic()}</p>
   {:else if step > 0}
-    {#if step <= TOTAL}
-      <div class="progress" aria-hidden="true">
-        <span class="dots">
-          {#each Array.from({ length: TOTAL }, (_, i) => i + 1) as n (n)}<span class="dot" class:on={n <= step}></span>{/each}
-        </span>
-      </div>
-    {/if}
-    <h3>{title}</h3>
-
     {#if step === 1}
       <ul class="facts">
         <li><Icon name="check" size={20} /><span>{m.sp_w1_a()}</span></li>
@@ -291,50 +282,16 @@
       {#if onpick}<button type="button" class="btn btn-primary" onclick={onpick}>{m.sp_pick()}</button>{/if}
     {/if}
   {/snippet}
-</Modal>
+</WizardFrame>
 
 <style>
-  h3 {
-    margin: 0;
-    font-size: 20px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-  }
-  .progress {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 12px;
-    min-height: 26px;
-    font-size: 14px;
-  }
-  .dots {
-    display: flex;
-    gap: 6px;
-  }
-  .dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 5px;
-    background: var(--fj-track);
-  }
-  .dot.on {
-    background: var(--fj-block);
-  }
-  .text,
   .note {
-    margin: 0;
-    line-height: 1.45;
-  }
-  .note {
-    font-size: 13.5px;
     min-height: 1.45em;
   }
   .note.bad {
     font-weight: 600;
   }
-  .facts,
-  .steps {
+  .facts {
     list-style: none;
     margin: 0;
     padding: 0;
@@ -355,34 +312,12 @@
     flex-shrink: 0;
     margin-top: 1px;
   }
-  .steps li {
-    display: flex;
-    gap: 12px;
-    align-items: flex-start;
-    line-height: 1.45;
-  }
   .grow {
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 8px;
-  }
-  .n {
-    width: 28px;
-    height: 28px;
-    border-radius: 14px;
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--fj-tint);
-    font-size: 14px;
-    font-weight: 700;
-  }
-  .open {
-    align-self: flex-start;
-    text-decoration: none;
   }
   .copyfield {
     display: flex;
@@ -426,29 +361,7 @@
     font-weight: 600;
     font-size: 14px;
   }
-  .expect {
-    margin: 0;
-    display: flex;
-    gap: 10px;
-    align-items: flex-start;
-    padding: 12px 14px;
-    border-radius: 18px;
-    background: var(--fj-alt-tint);
-    font-size: 14px;
-    line-height: 1.45;
-  }
-  .expect :global(svg) {
-    flex-shrink: 0;
-    margin-top: 1px;
-  }
   .error {
-    margin: 0;
-    padding: 10px 14px;
-    border-radius: 14px;
-    background: var(--fj-tint);
-    font-size: 14px;
-    font-weight: 600;
-    line-height: 1.4;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
