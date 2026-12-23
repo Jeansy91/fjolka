@@ -4,6 +4,8 @@
   // waiting for review (paged). Nothing is applied except by the buttons here
   // or in the dialog.
   import { m } from "../lib/paraglide/messages.js";
+  import JobProgress from "./JobProgress.svelte";
+  import HintNotice from "./HintNotice.svelte";
   import { api, coverUrl, type RetouchProposal, type RetouchStatus } from "../lib/api";
   import { covers } from "../lib/covers.svelte";
   import { number } from "../lib/format";
@@ -154,7 +156,7 @@
   {:else}
     <p class="muted">{m.retouch_intro()}</p>
     {#if !status.enabled}
-      <p class="note">{m.retouch_off_hint()}</p>
+      <HintNotice title={m.retouch_off_title()}>{m.retouch_off_hint()}</HintNotice>
       <div class="row">
         <button type="button" class="btn btn-secondary" onclick={() => (guide = true)}>{m.retouch_guide_open()}</button>
       </div>
@@ -168,13 +170,7 @@
       </p>
       {#if status.running}
         {@const pr = status.progress}
-        <div class="progress" role="progressbar" aria-label={m.retouch_section()} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pr.queued ? Math.round((pr.processed / pr.queued) * 100) : 0}>
-          <span style:width={`${pr.queued ? Math.min(100, (pr.processed / pr.queued) * 100) : 0}%`}></span>
-        </div>
-        <p class="muted num" role="status">
-          {m.retouch_running({ done: number(pr.processed, prefs.locale), total: number(pr.queued, prefs.locale) })}
-          {#if pr.current}<br />{pr.current}{/if}
-        </p>
+        <JobProgress label={m.retouch_running()} done={pr.processed} total={pr.queued} current={pr.current ?? ""} />
       {:else}
         {#if status.counts.pending > 0}<p class="muted num">{m.retouch_pending({ count: number(status.counts.pending, prefs.locale) })}</p>{/if}
         {#if status.progress.finishedAt}<p class="muted">{m.retouch_last({ date: dateFmt.format(new Date(status.progress.finishedAt)) })}</p>{/if}
@@ -288,19 +284,6 @@
   }
   .dot.on {
     background: var(--fj-block);
-  }
-  .progress {
-    height: 8px;
-    border-radius: 4px;
-    background: var(--fj-track);
-    overflow: hidden;
-  }
-  .progress span {
-    display: block;
-    height: 100%;
-    border-radius: 4px;
-    background: var(--fj-block);
-    transition: width 0.4s ease;
   }
   .btn-quiet {
     background: transparent;
