@@ -734,7 +734,12 @@ export interface User {
   playlistBlend: number;
   /** Load new music for the mixes automatically; only has an effect where RequestsInfo.autoFetch is true. */
   discoveryFetch: boolean;
+  /** Revision of the profile picture, part of its URL; 0 when there is none. */
+  avatarRev: number;
 }
+
+/** Where the profile picture of someone with `avatarRev > 0` is. */
+export const avatarUrl = (u: { id: number; avatarRev: number }) => `/api/users/${u.id}/avatar?v=${u.avatarRev}`;
 
 export interface AuthStatus {
   setupRequired: boolean;
@@ -1318,12 +1323,13 @@ export function setUnauthorizedHandler(fn: () => void) {
 }
 
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  // Uploads go as they are: a form sets its Content-Type with the boundary, a file (Blob) has its type.
+  const raw = body instanceof FormData || body instanceof Blob;
   const res = await fetch(path, {
     method,
     signal,
-    // A form (file upload) sets its own Content-Type with the boundary.
-    headers: { Accept: "application/json", ...(body !== undefined && !(body instanceof FormData) ? { "Content-Type": "application/json" } : {}) },
-    body: body === undefined || body instanceof FormData ? (body as FormData | undefined) : JSON.stringify(body),
+    headers: { Accept: "application/json", ...(body !== undefined && !raw ? { "Content-Type": "application/json" } : {}) },
+    body: body === undefined || raw ? (body as FormData | Blob | undefined) : JSON.stringify(body),
   });
   if (!res.ok) {
     let message = `${res.status} ${path}`;
@@ -1613,6 +1619,8 @@ export const api = {
   login: (username: string, password: string) => request<User>("POST", "/api/auth/login", { username, password }),
   logout: () => request<void>("POST", "/api/auth/logout"),
   updateMe: (displayName: string) => request<User>("PATCH", "/api/me", { displayName }),
+  setAvatar: (image: Blob) => request<User>("PUT", "/api/me/avatar", image),
+  deleteAvatar: () => request<User>("DELETE", "/api/me/avatar"),
   changePassword: (current: string, next: string) =>
     request<void>("POST", "/api/me/password", { current, new: next }),
   appPasswords: () => get<{ items: AppPassword[]; max: number }>("/api/me/app-passwords"),
