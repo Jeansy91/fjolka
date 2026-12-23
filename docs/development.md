@@ -674,5 +674,10 @@ areas is a type error (`npm run check`).
 
 ## Translations
 
-UI strings live in `web/messages/en.json` and `web/messages/de.json`. Add every new key to
-both files. Paraglide compiles them to typed functions (`m.key()`) during the build.
+UI strings live in `web/messages/{locale}/<area>.json` (`en`, `de`; areas such as `player`,
+`playlists`, `downloads`). Add every new key to the file of its area in both languages.
+Paraglide compiles them to typed functions (`m.key()`) during the build.
+
+A new area needs both files and a line in the `pathPattern` list of
+`web/project.inlang/settings.json`. `npm test` checks that list, that no key appears twice
+and that both languages have the same keys in each file.
