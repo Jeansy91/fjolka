@@ -3,6 +3,7 @@
   // library. Reading always happens; creating missing files is opt-in.
   import Select from "./Select.svelte";
   import Switch from "./Switch.svelte";
+  import JobProgress from "./JobProgress.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type ArtistFilesStatus } from "../lib/api";
   import { number } from "../lib/format";
@@ -138,9 +139,7 @@
     {/if}
 
     {#if status.running}
-      <p class="muted num" role="status">
-        {status.total > 0 ? m.af_running({ done: n(status.processed), total: n(status.total) }) : m.af_starting()}
-      </p>
+      <JobProgress label={m.af_running()} done={status.processed} total={status.total} />
     {:else if status.finishedAt}
       <p class="muted">{m.af_last({ date: dateFmt.format(new Date(status.finishedAt)) })}</p>
     {:else}
