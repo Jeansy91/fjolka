@@ -15,7 +15,7 @@
 | `internal/coverfile` | Finds and reads the image the cover endpoint serves for an album (shared by retouch and cover check) |
 | `internal/covercheck` | Cover check job: image heuristics (borders, skew, resolution, upscaling, JPEG quality), review queue |
 | `internal/artistinfo` | Artist biographies and photos: Wikidata, Wikipedia, fanart.tv, the job |
-| `internal/listenbrainz` | ListenBrainz client: similar artists (labs API), top recordings (rate limit, retries) |
+| `internal/listenbrainz` | ListenBrainz client: similar artists (labs API), play counts of recordings (rate limit, retries) |
 | `internal/lastfm` | Last.fm client: similar artists and tracks (needs an API key) |
 | `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
 | `internal/discovery` | Radio engine: candidates, scoring by discovery range, sequencing, reasons; radio stations; daily mixes; fresh finds |
@@ -92,7 +92,7 @@ cd web && npm install && npm run dev
 | `FJOLKA_IMPORT_MAX_UPLOAD` | `200M` | Largest export (YouTube Takeout ZIP) a person may upload to the playlist import |
 | `FJOLKA_WIKIDATA_URL` | `https://www.wikidata.org` | Wikidata, for artist information (follows `FJOLKA_METADATA_ONLINE`) |
 | `FJOLKA_WIKIPEDIA_URL` | `https://{lang}.wikipedia.org` | Wikipedia; `{lang}` becomes `de` or `en` |
-| `FJOLKA_LISTENBRAINZ_URL` | `https://api.listenbrainz.org` | ListenBrainz API (top recordings; follows `FJOLKA_METADATA_ONLINE`) |
+| `FJOLKA_LISTENBRAINZ_URL` | `https://api.listenbrainz.org` | ListenBrainz API (play counts of recordings; follows `FJOLKA_METADATA_ONLINE`) |
 | `FJOLKA_LISTENBRAINZ_LABS_URL` | `https://labs.api.listenbrainz.org` | ListenBrainz labs API (similar artists) |
 | `FJOLKA_LISTENBRAINZ_TOKEN` | unset | Optional ListenBrainz user token, sent as `Authorization: Token <t>` |
 | `FJOLKA_LASTFM_URL` | `https://ws.audioscrobbler.com/2.0/` | Last.fm API |
@@ -506,11 +506,14 @@ MBID) and `artists.similarity_checked_at`. Rows of one source are replaced as a 
 
 **Job.** Runs 3 minutes after start, every 6 hours and from Settings → Library → Discovery. For every
 library artist (not "Various Artists") that is due, i.e. never checked or not for 30 days, never
-checked first: ListenBrainz similar artists and top recordings (artists with a MusicBrainz ID),
-Last.fm `artist.getSimilar` (with a key; by MBID, falling back to the name). Then Last.fm
+checked first: ListenBrainz similar artists (artists with a MusicBrainz ID) and the play counts of
+their recordings in the library (those with a recording MBID; no token needed), Last.fm
+`artist.getSimilar` (with a key; by MBID, falling back to the name). Then Last.fm
 `track.getSimilar` for up to 200 tracks per run that someone played at least 3 times (skips don't
 count) or liked, matched to library tracks by recording MBID or folded artist and title. A failed
-request leaves the old rows and the artist due; five failures in a row stop the online part. With
+request leaves the old rows and the artist due; five failures in a row stop the online part. One
+exception: if ListenBrainz refuses the play counts with 401 or 403, the similar artists are stored
+all the same, one warning is logged and play counts are skipped for the rest of the run. With
 `FJOLKA_METADATA_ONLINE=false` only the local source runs.
 
 **ListenBrainz parsing.** The labs answer is not documented and was not checked against the live

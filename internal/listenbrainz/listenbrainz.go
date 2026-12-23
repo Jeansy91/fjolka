@@ -1,5 +1,5 @@
 // Package listenbrainz is a small client for ListenBrainz: similar artists
-// from the labs API and the most played recordings of an artist.
+// from the labs API and the play counts of recordings.
 //
 // Requests are paced (one per second by default) and retried with a back-off
 // when the server answers 429 or a 5xx error; X-RateLimit-Reset-In is
@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,6 +41,8 @@ var (
 	ErrNotFound = errors.New("listenbrainz: not found")
 	// ErrUnavailable means the server stayed busy or failed after all retries.
 	ErrUnavailable = errors.New("listenbrainz: server unavailable")
+	// ErrUnauthorized means the server wants a (valid) token: 401 or 403.
+	ErrUnauthorized = errors.New("listenbrainz: unauthorized")
 )
 
 // Options configure a Client.
@@ -127,7 +130,7 @@ var mbidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 // ID, best first. An unknown artist gives an empty list.
 func (c *Client) SimilarArtists(ctx context.Context, artistMBID string) ([]SimilarArtist, error) {
 	q := url.Values{"artist_mbids": {artistMBID}, "algorithm": {SimilarAlgorithm}}
-	body, err := c.get(ctx, c.labs+"/similar-artists/json?"+q.Encode())
+	body, err := c.request(ctx, http.MethodGet, c.labs+"/similar-artists/json?"+q.Encode(), nil)
 	if errors.Is(err, ErrNotFound) {
 		return nil, nil
 	}
@@ -237,49 +240,73 @@ func number(raw json.RawMessage) float64 {
 	return f
 }
 
-// Recording is a much played recording of an artist.
+// Recording is how often a recording was played.
 type Recording struct {
-	MBID        string `json:"recording_mbid"`
-	Name        string `json:"recording_name"`
-	ReleaseMBID string `json:"release_mbid"`
-	ReleaseName string `json:"release_name"`
-	ArtistName  string `json:"artist_name"`
-	// Length is in milliseconds, 0 if unknown.
-	Length int64 `json:"length"`
+	MBID string
 	// Listens counts all plays, Listeners the people who played it.
-	Listens   int64 `json:"total_listen_count"`
-	Listeners int64 `json:"total_user_count"`
+	Listens   int64
+	Listeners int64
 }
 
-// TopRecordingsForArtist returns the most played recordings of the artist,
-// most played first. An unknown artist gives an empty list.
-func (c *Client) TopRecordingsForArtist(ctx context.Context, artistMBID string) ([]Recording, error) {
-	body, err := c.get(ctx, c.base+"/1/popularity/top-recordings-for-artist/"+url.PathEscape(artistMBID))
-	if errors.Is(err, ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
+// popularityBatch is the most recordings asked about in one request.
+const popularityBatch = 500
+
+// RecordingPopularity returns the play counts of the recordings with these
+// MusicBrainz IDs. Recordings ListenBrainz knows nothing about are left out.
+func (c *Client) RecordingPopularity(ctx context.Context, mbids []string) ([]Recording, error) {
 	var out []Recording
-	if b := bytes.TrimSpace(body); len(b) > 0 {
-		if err := json.Unmarshal(b, &out); err != nil {
+	for batch := range slices.Chunk(mbids, popularityBatch) {
+		req, err := json.Marshal(map[string][]string{"recording_mbids": batch})
+		if err != nil {
+			return nil, err
+		}
+		body, err := c.request(ctx, http.MethodPost, c.base+"/1/popularity/recording", req)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		b := bytes.TrimSpace(body)
+		if len(b) == 0 {
+			continue
+		}
+		var rows []struct {
+			MBID      string `json:"recording_mbid"`
+			Listens   *int64 `json:"total_listen_count"`
+			Listeners *int64 `json:"total_user_count"`
+		}
+		if err := json.Unmarshal(b, &rows); err != nil {
 			return nil, fmt.Errorf("listenbrainz: decode answer: %w", err)
+		}
+		for _, r := range rows {
+			if r.Listens != nil && r.Listeners != nil {
+				out = append(out, Recording{MBID: r.MBID, Listens: *r.Listens, Listeners: *r.Listeners})
+			}
 		}
 	}
 	return out, nil
 }
 
-// get fetches u and returns the body. 404 is ErrNotFound; 204 an empty body.
-func (c *Client) get(ctx context.Context, u string) ([]byte, error) {
+// request sends one request, with payload as a JSON body unless it is nil,
+// and returns the body of the answer. 404 is ErrNotFound; 204 an empty body.
+// It retries, so it must only be used for requests that change nothing.
+func (c *Client) request(ctx context.Context, method, u string, payload []byte) ([]byte, error) {
 	wait := c.backoff
 	for attempt := 0; ; attempt++ {
 		if err := c.pace(ctx); err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		var rd io.Reader
+		if payload != nil {
+			rd = bytes.NewReader(payload) // a fresh one for every attempt
+		}
+		req, err := http.NewRequestWithContext(ctx, method, u, rd)
 		if err != nil {
 			return nil, err
+		}
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
 		}
 		req.Header.Set("User-Agent", c.ua)
 		req.Header.Set("Accept", "application/json")
@@ -306,7 +333,7 @@ func (c *Client) get(ctx context.Context, u string) ([]byte, error) {
 		}
 		retry := status == http.StatusTooManyRequests || status >= 500 || status == http.StatusOK
 		if !retry {
-			return nil, fmt.Errorf("listenbrainz: %s", res.Status)
+			return nil, c.statusError(req.URL, res, body)
 		}
 		if attempt >= c.retries {
 			return nil, fmt.Errorf("%w: %s", ErrUnavailable, res.Status)
@@ -322,6 +349,34 @@ func (c *Client) get(ctx context.Context, u string) ([]byte, error) {
 			return nil, ctx.Err()
 		}
 	}
+}
+
+// maxErrorMessage is how much of the server's error message is kept.
+const maxErrorMessage = 200
+
+// statusError describes a refused request: host and path (never the query or
+// the token) and the server's "error" message, if the body has one.
+func (c *Client) statusError(u *url.URL, res *http.Response, body []byte) error {
+	detail := u.Host + u.EscapedPath() + ": " + res.Status
+	var answer struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &answer) == nil {
+		msg := strings.TrimSpace(answer.Error)
+		if c.token != "" {
+			msg = strings.ReplaceAll(msg, c.token, "***")
+		}
+		if r := []rune(msg); len(r) > maxErrorMessage {
+			msg = string(r[:maxErrorMessage]) + "..."
+		}
+		if msg != "" {
+			detail += ": " + msg
+		}
+	}
+	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		return fmt.Errorf("%w: %s", ErrUnauthorized, detail)
+	}
+	return fmt.Errorf("listenbrainz: %s", detail)
 }
 
 // retryHint reads X-RateLimit-Reset-In (seconds until the limit resets) or
