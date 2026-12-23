@@ -52,6 +52,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The setup guides in the app show commands, environment variables and image names as inline code that no longer breaks in the middle of an option such as `--profile`.
 - **Upgrades never lose tracks.** A better copy with fewer tracks than the album in the library is refused, also when chosen by hand. The import prefers the MusicBrainz release the library has, and the search skips postings that are too small for the album.
 - On the album page, the "Look for upgrade" button stays in place while a better release is searched: it keeps its size, shows "Finding upgrade" with a softly pulsing dot and no longer turns into loose text. On phones the row no longer runs past the edge of the screen.
+- **Clearer progress in Administration.** Every background job under Administration (library scan, matching, artist info, cover search, downscaling and check, discovery, retouch, artist folders, library cleanup) now shows a pulse, a progress bar, "done of total" and, set apart, what it is working on right now. Missing API keys (fanart.tv, Last.fm) and the retouch service show a short notice that says what you gain and where to set it up.
 - Artist names in the release cards (release radar, weekly discovery, search) are links: to the artist in the library, or to the MusicBrainz discography when the artist isn't there yet. Albums in the API carry an optional `artistLibraryId`.
 
 ### Fixed

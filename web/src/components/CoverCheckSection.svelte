@@ -3,6 +3,7 @@
   // job only flags; every change is made here by an explicit action.
   import Select from "./Select.svelte";
   import { m } from "../lib/paraglide/messages.js";
+  import JobProgress from "./JobProgress.svelte";
   import { api, coverSrcset, coverUrl, type CoverCheckQuery, type CoverCheckStatus, type CoverFlag, type CoverIssue, type CoverIssueCode } from "../lib/api";
   import { covers } from "../lib/covers.svelte";
   import { number } from "../lib/format";
@@ -224,7 +225,6 @@
   const canRetouch = (f: CoverFlag) => f.issues.some((i) => i.code === "parental_advisory") || !!status?.paDetection;
 
   const unchecked = $derived(status !== null && !status.running && status.counts.flagged + status.counts.ignored + status.counts.ok + status.counts.failed === 0);
-  const pct = $derived(status && status.progress.queued ? Math.min(100, Math.round((status.progress.processed / status.progress.queued) * 100)) : 0);
   const chips = $derived(CODES.filter((c) => (status?.issues[c] ?? 0) > 0 || c === issue));
   const emptyText = $derived(tab === "ignored" ? m.cc_empty_ignored() : tab === "failed" ? m.cc_empty_failed() : unchecked ? m.cc_empty_unchecked() : m.cc_empty_clean());
 </script>
@@ -242,12 +242,7 @@
 
     {#if status.running}
       {@const pr = status.progress}
-      <div class="progress" role="progressbar" aria-label={m.covercheck_section()} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-        <span style:width={`${pct}%`}></span>
-      </div>
-      <p class="muted num" role="status">
-        {m.cc_running({ done: n(pr.processed), total: n(pr.queued) })}{#if pr.current} · {pr.current}{/if}
-      </p>
+      <JobProgress label={m.cc_running()} done={pr.processed} total={pr.queued} current={pr.current ?? ""} />
     {:else if status.progress.finishedAt}
       <p class="muted">{m.cc_last({ date: dateFmt.format(new Date(status.progress.finishedAt)) })}</p>
     {:else}
@@ -414,19 +409,6 @@
   .stats strong {
     font-size: 28px;
     letter-spacing: -0.02em;
-  }
-  .progress {
-    height: 8px;
-    border-radius: 4px;
-    background: var(--fj-track);
-    overflow: hidden;
-  }
-  .progress span {
-    display: block;
-    height: 100%;
-    border-radius: 4px;
-    background: var(--fj-block);
-    transition: width 0.4s ease;
   }
   .controls {
     display: flex;
