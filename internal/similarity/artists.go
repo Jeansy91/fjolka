@@ -2,12 +2,16 @@ package similarity
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jeansy91/fjolka/internal/listenbrainz"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
 
@@ -113,7 +117,10 @@ func finishEdges(list []edge, self artistRow, limit int) []edge {
 // processArtist asks the online sources about one artist and stores the
 // answers. Nothing is stored when a request fails, so the artist stays due.
 // "Nothing known" is an answer: the old rows of that source go away.
-func (s *Service) processArtist(ctx context.Context, a artistRow, lfKey string) error {
+//
+// The exception is play counts ListenBrainz refuses without a token: the rest
+// is stored, and noPop is set so the run doesn't ask for them again.
+func (s *Service) processArtist(ctx context.Context, a artistRow, lfKey string, noPop *bool) error {
 	bySource := map[string][]edge{}
 	var pop []popular
 	if s.lb != nil && a.mbid != "" {
@@ -129,16 +136,14 @@ func (s *Service) processArtist(ctx context.Context, a artistRow, lfKey string) 
 		}
 		bySource[SourceListenBrainz] = finishEdges(list, a, 50)
 
-		recs, err := s.lb.TopRecordingsForArtist(ctx, a.mbid)
-		if err != nil {
-			return err
-		}
-		seen := map[string]bool{}
-		for _, r := range recs {
-			id := strings.ToLower(r.MBID)
-			if mbidRe.MatchString(id) && !seen[id] {
-				seen[id] = true
-				pop = append(pop, popular{mbid: id, listeners: r.Listeners, listens: r.Listens})
+		if !*noPop {
+			pop, err = s.popularity(ctx, a.id)
+			switch {
+			case errors.Is(err, listenbrainz.ErrUnauthorized):
+				*noPop = true
+				s.log.Warn("ListenBrainz refused the play counts, skipping them for this run", "err", err)
+			case err != nil:
+				return err
 			}
 		}
 	}
@@ -162,6 +167,33 @@ type popular struct {
 	mbid      string
 	listeners int64
 	listens   int64
+}
+
+// popularity asks ListenBrainz for the play counts of the artist's recordings
+// in the library.
+func (s *Service) popularity(ctx context.Context, artistID int64) ([]popular, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT mbid::text FROM tracks WHERE artist_id = $1 AND mbid IS NOT NULL ORDER BY 1`, artistID)
+	if err != nil {
+		return nil, err
+	}
+	mbids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	recs, err := s.lb.RecordingPopularity(ctx, mbids)
+	if err != nil {
+		return nil, err
+	}
+	var out []popular
+	seen := map[string]bool{}
+	for _, r := range recs {
+		id := strings.ToLower(r.MBID)
+		if mbidRe.MatchString(id) && !seen[id] {
+			seen[id] = true
+			out = append(out, popular{mbid: id, listeners: r.Listeners, listens: r.Listens})
+		}
+	}
+	return out, nil
 }
 
 // resolveSQL finds the library artist for an edge: by MusicBrainz ID first,
