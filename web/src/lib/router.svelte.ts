@@ -1,8 +1,10 @@
 // A tiny History API router. Fjolka has few routes, so a dependency
 // would cost more than it saves.
 
-export type SettingsSection = "profile" | "appearance" | "playback" | "password" | "apps" | "library" | "covers" | "cleanup" | "requests" | "downloads" | "people" | "spotify";
-const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "password", "apps", "library", "covers", "cleanup", "requests", "downloads", "people", "spotify"];
+export type SettingsSection = "profile" | "appearance" | "playback" | "password" | "apps" | "spotify";
+const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "password", "apps", "spotify"];
+export type AdminSection = "library" | "covers" | "cleanup" | "requests" | "downloads" | "people";
+const adminSections: AdminSection[] = ["library", "covers", "cleanup", "requests", "downloads", "people"];
 export type LibraryTab = "albums" | "artists" | "liked" | "history";
 const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history"];
 
@@ -34,6 +36,7 @@ export type Route =
   | { name: "requests"; q: string; tab: RequestsTab }
   | { name: "requestArtist"; mbid: string }
   | { name: "settings"; section: SettingsSection }
+  | { name: "admin"; section: AdminSection }
   | { name: "notfound" };
 
 function parse(url: URL): Route {
@@ -88,16 +91,34 @@ function parse(url: URL): Route {
         name: "settings",
         section: settingsSections.includes(parts[1] as SettingsSection) ? (parts[1] as SettingsSection) : "profile",
       };
+    case "admin":
+      return {
+        name: "admin",
+        section: adminSections.includes(parts[1] as AdminSection) ? (parts[1] as AdminSection) : "library",
+      };
     default:
       return { name: "notfound" };
   }
 }
 
+/** The admin sections used to be part of the settings: old links lead to /admin/…. */
+function moved(path: string): string {
+  const old = /^\/settings\/([a-z]+)(?=\/|\?|#|$)/.exec(path);
+  return old && adminSections.includes(old[1] as AdminSection) ? `/admin/${old[1]}${path.slice(old[0].length)}` : path;
+}
+
+/** The route of the address bar; an old address is replaced there, without a new history entry. */
+function current(): Route {
+  const path = location.pathname + location.search + location.hash;
+  if (moved(path) !== path) history.replaceState(history.state, "", moved(path));
+  return parse(new URL(location.href));
+}
+
 class Router {
-  route = $state<Route>(parse(new URL(location.href)));
+  route = $state<Route>(current());
 
   constructor() {
-    addEventListener("popstate", () => (this.route = parse(new URL(location.href))));
+    addEventListener("popstate", () => (this.route = current()));
     // Intercept same-origin link clicks so navigation stays client-side
     // and the player keeps playing.
     document.addEventListener("click", (e) => {
@@ -112,6 +133,7 @@ class Router {
   }
 
   go(path: string, replace = false) {
+    path = moved(path);
     if (path === location.pathname + location.search) return;
     if (replace) history.replaceState(null, "", path);
     else history.pushState(null, "", path);

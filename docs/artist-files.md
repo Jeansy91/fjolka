@@ -51,7 +51,7 @@ also after Jellyfin saved the file again.
 
 ## What is written
 
-Writing is **off** until an admin switches it on, because it puts files into your music folder.
+Writing is **off** until an admin switches it on under Administration, Library, because it puts files into your music folder.
 The language of the biographies (German or English) is chosen with it.
 
 Only missing files are created. **Fjolka never changes or replaces a file**, whoever made it.
@@ -78,7 +78,7 @@ may write there:
 ```
 
 While the folder is read-only, the status says so and nothing is written. If only single
-artist folders belong to someone else (common on a NAS), Settings says how many files could not
+artist folders belong to someone else (common on a NAS), Administration, Library says how many files could not
 be created, and the log names the first one.
 
 ## Jellyfin and Kodi
