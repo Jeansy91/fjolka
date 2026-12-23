@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - CI builds and tests the retouch image on every pull request and scans it with Trivy.
 - Image builds in CI fetch current system packages at least once a day. The build cache used to keep old Alpine and Debian packages, so security fixes did not reach the images until the base image changed.
 - The setup guides in Settings show commands, environment variables and image names as inline code that no longer breaks in the middle of an option such as `--profile`.
+- On the album page, the "Look for upgrade" button stays in place while a better release is searched: it keeps its size, shows "Finding upgrade" with a softly pulsing dot and no longer turns into loose text. On phones the row no longer runs past the edge of the screen.
 
 ### Fixed
 
