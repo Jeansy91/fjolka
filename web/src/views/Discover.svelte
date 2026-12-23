@@ -154,7 +154,7 @@
             <p class="muted">{m.mixes_empty_body()}</p>
           </div>
         {:else}
-          <div class="mix-row" class:busy={mixesBusy} {@attach mixScroll.attach}>
+          <div class="mix-row fade-row bleeds" class:busy={mixesBusy} {@attach mixScroll.attach}>
             {#each mixes as mix (mix.id)}
               <MixCard {mix} busy={playingMix !== null} onplay={() => playMix(mix)} />
             {/each}
@@ -277,8 +277,11 @@
     /* Room for focus rings, and a little air above the scrollbar. */
     padding: 5px 5px 10px;
     margin: -5px;
-    scroll-padding-inline: 5px;
-    transition: opacity 0.2s;
+    scroll-padding-inline: var(--fj-fade-width);
+    transition:
+      opacity 0.2s,
+      --fj-fade-start 0.2s,
+      --fj-fade-end 0.2s;
   }
   .mix-row > :global(*) {
     flex: 0 0 188px;

@@ -22,7 +22,7 @@
   </div>
 </div>
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<ul class="row" tabindex="0" aria-label={title} {@attach scroll.attach}>
+<ul class="row fade-row bleeds" tabindex="0" aria-label={title} {@attach scroll.attach}>
   {#each albums as album (album.id)}
     <li><AlbumCard {album} /></li>
   {/each}
@@ -60,8 +60,10 @@
   }
   .row {
     list-style: none;
-    margin: 0;
-    padding: 0;
+    /* Room for the focus rings of the cards. */
+    margin: -5px;
+    padding: 5px;
+    scroll-padding-inline: var(--fj-fade-width);
     display: flex;
     gap: 16px;
     overflow-x: auto;
