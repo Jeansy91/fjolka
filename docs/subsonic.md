@@ -79,7 +79,7 @@ new ones or put the old key back.
 | `getAlbumList`, `getAlbumList2` | supported, see below |
 | `getRandomSongs`, `getSongsByGenre`, `getGenres` | supported |
 | `getArtistInfo`, `getArtistInfo2`, `getAlbumInfo`, `getAlbumInfo2` | supported |
-| `stream`, `download`, `getCoverArt`, `getAvatar` | supported (`getAvatar` always answers 404) |
+| `stream`, `download`, `getCoverArt`, `getAvatar` | supported (`getAvatar` serves the profile picture of `username`, to anyone signed in; error 70 with HTTP 404 without one) |
 | `search3`, `search2`, `search` | supported, see below (`search` is the deprecated one and finds songs only) |
 | `star`, `unstar`, `getStarred`, `getStarred2`, `setRating` | supported |
 | `scrobble`, `getNowPlaying` | supported |

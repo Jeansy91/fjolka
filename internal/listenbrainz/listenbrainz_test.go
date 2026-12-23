@@ -2,9 +2,14 @@ package listenbrainz
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -106,39 +111,114 @@ func TestSimilarArtistsEmptyAndUnknown(t *testing.T) {
 	}
 }
 
-func TestTopRecordings(t *testing.T) {
-	var path, auth string
+func TestRecordingPopularity(t *testing.T) {
+	var method, path, auth, ctype, body string
 	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
-		path, auth = r.URL.Path, r.Header.Get("Authorization")
-		_, _ = w.Write([]byte(`[{"artist_mbids":["` + seed + `"],"artist_name":"Björk","recording_mbid":"` + other + `",
-			"recording_name":"Army of Me","release_mbid":"` + third + `","release_name":"Post","length":234000,
-			"total_listen_count":123456,"total_user_count":7890,
-			"artists":[{"artist_credit_name":"Björk","artist_mbid":"` + seed + `","join_phrase":""}],
-			"release_color":{"blue":120,"green":80,"red":200},"tags":["art pop","electronic"]},
-			{"artist_mbids":["` + seed + `"],"recording_mbid":"` + third + `","recording_name":"Hyperballad","release_color":null,"tags":[],
-			"total_listen_count":99,"total_user_count":9}]`))
+		b, _ := io.ReadAll(r.Body)
+		method, path, auth, ctype, body = r.Method, r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("Content-Type"), string(b)
+		_, _ = w.Write([]byte(`[{"recording_mbid":"` + other + `","total_listen_count":3272,"total_user_count":788},
+			{"recording_mbid":"` + third + `","total_listen_count":null,"total_user_count":null}]`))
 	})
-	c.token = "secret"
-	got, err := c.TopRecordingsForArtist(context.Background(), seed)
+	got, err := c.RecordingPopularity(context.Background(), []string{other, third})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if path != "/1/popularity/top-recordings-for-artist/"+seed || auth != "Token secret" {
-		t.Errorf("request: %s %q", path, auth)
+	if method != http.MethodPost || path != "/1/popularity/recording" || auth != "" || ctype != "application/json" {
+		t.Errorf("request: %s %s %q %q", method, path, auth, ctype)
 	}
-	if len(got) != 2 || got[1].Name != "Hyperballad" || got[0].MBID != other || got[0].Name != "Army of Me" || got[0].Listens != 123456 || got[0].Listeners != 7890 || got[0].Length != 234000 {
+	if want := `{"recording_mbids":["` + other + `","` + third + `"]}`; body != want {
+		t.Errorf("body %s", body)
+	}
+	if len(got) != 1 || got[0] != (Recording{MBID: other, Listens: 3272, Listeners: 788}) {
 		t.Errorf("got %+v", got)
 	}
 
+	c.token = "secret"
+	if _, err := c.RecordingPopularity(context.Background(), []string{other}); err != nil || auth != "Token secret" {
+		t.Errorf("with token: %q %v", auth, err)
+	}
+
 	c = newClient(t, func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
-	if got, err := c.TopRecordingsForArtist(context.Background(), seed); err != nil || len(got) != 0 {
-		t.Errorf("unknown artist: %v %v", got, err)
+	if got, err := c.RecordingPopularity(context.Background(), []string{other}); err != nil || len(got) != 0 {
+		t.Errorf("not found: %v %v", got, err)
+	}
+}
+
+func TestRecordingPopularityBatches(t *testing.T) {
+	var sizes []int
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			MBIDs []string `json:"recording_mbids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		sizes = append(sizes, len(req.MBIDs))
+		_, _ = fmt.Fprintf(w, `[{"recording_mbid":%q,"total_listen_count":1,"total_user_count":1}]`, req.MBIDs[0])
+	})
+	if got, err := c.RecordingPopularity(context.Background(), nil); err != nil || len(got) != 0 || len(sizes) != 0 {
+		t.Errorf("empty input: %v %v after %d requests", got, err, len(sizes))
+	}
+	mbids := make([]string, 1001)
+	for i := range mbids {
+		mbids[i] = fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+	}
+	got, err := c.RecordingPopularity(context.Background(), mbids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sizes, []int{500, 500, 1}) || len(got) != 3 || got[1].MBID != mbids[500] || got[2].MBID != mbids[1000] {
+		t.Errorf("batches %v, got %+v", sizes, got)
+	}
+}
+
+func TestErrorText(t *testing.T) {
+	long := strings.Repeat("x", 500)
+	for name, tc := range map[string]struct {
+		status       int
+		body, want   string
+		unauthorized bool
+	}{
+		"unauthorized": {401, `{"code":401,"error":"you need to provide an Auth token for this endpoint"}`, "you need to provide an Auth token", true},
+		"forbidden":    {403, `<html>`, "403 Forbidden", true},
+		"bad request":  {400, `{"error":"bad MBID"}`, "bad MBID", false},
+		"long":         {400, `{"error":"` + long + `"}`, long[:maxErrorMessage] + "...", false},
+		"echoed token": {401, `{"error":"invalid token secret"}`, "invalid token ***", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			c.token = "secret"
+			_, err := c.RecordingPopularity(context.Background(), []string{other})
+			if err == nil || errors.Is(err, ErrUnauthorized) != tc.unauthorized {
+				t.Fatalf("got %v", err)
+			}
+			msg := err.Error()
+			host := strings.TrimPrefix(c.base, "http://")
+			if !strings.Contains(msg, host+"/1/popularity/recording") || !strings.Contains(msg, tc.want) ||
+				strings.Contains(msg, "secret") || strings.Contains(msg, long[:maxErrorMessage+1]) {
+				t.Errorf("message: %s", msg)
+			}
+		})
+	}
+
+	// The query is left out.
+	c := newClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
+	_, err := c.SimilarArtists(context.Background(), seed)
+	if !errors.Is(err, ErrUnauthorized) || !strings.Contains(err.Error(), "/labs/similar-artists/json") || strings.Contains(err.Error(), seed) {
+		t.Errorf("similar artists: %v", err)
 	}
 }
 
 func TestRetryAndErrors(t *testing.T) {
 	var n atomic.Int32
-	c := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
+	var bodies []string
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(body))
 		switch n.Add(1) {
 		case 1:
 			w.Header().Set("X-RateLimit-Reset-In", "0")
@@ -149,20 +229,24 @@ func TestRetryAndErrors(t *testing.T) {
 			_, _ = w.Write([]byte(`[]`))
 		}
 	})
-	if _, err := c.TopRecordingsForArtist(context.Background(), seed); err != nil || n.Load() != 3 {
+	if _, err := c.RecordingPopularity(context.Background(), []string{other}); err != nil || n.Load() != 3 {
 		t.Errorf("retries: %v after %d requests", err, n.Load())
+	}
+	want := `{"recording_mbids":["` + other + `"]}`
+	if !slices.Equal(bodies, []string{want, want, want}) {
+		t.Errorf("bodies: %q", bodies)
 	}
 
 	n.Store(0)
 	c = newClient(t, func(w http.ResponseWriter, _ *http.Request) { n.Add(1); w.WriteHeader(http.StatusServiceUnavailable) })
 	c.retries = 2
-	if _, err := c.TopRecordingsForArtist(context.Background(), seed); !errors.Is(err, ErrUnavailable) || n.Load() != 3 {
+	if _, err := c.RecordingPopularity(context.Background(), []string{other}); !errors.Is(err, ErrUnavailable) || n.Load() != 3 {
 		t.Errorf("exhausted: %v after %d requests", err, n.Load())
 	}
 
 	n.Store(0)
 	c = newClient(t, func(w http.ResponseWriter, _ *http.Request) { n.Add(1); w.WriteHeader(http.StatusBadRequest) })
-	if _, err := c.TopRecordingsForArtist(context.Background(), seed); err == nil || errors.Is(err, ErrUnavailable) || n.Load() != 1 {
+	if _, err := c.RecordingPopularity(context.Background(), []string{other}); err == nil || errors.Is(err, ErrUnavailable) || n.Load() != 1 {
 		t.Errorf("bad request: %v after %d requests", err, n.Load())
 	}
 }
@@ -198,5 +282,5 @@ func TestNoTokenNoHeader(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`[]`))
 	})
-	_, _ = c.TopRecordingsForArtist(context.Background(), seed)
+	_, _ = c.RecordingPopularity(context.Background(), []string{other})
 }

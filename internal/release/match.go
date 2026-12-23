@@ -25,6 +25,12 @@ type Wanted struct {
 	Live        bool
 	// Minutes is the playing time when known (0 = use a typical length for Kind).
 	Minutes int
+	// AtLeast: a release may well be longer than Minutes (the album in the
+	// library may be incomplete), only too small ones are wrong.
+	AtLeast bool
+	// Editions are the edition words (see EditionWords) of the album in the
+	// library an upgrade replaces; a release naming one scores EditionBonus.
+	Editions []string
 }
 
 // Candidate is a release an indexer found.
@@ -168,6 +174,10 @@ const CleanPenalty = 10000
 // otherwise equal release, not enough to beat a better format.
 const ExplicitBonus = 40
 
+// EditionBonus is added once for a release naming an edition word of the album
+// it upgrades.
+const EditionBonus = 60
+
 func score(w Wanted, c Candidate, p Profile, in Info, rank int, m titleMatch, toks string) int {
 	s := 0
 	if rank >= 0 {
@@ -208,6 +218,12 @@ func score(w Wanted, c Candidate, p Profile, in Info, rank int, m titleMatch, to
 		if hasPhrase(toks, pw) && n < 3 {
 			s += 100
 			n++
+		}
+	}
+	for _, ed := range w.Editions {
+		if hasPhrase(toks, ed) {
+			s += EditionBonus
+			break
 		}
 	}
 	switch in.Source {
@@ -265,7 +281,11 @@ func sizeBounds(format string, w Wanted) (lo, hi int64) {
 		minM, maxM = 10, 240
 	}
 	if w.Minutes > 0 {
-		minM, maxM = 0.7*float64(w.Minutes), 2*float64(w.Minutes)
+		upper := 2 * float64(w.Minutes)
+		if w.AtLeast {
+			upper = max(upper, maxM)
+		}
+		minM, maxM = 0.7*float64(w.Minutes), upper
 	}
 	const mb = 1 << 20
 	return int64(minM * r[0] * mb), int64(maxM * r[1] * mb)
@@ -338,6 +358,18 @@ func setOf(s string) map[string]bool {
 }
 
 var editionWords = setOf(`deluxe expanded edition remastered remaster anniversary special limited bonus version collectors collector reissue`)
+
+// EditionWords lists the words of a title that name an edition ("deluxe",
+// "expanded", "anniversary" ...).
+func EditionWords(title string) []string {
+	var out []string
+	for _, w := range words(title) {
+		if editionWords[w] {
+			out = append(out, w)
+		}
+	}
+	return out
+}
 
 // matchTitle finds the wanted artist and album in a release title.
 func matchTitle(w Wanted, title string) titleMatch {

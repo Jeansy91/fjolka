@@ -35,7 +35,8 @@ type Image struct {
 	Approved bool
 	// URL is the version to download: 1200 px, else 500 px, else the original.
 	URL string
-	// Width is the size of URL if it is a thumbnail (1200 or 500), else 0.
+	// Width is the size the name of URL promises if it is a thumbnail (1200 or
+	// 500), else 0. The image can be smaller than that.
 	Width int
 	// Small is the 500 px thumbnail, "" if there is none.
 	Small string

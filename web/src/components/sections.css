@@ -1,0 +1,143 @@
+/* Cards and forms of the settings and administration pages. Shared by their sections, so they
+   are global, under .form-cards: a wrapper without a box of its own around the cards. Cards of
+   components with their own styles stay outside of it. */
+.form-cards {
+  display: contents;
+}
+.form-cards > section {
+  padding: 28px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.form-cards h2 {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.form-cards p {
+  margin: 0;
+}
+.form-cards form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.form-cards label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.form-cards small,
+.form-cards .small {
+  font-weight: 400;
+  font-size: 13px;
+}
+.form-cards .row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.form-cards .note {
+  background: var(--fj-tint);
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.form-cards fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.form-cards legend {
+  font-weight: 600;
+  font-size: 14px;
+  padding: 0;
+  margin-bottom: 10px;
+}
+.form-cards .choices {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.form-cards .choice {
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 22px;
+  border: 0;
+  background: var(--fj-bg);
+  box-shadow: 0 0 0 1px var(--fj-line);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+}
+.form-cards .choice[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--fj-text);
+  font-weight: 600;
+}
+.form-cards .options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.form-cards .option {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--fj-bg);
+  box-shadow: 0 0 0 1px var(--fj-line);
+  cursor: pointer;
+}
+.form-cards .option.on {
+  box-shadow: 0 0 0 2px var(--fj-text);
+}
+.form-cards .option:has(input:disabled) {
+  opacity: 0.5;
+  cursor: default;
+}
+.form-cards .option input {
+  flex-shrink: 0;
+  margin: 3px 0 0;
+  accent-color: var(--fj-text);
+  width: 18px;
+  height: 18px;
+}
+.form-cards .option span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.form-cards .btn-quiet {
+  background: transparent;
+  color: var(--fj-text);
+}
+.form-cards .who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.form-cards .who strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.form-cards .inline {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+@media (max-width: 720px) {
+  .form-cards > section {
+    padding: 22px 18px;
+  }
+}
