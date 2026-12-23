@@ -43,10 +43,12 @@ type Request struct {
 	DecidedAt        *time.Time `json:"decidedAt"`
 	Note             string     `json:"note"`
 	CreatedAt        time.Time  `json:"createdAt"`
+	// Past is true when an artist request asks for the older albums too.
+	Past bool `json:"past"`
 }
 
 const requestCols = `r.id, r.kind, r.release_group_mbid::text, r.artist_mbid::text, r.title, r.artist_name, r.status,
-	u.id, u.display_name, d.id, d.display_name, r.decided_at, r.note, r.created_at`
+	u.id, u.display_name, d.id, d.display_name, r.decided_at, r.note, r.created_at, r.past`
 
 const requestFrom = `requests r JOIN users u ON u.id = r.user_id LEFT JOIN users d ON d.id = r.decided_by`
 
@@ -55,7 +57,7 @@ func scanRequest(row pgx.Row) (Request, error) {
 	var did *int64
 	var dname *string
 	err := row.Scan(&r.ID, &r.Kind, &r.ReleaseGroupMBID, &r.ArtistMBID, &r.Title, &r.Artist, &r.Status,
-		&r.User.ID, &r.User.Name, &did, &dname, &r.DecidedAt, &r.Note, &r.CreatedAt)
+		&r.User.ID, &r.User.Name, &did, &dname, &r.DecidedAt, &r.Note, &r.CreatedAt, &r.Past)
 	if did != nil && dname != nil {
 		r.DecidedBy = &Person{ID: *did, Name: *dname}
 	}
@@ -101,7 +103,7 @@ func (s *Service) RequestsPage(ctx context.Context, o ListOptions) (Paged[Reques
 		var did *int64
 		var dname *string
 		if err := rows.Scan(&r.ID, &r.Kind, &r.ReleaseGroupMBID, &r.ArtistMBID, &r.Title, &r.Artist, &r.Status,
-			&r.User.ID, &r.User.Name, &did, &dname, &r.DecidedAt, &r.Note, &r.CreatedAt, &total); err != nil {
+			&r.User.ID, &r.User.Name, &did, &dname, &r.DecidedAt, &r.Note, &r.CreatedAt, &r.Past, &total); err != nil {
 			return Paged[Request]{}, err
 		}
 		if did != nil && dname != nil {
@@ -198,10 +200,13 @@ func (s *Service) resolveArtist(ctx context.Context, mbid string) (target, error
 // effective approval rule is "never" (their own override, else the server
 // default); otherwise they wait for an admin. An approved
 // album request makes the album wanted, an approved artist request makes the
-// artist monitored. Refused with ErrInLibrary, ErrWanted, ErrMonitored or
+// artist monitored. past asks for the older albums of an artist too (ignored
+// for albums); a member with a weekly quota who asks for that always waits for
+// an admin, because one wish would otherwise buy a whole discography around
+// the quota. Refused with ErrInLibrary, ErrWanted, ErrMonitored or
 // ErrRequested for things that are there or asked for already, and with a
 // *QuotaError (ErrQuota) when a member has used up their weekly quota (own override, else default).
-func (s *Service) CreateRequest(ctx context.Context, who Actor, kind, mbid string) (Request, error) {
+func (s *Service) CreateRequest(ctx context.Context, who Actor, kind, mbid string, past bool) (Request, error) {
 	if kind != KindAlbum && kind != KindArtist {
 		return Request{}, ErrBadKind
 	}
@@ -254,8 +259,10 @@ func (s *Service) CreateRequest(ctx context.Context, who Actor, kind, mbid strin
 		}
 	}
 
+	past = past && kind == KindArtist
 	status := RequestPending
-	if who.Admin || rules.Approval == ApprovalNever {
+	quotaDodge := past && rules.WeeklyQuota > 0 // a discography around the quota
+	if who.Admin || (rules.Approval == ApprovalNever && !quotaDodge) {
 		status = RequestApproved
 	}
 	var rg, am *string
@@ -266,11 +273,11 @@ func (s *Service) CreateRequest(ctx context.Context, who Actor, kind, mbid strin
 	}
 	var id int64
 	err = tx.QueryRow(ctx, `
-		INSERT INTO requests (user_id, kind, release_group_mbid, artist_mbid, title, artist_name, status, decided_by, decided_at, created_at)
+		INSERT INTO requests (user_id, kind, release_group_mbid, artist_mbid, title, artist_name, status, decided_by, decided_at, created_at, past)
 		VALUES ($1::bigint, $2, $3::uuid, $4::uuid, $5, $6, $7::text,
 		        CASE WHEN $7::text = 'approved' AND $8::boolean THEN $1::bigint END,
-		        CASE WHEN $7::text = 'approved' THEN $9::timestamptz END, $9::timestamptz)
-		RETURNING id`, who.ID, kind, rg, am, t.title, t.artist, status, who.Admin, s.now()).Scan(&id)
+		        CASE WHEN $7::text = 'approved' THEN $9::timestamptz END, $9::timestamptz, $10)
+		RETURNING id`, who.ID, kind, rg, am, t.title, t.artist, status, who.Admin, s.now(), past).Scan(&id)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation: somebody asked just now
 		return Request{}, ErrRequested
@@ -334,7 +341,9 @@ func (s *Service) checkDuplicate(ctx context.Context, tx pgx.Tx, kind, mbid stri
 }
 
 // apply carries out an approved request: the album becomes wanted (unless it
-// has reached the library meanwhile), the artist is monitored.
+// has reached the library meanwhile), the artist is monitored. An album that
+// is waiting as an older album of a monitored artist becomes this wish, so it
+// isn't searched last and the person hears of its arrival.
 func apply(ctx context.Context, tx pgx.Tx, id int64) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO wanted_albums (release_group_mbid, title, artist_mbid, artist_name, primary_type, first_release_date, requested_by)
@@ -342,13 +351,14 @@ func apply(ctx context.Context, tx pgx.Tx, id int64) error {
 		  FROM requests r LEFT JOIN catalog_release_groups c ON c.mbid = r.release_group_mbid
 		 WHERE r.id = $1 AND r.kind = 'album'
 		   AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.release_group_mbid = r.release_group_mbid)
-		ON CONFLICT DO NOTHING`, id)
+		ON CONFLICT (release_group_mbid) DO UPDATE SET source = 'request', requested_by = excluded.requested_by
+		 WHERE wanted_albums.source = 'catalog' AND wanted_albums.status <> 'imported'`, id)
 	if err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `
-		INSERT INTO monitored_artists (artist_mbid, name, added_by)
-		SELECT r.artist_mbid, r.title, r.user_id FROM requests r WHERE r.id = $1 AND r.kind = 'artist'
+		INSERT INTO monitored_artists (artist_mbid, name, added_by, monitor_past)
+		SELECT r.artist_mbid, r.title, r.user_id, r.past FROM requests r WHERE r.id = $1 AND r.kind = 'artist'
 		ON CONFLICT DO NOTHING`, id)
 	return err
 }

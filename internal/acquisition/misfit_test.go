@@ -523,3 +523,37 @@ func TestRunImportsWhileASearchHangs(t *testing.T) {
 		t.Errorf("Run returned before the search ended: %+v", w)
 	}
 }
+
+// Older albums that leave the wanted list with their artist take the releases
+// set aside for them out of the client.
+func TestDroppedOlderAlbumsRemoveSetAsideReleases(t *testing.T) {
+	const artist = "a74b1b7f-71a5-4011-9441-d0b5e4122711"
+	for _, what := range []string{"switched off", "removed"} {
+		t.Run(what, func(t *testing.T) {
+			e := newImportEnv(t)
+			ctx := context.Background()
+			e.want(t, okcMBID, "Radiohead", "OK Computer", "1997-05-21")
+			e.prowlarr.set(okcQuery, e.postA())
+			e.run(t)
+			e.exec(t, `UPDATE wanted_albums SET source = 'catalog', artist_mbid = $1, status = 'wanted'`, artist)
+			e.exec(t, `UPDATE downloads SET status = 'set_aside', error = 'misfit'`)
+			e.exec(t, `INSERT INTO monitored_artists (artist_mbid, name, monitor_past) VALUES ($1, 'Radiohead', true)`, artist)
+			var err error
+			if what == "removed" {
+				err = e.svc.RemoveMonitored(ctx, artist)
+			} else {
+				err = e.svc.SetMonitorPast(ctx, artist, false)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := e.deleted(), []string{torrentHash("a") + ":true"}; !slices.Equal(got, want) {
+				t.Errorf("deleted at the client: %v, want %v", got, want)
+			}
+			var n int
+			if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM wanted_albums`).Scan(&n); err != nil || n != 0 {
+				t.Errorf("wanted albums left: %d %v", n, err)
+			}
+		})
+	}
+}

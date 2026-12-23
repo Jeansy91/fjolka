@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jeansy91/fjolka/internal/acquisition"
+	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/logsafe"
 )
 
@@ -148,9 +149,10 @@ func (s *Server) acquisitionInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 // acquisitionSearch searches MusicBrainz for artists and albums, and with
-// songs=1 for songs too.
+// songs=1 for songs too. With type (artists, albums, tracks) only that kind is
+// searched, albums and songs by their title only.
 //
-//	GET /api/acquisition/search?q=&limit=&songs=1
+//	GET /api/acquisition/search?q=&limit=&songs=1&type=
 func (s *Server) acquisitionSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	if len(q) > 200 {
@@ -161,7 +163,14 @@ func (s *Server) acquisitionSearch(w http.ResponseWriter, r *http.Request) {
 	if limit == 0 {
 		limit = 8
 	}
-	res, err := s.acq.Search(r.Context(), q, acquisition.SearchOptions{Limit: limit, Songs: r.URL.Query().Get("songs") == "1"})
+	kind := r.URL.Query().Get("type")
+	switch kind {
+	case "", library.SearchArtists, library.SearchAlbums, library.SearchTracks:
+	default:
+		writeError(w, http.StatusBadRequest, "unknown type")
+		return
+	}
+	res, err := s.acq.Search(r.Context(), q, acquisition.SearchOptions{Limit: limit, Songs: r.URL.Query().Get("songs") == "1", Kind: kind})
 	if err != nil {
 		s.acqFail(w, r, err)
 		return
@@ -277,17 +286,20 @@ func (s *Server) listRequests(w http.ResponseWriter, r *http.Request) {
 
 // createRequest asks for an album or an artist.
 //
-//	POST /api/requests {"kind": "album"|"artist", "mbid": "<release group or artist MBID>"}
+//	POST /api/requests {"kind": "album"|"artist", "mbid": "<release group or artist MBID>", "past": bool}
+//
+// past is optional and only counts for artists: their older albums are wanted too.
 func (s *Server) createRequest(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Kind string `json:"kind"`
 		MBID string `json:"mbid"`
+		Past bool   `json:"past"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	req, err := s.acq.CreateRequest(r.Context(), actor(r), strings.TrimSpace(body.Kind), strings.TrimSpace(body.MBID))
+	req, err := s.acq.CreateRequest(r.Context(), actor(r), strings.TrimSpace(body.Kind), strings.TrimSpace(body.MBID), body.Past)
 	if err != nil {
 		s.acqFail(w, r, err)
 		return
@@ -374,25 +386,36 @@ func (s *Server) monitoredArtists(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, page)
 }
 
-// setMonitored switches the watching for new releases (admin).
+// setMonitored switches the watching for new releases and the loading of older
+// albums (admin). Both fields are optional, at least one is required.
 //
-//	PATCH /api/monitored/{mbid} {"monitorNew": bool}
+//	PATCH /api/monitored/{mbid} {"monitorNew": bool, "monitorPast": bool}
 func (s *Server) setMonitored(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		MonitorNew *bool `json:"monitorNew"`
+		MonitorNew  *bool `json:"monitorNew"`
+		MonitorPast *bool `json:"monitorPast"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil || body.MonitorNew == nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil || (body.MonitorNew == nil && body.MonitorPast == nil) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if err := s.acq.SetMonitorNew(r.Context(), r.PathValue("mbid"), *body.MonitorNew); err != nil {
-		s.acqFail(w, r, err)
-		return
+	if body.MonitorNew != nil {
+		if err := s.acq.SetMonitorNew(r.Context(), r.PathValue("mbid"), *body.MonitorNew); err != nil {
+			s.acqFail(w, r, err)
+			return
+		}
+	}
+	if body.MonitorPast != nil {
+		if err := s.acq.SetMonitorPast(r.Context(), r.PathValue("mbid"), *body.MonitorPast); err != nil {
+			s.acqFail(w, r, err)
+			return
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// removeMonitored stops monitoring an artist (admin).
+// removeMonitored stops monitoring an artist (admin); older albums that are
+// still waiting leave the wanted list.
 //
 //	DELETE /api/monitored/{mbid}
 func (s *Server) removeMonitored(w http.ResponseWriter, r *http.Request) {

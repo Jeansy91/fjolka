@@ -12,6 +12,10 @@ type Monitored struct {
 	MBID       string `json:"mbid"`
 	Name       string `json:"name"`
 	MonitorNew bool   `json:"monitorNew"`
+	// MonitorPast is true when the older albums are wanted too; PastPending
+	// while they are not queued yet.
+	MonitorPast bool `json:"monitorPast"`
+	PastPending bool `json:"pastPending"`
 	// LibraryID is set when the artist has albums in the library.
 	LibraryID     *int64     `json:"libraryId"`
 	AddedBy       *Person    `json:"addedBy"`
@@ -34,6 +38,7 @@ func (s *Service) MonitoredPage(ctx context.Context, limit int, cursor string) (
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT m.artist_mbid::text, m.name, m.monitor_new, u.id, u.display_name, m.added_at, m.last_checked_at,
+		       m.monitor_past, m.monitor_past AND m.past_loaded_at IS NULL,
 		       (SELECT min(ar.id) FROM artists ar WHERE ar.mbid = m.artist_mbid AND EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)),
 		       count(*) OVER()
 		  FROM monitored_artists m LEFT JOIN users u ON u.id = m.added_by
@@ -48,7 +53,7 @@ func (s *Service) MonitoredPage(ctx context.Context, limit int, cursor string) (
 		var m Monitored
 		var uid *int64
 		var uname *string
-		if err := rows.Scan(&m.MBID, &m.Name, &m.MonitorNew, &uid, &uname, &m.AddedAt, &m.LastCheckedAt, &m.LibraryID, &total); err != nil {
+		if err := rows.Scan(&m.MBID, &m.Name, &m.MonitorNew, &uid, &uname, &m.AddedAt, &m.LastCheckedAt, &m.MonitorPast, &m.PastPending, &m.LibraryID, &total); err != nil {
 			return Paged[Monitored]{}, err
 		}
 		if uid != nil && uname != nil {
@@ -79,19 +84,34 @@ func (s *Service) SetMonitorNew(ctx context.Context, mbid string, on bool) error
 	return nil
 }
 
-// RemoveMonitored stops monitoring an artist. Wanted albums stay.
+// RemoveMonitored stops monitoring an artist. Older albums of the artist that
+// are still waiting (source catalog, see SetMonitorPast) leave the wanted list;
+// other wanted albums stay.
 func (s *Service) RemoveMonitored(ctx context.Context, mbid string) error {
 	mbid, err := NormalizeID(mbid)
 	if err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM monitored_artists WHERE artist_mbid = $1`, mbid)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	tag, err := tx.Exec(ctx, `DELETE FROM monitored_artists WHERE artist_mbid = $1`, mbid)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	aside, err := dropWaitingCatalog(ctx, tx, mbid)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.removeDropped(ctx, aside)
 	return nil
 }
 
@@ -112,7 +132,7 @@ type Wanted struct {
 	// Attempts is the number of fruitless searches; NextSearchAt when the next is due.
 	Attempts     int        `json:"attempts"`
 	NextSearchAt *time.Time `json:"nextSearchAt"`
-	// Source is request, new_release, discovery (loaded for a person's mixes), upgrade or upgrade_manual; Upgrade is true
+	// Source is request, new_release, catalog (older album of a monitored artist), discovery (loaded for a person's mixes), playlist, upgrade or upgrade_manual; Upgrade is true
 	// while a better copy of an album in the library is searched.
 	Source  string `json:"source"`
 	Upgrade bool   `json:"upgrade"`

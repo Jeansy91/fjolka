@@ -232,7 +232,9 @@ func backoff(attempts int) time.Duration {
 	return 24 * time.Hour
 }
 
-// claimSearch takes the album that is due next, if any, and marks it "searching".
+// claimSearch takes the album that is due next, if any, and marks it
+// "searching". Older albums of monitored artists (source catalog) wait until
+// nothing else is due, so a discography doesn't hold up somebody's single wish.
 func (s *Service) claimSearch(ctx context.Context) (string, bool, error) {
 	var mbid string
 	err := s.pool.QueryRow(ctx, `
@@ -240,7 +242,7 @@ func (s *Service) claimSearch(ctx context.Context) (string, bool, error) {
 		 WHERE release_group_mbid = (
 		       SELECT release_group_mbid FROM wanted_albums
 		        WHERE status = 'wanted' AND (next_search_at IS NULL OR next_search_at <= $1)
-		        ORDER BY next_search_at NULLS FIRST, added_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+		        ORDER BY (source = 'catalog'), next_search_at NULLS FIRST, added_at, first_release_date DESC LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING release_group_mbid::text`, s.now()).Scan(&mbid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
