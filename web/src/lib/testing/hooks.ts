@@ -4,7 +4,7 @@
 // depend on the wording). A `?page=N` query on a module is handed on to
 // everything it imports, so each test page gets its own singletons.
 // Only tests import this; it is not part of the app.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import { compileModule } from "svelte/compiler";
@@ -41,7 +41,9 @@ registerHooks({
     const paraglide = /\/paraglide\/(messages|runtime)\.js$/.exec(specifier);
     if (paraglide) return { url: `stub:${paraglide[1]}`, shortCircuit: true };
     const url = new URL(specifier, parent);
-    if (!existsSync(fileURLToPath(url))) url.pathname += ".ts";
+    const path = fileURLToPath(url);
+    if (!existsSync(path)) url.pathname += ".ts";
+    else if (statSync(path).isDirectory()) url.pathname += "/index.ts";
     url.search = new URL(parent!).search;
     return { url: url.href, shortCircuit: true };
   },
