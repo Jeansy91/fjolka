@@ -42,6 +42,8 @@ export class Failure {
   }
 }
 
+const refuse = ({ status, code }: Failure) => new Response(JSON.stringify({ error: "failed", code }), { status });
+
 export class FakeServer {
   requests: Request[] = [];
   /** Songs the lookup knows. */
@@ -183,10 +185,10 @@ export class FakeServer {
     try {
       result = await this.answer(request);
     } catch (e) {
-      if (!(e instanceof Failure)) throw e;
-      result = e;
+      if (e instanceof Failure) return refuse(e);
+      throw e;
     }
-    if (result instanceof Failure) return new Response(JSON.stringify({ error: "failed", code: result.code }), { status: result.status });
+    if (result instanceof Failure) return refuse(result);
     if (result === undefined) return new Response(null, { status: 204 });
     return new Response(JSON.stringify(result), { status: 200 });
   };
