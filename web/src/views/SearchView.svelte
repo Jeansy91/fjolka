@@ -3,6 +3,7 @@
   import { m } from "../lib/paraglide/messages.js";
   import { api, type SearchResult, type Album, type Artist, type Track } from "../lib/api";
   import { duration } from "../lib/format";
+  import { matchesTitle } from "../lib/match";
   import { player } from "../lib/player.svelte";
   import { PagedItems } from "../lib/paged.svelte";
   import { searchPath, type SearchType } from "../lib/router.svelte";
@@ -11,14 +12,21 @@
   import Cover from "../components/Cover.svelte";
   import MoreRows from "../components/MoreRows.svelte";
   import SearchBeyond from "../components/SearchBeyond.svelte";
+  import { fitColumns } from "../lib/tiles";
 
   let { q, type = "all" }: { q: string; type?: SearchType } = $props();
 
   // "All" is an overview: a row of artists, a row of albums, a few songs.
-  const OVERVIEW = 12;
+  // Enough to fill a row on wide screens; phones scroll through fewer.
+  const OVERVIEW = 20;
+  const PHONE_TILES = 12;
   const SONGS_SHOWN = 5;
   const ROW_SHOWN = 6;
   let result = $state<SearchResult | null>(null);
+  let rowWidth = $state(0);
+  let windowWidth = $state(window.innerWidth);
+  const cols = $derived(Math.max(6, fitColumns(rowWidth)));
+  const shown = $derived(windowWidth <= 720 ? PHONE_TILES : cols);
 
   // A single kind is paged with "Mehr laden".
   const apiType = { artists: "artists", albums: "albums", songs: "tracks" } as const;
@@ -61,6 +69,10 @@
   const pagedItems = $derived(paged?.items ?? null);
   const localEmpty = $derived(type === "all" ? !!result && !result.artists.length && !result.albums.length && !result.tracks.length : pagedItems !== null && !pagedItems.length);
   const beyondDone = $derived(!beyondBusy && !beyondCount);
+
+  // The albums and songs chips only match titles, so "Show all" needs more
+  // title matches than the overview shows.
+  const titleMatches = (list: { title: string }[]) => list.filter((x) => matchesTitle(q, x.title)).length;
 </script>
 
 {#snippet artistTile(a: Artist)}
@@ -96,6 +108,8 @@
   </div>
 {/snippet}
 
+<svelte:window bind:innerWidth={windowWidth} />
+
 <div class="page">
   <h1 class="page-title">{m.search_title({ query: q })}</h1>
 
@@ -113,8 +127,8 @@
       {#if result.artists.length}
         <section>
           {@render heading("artists", m.search_artists(), result.artists.length > ROW_SHOWN)}
-          <div class="tile-row">
-            {#each result.artists as a (a.id)}
+          <div class="tile-row" bind:clientWidth={rowWidth} style:--cols={cols}>
+            {#each result.artists.slice(0, shown) as a (a.id)}
               {@render artistTile(a)}
             {/each}
           </div>
@@ -122,9 +136,9 @@
       {/if}
       {#if result.albums.length}
         <section>
-          {@render heading("albums", m.search_albums(), result.albums.length > ROW_SHOWN)}
-          <div class="tile-row">
-            {#each result.albums as album (album.id)}
+          {@render heading("albums", m.search_albums(), titleMatches(result.albums) > ROW_SHOWN)}
+          <div class="tile-row" bind:clientWidth={rowWidth} style:--cols={cols}>
+            {#each result.albums.slice(0, shown) as album (album.id)}
               <AlbumCard {album} />
             {/each}
           </div>
@@ -132,7 +146,7 @@
       {/if}
       {#if result.tracks.length}
         <section>
-          {@render heading("songs", m.search_tracks(), result.tracks.length > SONGS_SHOWN)}
+          {@render heading("songs", m.search_tracks(), titleMatches(result.tracks) > SONGS_SHOWN)}
           {@render trackList(result.tracks.slice(0, SONGS_SHOWN))}
         </section>
       {/if}

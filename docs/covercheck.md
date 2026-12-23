@@ -10,7 +10,7 @@ Fixing is up to you: pick another cover, restore the original after a retouch, o
 
 The image checked is exactly what the cover endpoint serves: the stored cover in the artwork
 cache (downloaded or retouched) if there is one, else the folder image, else the picture
-embedded in an audio file. JPEG, PNG and WebP are read; images above 50 megapixels or 20 MiB are
+embedded in an audio file (which of the two the library uses: [folder images](#folder-images)). JPEG, PNG and WebP are read; images above 50 megapixels or 20 MiB are
 reported as failed instead of being decoded.
 
 | Issue | Severity | Value | When |
@@ -24,7 +24,6 @@ reported as failed instead of being decoded.
 | `skewed` | problem | angle in degrees (positive = clockwise) | the straight edges of the border lean the same way by 0.7 degrees or more |
 | `uneven_edges` | problem | | the edge of a border is wavy or ragged instead of straight |
 | `parental_advisory` | problem | detector score | the retouch feature found the logo on this cover |
-| `explicit_edition` | hint | | the chosen online cover is known to be an explicit edition, so a clean edition may exist |
 
 The border, skew and uneven edge checks work on a copy scaled down to 512 px. The background
 colour is taken from the outer pixels of each side and followed inwards, tolerating noise and
@@ -36,15 +35,36 @@ background returns behind it on more than 30 % of the lines) is taken for design
 
 `parental_advisory` uses the results of the retouch feature. If a retouch service is
 configured and reachable, a cover without a result is sent to its detection (nothing is
-painted) before it is judged; covers already marked as clean are skipped, like the retouch job
-does. Without that service only findings that are already stored are shown.
+painted) before it is judged; covers already known to be free of the logo are skipped, like the
+retouch job does. Without that service only findings that are already stored are shown.
+
+Which edition of the audio a cover belongs to (explicit, clean) is no issue: it says nothing
+about what the picture shows.
 
 Thresholds are chosen to be conservative: a wrong flag costs an admin more than a miss. They
 are named constants in `internal/covercheck`.
 
+## Folder images
+
+The library scanner chooses the local cover once per folder:
+
+1. Folder images are ranked by name: `cover`, `folder`, `front`, `album`, `albumart`, then
+   names starting with `albumart`, then any other image (which may be a back cover).
+2. The best ranked image is used if its shorter side is at least 500 px (fixed, not the
+   minimum size setting) or cannot be read.
+3. A smaller one, typically a Windows Media Player leftover (`Folder.jpg`,
+   `AlbumArtSmall.jpg`, `AlbumArt_{GUID}_Large.jpg`), is compared with the other named
+   images and with the art embedded in the audio files of the folder (the first of up to
+   three files in name order that has art). The largest shorter side wins; on a tie the folder
+   image does.
+
+A folder without images uses embedded art. For an album spread over several folders, a small
+folder image loses against the covers of the other folders. Nothing is deleted or changed on
+disk. The review queue names the file a flagged cover comes from.
+
 ## Review queue
 
-Admins find the flagged albums under Settings. Problems come first, then hints. Each entry
+Admins find the flagged albums under Administration, Cover check. Problems come first, then hints. Each entry
 can be checked again, ignored or unignored. An ignored album stays ignored while its cover
 stays the same; a new cover (or a changed file) is checked again from scratch.
 

@@ -28,7 +28,7 @@ type ScanInfo struct {
 	ID int64 `json:"id"`
 	// Status is scanning, paused, ready or failed.
 	Status string `json:"status"`
-	// Phase is names, tracks, folders or done.
+	// Phase is names, years, tracks, folders or done.
 	Phase       string     `json:"phase"`
 	CheckCover  bool       `json:"checkCover"`
 	Total       int        `json:"total"`

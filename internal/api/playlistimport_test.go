@@ -113,7 +113,8 @@ func TestPlaylistImportAPI(t *testing.T) {
 	for _, c := range [][2]string{
 		{"GET", "/api/playlist-import/providers"}, {"POST", "/api/playlist-import/preview"}, {"GET", "/api/playlist-import"}, {"POST", "/api/playlist-import"},
 		{"GET", "/api/playlist-import/1"}, {"PATCH", "/api/playlist-import/1"}, {"DELETE", "/api/playlist-import/1"}, {"POST", "/api/playlist-import/1/sync"},
-		{"GET", "/api/playlists/1/import"},
+		{"GET", "/api/playlists/1/import"}, {"GET", "/api/playlist-import/gaps/1"},
+		{"GET", "/api/playlist-import/gaps/1/0/candidates"}, {"PUT", "/api/playlist-import/gaps/1/0"},
 	} {
 		if res := send(t, anon, c[0], srv.URL+c[1], nil); res.StatusCode != http.StatusUnauthorized {
 			t.Errorf("%s %s anonymous: %d", c[0], c[1], res.StatusCode)
@@ -267,6 +268,58 @@ func TestPlaylistImportAPI(t *testing.T) {
 	}
 	if res := get(t, base+"/abc", nil); res.StatusCode != 400 {
 		t.Errorf("bad id: %d", res.StatusCode)
+	}
+	var gaps struct {
+		Items []struct {
+			Position     int      `json:"position"`
+			Title        string   `json:"title"`
+			Status       string   `json:"status"`
+			State        string   `json:"state"`
+			AfterSong    *int64   `json:"afterSong"`
+			BeforeSong   *int64   `json:"beforeSong"`
+			ReleaseGroup *jsonObj `json:"releaseGroup"`
+		} `json:"items"`
+		Total int `json:"total"`
+	}
+	getJSON(t, fmt.Sprintf("%s/gaps/%d", base, importID), &gaps)
+	if gaps.Total != 2 || len(gaps.Items) != 2 || gaps.Items[0].Title != "Song 9" || gaps.Items[0].State != "missing" || gaps.Items[0].AfterSong == nil ||
+		gaps.Items[0].BeforeSong != nil || gaps.Items[0].ReleaseGroup == nil || gaps.Items[1].State != "not_found" {
+		t.Errorf("gaps %+v", gaps)
+	}
+	if res := get(t, base+"/gaps/99999", nil); res.StatusCode != 404 {
+		t.Errorf("gaps of an unknown import: %d", res.StatusCode)
+	}
+	// The manual search of a gap.
+	row := fmt.Sprintf("%s/gaps/%d/%d", base, importID, gaps.Items[0].Position)
+	var cands struct {
+		Query   string    `json:"query"`
+		Library []jsonObj `json:"library"`
+		MB      []jsonObj `json:"musicbrainz"`
+	}
+	getJSON(t, row+"/candidates?q=Song", &cands)
+	if cands.Query != "Song" || cands.Library == nil || cands.MB == nil {
+		t.Errorf("candidates %+v", cands)
+	}
+	if res := get(t, fmt.Sprintf("%s/gaps/99999/0/candidates", base), nil); res.StatusCode != 404 {
+		t.Errorf("candidates of an unknown import: %d", res.StatusCode)
+	}
+	if res := get(t, fmt.Sprintf("%s/gaps/%d/-1/candidates", base, importID), nil); res.StatusCode != 400 {
+		t.Errorf("candidates, bad position: %d", res.StatusCode)
+	}
+	for body, want := range map[string]int{
+		`{}`: 400, `{"songId": 99999999}`: 404, `{"songId": 1, "recordingMbid": "x"}`: 400,
+		`{"recordingMbid": "x", "releaseGroupMbid": "y"}`: 400,
+	} {
+		req, _ := http.NewRequest("PUT", row, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("PUT %s: %d, want %d", body, res.StatusCode, want)
+		}
 	}
 	var list struct {
 		Items []jsonObj `json:"items"`

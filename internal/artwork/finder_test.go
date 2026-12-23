@@ -36,7 +36,7 @@ func TestFindRanksCleanFirst(t *testing.T) {
 	}
 	c := cands[0]
 	if c.Source != SourceCAA || !strings.HasSuffix(c.URL, "/img/clean-1200.png") || !strings.HasSuffix(c.PreviewURL, "/img/clean-500.png") ||
-		c.Width != 1200 || c.Country != "US" || c.Date != "2017-04-21" || c.Disambiguation != "clean" || !c.Approved || c.ID == "" {
+		c.Width != 0 || c.nominalWidth != 1200 || c.Country != "US" || c.Date != "2017-04-21" || c.Disambiguation != "clean, no Parental Advisory" || !c.Approved || c.ID == "" {
 		t.Errorf("candidate fields: %+v", c)
 	}
 	if n := f.count("/ws/2/release"); n != 1 {

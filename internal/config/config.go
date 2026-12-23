@@ -3,9 +3,11 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,7 +67,8 @@ type Config struct {
 	AppleMusic bool
 	// AppleMusicURL is the iTunes Search API (for mirrors and tests).
 	AppleMusicURL string
-	// AppleMusicCountry is the two-letter store searched for covers.
+	// AppleMusicCountry is the comma-separated list of two-letter stores
+	// searched for covers, in order.
 	AppleMusicCountry string
 	// DeezerURL, SpotifyURL and YTMusicURL are the services playlists are
 	// imported from (for mirrors and tests): the Deezer API, the Spotify web
@@ -102,6 +105,9 @@ type Config struct {
 	// RetouchURL is the optional cover retouch service (see docs/retouch.md);
 	// empty switches the feature off.
 	RetouchURL string
+	// CastURL is the address Chromecasts fetch music from when the server
+	// controls them; empty uses the address of the request.
+	CastURL string
 	// TrustedProxies lists the peers (IPs or CIDRs, comma-separated) whose
 	// X-Forwarded-For and X-Forwarded-Proto are believed; "none" trusts nobody.
 	// Empty: loopback and private ranges.
@@ -137,7 +143,7 @@ func Load() (Config, error) {
 		CoverArtURL:        env("FJOLKA_COVERART_URL", "https://coverartarchive.org"),
 		AppleMusic:         true,
 		AppleMusicURL:      env("FJOLKA_APPLE_MUSIC_URL", "https://itunes.apple.com"),
-		AppleMusicCountry:  strings.ToLower(strings.TrimSpace(env("FJOLKA_APPLE_MUSIC_COUNTRY", "us"))),
+		AppleMusicCountry:  env("FJOLKA_APPLE_MUSIC_COUNTRY", "us,de,gb,fr"),
 		DeezerURL:          env("FJOLKA_DEEZER_URL", "https://api.deezer.com"),
 		SpotifyURL:         env("FJOLKA_SPOTIFY_URL", "https://open.spotify.com"),
 		SpotifyAccountsURL: env("FJOLKA_SPOTIFY_ACCOUNTS_URL", "https://accounts.spotify.com"),
@@ -162,6 +168,12 @@ func Load() (Config, error) {
 	}
 	c.TrustedProxies = strings.TrimSpace(os.Getenv("FJOLKA_TRUSTED_PROXIES"))
 	var err error
+	if c.CastURL = strings.TrimRight(strings.TrimSpace(os.Getenv("FJOLKA_CAST_URL")), "/"); c.CastURL != "" {
+		u, err := url.Parse(c.CastURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return c, fmt.Errorf("FJOLKA_CAST_URL: must be an http or https address such as http://192.168.1.10:8090")
+		}
+	}
 	if v := strings.TrimSpace(os.Getenv("FJOLKA_SECURE_COOKIES")); v != "" && !strings.EqualFold(v, "auto") {
 		if c.SecureCookies, err = strconv.ParseBool(v); err != nil {
 			return c, fmt.Errorf("FJOLKA_SECURE_COOKIES: must be auto, true or false")
@@ -197,8 +209,8 @@ func Load() (Config, error) {
 			return c, fmt.Errorf("FJOLKA_APPLE_MUSIC: %w", err)
 		}
 	}
-	if len(c.AppleMusicCountry) != 2 {
-		return c, fmt.Errorf("FJOLKA_APPLE_MUSIC_COUNTRY: must be a two-letter country code such as us or de")
+	if c.AppleMusicCountry, err = parseCountries(c.AppleMusicCountry); err != nil {
+		return c, fmt.Errorf("FJOLKA_APPLE_MUSIC_COUNTRY: %w", err)
 	}
 	if v := os.Getenv("FJOLKA_MUSICBRAINZ_RATE"); v != "" {
 		if c.MusicBrainzRate, err = strconv.ParseFloat(v, 64); err != nil || c.MusicBrainzRate < 0 {
@@ -222,6 +234,22 @@ func Load() (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// parseCountries reads a comma-separated list of two-letter country codes and
+// returns it lower case and without duplicates.
+func parseCountries(v string) (string, error) {
+	var out []string
+	for _, c := range strings.Split(v, ",") {
+		c = strings.ToLower(strings.TrimSpace(c))
+		if len(c) != 2 || strings.Trim(c, "abcdefghijklmnopqrstuvwxyz") != "" {
+			return "", fmt.Errorf("must be two-letter country codes separated by commas, such as us,de")
+		}
+		if !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	return strings.Join(out, ","), nil
 }
 
 // parseSize reads sizes like "500M", "2G" or "1073741824" (binary units).

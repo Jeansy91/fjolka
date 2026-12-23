@@ -1,39 +1,24 @@
 <script lang="ts">
   // Discover: albums by artists that are not in the library, picked every
   // week from the similarity graph. Wishing goes through the normal request flow.
+  import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
-  import { api, ApiError, type WeeklyList } from "../lib/api";
   import { requests } from "../lib/requests.svelte";
+  import { weekly } from "../lib/weekly.svelte";
   import ReleaseCard from "./ReleaseCard.svelte";
 
-  let data = $state<WeeklyList | null>(null);
-  let phase = $state<"loading" | "ok" | "failed" | "hidden">("loading");
+  const data = $derived(weekly.data);
+  const phase = $derived(weekly.phase);
   const online = $derived(requests.info?.online ?? true);
 
-  function load(signal?: AbortSignal) {
-    api
-      .weekly(signal)
-      .then((r) => {
-        data = r;
-        phase = "ok";
-      })
-      .catch((e) => {
-        if (e.name === "AbortError") return;
-        phase = e instanceof ApiError && e.status === 404 ? "hidden" : "failed";
-      });
-  }
-
   $effect(() => {
-    const ctrl = new AbortController();
-    requests.loadInfo();
-    load(ctrl.signal);
-    return () => ctrl.abort();
+    untrack(() => weekly.load());
   });
 
   // The list of a new week is made in the background; look again once.
   $effect(() => {
     if (!data?.pending) return;
-    const timer = setTimeout(() => load(), 20000);
+    const timer = setTimeout(() => weekly.load(), 20000);
     return () => clearTimeout(timer);
   });
 </script>
@@ -56,7 +41,7 @@
         <div class="grid">
           {#each data.items as it (it.mbid)}
             <div class="item">
-              <ReleaseCard album={it} showArtist {online} onchange={(s) => (it.status = s)} />
+              <ReleaseCard album={it} showArtist {online} onchange={(s) => weekly.setStatus(it, s)} />
               <span class="why" title={m.weekly_via({ name: it.via })}>{m.weekly_via({ name: it.via })}</span>
               {#if it.artistMbid}
                 <a class="disco" href={`/requests/artist/${it.artistMbid}`} aria-label={m.weekly_discography({ name: it.artist })}>{m.req_open_discography()}</a>

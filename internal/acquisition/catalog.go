@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
@@ -74,6 +75,10 @@ type SearchOptions struct {
 	Limit int
 	// Songs also searches recordings. It costs one more MusicBrainz request.
 	Songs bool
+	// Kind limits the search to one kind (library.SearchArtists, SearchAlbums
+	// or SearchTracks; empty means all): only that one request is made, and
+	// albums and songs match by their title only. SearchTracks implies Songs.
+	Kind string
 }
 
 // luceneSpecial are the characters that mean something in a Lucene query.
@@ -109,23 +114,53 @@ func (s *Service) Search(ctx context.Context, q string, opt SearchOptions) (Sear
 		return res, ErrOffline
 	}
 	limit := min(max(opt.Limit, 1), 25)
+	if opt.Kind == "" || opt.Kind == library.SearchArtists {
+		var err error
+		if res.Artists, err = s.searchArtists(ctx, q, limit); err != nil {
+			return res, err
+		}
+	}
+	if opt.Kind == "" || opt.Kind == library.SearchAlbums {
+		fields := []string{"releasegroup", "artist"}
+		if opt.Kind != "" {
+			fields = fields[:1]
+		}
+		albums, err := s.searchAlbums(ctx, searchQuery(q, fields...), limit)
+		if err != nil {
+			return res, err
+		}
+		res.Albums = albums
+	}
+	if (opt.Kind == "" && opt.Songs) || opt.Kind == library.SearchTracks {
+		fields := []string{"recording", "artist"}
+		if opt.Kind != "" {
+			fields = fields[:1]
+		}
+		songs, err := s.searchSongs(ctx, searchQuery(q, fields...), limit)
+		if err != nil {
+			return res, err
+		}
+		res.Songs = songs
+	}
+	return res, nil
+}
+
+// searchArtists looks up artists and marks which are in the library,
+// monitored or requested.
+func (s *Service) searchArtists(ctx context.Context, q string, limit int) ([]ArtistHit, error) {
 	artists, err := s.mb.SearchArtists(ctx, searchQuery(q, "artist", "alias", "sortname"), limit)
 	if err != nil {
-		return res, s.mbError(ctx, err)
+		return nil, s.mbError(ctx, err)
 	}
-	groups, err := s.mb.SearchReleaseGroups(ctx, searchQuery(q, "releasegroup", "artist"), limit)
-	if err != nil {
-		return res, s.mbError(ctx, err)
-	}
-
 	ids := make([]string, 0, len(artists))
 	for _, a := range artists {
 		ids = append(ids, strings.ToLower(a.ID))
 	}
 	inLib, monitored, requested, err := s.artistStates(ctx, ids)
 	if err != nil {
-		return res, err
+		return nil, err
 	}
+	hits := make([]ArtistHit, 0, len(artists))
 	for _, a := range artists {
 		id := strings.ToLower(a.ID)
 		h := ArtistHit{MBID: id, Name: a.Name, Disambiguation: a.Disambiguation, Type: a.Type, Score: a.Score,
@@ -133,29 +168,31 @@ func (s *Service) Search(ctx context.Context, q string, opt SearchOptions) (Sear
 		if lib, ok := inLib[id]; ok {
 			h.LibraryID = &lib
 		}
-		res.Artists = append(res.Artists, h)
+		hits = append(hits, h)
 	}
 	if err := s.cacheArtists(ctx, artists); err != nil {
-		return res, err
+		return nil, err
 	}
+	return hits, nil
+}
 
+// searchAlbums looks up release groups for a Lucene query and marks their status.
+func (s *Service) searchAlbums(ctx context.Context, query string, limit int) ([]Album, error) {
+	groups, err := s.mb.SearchReleaseGroups(ctx, query, limit)
+	if err != nil {
+		return nil, s.mbError(ctx, err)
+	}
 	albums := make([]Album, 0, len(groups))
 	for _, g := range groups {
 		albums = append(albums, albumFromGroup(g))
 	}
 	if err := s.markAlbums(ctx, albums, nil); err != nil {
-		return res, err
+		return nil, err
 	}
 	if err := s.cacheGroups(ctx, groups); err != nil {
-		return res, err
+		return nil, err
 	}
-	res.Albums = albums
-	if opt.Songs {
-		if res.Songs, err = s.searchSongs(ctx, q, limit); err != nil {
-			return res, err
-		}
-	}
-	return res, nil
+	return albums, nil
 }
 
 // mbError turns a failed MusicBrainz call into one of the package's errors.
@@ -401,6 +438,8 @@ type Artist struct {
 	LibraryID  *int64 `json:"libraryId"`
 	Monitored  bool   `json:"monitored"`
 	MonitorNew bool   `json:"monitorNew"`
+	// MonitorPast is true when the older albums are wanted too.
+	MonitorPast bool `json:"monitorPast"`
 	// Requested is true while a request to monitor the artist waits for approval.
 	Requested bool `json:"requested"`
 }
@@ -528,7 +567,7 @@ func (s *Service) readDiscography(ctx context.Context, mbid string, d Discograph
 	}
 	d.Artist.Monitored, d.Artist.Requested = monitored[mbid], requested[mbid]
 	if d.Artist.Monitored {
-		if err := s.pool.QueryRow(ctx, `SELECT monitor_new FROM monitored_artists WHERE artist_mbid = $1`, mbid).Scan(&d.Artist.MonitorNew); err != nil {
+		if err := s.pool.QueryRow(ctx, `SELECT monitor_new, monitor_past FROM monitored_artists WHERE artist_mbid = $1`, mbid).Scan(&d.Artist.MonitorNew, &d.Artist.MonitorPast); err != nil {
 			return d, err
 		}
 	}
@@ -684,4 +723,33 @@ func (s *Service) ArtistName(ctx context.Context, mbid string, cachedOnly bool) 
 		s.log.Warn("could not cache an artist name", "err", err)
 	}
 	return a.Name, true
+}
+
+// OriginalDate returns the date a release group first came out ("1997",
+// "1997-05" or "1997-05-21"), from the catalog cache or, when it is not there
+// and lookups are on, from MusicBrainz (which is cached; a group without a
+// date is asked again after artistNameTTL). ok is false when it is unknown.
+//
+// With cachedOnly nothing is asked from MusicBrainz.
+func (s *Service) OriginalDate(ctx context.Context, mbid string, cachedOnly bool) (date string, ok bool) {
+	mbid, err := NormalizeID(mbid)
+	if err != nil {
+		return "", false
+	}
+	var fetched time.Time
+	err = s.pool.QueryRow(ctx, `SELECT first_release_date, fetched_at FROM catalog_release_groups WHERE mbid = $1`, mbid).Scan(&date, &fetched)
+	if err == nil && date != "" {
+		return date, true
+	}
+	if cachedOnly || !s.online || s.mb == nil || (err == nil && s.now().Sub(fetched) < artistNameTTL) {
+		return "", false
+	}
+	g, lookupErr := s.mb.ReleaseGroupByID(ctx, mbid)
+	if lookupErr != nil {
+		return "", false
+	}
+	if err := s.cacheGroups(ctx, []musicbrainz.ReleaseGroup{*g}); err != nil {
+		s.log.Warn("could not cache a release group", "err", err)
+	}
+	return g.FirstReleaseDate, g.FirstReleaseDate != ""
 }

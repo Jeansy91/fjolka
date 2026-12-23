@@ -51,8 +51,8 @@ func onlineFake(t *testing.T) *httptest.Server {
 		switch {
 		case r.URL.Path == "/ws/2/release":
 			_, _ = fmt.Fprintf(w, `{"release-count":2,"releases":[
-			 {"id":%q,"status":"Official","country":"US","date":"2017-04-14","disambiguation":"explicit","cover-art-archive":{"front":true}},
-			 {"id":%q,"status":"Official","country":"US","date":"2017-04-21","disambiguation":"clean","cover-art-archive":{"front":true}}]}`, relDirty, relClean)
+			 {"id":%q,"status":"Official","country":"US","date":"2017-04-14","disambiguation":"explicit, with Parental Advisory","cover-art-archive":{"front":true}},
+			 {"id":%q,"status":"Official","country":"US","date":"2017-04-21","disambiguation":"clean, no Parental Advisory","cover-art-archive":{"front":true}}]}`, relDirty, relClean)
 		case strings.HasPrefix(r.URL.Path, "/release/"):
 			name := "dirty"
 			if strings.HasSuffix(r.URL.Path, relClean) {
@@ -143,7 +143,7 @@ func TestArtworkEndpoints(t *testing.T) {
 		t.Errorf("reset max size: %d", res.StatusCode)
 	}
 
-	// Candidates: clean first, then the local cover, then the explicit edition.
+	// Candidates: without the logo first, then the local cover, then with it.
 	var list struct {
 		Mode       string
 		Online     bool
@@ -159,14 +159,14 @@ func TestArtworkEndpoints(t *testing.T) {
 		t.Fatalf("list: %+v", list)
 	}
 	c := list.Candidates
-	if c[0].ReleaseMbid != relClean || c[0].Clean == nil || !*c[0].Clean || c[0].Source != "caa" || c[0].Country != "US" || c[0].Width != 1200 || c[0].Current {
+	if c[0].ReleaseMbid != relClean || c[0].Clean == nil || !*c[0].Clean || c[0].Source != "caa" || c[0].Country != "US" || c[0].Width != 16 || c[0].Current { // the real size, not the 1200 in the name
 		t.Errorf("first: %+v", c[0])
 	}
 	if c[1].Source != "local" || !c[1].Current || c[1].Width != 600 {
 		t.Errorf("local: %+v", c[1])
 	}
 	if c[2].ReleaseMbid != relDirty || c[2].Clean == nil || *c[2].Clean {
-		t.Errorf("explicit: %+v", c[2])
+		t.Errorf("with logo: %+v", c[2])
 	}
 	// Previews come from this server.
 	for _, cand := range c {

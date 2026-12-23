@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"go.senan.xyz/taglib"
 
 	"github.com/jeansy91/fjolka/internal/importer"
@@ -25,6 +27,8 @@ const (
 	// namesBudget is how long the scan asks MusicBrainz for present artist
 	// names; after it the cached names and the credited ones are used.
 	namesBudget = 10 * time.Minute
+	// yearsBudget is the same for the first release dates of the albums.
+	yearsBudget = 10 * time.Minute
 )
 
 // item is a finding before it is stored.
@@ -129,6 +133,11 @@ type trackRow struct {
 	albumArtistMBID string
 	year            int
 	discs           int
+	// originalDate is when the album first came out, "" when unknown.
+	originalDate         string
+	bitDepth, sampleRate int
+	// editions is set when the library has another album of this artist with this title.
+	editions bool
 }
 
 func (s *Service) runScan(ctx context.Context, id int64) error {
@@ -143,8 +152,23 @@ func (s *Service) runScan(ctx context.Context, id int64) error {
 		return err
 	}
 	names := map[string]string{}
-	if phase == "names" {
+	switch phase {
+	case "names":
 		if err := s.namesPhase(ctx, id, names); err != nil {
+			return err
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE cleanup_scans SET phase = 'years', done = 0 WHERE id = $1`, id); err != nil {
+			return err
+		}
+		phase = "years"
+	case "years", "tracks":
+		// A resumed scan reads the names from the cache again.
+		if err := s.cachedNames(ctx, names); err != nil {
+			return err
+		}
+	}
+	if phase == "years" {
+		if err := s.yearsPhase(ctx, id); err != nil {
 			return err
 		}
 		if _, err := s.pool.Exec(ctx, `UPDATE cleanup_scans SET phase = 'tracks', done = 0, total = (SELECT count(*) FROM tracks) WHERE id = $1`, id); err != nil {
@@ -169,21 +193,8 @@ func (s *Service) namesPhase(ctx context.Context, id int64, names map[string]str
 	if s.artistName == nil {
 		return nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ar.mbid::text FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE ar.mbid IS NOT NULL`)
+	mbids, err := s.artistIDs(ctx)
 	if err != nil {
-		return err
-	}
-	var mbids []string
-	for rows.Next() {
-		var m string
-		if err := rows.Scan(&m); err != nil {
-			rows.Close()
-			return err
-		}
-		mbids = append(mbids, m)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	if _, err := s.pool.Exec(ctx, `UPDATE cleanup_scans SET total = $2, done = 0 WHERE id = $1`, id, len(mbids)); err != nil {
@@ -204,9 +215,123 @@ func (s *Service) namesPhase(ctx context.Context, id int64, names map[string]str
 	return nil
 }
 
+// cachedNames fills names without asking MusicBrainz.
+func (s *Service) cachedNames(ctx context.Context, names map[string]string) error {
+	if s.artistName == nil {
+		return nil
+	}
+	mbids, err := s.artistIDs(ctx)
+	if err != nil {
+		return err
+	}
+	for _, m := range mbids {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if n, ok := s.artistName(ctx, m, true); ok && n != "" {
+			names[m] = n
+		}
+	}
+	return nil
+}
+
+func (s *Service) artistIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ar.mbid::text FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE ar.mbid IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+type albumRow struct {
+	ID           int64
+	ReleaseGroup string
+	Path         string
+}
+
+// yearsPhase finds out when each album first came out and stores it, so all
+// tracks of an album agree, also after a resume. It starts over when it was
+// interrupted; what MusicBrainz answered is cached.
+func (s *Service) yearsPhase(ctx context.Context, id int64) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE cleanup_scans SET total = (SELECT count(*) FROM albums), done = 0 WHERE id = $1`, id); err != nil {
+		return err
+	}
+	deadline := s.now().Add(yearsBudget)
+	var cursor int64
+	done := 0
+	for {
+		// The path is that of the album's first track.
+		rows, err := s.pool.Query(ctx, `
+			SELECT al.id, coalesce(al.release_group_mbid::text, ''),
+			       coalesce((SELECT t.path FROM tracks t WHERE t.album_id = al.id ORDER BY t.id LIMIT 1), '')
+			  FROM albums al WHERE al.id > $1 ORDER BY al.id LIMIT $2`, cursor, batchSize)
+		if err != nil {
+			return err
+		}
+		batch, err := pgx.CollectRows(rows, pgx.RowToStructByPos[albumRow])
+		if err != nil {
+			return err
+		}
+		if len(batch) == 0 {
+			return nil
+		}
+		for _, al := range batch {
+			date := s.originalDate(ctx, al, s.now().After(deadline))
+			// An interrupted lookup says nothing.
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if _, err := s.pool.Exec(ctx, `UPDATE albums SET original_date = $2 WHERE id = $1`, al.ID, date); err != nil {
+				return err
+			}
+			if done++; done%20 == 0 {
+				_, _ = s.pool.Exec(ctx, `UPDATE cleanup_scans SET done = $2 WHERE id = $1`, id, done)
+			}
+			if s.pause > 0 {
+				time.Sleep(s.pause)
+			}
+		}
+		cursor = batch[len(batch)-1].ID
+	}
+}
+
+// originalDate takes the first release date of an album from the catalog
+// cache, else from the tags of its first file, else from MusicBrainz.
+func (s *Service) originalDate(ctx context.Context, al albumRow, cachedOnly bool) string {
+	ask := func(cachedOnly bool) string {
+		if s.origDate == nil || al.ReleaseGroup == "" {
+			return ""
+		}
+		d, ok := s.origDate(ctx, al.ReleaseGroup, cachedOnly)
+		if !ok {
+			return ""
+		}
+		return importer.NormalizeDate(d)
+	}
+	if d := ask(true); d != "" {
+		return d
+	}
+	p := filepath.Clean(al.Path)
+	if filepath.IsAbs(p) && importer.Under(s.root, p) && p != s.root {
+		if _, err := s.regularFile(p); err == nil {
+			if tags, err := taglib.ReadTags(p); err == nil {
+				if d := importer.OriginalDateOf(tags); d != "" {
+					return d
+				}
+			}
+		}
+	}
+	if cachedOnly {
+		return ""
+	}
+	return ask(false)
+}
+
 const trackQuery = `
 	SELECT t.id, t.path, t.title, coalesce(t.disc_no, 0), coalesce(t.track_no, 0), ta.name, al.title, aa.name, coalesce(aa.mbid::text, ''), coalesce(al.year, 0),
-	       coalesce((SELECT max(x.disc_no) FROM tracks x WHERE x.album_id = t.album_id), 1)
+	       coalesce((SELECT max(x.disc_no) FROM tracks x WHERE x.album_id = t.album_id), 1),
+	       al.original_date, coalesce(t.bit_depth, 0), coalesce(t.sample_rate, 0),
+	       EXISTS (SELECT 1 FROM albums o WHERE o.artist_id = al.artist_id AND o.id <> al.id AND lower(o.title) = lower(al.title))
 	  FROM tracks t JOIN albums al ON al.id = t.album_id JOIN artists aa ON aa.id = al.artist_id JOIN artists ta ON ta.id = t.artist_id
 	 WHERE t.id > $1 ORDER BY t.id LIMIT $2`
 
@@ -219,7 +344,8 @@ func (s *Service) tracksPhase(ctx context.Context, scanID, cursor int64, cfg Con
 		var batch []trackRow
 		for rows.Next() {
 			var r trackRow
-			if err := rows.Scan(&r.id, &r.path, &r.title, &r.disc, &r.track, &r.artist, &r.album, &r.albumArtist, &r.albumArtistMBID, &r.year, &r.discs); err != nil {
+			if err := rows.Scan(&r.id, &r.path, &r.title, &r.disc, &r.track, &r.artist, &r.album, &r.albumArtist, &r.albumArtistMBID, &r.year, &r.discs,
+				&r.originalDate, &r.bitDepth, &r.sampleRate, &r.editions); err != nil {
 				rows.Close()
 				return err
 			}
@@ -304,6 +430,11 @@ func (s *Service) inspect(r trackRow, cfg Config, names map[string]string) (out 
 		d := importer.Data{
 			AlbumArtist: r.albumArtist, AlbumArtistCurrent: cur, Artist: r.artist, Album: r.album, Year: r.year, Title: r.title,
 			Track: r.track, Disc: r.disc, Discs: max(r.discs, 1), Ext: strings.TrimPrefix(filepath.Ext(p), "."),
+			OriginalYear: importer.YearOf(r.originalDate), BitDepth: r.bitDepth, SampleRate: r.sampleRate,
+		}
+		// Two editions of one album must not be merged into one folder.
+		if r.editions {
+			d.OriginalYear = r.year
 		}
 		if plan, err := importer.PlanRename(cfg.Template, s.root, p, d); err == nil && plan.To != p {
 			det := map[string]any{"from": rel, "to": plan.Rel}
@@ -316,13 +447,22 @@ func (s *Service) inspect(r trackRow, cfg Config, names map[string]string) (out 
 		}
 	}
 
+	// Missing tags that are known.
+	if ch := importer.PlanFill(tags, r.originalDate); len(ch.Changed) > 0 {
+		out = append(out, item{CatFill, r.id, rel, map[string]any{"added": addedList(addedTags(tags, ch))}})
+	}
+
 	// Junk tags.
 	if ch := importer.PlanCleanup(tags, cfg.Policy); len(ch.Removed) > 0 {
 		list := make([]map[string]any, 0, len(ch.Removed))
 		for _, k := range ch.Removed {
 			list = append(list, tagSample(k, tags))
 		}
-		out = append(out, item{CatTags, r.id, rel, map[string]any{"removed": list}})
+		det := map[string]any{"removed": list}
+		if added := addedTags(tags, ch); len(added) > 0 {
+			det["added"] = addedList(added)
+		}
+		out = append(out, item{CatTags, r.id, rel, det})
 	}
 
 	// Tag containers.
@@ -342,6 +482,26 @@ func (s *Service) inspect(r trackRow, cfg Config, names map[string]string) (out 
 		}
 	}
 	return out, true
+}
+
+// addedTags are the tags of a change that the file doesn't have yet.
+func addedTags(tags map[string][]string, c importer.TagChange) map[string][]string {
+	out := map[string][]string{}
+	for _, k := range c.Changed {
+		if valuesOf(tags, k) == nil {
+			out[k] = c.Result[k]
+		}
+	}
+	return out
+}
+
+// addedList is addedTags for the preview, sorted by name.
+func addedList(added map[string][]string) []map[string]any {
+	list := make([]map[string]any, 0, len(added))
+	for _, k := range slices.Sorted(maps.Keys(added)) {
+		list = append(list, map[string]any{"key": k, "value": preview(strings.Join(added[k], ", "))})
+	}
+	return list
 }
 
 // tagSample describes a tag for the preview: its name (as in the file) and

@@ -1,9 +1,10 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, ApiError, type AcqAlbum, type Discography } from "../lib/api";
+  import { api, ApiError, type AcqAlbum, type AcqRequest, type Discography } from "../lib/api";
   import { requests } from "../lib/requests.svelte";
   import { session } from "../lib/session.svelte";
   import { toast } from "../lib/toast.svelte";
+  import MonitorDialog from "./MonitorDialog.svelte";
   import ReleaseCard from "./ReleaseCard.svelte";
   import StatusChip from "./StatusChip.svelte";
 
@@ -55,14 +56,35 @@
     requests.loadInfo();
   }
 
-  async function monitor() {
-    if (!data || busy) return;
-    busy = true;
-    const req = await requests.submit("artist", data.artist.mbid, data.artist.name || name);
-    busy = false;
-    if (!req) return;
-    if (req.status === "approved") data.artist.monitored = true;
-    else data.artist.requested = true;
+  let asking = $state(false);
+  $effect(() => {
+    artistId;
+    asking = false;
+  });
+  // Older albums the switch in the dialog would add.
+  const missingOld = $derived.by(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    return data?.groups.albums.filter((a) => a.status === "none" && a.firstReleaseDate <= today).length;
+  });
+
+  function monitored(req: AcqRequest, past: boolean) {
+    if (!data) return;
+    if (req.status === "approved") {
+      data.artist.monitored = true;
+      data.artist.monitorPast = past;
+    } else data.artist.requested = true;
+    requests.loadInfo();
+  }
+
+  // Albums taken off the wanted list lose their mark.
+  async function reload() {
+    const id = artistId;
+    try {
+      const r = await api.missingAlbums(id);
+      if (id === artistId && r.available) data = r;
+    } catch {
+      /* the marks stay until the page is opened again */
+    }
   }
 
   async function unmonitor() {
@@ -71,6 +93,25 @@
     try {
       await api.removeMonitored(data.artist.mbid);
       data.artist.monitored = false;
+      data.artist.monitorPast = false;
+      await reload();
+    } catch (e) {
+      toast.show(requests.errorText(e));
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function togglePast() {
+    if (!data || busy) return;
+    busy = true;
+    const on = !data.artist.monitorPast;
+    const artist = data.artist.name || name;
+    try {
+      await api.setMonitorPast(data.artist.mbid, on);
+      data.artist.monitorPast = on;
+      toast.show(on ? m.req_past_on({ name: artist }) : m.req_past_off({ name: artist }));
+      if (!on) await reload();
     } catch (e) {
       toast.show(requests.errorText(e));
     } finally {
@@ -90,11 +131,14 @@
         <div class="actions">
           {#if data.artist.monitored}
             <StatusChip tone="info" label={m.req_monitoring()} />
-            {#if admin}<button type="button" class="btn btn-quiet" disabled={busy} onclick={unmonitor}>{m.req_unmonitor()}</button>{/if}
+            {#if admin}
+              <button type="button" class="btn btn-toggle" aria-pressed={data.artist.monitorPast} aria-label={m.req_past_aria({ name: data.artist.name || name })} disabled={busy} onclick={togglePast}>{m.req_past()}</button>
+              <button type="button" class="btn btn-quiet" disabled={busy} onclick={unmonitor}>{m.req_unmonitor()}</button>
+            {/if}
           {:else if data.artist.requested}
             <StatusChip tone="wait" label={m.req_monitor_pending()} />
           {:else}
-            <button type="button" class="btn btn-secondary" disabled={busy || !requests.info} onclick={monitor}>
+            <button type="button" class="btn btn-secondary" disabled={busy || !requests.info} onclick={() => (asking = true)}>
               {admin ? m.req_monitor() : m.req_monitor_request()}
             </button>
           {/if}
@@ -132,6 +176,10 @@
   </section>
 {/if}
 
+{#if asking && data}
+  <MonitorDialog mbid={data.artist.mbid} name={data.artist.name || name} missing={missingOld} onclose={() => (asking = false)} ondone={monitored} />
+{/if}
+
 <style>
   section {
     margin-bottom: 40px;
@@ -154,6 +202,7 @@
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
   }

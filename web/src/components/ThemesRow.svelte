@@ -7,7 +7,9 @@
   import { router } from "../lib/router.svelte";
   import { toast } from "../lib/toast.svelte";
   import { discoveryRange } from "../lib/discoveryRange.svelte";
+  import { RowScroll } from "../lib/rowScroll.svelte";
   import Icon from "./Icon.svelte";
+  import RowArrows from "./RowArrows.svelte";
   import ThemeCard from "./ThemeCard.svelte";
   import ThemeDialog from "./ThemeDialog.svelte";
 
@@ -22,6 +24,7 @@
   let status = $state<"loading" | "ok" | "error">("loading");
   let creating = $state(false);
   let playing = $state<number | null>(null);
+  const scroll = new RowScroll();
 
   // The playlists follow the stored discovery range, so a change of it loads
   // them again (the server mixes them anew).
@@ -63,6 +66,7 @@
 <section class="row" aria-labelledby="themes-title" aria-busy={status === "loading"}>
   <div class="row-head">
     <h2 class="section-title" id="themes-title">{m.themes_title()}</h2>
+    <RowArrows {scroll} />
   </div>
   {#if status === "error"}
     <p class="muted">{m.theme_failed()}</p>
@@ -71,7 +75,7 @@
       {#each Array(4) as _, i (i)}<div class="skeleton"></div>{/each}
     </div>
   {:else}
-    <div class="theme-row">
+    <div class="theme-row" {@attach scroll.attach}>
       <button type="button" class="create" onclick={() => (creating = true)}>
         <span class="plus" aria-hidden="true"><Icon name="plus" size={26} /></span>
         <span class="title">{m.themes_new()}</span>
@@ -114,8 +118,10 @@
     gap: 16px;
     overflow-x: auto;
     scroll-snap-type: x proximity;
-    padding: 2px 2px 10px;
-    margin: -2px;
+    /* Room for focus rings, and a little air above the scrollbar. */
+    padding: 5px 5px 10px;
+    margin: -5px;
+    scroll-padding-inline: 5px;
   }
   .theme-row > :global(*) {
     flex: 0 0 188px;

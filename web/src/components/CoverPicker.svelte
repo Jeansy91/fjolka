@@ -1,7 +1,8 @@
 <script lang="ts">
-  // Admin dialog to choose an album's cover: the cover from the music folder
-  // and the online sources (clean editions first), or "Automatic". Every
-  // source is asked on its own, so a slow or failing one doesn't hide the rest.
+  // Admin dialog to choose an album's cover: an own picture to upload, the
+  // cover from the music folder and the online sources (covers without the logo first),
+  // or "Automatic". Every source is asked on its own, so a slow or failing one
+  // doesn't hide the rest.
   import { onMount } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type CoverCandidate, type CoverCandidates, type CoverSource } from "../lib/api";
@@ -24,19 +25,22 @@
   } = $props();
 
   /** The order of the sections. */
-  const SOURCES: CoverSource[] = ["local", "caa", "apple", "fanart"];
+  const SOURCES: CoverSource[] = ["upload", "local", "caa", "apple", "fanart"];
+  const UPLOAD_TYPES = ["image/jpeg", "image/png", "image/webp"];
+  const UPLOAD_MAX = 20 * 1024 * 1024;
 
   type Section = { status: "loading" | "done" | "error"; data?: CoverCandidates; code?: string; detail?: string };
 
   let dialog: HTMLDialogElement;
   let sections = $state<Record<CoverSource, Section>>({
+    upload: { status: "loading" },
     local: { status: "loading" },
     caa: { status: "loading" },
     apple: { status: "loading" },
     fanart: { status: "loading" },
   });
   let busy = $state(false);
-  /** Preview state by candidate ID: absent while loading. */
+  /** Preview state by preview URL: absent while loading. */
   let previews = $state<Record<string, "ok" | "error">>({});
   const controllers: Partial<Record<CoverSource, AbortController>> = {};
 
@@ -66,7 +70,9 @@
   });
 
   const sourceName = (s: CoverSource) =>
-    s === "local"
+    s === "upload"
+      ? m.cover_source_upload()
+      : s === "local"
       ? m.cover_source_local()
       : s === "caa"
         ? m.cover_source_caa()
@@ -79,19 +85,71 @@
     return [sourceName(c.source), place].filter(Boolean).join(" · ");
   }
 
+  function changed(change: { coverRev: number; hasCover: boolean }) {
+    covers.set(albumId, change.coverRev);
+    onchanged(change);
+    toast.show(m.cover_saved());
+    dialog.close();
+  }
+
   async function choose(pick: { candidate: string } | { source: "local" | "auto" }) {
     if (busy) return;
     busy = true;
     try {
-      const change = await api.setCover(albumId, pick);
-      covers.set(albumId, change.coverRev);
-      onchanged(change);
-      toast.show(m.cover_saved());
-      dialog.close();
+      changed(await api.setCover(albumId, pick));
     } catch {
       toast.show(m.cover_save_failed());
       busy = false;
     }
+  }
+
+  let fileInput: HTMLInputElement;
+  let uploading = $state(false);
+  let uploadError = $state("");
+  let dragging = $state(false);
+
+  async function upload(file: File | undefined) {
+    if (!file || busy) return;
+    // The server decides by content; this only saves a useless transfer.
+    uploadError = file.type && !UPLOAD_TYPES.includes(file.type) ? m.cover_upload_type() : file.size > UPLOAD_MAX ? m.cover_upload_too_large() : "";
+    if (uploadError) return;
+    busy = uploading = true;
+    try {
+      changed(await api.uploadCover(albumId, file));
+    } catch (e) {
+      const code = e instanceof ApiError ? e.code : undefined;
+      uploadError =
+        code === "unsupported_image" ? m.cover_upload_type() : code === "image_too_large" ? m.cover_upload_too_large() : m.cover_upload_failed();
+      busy = uploading = false;
+    }
+  }
+
+  function picked(e: Event & { currentTarget: HTMLInputElement }) {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = ""; // the same file can be picked again
+    upload(file);
+  }
+
+  // A file dropped next to the drop area must not make the browser leave the app.
+  function ignoreFiles(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes("Files")) return;
+    e.preventDefault();
+    if (e.type === "dragover") e.dataTransfer.dropEffect = "none";
+  }
+
+  function dragOver(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes("Files")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = busy ? "none" : "copy";
+    dragging = !busy;
+  }
+
+  function drop(e: DragEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    dragging = false;
+    upload(e.dataTransfer?.files[0]);
   }
 
   // What the first answer says about the album and the server.
@@ -99,6 +157,7 @@
   const offline = $derived(meta !== undefined && !meta.online);
 
   function visible(s: CoverSource): boolean {
+    if (s === "upload") return false; // has its own section on top
     if (s === "local") return true;
     if (offline) return false;
     const sec = sections[s];
@@ -109,6 +168,7 @@
 
   const shown = $derived(SOURCES.filter(visible));
   const searching = $derived(shown.filter((s) => s !== "local" && sections[s].status === "loading").map(sourceName));
+  const uploaded = $derived(sections.upload.data?.candidates ?? []);
 
   function errorText(code: string | undefined): string {
     return code === "musicbrainz_busy" ? m.cover_busy() : m.cover_lookup_failed();
@@ -133,8 +193,47 @@
   }
 </script>
 
+{#snippet tile(c: CoverCandidate)}
+  {@const text = caption(c)}
+  <li>
+    <button
+      type="button"
+      class="pick"
+      class:current={c.current}
+      aria-pressed={c.current}
+      aria-label={m.cover_pick({ caption: text })}
+      disabled={busy}
+      onclick={() => choose(c.source === "local" ? { source: "local" } : { candidate: c.id })}
+    >
+      <span class="art" class:ph={!previews[c.previewUrl]}>
+        {#if previews[c.previewUrl] === "error"}
+          <span class="missing muted">{m.cover_preview_missing()}</span>
+        {:else}
+          <img
+            src={c.previewUrl}
+            alt=""
+            class:on={previews[c.previewUrl] === "ok"}
+            loading="lazy"
+            decoding="async"
+            onload={() => (previews[c.previewUrl] = "ok")}
+            onerror={() => (previews[c.previewUrl] = "error")}
+            {@attach track(c.previewUrl)}
+          />
+        {/if}
+        {#if c.clean === true}<span class="badge clean">{m.cover_badge_clean()}</span>{/if}
+        {#if c.clean === false}<span class="badge explicit">{m.cover_badge_explicit()}</span>{/if}
+        {#if c.current}<span class="badge now">{m.cover_current()}</span>{/if}
+      </span>
+      <span class="cap">{text}</span>
+      {#if c.disambiguation}<span class="cap muted">{c.disambiguation}</span>{/if}
+      {#if c.width && c.height}<span class="cap muted num">{m.cover_size({ width: String(c.width), height: String(c.height) })}</span>{/if}
+      {#if c.savedWidth && c.savedHeight}<span class="cap muted num">{m.cover_saved_as({ width: String(c.savedWidth), height: String(c.savedHeight) })}</span>{/if}
+    </button>
+  </li>
+{/snippet}
+
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Escape closes a modal dialog natively) -->
-<dialog bind:this={dialog} class="picker card sheet" aria-labelledby="cover-picker-title" onclose={onclose} onclick={backdrop}>
+<dialog bind:this={dialog} class="picker card sheet" aria-labelledby="cover-picker-title" onclose={onclose} onclick={backdrop} ondragover={ignoreFiles} ondrop={ignoreFiles}>
   <header>
     <div>
       <h2 id="cover-picker-title">{m.cover_picker_title()}</h2>
@@ -160,6 +259,40 @@
       <strong>{m.cover_auto()}</strong>
       <span class="muted">{m.cover_auto_hint()}</span>
     </button>
+
+    <section class="source" aria-labelledby="cover-src-upload" aria-busy={uploading}>
+      <div class="sec-head">
+        <h3 id="cover-src-upload">{sourceName("upload")}</h3>
+      </div>
+      <input bind:this={fileInput} type="file" accept={UPLOAD_TYPES.join(",")} hidden onchange={picked} />
+      <button
+        type="button"
+        class="drop"
+        class:over={dragging}
+        disabled={busy}
+        onclick={() => fileInput.click()}
+        ondragenter={dragOver}
+        ondragover={dragOver}
+        ondragleave={() => (dragging = false)}
+        ondrop={drop}
+      >
+        {#if uploading}
+          <span class="spinner" aria-hidden="true"></span>
+          <strong>{m.cover_uploading()}</strong>
+        {:else}
+          <strong>{m.cover_upload_button()}</strong>
+          <span class="muted">{m.cover_upload_hint()}</span>
+        {/if}
+      </button>
+      {#if uploadError}<p class="note error" role="alert">{uploadError}</p>{/if}
+      {#if uploaded.length}
+        <ul class="grid">
+          {#each uploaded as c (c.id)}
+            {@render tile(c)}
+          {/each}
+        </ul>
+      {/if}
+    </section>
 
     {#if offline}<p class="note" role="status">{m.cover_offline()}</p>{/if}
 
@@ -204,41 +337,7 @@
         {:else}
           <ul class="grid">
             {#each list as c (c.id)}
-              {@const text = caption(c)}
-              <li>
-                <button
-                  type="button"
-                  class="pick"
-                  class:current={c.current}
-                  aria-pressed={c.current}
-                  aria-label={m.cover_pick({ caption: text })}
-                  disabled={busy}
-                  onclick={() => choose(c.source === "local" ? { source: "local" } : { candidate: c.id })}
-                >
-                  <span class="art" class:ph={!previews[c.id]}>
-                    {#if previews[c.id] === "error"}
-                      <span class="missing muted">{m.cover_preview_missing()}</span>
-                    {:else}
-                      <img
-                        src={c.previewUrl}
-                        alt=""
-                        class:on={previews[c.id] === "ok"}
-                        loading="lazy"
-                        decoding="async"
-                        onload={() => (previews[c.id] = "ok")}
-                        onerror={() => (previews[c.id] = "error")}
-                        {@attach track(c.id)}
-                      />
-                    {/if}
-                    {#if c.clean === true}<span class="badge clean">{m.cover_badge_clean()}</span>{/if}
-                    {#if c.clean === false}<span class="badge explicit">{m.cover_badge_explicit()}</span>{/if}
-                    {#if c.current}<span class="badge now">{m.cover_current()}</span>{/if}
-                  </span>
-                  <span class="cap">{text}</span>
-                  {#if c.disambiguation}<span class="cap muted">{c.disambiguation}</span>{/if}
-                  {#if c.width && c.height}<span class="cap muted num">{m.cover_size({ width: String(c.width), height: String(c.height) })}</span>{/if}
-                </button>
-              </li>
+              {@render tile(c)}
             {/each}
           </ul>
         {/if}
@@ -418,7 +517,41 @@
   .auto.on {
     background: var(--fj-tint);
   }
+  /* The drop area: a flat fill, no outline. */
+  .drop {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 88px;
+    padding: 14px 18px;
+    border: 0;
+    border-radius: 16px;
+    background: var(--fj-bg);
+    color: var(--fj-text);
+    text-align: center;
+  }
+  .drop span {
+    font-size: 14px;
+  }
+  .drop:hover:not(:disabled),
+  .drop:focus-visible,
+  .drop.over {
+    background: var(--fj-tint);
+  }
+  /* Children would otherwise end the drag-over state. */
+  .drop > * {
+    pointer-events: none;
+  }
+  .drop .spinner {
+    margin: 0 0 4px;
+  }
+  .note.error {
+    margin: 0;
+  }
   .auto:disabled,
+  .drop:disabled,
   .pick:disabled {
     opacity: 0.6;
   }

@@ -37,6 +37,8 @@ type File struct {
 	Ext        string
 	Size       int64
 	DurationMS int
+	// BitDepth and SampleRate (Hz) are read from the audio stream; 0 when unknown.
+	BitDepth, SampleRate int
 
 	Title, Artist, Album, AlbumArtist string
 	// Disc and Track are 0 when neither the tags nor the names say.
@@ -223,6 +225,7 @@ func readFile(base, p string) (File, error) {
 	}
 	f := File{
 		Path: p, Rel: rel, Ext: strings.ToLower(filepath.Ext(p)), Size: st.Size(), DurationMS: int(props.Length.Milliseconds()),
+		BitDepth: int(props.BitDepth), SampleRate: int(props.SampleRate),
 		Title: first(taglib.Title), Artist: first(taglib.Artist), Album: first(taglib.Album), AlbumArtist: first(taglib.AlbumArtist),
 		AlbumMBID: strings.ToLower(first(taglib.MusicBrainzAlbumID)), Tags: tags,
 		Disc: leadingInt(first(taglib.DiscNumber)), Track: leadingInt(first(taglib.TrackNumber)),

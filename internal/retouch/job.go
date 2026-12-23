@@ -8,7 +8,7 @@ import (
 )
 
 // dueFrom selects the albums the scan looks at: with a cover that isn't known
-// to be clean, not retouched, and without a current decision. A decision is
+// to be free of the logo, not retouched, and without a current decision. A decision is
 // current while its base_rev matches the album's art_rev; failures are
 // retried after a day, and a logo found without a rendered image is retried.
 const dueFrom = `

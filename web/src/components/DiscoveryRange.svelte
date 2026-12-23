@@ -159,6 +159,7 @@
   }
   @media (max-width: 720px) {
     button {
+      padding: 0;
       font-size: 12px;
       line-height: 1.15;
       white-space: normal;

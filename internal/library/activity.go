@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"errors"
+	"math"
 	"strconv"
 	"time"
 
@@ -26,23 +27,58 @@ type HistoryItem struct {
 	Skipped   bool      `json:"skipped"`
 }
 
+// playLockClass is the advisory lock class that serialises a person's reports.
+const playLockClass = 7773
+
 // RecordPlay stores a play. Plays of tracks that no longer exist are ignored.
+//
+// A client may report one play twice (the web player does when the page is
+// reloaded: once on leaving, again when the song is over). Reports with the
+// same track and start time are one play: the later one updates it, unless it
+// has less listening time. A start time the server had to replace never matches.
 func (l *Library) RecordPlay(ctx context.Context, userID int64, p Play) error {
 	if p.PlayedMS < 0 || p.DurationMS < 0 || len(p.Context) > 200 {
 		return ErrBadRequest
 	}
 	now := time.Now()
 	// Clamp client clocks: a play can't start in the future or before last year.
-	if p.StartedAt.IsZero() || p.StartedAt.After(now.Add(time.Minute)) || p.StartedAt.Before(now.AddDate(-1, 0, 0)) {
+	clamped := p.StartedAt.IsZero() || p.StartedAt.After(now.Add(time.Minute)) || p.StartedAt.Before(now.AddDate(-1, 0, 0))
+	if clamped {
 		p.StartedAt = now.Add(-time.Duration(p.PlayedMS) * time.Millisecond)
 	}
-	_, err := l.pool.Exec(ctx, `
-		INSERT INTO plays (user_id, track_id, title, artist, album, started_at, played_ms, duration_ms, skipped, context)
-		SELECT $1, t.id, t.title, ar.name, al.title, $3, $4, $5, $6, nullif($7, '')
-		  FROM tracks t`+trackJoins+`
-		 WHERE t.id = $2`,
-		userID, p.TrackID, p.StartedAt, min(p.PlayedMS, 24*3600*1000), p.DurationMS, p.Skipped, p.Context)
-	return err
+	played := min(p.PlayedMS, 24*3600*1000)
+	return pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
+		// Two reports of one play arriving together must not both insert.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1::int, $2::int)`,
+			playLockClass, int32(userID&math.MaxInt32)); err != nil {
+			return err
+		}
+		if !clamped {
+			// Postgres keeps microseconds; the same value is cut the same way
+			// both times, so equality is exact.
+			var known bool
+			err := tx.QueryRow(ctx, `
+				WITH known AS (
+					SELECT id FROM plays
+					 WHERE user_id = $1 AND started_at = $3 AND track_id = $2
+				), updated AS (
+					UPDATE plays SET played_ms = $4, duration_ms = $5, skipped = $6
+					 WHERE id IN (SELECT id FROM known) AND played_ms <= $4
+				)
+				SELECT EXISTS (SELECT 1 FROM known)`,
+				userID, p.TrackID, p.StartedAt, played, p.DurationMS, p.Skipped).Scan(&known)
+			if err != nil || known {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO plays (user_id, track_id, title, artist, album, started_at, played_ms, duration_ms, skipped, context)
+			SELECT $1, t.id, t.title, ar.name, al.title, $3, $4, $5, $6, nullif($7, '')
+			  FROM tracks t`+trackJoins+`
+			 WHERE t.id = $2`,
+			userID, p.TrackID, p.StartedAt, played, p.DurationMS, p.Skipped, p.Context)
+		return err
+	})
 }
 
 // History lists a user's plays, newest first.

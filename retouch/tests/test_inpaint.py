@@ -5,7 +5,7 @@ import pytest
 
 from app import config, inpaint
 from app.model import Engine
-from synth import make_background, paste_logo, render_logo
+from synth import make_background, paste_logo, render_logo, render_real_logo
 
 
 class IdentityEngine:
@@ -175,3 +175,53 @@ def test_lama_grows_mask_for_tight_box(lama, inverted, bgval):
     x0, x1 = max(0, tx - 3), min(size, tx + tw + 3)
     region = out[y0:y1, x0:x1].astype(int)
     assert np.abs(region - bgval).max() <= 12, np.abs(region - bgval).max()
+
+
+def test_small_window_is_scaled_not_padded():
+    """Model-free: nothing of the masked pixels may reach the model input of a small window.
+
+    The old reflect padding mirrored the (masked) logo next to the hole. Scaling the window up
+    to the model size keeps the logo where it is; a recording engine checks the model input
+    and the mask it gets.
+    """
+    seen = {}
+
+    class Recorder:
+        def run(self, image, mask):
+            seen["image"], seen["mask"] = image, mask
+            return image * 255.0
+
+    side = 300
+    crop = np.full((side, side, 3), 90, np.uint8)
+    crop[200:280, 180:290] = 255  # "logo" in the corner, covered by the mask
+    cm = np.zeros((side, side), np.uint8)
+    cm[196:284, 176:294] = 1
+    out = inpaint._fill_window(Recorder(), crop, cm)
+    assert out.shape == (side, side, 3)
+    mask = seen["mask"][0, 0] > 0.5
+    img = seen["image"][0].transpose(1, 2, 0) * 255.0
+    assert 0.10 < mask.mean() < 0.2  # the scaled mask only (88 x 118 of 300 x 300), no padding marked
+    # Everything the model can see (unmasked pixels) is background: no logo pixel anywhere, so
+    # nothing can be mirrored or copied from it.
+    assert img[~mask].max() < 130
+    # The mask grew to cover the whole scaled logo.
+    assert (img[mask].max() > 200) and not (img[~mask] > 200).any()
+
+
+def test_lama_small_cover_has_no_ghost_logo(lama):
+    """A 300 px cover (smaller than the model window): the hole must not contain logo structure."""
+    size = 300
+    rng = np.random.default_rng(8)
+    bg = make_background("noise", size, rng)
+    for corner in ("br", "bl", "tl"):
+        img, truth = paste_logo(bg, render_real_logo(60, 1.45), corner, 0.03)
+        out = inpaint.inpaint(lama, img, truth)
+        x, y, w, h = truth
+        hole = out[y + 4 : y + h - 4, x + 4 : x + w - 4].astype(np.float32).mean(axis=2)
+        ref = bg[y + 4 : y + h - 4, x + 4 : x + w - 4].astype(np.float32).mean(axis=2)
+        logo = img[y + 4 : y + h - 4, x + 4 : x + w - 4].astype(np.float32).mean(axis=2)
+        # Logo texture is about 100 grey levels of std; the fill must stay near the background's.
+        assert hole.std() < ref.std() + 25, (corner, hole.std(), ref.std())
+        assert np.abs(hole - ref).mean() < 0.5 * np.abs(logo - ref).mean(), corner
+        # Strong black/white structure (the logo) must not come back anywhere near the hole.
+        assert (hole < 25).mean() < 0.05 and (hole > 230).mean() < 0.05, corner

@@ -22,9 +22,11 @@ import (
 	"go.senan.xyz/taglib"
 
 	"github.com/jeansy91/fjolka/internal/acquisition"
+	"github.com/jeansy91/fjolka/internal/artistfiles"
 	"github.com/jeansy91/fjolka/internal/artistinfo"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/cast"
 	"github.com/jeansy91/fjolka/internal/cleanup"
 	"github.com/jeansy91/fjolka/internal/covercheck"
 	"github.com/jeansy91/fjolka/internal/discovery"
@@ -33,10 +35,12 @@ import (
 	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
+	"github.com/jeansy91/fjolka/internal/playback"
 	"github.com/jeansy91/fjolka/internal/playlistimport"
 	"github.com/jeansy91/fjolka/internal/playlists"
 	"github.com/jeansy91/fjolka/internal/retouch"
 	"github.com/jeansy91/fjolka/internal/scanner"
+	"github.com/jeansy91/fjolka/internal/settings"
 	"github.com/jeansy91/fjolka/internal/similarity"
 	"github.com/jeansy91/fjolka/internal/spotifyaccount"
 	"github.com/jeansy91/fjolka/internal/subsonic"
@@ -49,6 +53,8 @@ type Server struct {
 	meta    *metadata.Matcher
 	art     *artwork.Service
 	info    *artistinfo.Service
+	// files is nil without the artist files job; its endpoints answer 404.
+	files   *artistfiles.Service
 	sim     *similarity.Service
 	disc    *discovery.Engine
 	retouch *retouch.Service
@@ -59,6 +65,8 @@ type Server struct {
 	pimport *playlistimport.Service
 	// spotify is nil without Spotify accounts; its endpoints answer 404.
 	spotify *spotifyaccount.Service
+	// playback is nil without playback across devices; its endpoints answer 404.
+	playback *playback.Service
 	// covercheck is nil when there is no cover check; its endpoints answer 404.
 	covercheck *covercheck.Service
 	// cleanup is nil when the library cleanup is off; its endpoints answer 404.
@@ -70,6 +78,12 @@ type Server struct {
 	apps    *auth.AppPasswords
 	// keys signs Cast tokens; nil turns Chromecast support off (404).
 	keys *auth.Keys
+	// settings holds admin settings kept by this package; nil without a pool.
+	settings *settings.Store
+	// cast plays on Chromecasts from the server; nil turns it off (404).
+	cast *cast.Manager
+	// castURL, if set, is the address Chromecasts fetch from (FJOLKA_CAST_URL).
+	castURL string
 	// subsonic serves /rest; nil when there is no database pool or app passwords.
 	subsonic http.Handler
 	// musicDir is the absolute library root; files outside it are never served.
@@ -96,6 +110,8 @@ type Deps struct {
 	Artwork *artwork.Service
 	// ArtistInfo is optional; without it artists have no photos or biographies.
 	ArtistInfo *artistinfo.Service
+	// ArtistFiles is optional; without it the artist files endpoints answer 404.
+	ArtistFiles *artistfiles.Service
 	// Similarity is optional; without it the discovery endpoints answer 404.
 	Similarity *similarity.Service
 	// Discovery is optional; without it the radio endpoints answer 404.
@@ -116,6 +132,8 @@ type Deps struct {
 	PlaylistImport *playlistimport.Service
 	// Spotify is optional; without it the Spotify endpoints answer 404.
 	Spotify *spotifyaccount.Service
+	// Playback is optional; without it the playback device endpoints answer 404.
+	Playback *playback.Service
 	// Transcoder is optional; without it only original files are served.
 	Transcoder *transcode.Service
 	// Images is optional; without it covers are served at full size.
@@ -130,6 +148,11 @@ type Deps struct {
 	// Keys is optional; without it the Cast endpoints answer 404.
 	Keys *auth.Keys
 	Pool *pgxpool.Pool
+	// CastURL is the address Chromecasts fetch music from when the server
+	// controls them; empty uses the address of the request.
+	CastURL string
+	// CastTune changes the options of the server-side casting; for tests.
+	CastTune func(*cast.Options)
 	// Version is the server version Subsonic clients see.
 	Version string
 	// TrustedProxies limits who may set X-Forwarded-For and X-Forwarded-Proto;
@@ -147,10 +170,15 @@ func New(ctx context.Context, d Deps) *Server {
 		musicDir = abs
 	}
 	srv := &Server{
-		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, cleanup: d.Cleanup, disc: d.Discovery, playlists: d.Playlists, pimport: d.PlaylistImport, spotify: d.Spotify, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
+		lib: d.Library, scanner: d.Scanner, meta: d.Metadata, art: d.Artwork, info: d.ArtistInfo, files: d.ArtistFiles, sim: d.Similarity, retouch: d.Retouch, acq: d.Acquisition, covercheck: d.CoverCheck, cleanup: d.Cleanup, disc: d.Discovery, playlists: d.Playlists, pimport: d.PlaylistImport, spotify: d.Spotify, playback: d.Playback, auth: d.Auth, tc: d.Transcoder, img: d.Images, lyrics: d.Lyrics,
 		musicDir: musicDir, webDir: d.WebDir, log: d.Log, baseCtx: ctx, apps: d.AppPasswords, keys: d.Keys,
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
+	srv.castURL = d.CastURL
+	if d.Pool != nil {
+		srv.settings = settings.New(d.Pool)
+	}
+	srv.cast = srv.newCastManager(ctx, d)
 	if d.Pool != nil && d.AppPasswords != nil {
 		deps := subsonic.Deps{
 			Pool: d.Pool, Library: d.Library, Auth: d.AppPasswords, Transcoder: d.Transcoder, Lyrics: d.Lyrics,
@@ -190,7 +218,17 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/me", s.authed(s.me))
 	api.HandleFunc("PATCH /api/me", s.authed(s.updateMe))
 	api.HandleFunc("POST /api/me/password", s.authed(s.changePassword))
+	api.HandleFunc("PUT /api/me/avatar", s.authed(s.setAvatar))
+	api.HandleFunc("DELETE /api/me/avatar", s.authed(s.removeAvatar))
 	api.HandleFunc("POST /api/cast/session", s.authed(s.castSession))
+	api.HandleFunc("GET /api/cast/config", s.authed(s.castConfig))
+	api.HandleFunc("GET /api/cast/devices", s.authed(s.castRoute(s.castDevices)))
+	api.HandleFunc("POST /api/cast/devices", s.admin(s.castRoute(s.castAddDevice)))
+	api.HandleFunc("DELETE /api/cast/devices/{id}", s.admin(s.castRoute(s.castDeleteDevice)))
+	api.HandleFunc("GET /api/cast/player", s.authed(s.castRoute(s.castPlayer)))
+	api.HandleFunc("PUT /api/cast/player", s.authed(s.castRoute(s.castPlay)))
+	api.HandleFunc("PUT /api/cast/player/queue", s.authed(s.castRoute(s.castSetQueue)))
+	api.HandleFunc("POST /api/cast/player/command", s.authed(s.castRoute(s.castCommand)))
 	api.HandleFunc("GET /api/me/app-passwords", s.authed(s.listAppPasswords))
 	api.HandleFunc("POST /api/me/app-passwords", s.authed(s.createAppPassword))
 	api.HandleFunc("DELETE /api/me/app-passwords/{id}", s.authed(s.deleteAppPassword))
@@ -213,6 +251,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/mixes/refresh", s.authed(s.refreshMixes))
 	api.HandleFunc("GET /api/mixes/{id}", s.authed(s.mix))
 	api.HandleFunc("GET /api/discover/fresh", s.authed(s.freshAlbums))
+	api.HandleFunc("GET /api/discover/rediscover", s.authed(s.rediscoverAlbums))
 	api.HandleFunc("GET /api/themes", s.authed(s.discRoute(s.listThemes)))
 	api.HandleFunc("GET /api/themes/preview", s.authed(s.discRoute(s.previewTheme)))
 	api.HandleFunc("POST /api/themes", s.authed(s.discRoute(s.createTheme)))
@@ -248,17 +287,28 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/playlist-import", s.authed(s.pimportRoute(s.listImports)))
 	api.HandleFunc("POST /api/playlist-import", s.authed(s.pimportRoute(s.createImport)))
 	api.HandleFunc("GET /api/playlist-import/{id}", s.authed(s.pimportRoute(s.getImport)))
+	api.HandleFunc("GET /api/playlist-import/gaps/{id}", s.authed(s.pimportRoute(s.importGaps)))
+	api.HandleFunc("GET /api/playlist-import/gaps/{id}/{position}/candidates", s.authed(s.pimportRoute(s.gapCandidates)))
+	api.HandleFunc("PUT /api/playlist-import/gaps/{id}/{position}", s.authed(s.pimportRoute(s.chooseGap)))
 	api.HandleFunc("PATCH /api/playlist-import/{id}", s.authed(s.pimportRoute(s.updateImport)))
 	api.HandleFunc("DELETE /api/playlist-import/{id}", s.authed(s.pimportRoute(s.detachImport)))
 	api.HandleFunc("POST /api/playlist-import/{id}/sync", s.authed(s.pimportRoute(s.syncImport)))
 	api.HandleFunc("GET /api/albums/{id}/cover/candidates", s.admin(s.coverCandidates))
 	api.HandleFunc("GET /api/tracks/{id}/lyrics", s.authed(s.trackLyrics))
+	api.HandleFunc("POST /api/tracks/lookup", s.authed(s.lookupTracks))
 	api.HandleFunc("POST /api/plays", s.authed(s.recordPlay))
 	api.HandleFunc("GET /api/plays", s.authed(s.history))
 	api.HandleFunc("GET /api/plays/albums", s.authed(s.recentAlbums))
 	api.HandleFunc("GET /api/likes", s.authed(s.likedTracks))
 	api.HandleFunc("PUT /api/likes/{id}", s.authed(s.like))
 	api.HandleFunc("DELETE /api/likes/{id}", s.authed(s.unlike))
+
+	api.HandleFunc("GET /api/playback/devices", s.authed(s.playbackRoute(s.playbackDevices)))
+	api.HandleFunc("PUT /api/playback/devices/{id}", s.authed(s.playbackRoute(s.putPlaybackDevice)))
+	api.HandleFunc("PATCH /api/playback/devices/{id}", s.authed(s.playbackRoute(s.renamePlaybackDevice)))
+	api.HandleFunc("DELETE /api/playback/devices/{id}", s.authed(s.playbackRoute(s.deletePlaybackDevice)))
+	api.HandleFunc("GET /api/playback/devices/{id}/state", s.authed(s.playbackRoute(s.playbackState)))
+	api.HandleFunc("POST /api/playback/devices/{id}/commands", s.authed(s.playbackRoute(s.playbackCommand)))
 
 	api.HandleFunc("GET /api/acquisition/info", s.authed(s.acqRoute(s.acquisitionInfo)))
 	api.HandleFunc("GET /api/acquisition/search", s.authed(s.acqRoute(s.acquisitionSearch)))
@@ -318,6 +368,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/scan", s.admin(s.startScan))
 	api.HandleFunc("POST /api/metadata/match", s.admin(s.startMatching))
 	api.HandleFunc("PUT /api/albums/{id}/cover", s.admin(s.setCover))
+	api.HandleFunc("POST /api/albums/{id}/cover/upload", s.admin(s.uploadCover))
 	api.HandleFunc("GET /api/settings/artwork", s.admin(s.artworkSettings))
 	api.HandleFunc("PUT /api/settings/artwork", s.admin(s.setArtworkSettings))
 	api.HandleFunc("POST /api/artwork/run", s.admin(s.runArtwork))
@@ -357,9 +408,13 @@ func (s *Server) Handler() http.Handler {
 		return c.Unignore(r.Context(), id)
 	})))
 	api.HandleFunc("POST /api/artistinfo/run", s.admin(s.runArtistInfo))
+	api.HandleFunc("GET /api/artistfiles", s.admin(s.artistFilesStatus))
+	api.HandleFunc("PUT /api/artistfiles/settings", s.admin(s.setArtistFilesSettings))
+	api.HandleFunc("POST /api/artistfiles/run", s.admin(s.runArtistFiles))
 	api.HandleFunc("POST /api/discovery/sync", s.admin(s.syncDiscovery))
 	api.HandleFunc("GET /api/settings/discovery", s.admin(s.discoverySettings))
 	api.HandleFunc("PUT /api/settings/discovery", s.admin(s.setDiscoverySettings))
+	api.HandleFunc("PUT /api/settings/cast", s.admin(s.setCastSettings))
 	api.HandleFunc("GET /api/users", s.admin(s.listUsers))
 	api.HandleFunc("POST /api/users", s.admin(s.createUser))
 	api.HandleFunc("PATCH /api/users/{id}", s.admin(s.updateUser))
@@ -374,8 +429,11 @@ func (s *Server) Handler() http.Handler {
 	root.HandleFunc("GET /api/tracks/{id}/stream", s.authed(s.stream))
 	root.HandleFunc("GET /api/albums/{id}/cover", s.authed(s.cover))
 	s.handleCast(root)
+	// Server-sent events must not be buffered by the gzip wrapper.
+	root.HandleFunc("GET "+playbackEvents, s.authed(s.playbackRoute(s.playbackStream)))
 	root.HandleFunc("GET /api/albums/{id}/retouch/image", s.admin(s.retouchImage))
 	root.HandleFunc("GET /api/artists/{id}/image", s.authed(s.artistImage))
+	root.HandleFunc("GET /api/users/{id}/avatar", s.authed(s.avatar))
 	root.HandleFunc("GET /api/acquisition/cover/{mbid}", s.authed(s.acquisitionCover))
 	root.HandleFunc("GET /api/albums/{id}/cover/candidates/{candidate}/preview", s.admin(s.coverPreview))
 	root.Handle("/api/", gzhttp.GzipHandler(api))
@@ -446,9 +504,10 @@ func (s *Server) timing(next http.Handler) http.Handler {
 }
 
 // longRunning is true for paths that send audio, which takes as long as the
-// song plays or the transcode runs.
+// song plays or the transcode runs, and for the playback event stream.
 func longRunning(p string) bool {
-	return strings.HasSuffix(p, "/stream") || strings.HasPrefix(p, "/rest/stream") || strings.HasPrefix(p, "/rest/download")
+	// Listing Cast devices waits for the network to answer.
+	return p == playbackEvents || p == "/api/cast/devices" || strings.HasSuffix(p, "/stream") || strings.HasPrefix(p, "/rest/stream") || strings.HasPrefix(p, "/rest/download")
 }
 
 // writeJSON sends v with a weak ETag; clients revalidate and get 304 when

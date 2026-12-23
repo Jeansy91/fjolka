@@ -2,6 +2,7 @@ package similarity
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -35,12 +36,16 @@ const (
 type fakes struct {
 	*httptest.Server
 	mu sync.Mutex
-	// hits counts requests by service ("lb-similar", "lb-top", "lf-artist", "lf-track").
+	// hits counts requests by service ("lb-similar", "lb-pop", "lf-artist", "lf-track").
 	hits map[string]int
 	// similar is the labs answer by seed MBID; missing means 404.
 	similar map[string]string
-	// top is the top-recordings answer by artist MBID; missing means "[]".
-	top map[string]string
+	// pop holds listens and listeners by recording MBID; missing means null counts.
+	pop map[string][2]int
+	// popStatus, if set, is what the popularity endpoint answers with.
+	popStatus int
+	// popAsked collects the recording MBIDs of each popularity request.
+	popAsked [][]string
 	// lbFail makes ListenBrainz answer 400 for this seed MBID.
 	lbFail map[string]bool
 	// lfArtists is the Last.fm artist.getSimilar answer by artist name (or MBID).
@@ -74,7 +79,7 @@ func (f *fakes) total() int {
 }
 
 func newFakes(t *testing.T) *fakes {
-	f := &fakes{hits: map[string]int{}, similar: map[string]string{}, top: map[string]string{}, lbFail: map[string]bool{},
+	f := &fakes{hits: map[string]int{}, similar: map[string]string{}, pop: map[string][2]int{}, lbFail: map[string]bool{},
 		lfArtists: map[string]string{}, lfTracks: map[string]string{}, keys: map[string]bool{},
 		mbGenres: map[string]string{}, mbFail: map[string]bool{}, lfTags: map[string]string{}}
 	mux := http.NewServeMux()
@@ -94,16 +99,31 @@ func newFakes(t *testing.T) *fakes {
 			_, _ = io.WriteString(w, body)
 		}
 	})
-	mux.HandleFunc("/lb/1/popularity/top-recordings-for-artist/", func(w http.ResponseWriter, r *http.Request) {
-		mbid := strings.TrimPrefix(r.URL.Path, "/lb/1/popularity/top-recordings-for-artist/")
-		f.mu.Lock()
-		f.hits["lb-top"]++
-		body, ok := f.top[mbid]
-		f.mu.Unlock()
-		if !ok {
-			body = "[]"
+	mux.HandleFunc("POST /lb/1/popularity/recording", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			MBIDs []string `json:"recording_mbids"`
 		}
-		_, _ = io.WriteString(w, body)
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.hits["lb-pop"]++
+		f.popAsked = append(f.popAsked, req.MBIDs)
+		if f.popStatus != 0 {
+			w.WriteHeader(f.popStatus)
+			return
+		}
+		out := []map[string]any{}
+		for _, id := range req.MBIDs {
+			row := map[string]any{"recording_mbid": id, "total_listen_count": nil, "total_user_count": nil}
+			if c, ok := f.pop[id]; ok {
+				row["total_listen_count"], row["total_user_count"] = c[0], c[1]
+			}
+			out = append(out, row)
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	})
 	mux.HandleFunc("/mb/ws/2/artist/", func(w http.ResponseWriter, r *http.Request) {
 		mbid := strings.TrimPrefix(r.URL.Path, "/mb/ws/2/artist/")
