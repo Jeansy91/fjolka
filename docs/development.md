@@ -665,7 +665,19 @@ Tracks in API responses carry `liked` for the current user.
 
 Starting a scan is admin-only. The last admin can't be removed or demoted.
 
+## Web API client
+
+The web app talks to the server through `web/src/lib/api/`: one file per area (`library.ts`,
+`playlists.ts`, ...) with its types and, as the default export, its methods; `index.ts` merges
+them into `api`. A new method goes into the file of its area. A method name used in two
+areas is a type error (`npm run check`).
+
 ## Translations
 
-UI strings live in `web/messages/en.json` and `web/messages/de.json`. Add every new key to
-both files. Paraglide compiles them to typed functions (`m.key()`) during the build.
+UI strings live in `web/messages/{locale}/<area>.json` (`en`, `de`; areas such as `player`,
+`playlists`, `downloads`). Add every new key to the file of its area in both languages.
+Paraglide compiles them to typed functions (`m.key()`) during the build.
+
+A new area needs both files and a line in the `pathPattern` list of
+`web/project.inlang/settings.json`. `npm test` checks that list, that no key appears twice
+and that both languages have the same keys in each file.
