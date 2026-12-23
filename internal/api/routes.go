@@ -35,6 +35,7 @@ func (s *Server) Handler() http.Handler {
 	s.downloadRoutes(api)
 	s.radarRoutes(api)
 	s.retouchRoutes(api)
+	s.leftoverRoutes(api)
 	s.cleanupRoutes(api)
 	s.coverCheckRoutes(api)
 	s.artistInfoRoutes(api)

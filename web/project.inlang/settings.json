@@ -18,6 +18,7 @@
       "./messages/{locale}/downloads.json",
       "./messages/{locale}/library-import.json",
       "./messages/{locale}/cleanup.json",
+      "./messages/{locale}/leftovers.json",
       "./messages/{locale}/covers.json",
       "./messages/{locale}/metadata.json"
     ]
