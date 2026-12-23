@@ -139,15 +139,25 @@ func (s *Service) shrinkFile(ctx context.Context, name string, limit int) error 
 	if err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE albums SET art_path = $2, art_rev = art_rev + 1
-		 WHERE art_path = $1 AND art_source IS DISTINCT FROM 'retouch'`, name, newName)
-	if err != nil {
+	// The picture stays the same, so a review of the old revision (import
+	// history) is carried over to the new one.
+	var albums int
+	if err := s.pool.QueryRow(ctx, `
+		WITH changed AS (
+			UPDATE albums SET art_path = $2, art_rev = art_rev + 1
+			 WHERE art_path = $1 AND art_source IS DISTINCT FROM 'retouch'
+			RETURNING id, art_rev
+		), carried AS (
+			UPDATE cover_reviews r SET art_rev = c.art_rev
+			  FROM changed c
+			 WHERE r.album_id = c.id AND r.art_rev = c.art_rev - 1
+		)
+		SELECT count(*) FROM changed`, name, newName).Scan(&albums); err != nil {
 		return err
 	}
 	s.updateShrink(func(st *ShrinkStatus) {
 		st.Shrunk++
-		st.Albums += int(tag.RowsAffected())
+		st.Albums += albums
 		st.SavedBytes += int64(len(b) - len(small))
 	})
 	return nil

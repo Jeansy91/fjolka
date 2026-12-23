@@ -14,6 +14,8 @@ func (s *Server) coverCheckRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/covercheck/run", s.admin(optional(available, s.runCoverCheck)))
 	mux.HandleFunc("PUT /api/covercheck/settings", s.admin(optional(available, s.setCoverCheckSettings)))
 	mux.HandleFunc("GET /api/covercheck/albums", s.admin(optional(available, s.coverCheckAlbums)))
+	mux.HandleFunc("GET /api/import-history", s.admin(optional(available, s.importHistory)))
+	mux.HandleFunc("POST /api/import-history/review", s.admin(optional(available, s.reviewImports)))
 	mux.HandleFunc("GET /api/albums/{id}/covercheck", s.admin(s.albumCoverCheck(func(c *covercheck.Service, r *http.Request, id int64) (covercheck.Flag, error) {
 		return c.Flag(r.Context(), id)
 	})))
@@ -35,7 +37,7 @@ func (s *Server) coverCheckFail(w http.ResponseWriter, r *http.Request, err erro
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, covercheck.ErrRunning), errors.Is(err, covercheck.ErrNothingToIgnore):
 		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, covercheck.ErrBadMinSize):
+	case errors.Is(err, covercheck.ErrBadMinSize), errors.Is(err, covercheck.ErrBadCursor):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		s.fail(w, r, err)

@@ -5,6 +5,7 @@
   import SectionShell from "../components/ui/SectionShell.svelte";
   import AdminLibrary from "../components/admin/AdminLibrary.svelte";
   import CoverCheckSection from "../components/admin/CoverCheckSection.svelte";
+  import ImportHistorySection from "../components/admin/ImportHistorySection.svelte";
   import CleanupSection from "../components/admin/CleanupSection.svelte";
   import LeftoversSection from "../components/admin/LeftoversSection.svelte";
   import AdminRequests from "../components/admin/AdminRequests.svelte";
@@ -17,6 +18,7 @@
   const sections = $derived<{ id: AdminSection; label: string; icon: IconName }[]>([
     { id: "library", label: m.library_section(), icon: "disc" },
     { id: "covers", label: m.covercheck_section(), icon: "imagecheck" },
+    { id: "imports", label: m.ih_section(), icon: "history" },
     { id: "cleanup", label: m.cl_section(), icon: "broom" },
     { id: "leftovers", label: m.lo_section(), icon: "inbox" },
     { id: "requests", label: m.requests_section(), icon: "inbox" },
@@ -31,6 +33,8 @@
     <AdminLibrary />
   {:else if section === "covers"}
     <CoverCheckSection />
+  {:else if section === "imports"}
+    <ImportHistorySection />
   {:else if section === "cleanup"}
     <CleanupSection />
   {:else if section === "leftovers"}

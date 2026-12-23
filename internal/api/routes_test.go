@@ -251,6 +251,8 @@ var routeTable = []struct {
 	{"POST /api/covercheck/run", admin, notFound},
 	{"PUT /api/covercheck/settings", admin, notFound},
 	{"GET /api/covercheck/albums", admin, notFound},
+	{"GET /api/import-history", admin, notFound},
+	{"POST /api/import-history/review", admin, notFound},
 	{"GET /api/albums/{id}/covercheck", admin, notFound},
 	{"POST /api/albums/{id}/covercheck", admin, notFound},
 	{"POST /api/albums/{id}/covercheck/ignore", admin, notFound},

@@ -120,6 +120,7 @@ func TestJSONAnswers(t *testing.T) {
 		{"PUT", "/api/settings/discovery", 1 << 10, invalidRequest, false, false, ""},
 		{"PUT", "/api/artistfiles/settings", 1 << 10, "body must be {write, language}", false, true, ""},
 		{"PUT", "/api/covercheck/settings", 1 << 10, "body must be {minSize}", false, true, ""},
+		{"POST", "/api/import-history/review", 64 << 10, "body must be {items: [{albumId, rev}], reviewed}", false, true, `"items":[{"albumId":999,"rev":0}],"reviewed":true,`},
 		{"POST", "/api/albums/999/retouch/render", 1 << 10, "body must be {x, y, w, h}", false, true, ""},
 	} {
 		t.Run(c.method+" "+c.path, func(t *testing.T) {
