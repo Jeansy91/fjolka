@@ -186,9 +186,12 @@ func (s *Service) newList(a albumRow) List {
 	return l
 }
 
-func localCandidate(a albumRow, path string) Candidate {
+func (s *Service) localCandidate(a albumRow, path string) Candidate {
 	lc := Candidate{ID: LocalID, Source: SourceLocal, Current: a.artPath == ""}
-	lc.Width, lc.Height = imageSize(path)
+	// A file the cover endpoint refuses (a link out of the music folder) isn't read.
+	if f, err := s.covers.Find("", path); err == nil {
+		lc.Width, lc.Height = imageSize(f.Path)
+	}
 	return lc
 }
 
@@ -239,7 +242,7 @@ func (s *Service) SourceCandidates(ctx context.Context, albumID int64, source st
 	}
 	if source == SourceLocal {
 		if a.hasLocal {
-			l.Candidates = []Candidate{localCandidate(a, local)}
+			l.Candidates = []Candidate{s.localCandidate(a, local)}
 		}
 		return l, nil
 	}
@@ -300,7 +303,7 @@ func (s *Service) Candidates(ctx context.Context, albumID int64) (List, error) {
 	setSaved(online, limit)
 	markCurrent(online, a)
 	if a.hasLocal {
-		lc := localCandidate(a, local)
+		lc := s.localCandidate(a, local)
 		// Local art ranks as unknown: after the logo-free ones, before the rest.
 		at := slices.IndexFunc(online, func(c Candidate) bool { return c.Clean == nil || !*c.Clean })
 		if at < 0 {

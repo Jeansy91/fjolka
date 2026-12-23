@@ -187,9 +187,11 @@
     albumId={r.albumId}
     title={`${r.title} – ${r.artist}`}
     onclose={() => {
+      // Read before closing: r is derived from reviewing.
+      const id = r.albumId;
       reviewing = null;
       // A preview made in the dialog replaced the thumbnail; show the current state.
-      if (list.items.some((p) => p.albumId === r.albumId)) list.reload();
+      if (list.items.some((p) => p.albumId === id)) list.reload();
     }}
     onchanged={() => dropped(r.albumId)}
   />
