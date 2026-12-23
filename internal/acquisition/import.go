@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -483,6 +484,8 @@ func (s *Service) inLibrary(ctx context.Context, group string, rel *musicbrainz.
 var (
 	errNoRelease  = errors.New("musicbrainz has no release of this album")
 	errWrongGroup = errors.New("release of another album")
+	// errDatabase marks a failed query among the lookups.
+	errDatabase = errors.New("database")
 )
 
 // findMatches compares the files with releases of the album's release group,
@@ -539,7 +542,7 @@ func (s *Service) findMatches(ctx context.Context, j importJob, files []importer
 	var lib libraryAlbum
 	if j.Upgrade {
 		if lib, err = s.libraryAlbumOf(ctx, j.MBID); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errDatabase, err)
 		}
 	}
 	var out []importer.Match

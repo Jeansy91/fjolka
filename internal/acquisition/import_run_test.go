@@ -73,6 +73,7 @@ func TestImportWaitsWhenTheDatabaseFails(t *testing.T) {
 		{name: "settings", code: "settings", sql: `ALTER TABLE settings RENAME TO settings_gone`},
 		{name: "library check", code: "database", sql: `ALTER TABLE albums RENAME COLUMN album_key TO album_key_gone`},
 		{name: "upgrade plan", code: "database", sql: `ALTER TABLE tracks RENAME COLUMN path TO path_gone`, upgrade: true},
+		{name: "upgrade lookup", code: "database", sql: `ALTER TABLE tracks RENAME COLUMN duration_ms TO duration_gone`, upgrade: true},
 		{name: "saving the plan", code: "database", sql: `
 			CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
 			CREATE TRIGGER refuse BEFORE UPDATE ON downloads FOR EACH ROW WHEN (NEW.import_dir IS DISTINCT FROM OLD.import_dir) EXECUTE FUNCTION refuse()`},

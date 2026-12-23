@@ -59,6 +59,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A database problem while importing an upgrade was reported as "MusicBrainz is not answering".
 - **Menus that left the screen.** The "⋯" menu opens to the side and direction that has room, and scroll areas no longer cut it off.
 - **Release search: quality profile cut off.** Styles of the download progress bar leaked into the dialog and squeezed the profile select to a thin strip.
 - Tidy up: the category buttons no longer wrap their labels or push large counts over the edge.

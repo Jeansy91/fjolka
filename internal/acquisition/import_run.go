@@ -138,6 +138,8 @@ func (s *Service) matchImport(ctx context.Context, j importJob, files []importer
 		return none, nil, rep.stop(Reason{Code: ReasonNoRelease})
 	case errors.Is(err, errWrongGroup):
 		return none, nil, rep.stop(Reason{Code: ReasonWrongRelease})
+	case errors.Is(err, errDatabase):
+		return none, nil, retryOutcome(retryLibrary, "database")
 	case err != nil:
 		return none, nil, retryOutcome(retryMusicBrainz, ErrMusicBrainzDown)
 	}
