@@ -32,6 +32,7 @@ type fakeReleases struct {
 	releases []*musicbrainz.Release
 	down     bool
 	lookups  []string
+	requests int
 }
 
 func (f *fakeReleases) setDown(v bool) {
@@ -51,6 +52,7 @@ func newFakeReleases(t *testing.T, rels ...*musicbrainz.Release) *fakeReleases {
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		f.requests++
 		if f.down {
 			http.Error(w, "down", http.StatusInternalServerError)
 			return
@@ -64,6 +66,16 @@ func newFakeReleases(t *testing.T, rels ...*musicbrainz.Release) *fakeReleases {
 				}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"release-count": len(list), "releases": list})
+		case r.URL.Path == "/ws/2/release" && r.URL.Query().Get("query") != "":
+			list := []musicbrainz.Release{}
+			for _, rel := range f.releases {
+				if strings.Contains(r.URL.Query().Get("query"), musicbrainz.Quote(rel.Title)) {
+					hit := *rel
+					hit.Score = 100
+					list = append(list, hit)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"releases": list})
 		case strings.HasPrefix(r.URL.Path, "/ws/2/release/"):
 			id := strings.TrimPrefix(r.URL.Path, "/ws/2/release/")
 			f.lookups = append(f.lookups, id)

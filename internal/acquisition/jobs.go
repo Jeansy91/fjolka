@@ -67,6 +67,7 @@ func (s *Service) Run(ctx context.Context) {
 		s.log.Warn("reset searches", "err", err)
 	}
 	s.resetImports(ctx)
+	s.resetLeftovers(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { s.runSearches(ctx) })
 	defer wg.Wait()
@@ -177,6 +178,7 @@ func (s *Service) follow(ctx context.Context) (time.Duration, int) {
 	} else if next := s.nextImportIn(ctx); next > 0 {
 		wait = min(wait, next)
 	}
+	wait = min(wait, s.leftoverNext(ctx))
 	return wait, open
 }
 

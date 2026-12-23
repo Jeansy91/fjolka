@@ -145,6 +145,8 @@ type Service struct {
 	lastUpgradeScan time.Time
 	radarQueue      map[int64]bool
 	onImported      func()
+
+	leftovers leftoverState
 }
 
 // Options configure a Service.
