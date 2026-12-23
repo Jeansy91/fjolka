@@ -28,15 +28,8 @@ func (s *Server) pimportRoute(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// writeImportError answers with {"error": message, "code": code}. The codes are
-// stable and meant for the UI to pick a message.
-func writeImportError(w http.ResponseWriter, status int, code, msg string) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "code": code})
-}
-
-// importFail maps the errors of the playlist import to HTTP responses.
+// importFail maps the errors of the playlist import to HTTP responses. The
+// codes are stable and meant for the UI to pick a message.
 //
 //	unsupported_url      400  the text is no link of a known service
 //	invalid_file         400  the upload is no playlist export
@@ -52,41 +45,41 @@ func writeImportError(w http.ResponseWriter, status int, code, msg string) {
 func (s *Server) importFail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, playlistimport.ErrUnsupported):
-		writeImportError(w, http.StatusBadRequest, "unsupported_url", "this is not a link to a playlist of a supported service")
+		writeCode(w, http.StatusBadRequest, "unsupported_url", "this is not a link to a playlist of a supported service")
 	case errors.Is(err, playlistimport.ErrBadFile):
-		writeImportError(w, http.StatusBadRequest, "invalid_file", err.Error())
+		writeCode(w, http.StatusBadRequest, "invalid_file", err.Error())
 	case errors.Is(err, playlistimport.ErrEmpty):
-		writeImportError(w, http.StatusUnprocessableEntity, "empty_playlist", "the playlist has no songs")
+		writeCode(w, http.StatusUnprocessableEntity, "empty_playlist", "the playlist has no songs")
 	case errors.Is(err, playlistimport.ErrNotFound):
-		writeImportError(w, http.StatusNotFound, "playlist_not_found", "the playlist was not found or is not public")
+		writeCode(w, http.StatusNotFound, "playlist_not_found", "the playlist was not found or is not public")
 	case errors.Is(err, playlistimport.ErrRateLimited):
 		w.Header().Set("Retry-After", "60")
-		writeImportError(w, http.StatusTooManyRequests, "rate_limited", "the service is rate limiting us, try again later")
+		writeCode(w, http.StatusTooManyRequests, "rate_limited", "the service is rate limiting us, try again later")
 	case errors.Is(err, playlistimport.ErrUnreachable):
 		s.log.Warn("playlist import: service not reachable", "path", logsafe.Clean(r.URL.Path), "err", logsafe.Err(err))
-		writeImportError(w, http.StatusBadGateway, "provider_unreachable", "the service could not be reached")
+		writeCode(w, http.StatusBadGateway, "provider_unreachable", "the service could not be reached")
 	case errors.Is(err, playlistimport.ErrNeedsAccount):
-		writeImportError(w, http.StatusConflict, "account_required", "this needs your connected account (Settings, Spotify)")
+		writeCode(w, http.StatusConflict, "account_required", "this needs your connected account (Settings, Spotify)")
 	case errors.Is(err, playlistimport.ErrProfilePrivate):
-		writeImportError(w, http.StatusForbidden, "profile_private", "the profile shows no playlists or favorites: it is probably private")
+		writeCode(w, http.StatusForbidden, "profile_private", "the profile shows no playlists or favorites: it is probably private")
 	case errors.Is(err, playlistimport.ErrProfileNotFound):
-		writeImportError(w, http.StatusNotFound, "profile_not_found", "there is no such profile")
+		writeCode(w, http.StatusNotFound, "profile_not_found", "there is no such profile")
 	case errors.Is(err, playlistimport.ErrTooLarge):
-		writeImportError(w, http.StatusRequestEntityTooLarge, "file_too_large", err.Error())
+		writeCode(w, http.StatusRequestEntityTooLarge, "file_too_large", err.Error())
 	case errors.Is(err, playlistimport.ErrNoSync):
-		writeImportError(w, http.StatusBadRequest, "sync_unsupported", "this import has no source that can be read again")
+		writeCode(w, http.StatusBadRequest, "sync_unsupported", "this import has no source that can be read again")
 	case errors.Is(err, playlistimport.ErrOffline):
-		writeImportError(w, http.StatusServiceUnavailable, "offline", "online lookups are switched off")
+		writeCode(w, http.StatusServiceUnavailable, "offline", "online lookups are switched off")
 	case errors.Is(err, playlistimport.ErrMBBusy):
-		writeImportError(w, http.StatusServiceUnavailable, "musicbrainz_busy", "musicbrainz is busy, try again later")
+		writeCode(w, http.StatusServiceUnavailable, "musicbrainz_busy", "musicbrainz is busy, try again later")
 	case errors.Is(err, playlistimport.ErrLookupFailed):
-		writeImportError(w, http.StatusBadGateway, "lookup_failed", "the lookup at musicbrainz failed")
+		writeCode(w, http.StatusBadGateway, "lookup_failed", "the lookup at musicbrainz failed")
 	case errors.Is(err, playlistimport.ErrNotEditable):
-		writeImportError(w, http.StatusConflict, "not_editable", err.Error())
+		writeCode(w, http.StatusConflict, "not_editable", err.Error())
 	case errors.Is(err, playlistimport.ErrRecordingNotFound):
-		writeImportError(w, http.StatusNotFound, "recording_not_found", err.Error())
+		writeCode(w, http.StatusNotFound, "recording_not_found", err.Error())
 	case errors.Is(err, playlistimport.ErrGroupMismatch):
-		writeImportError(w, http.StatusUnprocessableEntity, "release_group_mismatch", err.Error())
+		writeCode(w, http.StatusUnprocessableEntity, "release_group_mismatch", err.Error())
 	case errors.Is(err, playlists.ErrTooLong), errors.Is(err, playlists.ErrTooMany), errors.Is(err, playlists.ErrNameTooLong), errors.Is(err, playlists.ErrNameMissing):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
@@ -221,7 +214,7 @@ func (s *Server) createImport(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxImportFile)
 		mr, merr := r.MultipartReader()
 		if merr != nil {
-			writeImportError(w, http.StatusBadRequest, "invalid_file", "invalid upload")
+			writeCode(w, http.StatusBadRequest, "invalid_file", "invalid upload")
 			return
 		}
 		b := importBody{}
@@ -258,11 +251,11 @@ func (s *Server) createImport(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if data == nil {
-			writeImportError(w, http.StatusBadRequest, "invalid_file", "the part \"file\" is missing")
+			writeCode(w, http.StatusBadRequest, "invalid_file", "the part \"file\" is missing")
 			return
 		}
 		if len(data) > playlistimport.MaxFileSize {
-			writeImportError(w, http.StatusRequestEntityTooLarge, "file_too_large", "the file is larger than 2 MB")
+			writeCode(w, http.StatusRequestEntityTooLarge, "file_too_large", "the file is larger than 2 MB")
 			return
 		}
 		imp, err = s.pimport.CreateFromFile(r.Context(), u.ID, bytes.NewReader(data), filename, b.options())
@@ -290,10 +283,10 @@ func (s *Server) createImport(w http.ResponseWriter, r *http.Request) {
 func (s *Server) uploadFail(w http.ResponseWriter, err error) {
 	var tooBig *http.MaxBytesError
 	if errors.As(err, &tooBig) {
-		writeImportError(w, http.StatusRequestEntityTooLarge, "file_too_large", "the file is larger than 2 MB")
+		writeCode(w, http.StatusRequestEntityTooLarge, "file_too_large", "the file is larger than 2 MB")
 		return
 	}
-	writeImportError(w, http.StatusBadRequest, "invalid_file", "invalid upload")
+	writeCode(w, http.StatusBadRequest, "invalid_file", "invalid upload")
 }
 
 // getImport returns an import with a page of its source list.
@@ -602,13 +595,13 @@ func (s *Server) uploadImportLibrary(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, limit+64<<10)
 	mr, err := r.MultipartReader()
 	if err != nil {
-		writeImportError(w, http.StatusBadRequest, "invalid_file", "invalid upload")
+		writeCode(w, http.StatusBadRequest, "invalid_file", "invalid upload")
 		return
 	}
 	for {
 		part, perr := mr.NextPart()
 		if errors.Is(perr, io.EOF) {
-			writeImportError(w, http.StatusBadRequest, "invalid_file", "the part \"file\" is missing")
+			writeCode(w, http.StatusBadRequest, "invalid_file", "the part \"file\" is missing")
 			return
 		}
 		if perr != nil {
@@ -631,7 +624,7 @@ func (s *Server) uploadImportLibrary(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if n > limit {
-			writeImportError(w, http.StatusRequestEntityTooLarge, "file_too_large", "the file is larger than the limit")
+			writeCode(w, http.StatusRequestEntityTooLarge, "file_too_large", "the file is larger than the limit")
 			return
 		}
 		lib, err := s.pimport.Upload(r.Context(), currentUser(r).ID, id, tmp, n, part.FileName())

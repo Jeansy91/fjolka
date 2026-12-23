@@ -12,11 +12,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/jeansy91/fjolka/internal/httppace"
 	"github.com/jeansy91/fjolka/internal/safehttp"
 )
 
@@ -75,12 +74,9 @@ type Wiki struct {
 	http      *http.Client
 	// img fetches pictures whose URLs come from upstream data.
 	img     *http.Client
-	delay   time.Duration
+	pacer   httppace.Pacer
 	backoff time.Duration
 	retries int
-
-	mu   sync.Mutex
-	next time.Time
 }
 
 // NewWiki creates the client; empty options mean the public sites.
@@ -92,7 +88,7 @@ func NewWiki(o WikiOptions) *Wiki {
 		o.WikipediaURL = DefaultWikipediaURL
 	}
 	if o.UserAgent == "" {
-		o.UserAgent = "Fjolka/dev ( https://github.com/Jeansy91/fjolka )"
+		o.UserAgent = httppace.UserAgent("dev")
 	}
 	if o.Delay == 0 {
 		o.Delay = 400 * time.Millisecond
@@ -108,7 +104,7 @@ func NewWiki(o WikiOptions) *Wiki {
 	}
 	w := &Wiki{
 		wikidata: strings.TrimRight(o.WikidataURL, "/"), wikipedia: strings.TrimRight(o.WikipediaURL, "/"),
-		ua: o.UserAgent, http: &http.Client{Timeout: o.Timeout}, delay: o.Delay, backoff: o.Backoff, retries: o.Retries,
+		ua: o.UserAgent, http: &http.Client{Timeout: o.Timeout}, pacer: httppace.Pacer{Interval: o.Delay}, backoff: o.Backoff, retries: o.Retries,
 	}
 	w.img = safehttp.New(o.Timeout, w.checkImageRedirect)
 	return w
@@ -127,27 +123,6 @@ func (w *Wiki) checkImageRedirect(req *http.Request, via []*http.Request) error 
 	return fmt.Errorf("artistinfo: redirect to unexpected host %q", host)
 }
 
-// pace blocks until the next request may be sent.
-func (w *Wiki) pace(ctx context.Context) error {
-	if w.delay <= 0 {
-		return ctx.Err()
-	}
-	w.mu.Lock()
-	at := w.next
-	if now := time.Now(); at.Before(now) {
-		at = now
-	}
-	w.next = at.Add(w.delay)
-	w.mu.Unlock()
-	if d := time.Until(at); d > 0 {
-		select {
-		case <-time.After(d):
-		case <-ctx.Done():
-		}
-	}
-	return ctx.Err()
-}
-
 // get fetches u and returns at most limit bytes of the body. 429 and 503 are
 // retried, waiting for Retry-After when the server sends it. A 404 is
 // ErrNotFound.
@@ -158,7 +133,7 @@ func (w *Wiki) get(ctx context.Context, u, accept string, limit int64) ([]byte, 
 func (w *Wiki) getWith(ctx context.Context, hc *http.Client, u, accept string, limit int64) ([]byte, error) {
 	wait := w.backoff
 	for attempt := 0; ; attempt++ {
-		if err := w.pace(ctx); err != nil {
+		if err := w.pacer.Wait(ctx); err != nil {
 			return nil, err
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -206,7 +181,7 @@ func (w *Wiki) getWith(ctx context.Context, hc *http.Client, u, accept string, l
 			return nil, fmt.Errorf("%w: %s", ErrBusy, res.Status)
 		}
 		d := wait
-		if after := retryAfter(res.Header.Get("Retry-After")); after > 0 {
+		if after := httppace.RetryAfter(res.Header.Get("Retry-After")); after > 0 {
 			d = min(after, maxRetryWait)
 		}
 		wait *= 2
@@ -216,20 +191,6 @@ func (w *Wiki) getWith(ctx context.Context, hc *http.Client, u, accept string, l
 			return nil, ctx.Err()
 		}
 	}
-}
-
-// retryAfter reads a Retry-After header in seconds or as an HTTP date.
-func retryAfter(v string) time.Duration {
-	if v == "" {
-		return 0
-	}
-	if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 {
-		return time.Duration(n) * time.Second
-	}
-	if t, err := http.ParseTime(v); err == nil {
-		return max(time.Until(t), 0)
-	}
-	return 0
 }
 
 func (w *Wiki) getJSON(ctx context.Context, u string, out any) error {

@@ -39,13 +39,11 @@ const (
 	maxImageBytes = 12 << 20
 	// sourceLocal marks a picture from the artist folder.
 	sourceLocal = "local"
-	// variousArtists is MusicBrainz' fixed ID for compilations; it has no biography.
-	variousArtists = "89ad4ac3-39f7-470e-963a-56509c546377"
 )
 
 // eligible selects the artists the job is for: with a MusicBrainz ID, an
-// album and not "Various Artists".
-const eligible = `ar.mbid IS NOT NULL AND ar.mbid <> '` + variousArtists + `'
+// album and not "Various Artists" (which has no biography).
+const eligible = `ar.mbid IS NOT NULL AND ar.mbid <> '` + musicbrainz.VariousArtistsID + `'
 	AND EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)`
 
 // due adds "never looked at, or not for RecheckAfter" to eligible. The
@@ -515,34 +513,7 @@ func (s *Service) download(ctx context.Context, url string) (string, error) {
 	return name, nil
 }
 
-// sweep deletes pictures no artist uses any more. Files younger than an
-// hour are kept, they may be about to be stored.
+// sweep deletes pictures no artist uses any more.
 func (s *Service) sweep(ctx context.Context) {
-	if s.dir == "" {
-		return
-	}
-	rows, err := s.pool.Query(ctx, `SELECT image_path FROM artist_info WHERE image_path IS NOT NULL`)
-	if err != nil {
-		return
-	}
-	used := map[string]bool{}
-	for rows.Next() {
-		var n string
-		if rows.Scan(&n) == nil {
-			used[n] = true
-		}
-	}
-	rows.Close()
-	entries, err := os.ReadDir(s.dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if e.IsDir() || used[e.Name()] {
-			continue
-		}
-		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > time.Hour {
-			_ = os.Remove(filepath.Join(s.dir, e.Name()))
-		}
-	}
+	artwork.SweepUnused(ctx, s.pool, s.dir, `SELECT image_path FROM artist_info WHERE image_path IS NOT NULL`)
 }

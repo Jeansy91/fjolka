@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
 
 // Setting keys of the release check and of upgrades, see ReleaseSettings.
@@ -574,7 +576,7 @@ func (s *Service) releasePass(ctx context.Context) time.Duration {
 		   AND (EXISTS (SELECT 1 FROM tracks t JOIN plays p ON p.track_id = t.id WHERE t.artist_id = ar.id AND NOT p.skipped AND p.started_at > $3)
 		        OR EXISTS (SELECT 1 FROM tracks t JOIN likes l ON l.track_id = t.id WHERE t.artist_id = ar.id))
 		 ORDER BY c.discography_fetched_at NULLS FIRST, ar.id LIMIT 1`,
-		s.now().Add(-DiscographyTTL), skip, s.now().AddDate(-1, 0, 0), variousArtists).Scan(&mbid)
+		s.now().Add(-DiscographyTTL), skip, s.now().AddDate(-1, 0, 0), musicbrainz.VariousArtistsID).Scan(&mbid)
 	if err == nil {
 		rerr := s.refreshDiscography(ctx, mbid, false)
 		s.noteReleaseFail(mbid, rerr)
@@ -589,6 +591,3 @@ func (s *Service) releasePass(ctx context.Context) time.Duration {
 	}
 	return releaseIdle
 }
-
-// variousArtists is MusicBrainz' fixed ID for compilations.
-const variousArtists = "89ad4ac3-39f7-470e-963a-56509c546377"

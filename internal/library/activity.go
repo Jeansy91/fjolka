@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/jeansy91/fjolka/internal/db"
 )
 
 // Play is one listen reported by a client.
@@ -26,9 +28,6 @@ type HistoryItem struct {
 	StartedAt time.Time `json:"startedAt"`
 	Skipped   bool      `json:"skipped"`
 }
-
-// playLockClass is the advisory lock class that serialises a person's reports.
-const playLockClass = 7773
 
 // RecordPlay stores a play. Plays of tracks that no longer exist are ignored.
 //
@@ -50,7 +49,7 @@ func (l *Library) RecordPlay(ctx context.Context, userID int64, p Play) error {
 	return pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
 		// Two reports of one play arriving together must not both insert.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1::int, $2::int)`,
-			playLockClass, int32(userID&math.MaxInt32)); err != nil {
+			db.PlayLockClass, int32(userID&math.MaxInt32)); err != nil {
 			return err
 		}
 		if !clamped {

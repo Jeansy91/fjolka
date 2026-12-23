@@ -85,3 +85,23 @@ func TestAllowedImage(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultUserAgent(t *testing.T) {
+	if got, want := NewWiki(WikiOptions{}).ua, "Fjolka/dev ( https://github.com/Jeansy91/fjolka )"; got != want {
+		t.Errorf("user agent %q, want %q", got, want)
+	}
+}
+
+func TestRequestsArePaced(t *testing.T) {
+	f := newFakes(t)
+	w := NewWiki(WikiOptions{WikidataURL: f.URL + "/wd", Delay: 40 * time.Millisecond})
+	start := time.Now()
+	for range 3 {
+		if _, err := w.Entity(context.Background(), "Q1"); !errors.Is(err, ErrNotFound) {
+			t.Fatal(err)
+		}
+	}
+	if d := time.Since(start); d < 70*time.Millisecond {
+		t.Errorf("three requests took %v, want at least two delays", d)
+	}
+}

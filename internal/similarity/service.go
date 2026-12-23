@@ -53,8 +53,6 @@ const (
 	minPlays = 3
 
 	lastfmKeySetting = "lastfm_api_key"
-	// variousArtists is MusicBrainz' fixed ID for compilations.
-	variousArtists = "89ad4ac3-39f7-470e-963a-56509c546377"
 )
 
 // Options configure a Service.
@@ -217,7 +215,7 @@ func (s *Service) setCurrent(c string) {
 // must be joined as ar.
 func eligible(lastfm bool) string {
 	return fmt.Sprintf(`(ar.mbid IS NOT NULL OR %t) AND ar.mbid IS DISTINCT FROM '%s'::uuid AND ar.name_key <> 'various artists'
-		AND `+inLibrary("ar"), lastfm, variousArtists)
+		AND `+inLibrary("ar"), lastfm, musicbrainz.VariousArtistsID)
 }
 
 // inLibrary is true for artists that have tracks or albums in the library.

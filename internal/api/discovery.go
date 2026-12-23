@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -75,8 +74,7 @@ func (s *Server) setDiscoverySettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		LastfmKey *string `json:"lastfmKey"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeSmall(w, r, &body) {
 		return
 	}
 	if body.LastfmKey != nil {

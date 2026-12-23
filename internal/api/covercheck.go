@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -59,10 +58,7 @@ func (s *Server) setCoverCheckSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		MinSize int `json:"minSize"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "body must be {minSize}")
+	if !decodeStrict(w, r, &body, "body must be {minSize}") {
 		return
 	}
 	if err := s.covercheck.SetMinSize(r.Context(), body.MinSize); err != nil {
