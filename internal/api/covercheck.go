@@ -7,6 +7,27 @@ import (
 	"github.com/jeansy91/fjolka/internal/covercheck"
 )
 
+// coverCheckRoutes registers the routes of this file.
+func (s *Server) coverCheckRoutes(mux *http.ServeMux) {
+	available := s.covercheck != nil
+	mux.HandleFunc("GET /api/covercheck/status", s.admin(optional(available, s.coverCheckStatus)))
+	mux.HandleFunc("POST /api/covercheck/run", s.admin(optional(available, s.runCoverCheck)))
+	mux.HandleFunc("PUT /api/covercheck/settings", s.admin(optional(available, s.setCoverCheckSettings)))
+	mux.HandleFunc("GET /api/covercheck/albums", s.admin(optional(available, s.coverCheckAlbums)))
+	mux.HandleFunc("GET /api/albums/{id}/covercheck", s.admin(s.albumCoverCheck(func(c *covercheck.Service, r *http.Request, id int64) (covercheck.Flag, error) {
+		return c.Flag(r.Context(), id)
+	})))
+	mux.HandleFunc("POST /api/albums/{id}/covercheck", s.admin(s.albumCoverCheck(func(c *covercheck.Service, r *http.Request, id int64) (covercheck.Flag, error) {
+		return c.Check(r.Context(), id)
+	})))
+	mux.HandleFunc("POST /api/albums/{id}/covercheck/ignore", s.admin(s.albumCoverCheck(func(c *covercheck.Service, r *http.Request, id int64) (covercheck.Flag, error) {
+		return c.Ignore(r.Context(), id)
+	})))
+	mux.HandleFunc("POST /api/albums/{id}/covercheck/unignore", s.admin(s.albumCoverCheck(func(c *covercheck.Service, r *http.Request, id int64) (covercheck.Flag, error) {
+		return c.Unignore(r.Context(), id)
+	})))
+}
+
 // coverCheckFail maps errors of the cover check to HTTP answers.
 func (s *Server) coverCheckFail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
@@ -22,10 +43,6 @@ func (s *Server) coverCheckFail(w http.ResponseWriter, r *http.Request, err erro
 }
 
 func (s *Server) coverCheckStatus(w http.ResponseWriter, r *http.Request) {
-	if s.covercheck == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	st, err := s.covercheck.Status(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
@@ -37,10 +54,6 @@ func (s *Server) coverCheckStatus(w http.ResponseWriter, r *http.Request) {
 
 // runCoverCheck starts the check of all covers that changed. It never changes a cover.
 func (s *Server) runCoverCheck(w http.ResponseWriter, r *http.Request) {
-	if s.covercheck == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	if err := s.covercheck.Start(s.baseCtx); err != nil {
 		s.coverCheckFail(w, r, err)
 		return
@@ -51,10 +64,6 @@ func (s *Server) runCoverCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) setCoverCheckSettings(w http.ResponseWriter, r *http.Request) {
-	if s.covercheck == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	var body struct {
 		MinSize int `json:"minSize"`
 	}
@@ -70,10 +79,6 @@ func (s *Server) setCoverCheckSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) coverCheckAlbums(w http.ResponseWriter, r *http.Request) {
-	if s.covercheck == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	q := r.URL.Query()
 	f := covercheck.ListFilter{Status: q.Get("status"), Severity: q.Get("severity"), Issue: q.Get("issue"), Limit: queryInt(r, "limit"), Offset: queryInt(r, "offset")}
 	switch f.Status {

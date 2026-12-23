@@ -160,6 +160,14 @@ func (s *Service) Available(ctx context.Context) bool {
 	return ok
 }
 
+// Dir returns the directory of the retouched covers, "" if there is none.
+func (s *Service) Dir() string {
+	if s == nil {
+		return ""
+	}
+	return s.dir
+}
+
 // File returns the path of a stored cover by file name, or "".
 func (s *Service) File(name string) string {
 	if s == nil || s.dir == "" || name == "" {

@@ -215,7 +215,7 @@ func (s *Service) CancelDownload(ctx context.Context, id int64, deleteFiles bool
 	if !aside {
 		if _, err := tx.Exec(ctx, `
 			UPDATE wanted_albums SET status = 'failed', status_detail = 'cancelled', status_changed_at = $2
-			 WHERE release_group_mbid = $1 AND status IN ('downloading', 'searching', 'wanted')`, d.MBID, s.now()); err != nil {
+			 WHERE release_group_mbid = $1 AND status IN `+ActiveWantedSQL, d.MBID, s.now()); err != nil {
 			return err
 		}
 		if dropped, err = s.dropSetAside(ctx, tx, d.MBID); err != nil {
@@ -282,7 +282,7 @@ func (s *Service) Retry(ctx context.Context, mbid string, clearBlocklist bool) e
 		return err
 	}
 	var active bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM downloads WHERE release_group_mbid = $1 AND status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked'))`, mbid).Scan(&active); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM downloads WHERE release_group_mbid = $1 AND status IN `+ActiveDownloadSQL+`)`, mbid).Scan(&active); err != nil {
 		return err
 	}
 	if active || status == "imported" {
@@ -490,7 +490,7 @@ func (s *Service) downloadFailed(ctx context.Context, a activeRef, reason string
 		if _, err := tx.Exec(ctx, `
 			UPDATE wanted_albums SET status = 'imported', upgrade = false, status_detail = 'upgrade_none', search_attempts = 0, next_search_at = NULL,
 			       upgrade_retry_at = $2, status_changed_at = $3
-			 WHERE release_group_mbid = $1 AND status IN ('downloading', 'wanted', 'searching')`, a.mbid, now.Add(upgradeRest), now); err != nil {
+			 WHERE release_group_mbid = $1 AND status IN `+ActiveWantedSQL, a.mbid, now.Add(upgradeRest), now); err != nil {
 			return false
 		}
 		if dropped, err = s.dropSetAside(ctx, tx, a.mbid); err != nil {
@@ -504,7 +504,7 @@ func (s *Service) downloadFailed(ctx context.Context, a activeRef, reason string
 	if !promoted && (status != "failed" || !upgrade) {
 		if _, err := tx.Exec(ctx, `
 			UPDATE wanted_albums SET status = $2, status_detail = $3, next_search_at = $4, status_changed_at = $4
-			 WHERE release_group_mbid = $1 AND status IN ('downloading', 'wanted', 'searching')`, a.mbid, status, detail, now); err != nil {
+			 WHERE release_group_mbid = $1 AND status IN `+ActiveWantedSQL, a.mbid, status, detail, now); err != nil {
 			return false
 		}
 	}

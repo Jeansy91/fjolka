@@ -12,7 +12,7 @@ import (
 // SweepUnused deletes the files in dir that the query usedNames, which
 // returns one file name per row, doesn't list. Files younger than an hour
 // are kept, they may be about to be stored. Nothing is deleted when dir is
-// empty or the query fails.
+// empty or the names could not all be read.
 func SweepUnused(ctx context.Context, pool *pgxpool.Pool, dir, usedNames string) {
 	if dir == "" {
 		return
@@ -21,14 +21,19 @@ func SweepUnused(ctx context.Context, pool *pgxpool.Pool, dir, usedNames string)
 	if err != nil {
 		return
 	}
+	defer rows.Close()
 	used := map[string]bool{}
 	for rows.Next() {
 		var n string
-		if rows.Scan(&n) == nil {
-			used[n] = true
+		if rows.Scan(&n) != nil {
+			return
 		}
+		used[n] = true
 	}
-	rows.Close()
+	// With an incomplete list, files still in use would be deleted.
+	if rows.Err() != nil {
+		return
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return

@@ -12,6 +12,30 @@ import (
 	"github.com/jeansy91/fjolka/internal/logsafe"
 )
 
+// acquisitionRoutes registers the routes of this file.
+func (s *Server) acquisitionRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/artists/{id}/missing", s.authed(s.acqRoute(s.missingAlbums)))
+	mux.HandleFunc("GET /api/acquisition/info", s.authed(s.acqRoute(s.acquisitionInfo)))
+	mux.HandleFunc("GET /api/acquisition/search", s.authed(s.acqRoute(s.acquisitionSearch)))
+	mux.HandleFunc("GET /api/acquisition/artists/{mbid}", s.authed(s.acqRoute(s.acquisitionArtist)))
+	mux.HandleFunc("GET /api/acquisition/counts", s.authed(s.acqRoute(s.acquisitionCounts)))
+	mux.HandleFunc("GET /api/requests", s.authed(s.acqRoute(s.listRequests)))
+	mux.HandleFunc("POST /api/requests", s.authed(s.acqRoute(s.createRequest)))
+	mux.HandleFunc("DELETE /api/requests", s.authed(s.acqRoute(s.removeDoneRequests)))
+	mux.HandleFunc("DELETE /api/requests/{id}", s.authed(s.acqRoute(s.removeRequest)))
+	mux.HandleFunc("GET /api/monitored", s.authed(s.acqRoute(s.monitoredArtists)))
+	mux.HandleFunc("GET /api/wanted", s.authed(s.acqRoute(s.wantedAlbums)))
+	mux.HandleFunc("POST /api/requests/{id}/approve", s.admin(s.acqRoute(s.decideRequest(true))))
+	mux.HandleFunc("POST /api/requests/{id}/reject", s.admin(s.acqRoute(s.decideRequest(false))))
+	mux.HandleFunc("PATCH /api/monitored/{mbid}", s.admin(s.acqRoute(s.setMonitored)))
+	mux.HandleFunc("DELETE /api/monitored/{mbid}", s.admin(s.acqRoute(s.removeMonitored)))
+	mux.HandleFunc("DELETE /api/wanted/{mbid}", s.admin(s.acqRoute(s.removeWanted)))
+	mux.HandleFunc("GET /api/settings/requests", s.admin(s.acqRoute(s.requestSettings)))
+	mux.HandleFunc("PUT /api/settings/requests", s.admin(s.acqRoute(s.setRequestSettings)))
+	mux.HandleFunc("GET /api/settings/requests/users", s.admin(s.acqRoute(s.requestUserOverrides)))
+	mux.HandleFunc("PUT /api/settings/requests/users/{id}", s.admin(s.acqRoute(s.setRequestUserOverride)))
+}
+
 // acquisitionCounts are the numbers for the badges and tabs of the wishes page.
 //
 //	GET /api/acquisition/counts → {"pending", "blocked", "wanted", "downloads", "active", "monitored", "releases", "arrivals"}
@@ -114,13 +138,7 @@ func actor(r *http.Request) acquisition.Actor {
 
 // acqRoute wraps a handler so it answers 404 when there is no acquisition service.
 func (s *Server) acqRoute(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.acq == nil {
-			writeError(w, http.StatusNotFound, "not found")
-			return
-		}
-		next(w, r)
-	}
+	return optional(s.acq != nil, next)
 }
 
 // acquisitionInfo tells what request buttons may do for the person.
@@ -214,10 +232,6 @@ func (s *Server) missingAlbums(w http.ResponseWriter, r *http.Request) {
 //
 //	GET /api/acquisition/cover/{mbid}?size=250|500
 func (s *Server) acquisitionCover(w http.ResponseWriter, r *http.Request) {
-	if s.acq == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	data, typ, err := s.acq.Cover(r.Context(), r.PathValue("mbid"), queryInt(r, "size"))
 	switch {
 	case errors.Is(err, acquisition.ErrNoCover), errors.Is(err, acquisition.ErrOffline):

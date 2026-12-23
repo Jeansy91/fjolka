@@ -21,6 +21,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/job"
 	"github.com/jeansy91/fjolka/internal/lastfm"
 	"github.com/jeansy91/fjolka/internal/listenbrainz"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
@@ -75,15 +76,15 @@ type Options struct {
 
 // Service collects and stores the similarity graph, and runs the job.
 type Service struct {
-	pool      *pgxpool.Pool
-	lb        *listenbrainz.Client
-	lf        *lastfm.Client
-	mb        *musicbrainz.Client
-	envKey    string
-	set       *settings.Store
-	online    bool
-	log       *slog.Logger
-	runningAt atomic.Bool
+	pool   *pgxpool.Pool
+	lb     *listenbrainz.Client
+	lf     *lastfm.Client
+	mb     *musicbrainz.Client
+	envKey string
+	set    *settings.Store
+	online bool
+	log    *slog.Logger
+	runner job.Runner
 
 	mu sync.Mutex
 	st Status
@@ -161,7 +162,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	st := s.st
 	s.mu.Unlock()
 	st.Online = s.online
-	st.Running = s.runningAt.Load()
+	st.Running = s.runner.Running()
 	if st.Running {
 		st.Processed, st.Queued, st.Failed = s.processed.Load(), s.queued.Load(), s.failed.Load()
 	}
@@ -182,25 +183,17 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 
 // Start runs the job in the background. It returns ErrRunning if a run is active.
 func (s *Service) Start(ctx context.Context) error {
-	if !s.runningAt.CompareAndSwap(false, true) {
-		return ErrRunning
-	}
-	go func() {
-		defer s.runningAt.Store(false)
+	return s.runner.Start(ErrRunning, func() func() {
 		if err := s.run(ctx); err != nil && ctx.Err() == nil {
 			s.log.Error("similarity job failed", "err", err)
 		}
-	}()
-	return nil
+		return nil
+	})
 }
 
 // Run does the job synchronously, for tests.
 func (s *Service) Run(ctx context.Context) error {
-	if !s.runningAt.CompareAndSwap(false, true) {
-		return ErrRunning
-	}
-	defer s.runningAt.Store(false)
-	return s.run(ctx)
+	return s.runner.Run(ErrRunning, func() error { return s.run(ctx) })
 }
 
 func (s *Service) setCurrent(c string) {

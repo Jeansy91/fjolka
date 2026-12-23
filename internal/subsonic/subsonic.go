@@ -26,6 +26,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/lyrics"
+	"github.com/jeansy91/fjolka/internal/playlists"
 	"github.com/jeansy91/fjolka/internal/transcode"
 )
 
@@ -78,6 +79,9 @@ type Server struct {
 	clientIP func(*http.Request) string
 	log      *slog.Logger
 
+	// playlists writes playlists; the reads of this API are its own.
+	playlists *playlists.Store
+
 	methods map[string]method
 
 	// now is the clock (tests replace it).
@@ -120,6 +124,7 @@ func New(d Deps) *Server {
 	s := &Server{
 		db: d.Pool, lib: d.Library, apps: d.Auth, tc: d.Transcoder, media: d.Media, mixer: d.Mixer, radio: d.Radio, lyrics: d.Lyrics, version: d.Version,
 		clientIP: d.ClientIP, log: d.Log, methods: map[string]method{}, now: time.Now,
+		playlists: playlists.New(d.Pool, d.Library),
 	}
 	if s.clientIP == nil {
 		s.clientIP = func(r *http.Request) string { return r.RemoteAddr }

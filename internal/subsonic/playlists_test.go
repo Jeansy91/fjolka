@@ -147,10 +147,20 @@ func TestPlaylists(t *testing.T) {
 		{"updatePlaylist", url.Values{"playlistId": {id}, "songIdToAdd": {tr("Hunter")}}},
 		{"createPlaylist", url.Values{"playlistId": {id}, "songId": {tr("Hunter")}}},
 		{"deletePlaylist", url.Values{"id": {id}}},
+	} {
+		if r := annaQ(q.method, q.kv); !isErr(r, CodeNotAuthorized) {
+			t.Errorf("anna %s %v = %v", q.method, q.kv, r)
+		}
+	}
+	// The private one is not there for her.
+	for _, q := range []struct {
+		method string
+		kv     url.Values
+	}{
 		{"updatePlaylist", url.Values{"playlistId": {private.str("id")}, "name": {"mine"}}},
 		{"deletePlaylist", url.Values{"id": {private.str("id")}}},
 	} {
-		if r := annaQ(q.method, q.kv); !isErr(r, CodeNotAuthorized) {
+		if r := annaQ(q.method, q.kv); !isErr(r, CodeNotFound) {
 			t.Errorf("anna %s %v = %v", q.method, q.kv, r)
 		}
 	}

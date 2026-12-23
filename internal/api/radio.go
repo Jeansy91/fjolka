@@ -17,6 +17,13 @@ type radioItem struct {
 	Reason discovery.Reason `json:"reason"`
 }
 
+// radioRoutes registers the routes of this file.
+func (s *Server) radioRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/radio", s.authed(s.discRoute(s.radio)))
+	mux.HandleFunc("GET /api/radio/stations", s.authed(s.discRoute(s.radioStations)))
+	mux.HandleFunc("GET /api/radio/stations/liked", s.authed(s.discRoute(s.radioLikedStations)))
+}
+
 // parseSeed reads "track:123" or "artist:45".
 func parseSeed(s string) (discovery.Seed, bool) {
 	kind, id, ok := strings.Cut(s, ":")
@@ -31,10 +38,6 @@ func parseSeed(s string) (discovery.Seed, bool) {
 //
 //	GET /api/radio?seed=track:123&range=2&exclude=1,2,3&limit=20[&after=7]
 func (s *Server) radio(w http.ResponseWriter, r *http.Request) {
-	if s.disc == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	q := r.URL.Query()
 	seed, ok := parseSeed(q.Get("seed"))
 	if !ok {
@@ -104,10 +107,6 @@ func (s *Server) radio(w http.ResponseWriter, r *http.Request) {
 
 // radioStations lists the seeds of the radio page.
 func (s *Server) radioStations(w http.ResponseWriter, r *http.Request) {
-	if s.disc == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	st, err := s.disc.Stations(r.Context(), currentUser(r).ID)
 	if err != nil {
 		s.fail(w, r, err)
@@ -120,10 +119,6 @@ func (s *Server) radioStations(w http.ResponseWriter, r *http.Request) {
 //
 //	GET /api/radio/stations/liked?offset=0&limit=24
 func (s *Server) radioLikedStations(w http.ResponseWriter, r *http.Request) {
-	if s.disc == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	q := r.URL.Query()
 	offset, limit := 0, 24
 	if v := q.Get("offset"); v != "" {

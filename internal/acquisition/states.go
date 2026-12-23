@@ -1,0 +1,69 @@
+package acquisition
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Other modules join the tables of this one in their own queries. They take
+// the words of the statuses from here, so that both read them the same way.
+
+// Statuses of a wanted album (wanted_albums.status).
+const (
+	WantedStatusWanted      = "wanted"
+	WantedStatusSearching   = "searching"
+	WantedStatusDownloading = "downloading"
+	WantedStatusImported    = "imported"
+	WantedStatusFailed      = "failed"
+)
+
+// Sources of a wanted album (wanted_albums.source), besides SourceCatalog,
+// SourceDiscovery and SourcePlaylist.
+const (
+	SourceRequest    = "request"     // a person asked
+	SourceNewRelease = "new_release" // a monitored artist has a new album
+)
+
+// SQL lists of statuses, for "status IN". They are built from constants only:
+// never add input to them.
+const (
+	// ActiveWantedSQL lists the statuses of a wanted album that is on its way.
+	ActiveWantedSQL = "('" + WantedStatusWanted + "', '" + WantedStatusSearching + "', '" + WantedStatusDownloading + "')"
+	// ActiveDownloadSQL lists the statuses of a download that is in progress,
+	// up to and including its import.
+	ActiveDownloadSQL = "('" + DownloadQueued + "', '" + DownloadDownloading + "', '" + DownloadCompleted + "', '" +
+		DownloadImporting + "', '" + DownloadImportBlocked + "')"
+)
+
+// AlbumStates tells which of the release groups are wanted (there is a wanted
+// album, whatever its status) or requested (anybody's album request is
+// pending), as StatusWanted or StatusRequested; wanted wins. Other groups are
+// not in the map. The library is not looked at: callers rank it first.
+func AlbumStates(ctx context.Context, pool *pgxpool.Pool, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, q := range []struct{ sql, status string }{
+		{`SELECT release_group_mbid::text FROM wanted_albums WHERE release_group_mbid = ANY($1::uuid[])`, StatusWanted},
+		{`SELECT release_group_mbid::text FROM requests WHERE kind = 'album' AND status = '` + RequestPending + `' AND release_group_mbid = ANY($1::uuid[])`, StatusRequested},
+	} {
+		rows, err := pool.Query(ctx, q.sql, ids)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if _, ok := out[id]; !ok {
+				out[id] = q.status
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}

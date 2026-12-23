@@ -66,3 +66,46 @@ func TestReadLimit(t *testing.T) {
 		t.Errorf("file at the limit: %d %v", len(b), err)
 	}
 }
+
+// A symlink counts only if its final target is inside the music folder, so a
+// planted "cover.jpg -> /etc/passwd" is never read.
+func TestFindSymlinks(t *testing.T) {
+	root := t.TempDir()
+	music := filepath.Join(root, "music")
+	l := Locator{MusicDir: music}
+	outside := filepath.Join(root, "outside")
+	write(t, filepath.Join(outside, "secret.jpg"), []byte("secret"))
+	write(t, filepath.Join(music, "real.jpg"), []byte("real"))
+	link := func(target, name string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(music, name)); err != nil {
+			t.Skip("symlinks unsupported")
+		}
+	}
+	link(filepath.Join(outside, "secret.jpg"), "escaping.jpg")
+	link(filepath.Join(music, "escaping.jpg"), "indirect.jpg")
+	link(filepath.Join(music, "real.jpg"), "inside.jpg")
+	link(filepath.Join(music, "gone.jpg"), "broken.jpg")
+	link(filepath.Join(music, "loop.jpg"), "loop.jpg")
+	link(outside, "Album")
+	if err := os.Mkdir(filepath.Join(music, "dir.jpg"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"escaping.jpg", "indirect.jpg", "broken.jpg", "dir.jpg"} {
+		if f, err := l.Find("", filepath.Join(music, name)); !errors.Is(err, ErrNoCover) {
+			t.Errorf("%s: %+v %v", name, f, err)
+		}
+	}
+	// A symlinked album folder may point elsewhere.
+	for _, name := range []string{"real.jpg", "inside.jpg", filepath.Join("Album", "secret.jpg")} {
+		f, err := l.Find("", filepath.Join(music, name))
+		if err != nil || f.Kind != KindLocal || f.Path != filepath.Join(music, name) {
+			t.Errorf("%s: %+v %v", name, f, err)
+		}
+	}
+	// Other errors than "not there" are passed on.
+	if _, err := l.Find("", filepath.Join(music, "loop.jpg")); err == nil || errors.Is(err, ErrNoCover) {
+		t.Errorf("loop: %v", err)
+	}
+}

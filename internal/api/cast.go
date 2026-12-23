@@ -36,6 +36,14 @@ type castConfig struct {
 	AppID string `json:"appId"`
 }
 
+// castRoutes registers the routes of this file.
+func (s *Server) castRoutes(mux *http.ServeMux) {
+	stored := s.settings != nil
+	mux.HandleFunc("POST /api/cast/session", s.authed(optional(s.keys != nil, s.castSession)))
+	mux.HandleFunc("GET /api/cast/config", s.authed(s.castConfig))
+	mux.HandleFunc("PUT /api/settings/cast", s.admin(optional(stored, s.setCastSettings)))
+}
+
 // castConfig tells the web app which receiver to start (GET /api/cast/config).
 func (s *Server) castConfig(w http.ResponseWriter, r *http.Request) {
 	var c castConfig
@@ -52,10 +60,6 @@ func (s *Server) castConfig(w http.ResponseWriter, r *http.Request) {
 // setCastSettings stores the receiver ID (PUT /api/settings/cast,
 // {"appId": "..."}); an empty one goes back to the default receiver.
 func (s *Server) setCastSettings(w http.ResponseWriter, r *http.Request) {
-	if s.settings == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	var body struct {
 		AppID *string `json:"appId"`
 	}
@@ -77,10 +81,6 @@ func (s *Server) setCastSettings(w http.ResponseWriter, r *http.Request) {
 
 // castSession hands out a token for the signed-in person.
 func (s *Server) castSession(w http.ResponseWriter, r *http.Request) {
-	if s.keys == nil {
-		writeError(w, http.StatusNotFound, "not found")
-		return
-	}
 	expires := time.Now().Add(auth.CastTokenTTL)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, r, map[string]any{

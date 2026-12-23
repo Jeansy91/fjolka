@@ -51,7 +51,7 @@ type Status struct {
 // Status returns the progress of the current or last run, the counts of the
 // review queue and the settings.
 func (s *Service) Status(ctx context.Context) (Status, error) {
-	st := Status{Running: s.running.Load(), Issues: map[string]int{}}
+	st := Status{Running: s.runner.Running(), Issues: map[string]int{}}
 	s.mu.Lock()
 	st.Progress = s.st
 	s.mu.Unlock()
@@ -111,26 +111,19 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 // Start runs the check in the background. It returns ErrRunning if a run is
 // active.
 func (s *Service) Start(ctx context.Context) error {
-	if !s.running.CompareAndSwap(false, true) {
-		return ErrRunning
-	}
-	go func() {
+	return s.runner.Start(ErrRunning, func() func() {
 		err := s.run(ctx)
-		s.running.Store(false)
-		if err != nil && ctx.Err() == nil {
-			s.log.Error("cover check failed", "err", err)
+		return func() {
+			if err != nil && ctx.Err() == nil {
+				s.log.Error("cover check failed", "err", err)
+			}
 		}
-	}()
-	return nil
+	})
 }
 
 // Run checks synchronously, for tests.
 func (s *Service) Run(ctx context.Context) error {
-	if !s.running.CompareAndSwap(false, true) {
-		return ErrRunning
-	}
-	defer s.running.Store(false)
-	return s.run(ctx)
+	return s.runner.Run(ErrRunning, func() error { return s.run(ctx) })
 }
 
 func (s *Service) run(ctx context.Context) (err error) {

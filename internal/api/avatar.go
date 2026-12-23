@@ -11,6 +11,12 @@ import (
 	"github.com/jeansy91/fjolka/internal/auth"
 )
 
+// avatarRoutes registers the routes of this file.
+func (s *Server) avatarRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("PUT /api/me/avatar", s.authed(s.setAvatar))
+	mux.HandleFunc("DELETE /api/me/avatar", s.authed(s.removeAvatar))
+}
+
 // setAvatar stores the image in the request body as the person's picture.
 func (s *Server) setAvatar(w http.ResponseWriter, r *http.Request) {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, auth.MaxAvatarBytes))

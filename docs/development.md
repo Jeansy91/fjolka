@@ -8,6 +8,7 @@
 | `internal/config` | Settings from environment variables |
 | `internal/db` | Connection pool and embedded SQL migrations (`internal/db/migrations`) |
 | `internal/scanner` | Incremental library scanner |
+| `internal/job` | One run of a task at a time, in the background or synchronously (used by the scanner and most background jobs) |
 | `internal/auth` | Accounts, password hashing, sessions |
 | `internal/httppace` | Shared by the web service clients: pause between requests, `Retry-After`, User-Agent |
 | `internal/musicbrainz` | MusicBrainz web service client (rate limit, retries) |

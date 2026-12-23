@@ -18,6 +18,21 @@ const sessionCookie = "fjolka_session"
 
 type userKey struct{}
 
+// authRoutes registers the routes of this file.
+func (s *Server) authRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/auth/status", s.authStatus)
+	mux.HandleFunc("POST /api/auth/setup", s.setup)
+	mux.HandleFunc("POST /api/auth/login", s.login)
+	mux.HandleFunc("POST /api/auth/logout", s.logout)
+	mux.HandleFunc("GET /api/me", s.authed(s.me))
+	mux.HandleFunc("PATCH /api/me", s.authed(s.updateMe))
+	mux.HandleFunc("POST /api/me/password", s.authed(s.changePassword))
+	mux.HandleFunc("GET /api/users", s.admin(s.listUsers))
+	mux.HandleFunc("POST /api/users", s.admin(s.createUser))
+	mux.HandleFunc("PATCH /api/users/{id}", s.admin(s.updateUser))
+	mux.HandleFunc("DELETE /api/users/{id}", s.admin(s.deleteUser))
+}
+
 // currentUser returns the user set by authed.
 func currentUser(r *http.Request) auth.User {
 	u, _ := r.Context().Value(userKey{}).(auth.User)

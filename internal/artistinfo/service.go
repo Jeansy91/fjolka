@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/artwork"
+	"github.com/jeansy91/fjolka/internal/job"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
 
@@ -74,7 +75,7 @@ type Service struct {
 	online bool
 	log    *slog.Logger
 
-	running atomic.Bool
+	runner job.Runner
 	// after is called when a run has ended.
 	after func(context.Context)
 	mu    sync.Mutex
@@ -142,7 +143,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	st := s.st
 	s.mu.Unlock()
 	st.Online = s.online
-	st.Running = s.running.Load()
+	st.Running = s.runner.Running()
 	if st.Running {
 		st.Processed, st.Queued = s.processed.Load(), s.queued.Load()
 		st.Bios, st.Images, st.Failed = s.bios.Load(), s.images.Load(), s.failed.Load()
@@ -163,16 +164,12 @@ func (s *Service) Start(ctx context.Context) error {
 	if !s.online {
 		return ErrOffline
 	}
-	if !s.running.CompareAndSwap(false, true) {
-		return ErrRunning
-	}
-	go func() {
-		defer s.running.Store(false)
+	return s.runner.Start(ErrRunning, func() func() {
 		if err := s.run(ctx); err != nil && ctx.Err() == nil {
 			s.log.Error("artist info job failed", "err", err)
 		}
-	}()
-	return nil
+		return nil
+	})
 }
 
 // Run does the job synchronously, for tests.
@@ -180,11 +177,7 @@ func (s *Service) Run(ctx context.Context) error {
 	if !s.online {
 		return ErrOffline
 	}
-	if !s.running.CompareAndSwap(false, true) {
-		return ErrRunning
-	}
-	defer s.running.Store(false)
-	return s.run(ctx)
+	return s.runner.Run(ErrRunning, func() error { return s.run(ctx) })
 }
 
 func (s *Service) setCurrent(c string) {
@@ -222,6 +215,8 @@ func (s *Service) run(ctx context.Context) (err error) {
 				"processed", st.Processed, "bios", st.Bios, "images", st.Images, "failed", st.Failed)
 		}
 		s.sweep(context.WithoutCancel(ctx))
+		// Part of run, unlike the follow-ups of other jobs: it also comes after
+		// Run and after errors, while the job still counts as running.
 		if s.after != nil && ctx.Err() == nil {
 			s.after(ctx)
 		}

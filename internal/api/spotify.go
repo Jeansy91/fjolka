@@ -10,15 +10,20 @@ import (
 	"github.com/jeansy91/fjolka/internal/spotifyaccount"
 )
 
+// spotifyRoutes registers the routes of this file.
+func (s *Server) spotifyRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/spotify/connection", s.authed(s.spotifyRoute(s.spotifyConnection)))
+	mux.HandleFunc("PUT /api/spotify/app", s.authed(s.spotifyRoute(s.setSpotifyApp)))
+	mux.HandleFunc("POST /api/spotify/connect", s.authed(s.spotifyRoute(s.spotifyConnect)))
+	mux.HandleFunc("POST /api/spotify/callback", s.authed(s.spotifyRoute(s.spotifyCallback)))
+	mux.HandleFunc("GET /api/spotify/callback", s.spotifyRedirect)
+	mux.HandleFunc("DELETE /api/spotify/connection", s.authed(s.spotifyRoute(s.spotifyDisconnect)))
+	mux.HandleFunc("GET /api/spotify/playlists", s.authed(s.spotifyRoute(s.spotifyPlaylists)))
+}
+
 // spotifyRoute answers 404 when the server has no Spotify accounts.
 func (s *Server) spotifyRoute(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.spotify == nil {
-			writeError(w, http.StatusNotFound, "not found")
-			return
-		}
-		next(w, r)
-	}
+	return optional(s.spotify != nil, next)
 }
 
 // spotifyFail maps the errors of the Spotify accounts to {"error", "code"}.

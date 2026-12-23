@@ -17,15 +17,29 @@ import (
 	"github.com/jeansy91/fjolka/internal/playlists"
 )
 
+// playlistImportRoutes registers the routes of this file.
+func (s *Server) playlistImportRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/playlists/{id}/import", s.authed(s.pimportRoute(s.playlistImportOf)))
+	mux.HandleFunc("GET /api/playlist-import/providers", s.authed(s.pimportRoute(s.importProviders)))
+	mux.HandleFunc("POST /api/playlist-import/preview", s.authed(s.pimportRoute(s.importPreview)))
+	mux.HandleFunc("GET /api/playlist-import/library/{provider}", s.authed(s.pimportRoute(s.importLibrary)))
+	mux.HandleFunc("PUT /api/playlist-import/library/{provider}", s.authed(s.pimportRoute(s.setImportProfile)))
+	mux.HandleFunc("DELETE /api/playlist-import/library/{provider}", s.authed(s.pimportRoute(s.forgetImportLibrary)))
+	mux.HandleFunc("POST /api/playlist-import/library/{provider}/upload", s.authed(s.pimportRoute(s.uploadImportLibrary)))
+	mux.HandleFunc("GET /api/playlist-import", s.authed(s.pimportRoute(s.listImports)))
+	mux.HandleFunc("POST /api/playlist-import", s.authed(s.pimportRoute(s.createImport)))
+	mux.HandleFunc("GET /api/playlist-import/{id}", s.authed(s.pimportRoute(s.getImport)))
+	mux.HandleFunc("GET /api/playlist-import/gaps/{id}", s.authed(s.pimportRoute(s.importGaps)))
+	mux.HandleFunc("GET /api/playlist-import/gaps/{id}/{position}/candidates", s.authed(s.pimportRoute(s.gapCandidates)))
+	mux.HandleFunc("PUT /api/playlist-import/gaps/{id}/{position}", s.authed(s.pimportRoute(s.chooseGap)))
+	mux.HandleFunc("PATCH /api/playlist-import/{id}", s.authed(s.pimportRoute(s.updateImport)))
+	mux.HandleFunc("DELETE /api/playlist-import/{id}", s.authed(s.pimportRoute(s.detachImport)))
+	mux.HandleFunc("POST /api/playlist-import/{id}/sync", s.authed(s.pimportRoute(s.syncImport)))
+}
+
 // pimportRoute answers 404 when the server has no playlist import.
 func (s *Server) pimportRoute(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.pimport == nil || s.playlists == nil {
-			writeError(w, http.StatusNotFound, "not found")
-			return
-		}
-		next(w, r)
-	}
+	return optional(s.pimport != nil && s.playlists != nil, next)
 }
 
 // importFail maps the errors of the playlist import to HTTP responses. The

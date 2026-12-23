@@ -504,7 +504,7 @@ func TestStartAndRunning(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	e.svc.runningAt.Store(true)
+	e.svc.runner.TryAcquire()
 	if err := e.svc.Start(context.Background()); !errors.Is(err, ErrRunning) {
 		t.Errorf("second start: %v", err)
 	}

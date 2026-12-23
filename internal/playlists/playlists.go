@@ -125,9 +125,9 @@ func CheckSongs(ctx context.Context, q interface {
 	return nil
 }
 
-// ReplaceSongs writes the songs of a playlist anew inside the caller's
+// replaceSongs writes the songs of a playlist anew inside the caller's
 // transaction.
-func ReplaceSongs(ctx context.Context, tx pgx.Tx, id int64, songs []int64) error {
+func replaceSongs(ctx context.Context, tx pgx.Tx, id int64, songs []int64) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM playlist_tracks WHERE playlist_id = $1`, id); err != nil {
 		return err
 	}
@@ -268,15 +268,15 @@ func (s *Store) Create(ctx context.Context, userID int64, name string, songs []i
 	if err := tx.QueryRow(ctx, `INSERT INTO playlists (user_id, name) VALUES ($1, $2) RETURNING id`, userID, name).Scan(&id); err != nil {
 		return 0, err
 	}
-	if err := ReplaceSongs(ctx, tx, id, songs); err != nil {
+	if err := replaceSongs(ctx, tx, id, songs); err != nil {
 		return 0, err
 	}
 	return id, tx.Commit(ctx)
 }
 
 // lock locks the row of a playlist the person wants to change: not found if
-// it doesn't exist or is private and somebody else's, ErrForbidden if it is
-// public and somebody else's.
+// it doesn't exist or is private and somebody else's (so that its existence
+// isn't given away), ErrForbidden if it is public and somebody else's.
 func lock(ctx context.Context, tx pgx.Tx, userID, id int64) error {
 	var owner int64
 	var public bool
@@ -298,13 +298,29 @@ func lock(ctx context.Context, tx pgx.Tx, userID, id int64) error {
 
 // Update changes name, comment, visibility and the suggestions switch.
 func (s *Store) Update(ctx context.Context, userID, id int64, p Patch) error {
-	if p.Name != nil {
-		if err := ValidName(*p.Name); err != nil {
+	return s.Edit(ctx, userID, id, Changes{Patch: p})
+}
+
+// Changes is what Edit does to a playlist in one go.
+type Changes struct {
+	Patch
+	// Remove holds 0-based indexes in the list as read; indexes past the end
+	// are ignored.
+	Remove map[int]bool
+	// Add holds songs to put at the end, after the removals.
+	Add []int64
+}
+
+// Edit removes and adds songs and applies the patch, all or nothing.
+// updated_at is set even if nothing else changes.
+func (s *Store) Edit(ctx context.Context, userID, id int64, ch Changes) error {
+	if ch.Name != nil {
+		if err := ValidName(*ch.Name); err != nil {
 			return err
 		}
 	}
-	if p.Comment != nil {
-		if err := ValidComment(*p.Comment); err != nil {
+	if ch.Comment != nil {
+		if err := ValidComment(*ch.Comment); err != nil {
 			return err
 		}
 	}
@@ -316,10 +332,94 @@ func (s *Store) Update(ctx context.Context, userID, id int64, p Patch) error {
 	if err := lock(ctx, tx, userID, id); err != nil {
 		return err
 	}
+	if err := CheckSongs(ctx, tx, ch.Add); err != nil {
+		return err
+	}
+	switch {
+	case len(ch.Remove) > 0:
+		err = removeAndAdd(ctx, tx, id, ch.Remove, ch.Add)
+	case len(ch.Add) > 0:
+		err = appendSongs(ctx, tx, id, ch.Add)
+	}
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE playlists SET name = coalesce($2, name), comment = coalesce($3, comment), public = coalesce($4, public),
 		       blend = coalesce($5, blend), updated_at = now()
-		 WHERE id = $1`, id, p.Name, p.Comment, p.Public, p.Blend); err != nil {
+		 WHERE id = $1`, id, ch.Name, ch.Comment, ch.Public, ch.Blend); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// removeAndAdd rewrites the list without the removed entries and with the new
+// songs at the end. Every stored entry is a listed one: entries of songs that
+// leave the library are deleted with them.
+func removeAndAdd(ctx context.Context, tx pgx.Tx, id int64, remove map[int]bool, add []int64) error {
+	cur, err := currentSongs(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	next := make([]int64, 0, len(cur)+len(add))
+	for i, t := range cur {
+		if !remove[i] {
+			next = append(next, t)
+		}
+	}
+	next = append(next, add...)
+	if len(next) > MaxSongs {
+		return ErrTooLong
+	}
+	return replaceSongs(ctx, tx, id, next)
+}
+
+// appendSongs puts songs after the last position, without rewriting the list.
+func appendSongs(ctx context.Context, tx pgx.Tx, id int64, add []int64) error {
+	var count int
+	var last *int
+	if err := tx.QueryRow(ctx, `SELECT count(*), max(position) FROM playlist_tracks WHERE playlist_id = $1`, id).Scan(&count, &last); err != nil {
+		return err
+	}
+	if count+len(add) > MaxSongs {
+		return ErrTooLong
+	}
+	next := 0
+	if last != nil {
+		next = *last + 1
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO playlist_tracks (playlist_id, position, track_id)
+		SELECT $1, $3::int + (w.ord - 1)::int, w.id FROM unnest($2::bigint[]) WITH ORDINALITY AS w(id, ord)`, id, add, next)
+	return err
+}
+
+// Overwrite replaces all songs of a playlist and, unless name is nil, renames
+// it. Unlike Edit it checks the songs before the playlist.
+func (s *Store) Overwrite(ctx context.Context, userID, id int64, name *string, songs []int64) error {
+	if name != nil {
+		if err := ValidName(*name); err != nil {
+			return err
+		}
+	}
+	if len(songs) > MaxSongs {
+		return ErrTooLong
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	if err := CheckSongs(ctx, tx, songs); err != nil {
+		return err
+	}
+	if err := lock(ctx, tx, userID, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE playlists SET name = coalesce($2, name), updated_at = now() WHERE id = $1`, id, name); err != nil {
+		return err
+	}
+	if err := replaceSongs(ctx, tx, id, songs); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -395,7 +495,7 @@ func (s *Store) AddSongs(ctx context.Context, userID, id int64, songs []int64, p
 	next = append(next, cur[:at]...)
 	next = append(next, songs...)
 	next = append(next, cur[at:]...)
-	if err := ReplaceSongs(ctx, tx, id, next); err != nil {
+	if err := replaceSongs(ctx, tx, id, next); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE playlists SET updated_at = now() WHERE id = $1`, id); err != nil {
@@ -427,7 +527,7 @@ func (s *Store) RemoveSong(ctx context.Context, userID, id int64, index int, son
 		return ErrConflict
 	}
 	next := slices.Delete(cur, index, index+1)
-	if err := ReplaceSongs(ctx, tx, id, next); err != nil {
+	if err := replaceSongs(ctx, tx, id, next); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE playlists SET updated_at = now() WHERE id = $1`, id); err != nil {
@@ -464,7 +564,7 @@ func (s *Store) Mutate(ctx context.Context, userID, id int64, fn func(tx pgx.Tx,
 	if err := CheckSongs(ctx, tx, next); err != nil {
 		return err
 	}
-	if err := ReplaceSongs(ctx, tx, id, next); err != nil {
+	if err := replaceSongs(ctx, tx, id, next); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE playlists SET updated_at = now() WHERE id = $1`, id); err != nil {
