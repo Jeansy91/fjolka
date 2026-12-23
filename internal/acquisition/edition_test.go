@@ -43,7 +43,7 @@ func TestEvaluatePrefersExplicitReleases(t *testing.T) {
 		rel(2, "Radiohead - OK Computer (1997) MP3 320", 100*mb, 5),
 		rel(3, "Radiohead - OK Computer (1997) [Explicit] FLAC", 300*mb, 5),
 	}
-	list := evaluate(w, p, rels, nil)
+	list := evaluate(w, p, rels, blocklist{})
 	if len(list) != 3 || list[0].Rel.IndexerID != 3 || list[1].Rel.IndexerID != 2 || list[2].Rel.IndexerID != 1 {
 		t.Fatalf("order: %v %v %v", list[0].Rel.Title, list[1].Rel.Title, list[2].Rel.Title)
 	}
@@ -51,12 +51,12 @@ func TestEvaluatePrefersExplicitReleases(t *testing.T) {
 	if !list[2].Res.Accepted() || candidate(list[2]).Edition != "clean" || candidate(list[0]).Edition != "explicit" {
 		t.Errorf("clean: %+v", candidate(list[2]))
 	}
-	if list = evaluate(w, p, rels[:1], nil); len(list) != 1 || !list[0].Res.Accepted() {
+	if list = evaluate(w, p, rels[:1], blocklist{}); len(list) != 1 || !list[0].Res.Accepted() {
 		t.Error("a lone clean release must stay acceptable")
 	}
 	// Off: the seeders decide again.
 	p.PreferExplicit = false
-	if list = evaluate(w, p, rels, nil); list[0].Rel.IndexerID != 1 {
+	if list = evaluate(w, p, rels, blocklist{}); list[0].Rel.IndexerID != 1 {
 		t.Errorf("without the preference: %s first", list[0].Rel.Title)
 	}
 }
