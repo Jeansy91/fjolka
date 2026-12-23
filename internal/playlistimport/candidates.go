@@ -407,7 +407,8 @@ func (s *Service) Candidates(ctx context.Context, userID, importID int64, positi
 	}
 	res := Candidates{Query: q, Library: []LibrarySong{}, MusicBrainz: []CandidateRecording{}}
 
-	found, err := library.New(s.pool).SearchPage(ctx, q, library.SearchTracks, maxLibraryCandidates, 0, userID)
+	// No kind: the broad search, so "artist title" (the prefilled query) still finds the song; only its tracks are used.
+	found, err := library.New(s.pool).SearchPage(ctx, q, "", maxLibraryCandidates, 0, userID)
 	if err != nil {
 		return res, err
 	}
