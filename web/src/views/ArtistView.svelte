@@ -34,12 +34,15 @@
     return () => ctrl.abort();
   });
 
-  // The biography in the UI language, else in the other one.
+  // The biography from artist.nfo wins; else Wikipedia in the UI language, else in the other one.
   const bioLang = $derived<"de" | "en" | null>(
-    !artist ? null : artist.bio[prefs.locale] ? prefs.locale : artist.bio.de ? "de" : artist.bio.en ? "en" : null,
+    !artist || artist.nfoBio ? null : artist.bio[prefs.locale] ? prefs.locale : artist.bio.de ? "de" : artist.bio.en ? "en" : null,
   );
-  const bio = $derived(artist && bioLang ? artist.bio[bioLang] : null);
+  const bio = $derived(artist?.nfoBio || (artist && bioLang ? artist.bio[bioLang] : null));
   const bioSource = $derived(artist && bioLang ? artist.wikipediaUrl[bioLang] : null);
+  // Only online sources are credited; the person's own files need no note.
+  const textCredit = $derived(!!bio && !!bioSource);
+  const imageCredit = $derived(artist?.hasImage ? artist.imageCreditUrl : null);
 
   // The text shows three lines; a button reveals the rest when there is more.
   let bioEl = $state<HTMLElement>();
@@ -140,27 +143,29 @@
       </div>
     </header>
 
-    {#if bio || (artist.hasImage && artist.imageCreditUrl)}
+    {#if bio || imageCredit}
       <section class="bio">
         {#if bio}
-          <p class="text" class:clamp={!expanded} lang={bioLang} bind:this={bioEl} id="artist-bio">{bio}</p>
+          <p class="text" class:clamp={!expanded} lang={bioLang ?? ""} bind:this={bioEl} id="artist-bio">{bio}</p>
           {#if clamped || expanded}
             <button type="button" class="more" aria-expanded={expanded} aria-controls="artist-bio" onclick={() => (expanded = !expanded)}>
               {expanded ? m.artist_bio_less() : m.artist_bio_more()}
             </button>
           {/if}
         {/if}
-        <p class="credit muted">
-          {#if bio && bioSource}
-            {m.artist_credit_text()} <a href={bioSource} target="_blank" rel="noopener noreferrer">Wikipedia ({bioLang?.toUpperCase()})</a>,
-            <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>
-          {/if}
-          {#if artist.hasImage && artist.imageCreditUrl}
-            {#if bio && bioSource}·{/if}
-            {m.artist_credit_image()}
-            <a href={artist.imageCreditUrl} target="_blank" rel="noopener noreferrer">{artist.imageSource === "fanart" ? "fanart.tv" : "Wikipedia"}</a>
-          {/if}
-        </p>
+        {#if textCredit || imageCredit}
+          <p class="credit muted">
+            {#if textCredit}
+              {m.artist_credit_text()} <a href={bioSource} target="_blank" rel="noopener noreferrer">Wikipedia ({bioLang?.toUpperCase()})</a>,
+              <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>
+            {/if}
+            {#if imageCredit}
+              {#if textCredit}·{/if}
+              {m.artist_credit_image()}
+              <a href={imageCredit} target="_blank" rel="noopener noreferrer">{artist.imageSource === "fanart" ? "fanart.tv" : "Wikipedia"}</a>
+            {/if}
+          </p>
+        {/if}
       </section>
     {/if}
 

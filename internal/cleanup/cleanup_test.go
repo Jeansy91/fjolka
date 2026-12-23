@@ -817,3 +817,48 @@ func TestCoverCheck(t *testing.T) {
 	}
 	_ = ctx
 }
+
+func TestRenamedArtistFolderTakesItsFilesAlong(t *testing.T) {
+	e := newEnv(t)
+	e.messy()
+	ctx := context.Background()
+	files := []string{"Artist.nfo", "folder.jpg", "backdrop.png", "logo.png"}
+	for _, f := range files {
+		e.write("Eskimo Callboy/"+f, f)
+	}
+	e.write("Eskimo Callboy/notes.txt", "mine")
+	e.scan(false)
+	e.apply(CatRename)
+	for _, f := range files {
+		if !e.exists("Electric Callboy/"+f) || e.exists("Eskimo Callboy/"+f) {
+			t.Errorf("%s did not move with the artist", f)
+		}
+	}
+	if !e.exists("Eskimo Callboy/notes.txt") {
+		t.Error("an unknown file was moved")
+	}
+	if err := e.svc.Undo(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.idle()
+	for _, f := range files {
+		if !e.exists("Eskimo Callboy/"+f) || e.exists("Electric Callboy/"+f) {
+			t.Errorf("%s did not come back", f)
+		}
+	}
+}
+
+// Loose tracks that move into album folders leave the artist.nfo where it is.
+func TestArtistNFOStaysWhenTracksMoveDown(t *testing.T) {
+	e := newEnv(t)
+	e.audio("Radiohead/x.flac", map[string]string{"title": "Airbag", "artist": "Radiohead", "album": "OK Computer", "date": "1997", "track": "1"})
+	e.write("Radiohead/artist.nfo", "<artist/>")
+	if err := e.sc.Run(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	e.scan(false)
+	e.apply(CatRename)
+	if !e.exists("Radiohead/OK Computer (1997)/01 Airbag.flac") || !e.exists("Radiohead/artist.nfo") || e.exists("Radiohead/OK Computer (1997)/artist.nfo") {
+		t.Error("the NFO followed the track into the album folder")
+	}
+}

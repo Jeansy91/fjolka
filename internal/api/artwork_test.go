@@ -51,8 +51,8 @@ func onlineFake(t *testing.T) *httptest.Server {
 		switch {
 		case r.URL.Path == "/ws/2/release":
 			_, _ = fmt.Fprintf(w, `{"release-count":2,"releases":[
-			 {"id":%q,"status":"Official","country":"US","date":"2017-04-14","disambiguation":"explicit","cover-art-archive":{"front":true}},
-			 {"id":%q,"status":"Official","country":"US","date":"2017-04-21","disambiguation":"clean","cover-art-archive":{"front":true}}]}`, relDirty, relClean)
+			 {"id":%q,"status":"Official","country":"US","date":"2017-04-14","disambiguation":"explicit, with Parental Advisory","cover-art-archive":{"front":true}},
+			 {"id":%q,"status":"Official","country":"US","date":"2017-04-21","disambiguation":"clean, no Parental Advisory","cover-art-archive":{"front":true}}]}`, relDirty, relClean)
 		case strings.HasPrefix(r.URL.Path, "/release/"):
 			name := "dirty"
 			if strings.HasSuffix(r.URL.Path, relClean) {
@@ -143,7 +143,7 @@ func TestArtworkEndpoints(t *testing.T) {
 		t.Errorf("reset max size: %d", res.StatusCode)
 	}
 
-	// Candidates: clean first, then the local cover, then the explicit edition.
+	// Candidates: without the logo first, then the local cover, then with it.
 	var list struct {
 		Mode       string
 		Online     bool
@@ -166,7 +166,7 @@ func TestArtworkEndpoints(t *testing.T) {
 		t.Errorf("local: %+v", c[1])
 	}
 	if c[2].ReleaseMbid != relDirty || c[2].Clean == nil || *c[2].Clean {
-		t.Errorf("explicit: %+v", c[2])
+		t.Errorf("with logo: %+v", c[2])
 	}
 	// Previews come from this server.
 	for _, cand := range c {

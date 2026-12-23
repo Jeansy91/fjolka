@@ -233,14 +233,17 @@ func (s *Server) getArtistInfo(id3 bool) handler {
 		if err != nil {
 			return err
 		}
-		var bioDE, bioEN, imageURL *string
-		err = s.db.QueryRow(c.ctx(), `SELECT bio_de, bio_en, image_url FROM artist_info WHERE artist_id = $1`, id).Scan(&bioDE, &bioEN, &imageURL)
+		var bioDE, bioEN, nfoBio, imageURL *string
+		err = s.db.QueryRow(c.ctx(), `SELECT bio_de, bio_en, nfo_bio, image_url FROM artist_info WHERE artist_id = $1`, id).Scan(&bioDE, &bioEN, &nfoBio, &imageURL)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		bio := deref(bioEN)
 		if bio == "" || (preferGerman(c) && deref(bioDE) != "") {
 			bio = deref(bioDE)
+		}
+		if deref(nfoBio) != "" { // from the artist.nfo of the library
+			bio = deref(nfoBio)
 		}
 		base := ArtistInfoBase{
 			Biography: bio, MusicBrainzID: deref(a.MBID),
