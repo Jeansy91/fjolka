@@ -4,7 +4,8 @@
   import Select from "../ui/Select.svelte";
   import { m } from "../../lib/paraglide/messages.js";
   import JobProgress from "../ui/JobProgress.svelte";
-  import { api, coverSrcset, coverUrl, type CoverCheckQuery, type CoverCheckStatus, type CoverFlag, type CoverIssue, type CoverIssueCode } from "../../lib/api";
+  import { api, coverSrcset, coverUrl, type CoverCheckQuery, type CoverCheckStatus, type CoverFlag, type CoverIssueCode } from "../../lib/api";
+  import { codeText, issueText, sourceText } from "../../lib/coverIssues";
   import { covers } from "../../lib/covers.svelte";
   import { number } from "../../lib/format";
   import { OffsetItems } from "../../lib/paged.svelte";
@@ -33,7 +34,6 @@
   const list = new OffsetItems<CoverFlag>((offset, limit) => api.coverCheckAlbums(query(), offset, limit), PAGE);
 
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
-  const decimal = $derived(new Intl.NumberFormat(prefs.locale, { maximumFractionDigits: 1 }));
   const n = (v: number) => number(v, prefs.locale);
 
   // Poll the status: every 2 s while a check runs, slowly otherwise.
@@ -147,41 +147,8 @@
 
   const minSizes = $derived(status && !MIN_SIZES.includes(status.settings.minSize) ? [...MIN_SIZES, status.settings.minSize].sort((a, b) => a - b) : MIN_SIZES);
 
-  const sideText = (sides?: CoverIssue["sides"]) =>
-    (sides ?? []).map((s) => ({ top: m.cc_side_top, right: m.cc_side_right, bottom: m.cc_side_bottom, left: m.cc_side_left })[s]()).join(", ");
-
-  function issueText(i: CoverIssue): string {
-    const v = i.value ?? 0;
-    switch (i.code) {
-      case "low_resolution":
-        return m.cc_issue_low_resolution({ value: n(Math.round(v)) });
-      case "upscaled":
-        return m.cc_issue_upscaled({ value: n(Math.round(v)) });
-      case "jpeg_quality":
-        return m.cc_issue_jpeg_quality({ value: n(Math.round(v)) });
-      case "blocky":
-        return m.cc_issue_blocky();
-      case "not_square":
-        return m.cc_issue_not_square();
-      case "border":
-        return m.cc_issue_border({ sides: sideText(i.sides), value: decimal.format(v) });
-      case "skewed":
-        return m.cc_issue_skewed({ value: decimal.format(Math.abs(v)) });
-      case "uneven_edges":
-        return m.cc_issue_uneven_edges({ sides: sideText(i.sides) });
-      case "parental_advisory":
-        return m.cc_issue_parental_advisory();
-      default:
-        return i.code;
-    }
-  }
-  // Plain label of an issue code, for the filter chips (no values).
-  const codeText = (code: CoverIssueCode) =>
-    issueText({ code, severity: "hint", value: undefined, sides: undefined }).split(" · ")[0];
-
-  const sourceText = { local: () => m.cc_source_local(), embedded: () => m.cc_source_embedded(), online: () => m.cc_source_online(), upload: () => m.cc_source_upload(), retouch: () => m.cc_source_retouch() };
   const meta = (f: CoverFlag) =>
-    [f.width && f.height ? `${n(f.width)} × ${n(f.height)}` : "", f.format.toUpperCase(), sourceText[f.source]?.(), f.file].filter(Boolean).join(" · ");
+    [f.width && f.height ? `${n(f.width)} × ${n(f.height)}` : "", f.format.toUpperCase(), sourceText(f.source), f.file].filter(Boolean).join(" · ");
 
   const canRetouch = (f: CoverFlag) => f.issues.some((i) => i.code === "parental_advisory") || !!status?.paDetection;
 

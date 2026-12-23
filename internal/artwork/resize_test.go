@@ -197,8 +197,20 @@ func TestShrinkExisting(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A review of the current revision moves along, a stale one stays stale.
+	for id, rev := range map[int64]int{a: 0, b: 7, c: 0} {
+		if _, err := e.pool.Exec(ctx, `INSERT INTO cover_reviews (album_id, art_rev) VALUES ($1, $2)`, id, rev); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := e.svc.shrinkAll(ctx, 600); err != nil {
 		t.Fatal(err)
+	}
+	for id, want := range map[int64]int{a: 1, b: 7, c: 0} {
+		var got int
+		if err := e.pool.QueryRow(ctx, `SELECT art_rev FROM cover_reviews WHERE album_id = $1`, id).Scan(&got); err != nil || got != want {
+			t.Errorf("review of album %d: rev %d, want %d (%v)", id, got, want, err)
+		}
 	}
 	var pa, pc string
 	var rev int

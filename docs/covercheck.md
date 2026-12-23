@@ -68,6 +68,41 @@ Admins find the flagged albums under Administration, Cover check. Problems come 
 can be checked again, ignored or unignored. An ignored album stays ignored while its cover
 stays the same; a new cover (or a changed file) is checked again from scratch.
 
+## Import history
+
+Administration, Import history lists what came into the library, newest first, so that you can
+look at the new covers and tick them off. It has nothing to do with the flags of the review
+queue: every album is listed, also one without a cover.
+
+There is one entry per album, with its latest import:
+
+| Kind | Meaning | Time |
+|------|---------|------|
+| `download` | a download was imported | when the files were placed in the library |
+| `upgrade` | the imported download replaced an older copy | the same |
+| `folder` | imported from the downloads folder ([old music](acquisition.md#old-music-in-the-downloads-folder)) | when it was imported |
+| `added` | no such import: the scanner found the album | when the album was added |
+
+The history is derived from the stored imports, so it covers imports of the past too. Imports
+are matched to albums by their MusicBrainz release group; an album without one counts as
+`added`. Albums of kind `added` are only listed on request.
+
+A tick belongs to the cover you saw. An album is open again when its cover changes or when it
+is imported again. Shrinking the stored covers does not reopen anything, because the picture
+stays the same. A cover that changed while you looked at it cannot be ticked off.
+
+Both endpoints are admin only.
+
+- `GET /api/import-history`: `state` (`open`, the default, `done` or `all`), `days` (default
+  30, `0` for everything), `added=true` to include albums without an import, `limit` (default
+  50, at most 200) and `cursor` (the `next` of the previous page). It returns `items`, `next`,
+  `total` (albums in that state) and `counts` (`open` and `done` for the same `days` and
+  `added`). Size, format, source and issues of an item come from the cover check and are empty
+  until it has looked at the current cover; issues are also empty for an ignored result.
+- `POST /api/import-history/review` with `{"items": [{"albumId": 1, "rev": 0}], "reviewed":
+  true}` (1 to 500 items) answers `{"applied": [ids]}`. Ticking applies only where `rev` is
+  still the album's cover revision. `"reviewed": false` removes the ticks, whatever the `rev`.
+
 ## When it runs
 
 - After every library scan and after the artwork job finishes.

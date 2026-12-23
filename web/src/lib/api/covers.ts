@@ -187,6 +187,47 @@ export interface CoverCheckQuery {
   issue?: string;
 }
 
+export type ImportKind = "download" | "upgrade" | "folder" | "added";
+
+/** A freshly imported album in the import history. */
+export interface ImportHistoryItem {
+  albumId: number;
+  title: string;
+  artist: string;
+  artistId: number;
+  rev: number;
+  hasCover: boolean;
+  hasRelease: boolean;
+  kind: ImportKind;
+  importedAt: string;
+  reviewed: boolean;
+  /** 0 and "" (and no issues) while the cover isn't checked yet. */
+  width: number;
+  height: number;
+  format: CoverFlag["format"];
+  source: CoverFlag["source"] | "";
+  issues: CoverIssue[];
+}
+
+export interface ImportCounts {
+  open: number;
+  done: number;
+}
+
+export interface ImportHistoryQuery {
+  state: "open" | "done" | "all";
+  /** 0 = everything. */
+  days: number;
+  /** Also albums that didn't come in through Fjolka. */
+  added: boolean;
+}
+
+export interface ImportReviewItem {
+  albumId: number;
+  /** The cover revision that was looked at. */
+  rev: number;
+}
+
 /**
  * Cover URL; with `size` a square WebP thumbnail (64, 128, 256 or 512 px).
  * `rev` is the album's cover revision: a new value makes browsers fetch the
@@ -247,4 +288,12 @@ export default {
   recheckCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck`),
   ignoreCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck/ignore`),
   unignoreCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck/unignore`),
+  importHistory: (q: ImportHistoryQuery, limit = 50, cursor?: string, signal?: AbortSignal) =>
+    get<{ items: ImportHistoryItem[]; next?: string; total: number; counts: ImportCounts }>(
+      `/api/import-history${qs({ state: q.state, days: q.days, added: String(q.added), limit, cursor })}`,
+      signal,
+    ),
+  /** Ticks albums off (or back on), at most 500. An album missing from `applied` had its cover changed meanwhile. */
+  reviewImports: (items: ImportReviewItem[], reviewed: boolean) =>
+    request<{ applied: number[] }>("POST", "/api/import-history/review", { items, reviewed }),
 };
