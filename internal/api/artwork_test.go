@@ -79,7 +79,8 @@ func TestArtworkEndpoints(t *testing.T) {
 	var svc *artwork.Service
 	srv, pool := setupWith(t, func(d *Deps, pool *pgxpool.Pool, log *slog.Logger) {
 		svc = artwork.New(artwork.Options{
-			Pool: pool, Settings: settings.New(pool), Dir: t.TempDir(), Online: true, Log: log,
+			MusicDir: d.MusicDir,
+			Pool:     pool, Settings: settings.New(pool), Dir: t.TempDir(), Online: true, Log: log,
 			Finder: &artwork.Finder{
 				MB:     musicbrainz.New(musicbrainz.Options{BaseURL: fake.URL}),
 				CAA:    artwork.NewCAA(fake.URL, "test"),
@@ -298,7 +299,7 @@ func jsonBody(res *http.Response, v any) error {
 
 func TestArtworkPermissions(t *testing.T) {
 	srv, _ := setupWith(t, func(d *Deps, pool *pgxpool.Pool, log *slog.Logger) {
-		d.Artwork = artwork.New(artwork.Options{Pool: pool, Settings: settings.New(pool), Online: false, Log: log,
+		d.Artwork = artwork.New(artwork.Options{MusicDir: d.MusicDir, Pool: pool, Settings: settings.New(pool), Online: false, Log: log,
 			Finder: &artwork.Finder{MB: musicbrainz.New(musicbrainz.Options{}), CAA: artwork.NewCAA("", ""), Fanart: artwork.NewFanart("", "", "")}})
 	})
 	// Not signed in.
@@ -363,7 +364,8 @@ func TestArtworkCandidatesPerSource(t *testing.T) {
 	defer fake.Close()
 	srv, pool := setupWith(t, func(d *Deps, pool *pgxpool.Pool, log *slog.Logger) {
 		d.Artwork = artwork.New(artwork.Options{
-			Pool: pool, Settings: settings.New(pool), Dir: t.TempDir(), Online: true, Log: log,
+			MusicDir: d.MusicDir,
+			Pool:     pool, Settings: settings.New(pool), Dir: t.TempDir(), Online: true, Log: log,
 			Finder: &artwork.Finder{
 				MB:     musicbrainz.New(musicbrainz.Options{BaseURL: fake.URL, Retries: 1, Backoff: time.Millisecond}),
 				CAA:    artwork.NewCAA(fake.URL, "test"),

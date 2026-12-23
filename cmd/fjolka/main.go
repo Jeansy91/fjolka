@@ -134,7 +134,8 @@ func run(log *slog.Logger) error {
 		apple = artwork.NewApple(cfg.AppleMusicURL, cfg.AppleMusicCountry, version)
 	}
 	art := artwork.New(artwork.Options{
-		Pool: pool, Settings: settings.New(pool), Dir: subdir(cfg.CacheDir, "artwork"), Online: cfg.MetadataOnline, Log: log, Version: version,
+		MusicDir: cfg.MusicDir,
+		Pool:     pool, Settings: settings.New(pool), Dir: subdir(cfg.CacheDir, "artwork"), Online: cfg.MetadataOnline, Log: log, Version: version,
 		Finder: &artwork.Finder{MB: mb, CAA: artwork.NewCAA(cfg.CoverArtURL, version), Fanart: fanart, Apple: apple, Log: log},
 	})
 	wiki := artistinfo.NewWiki(artistinfo.WikiOptions{WikidataURL: cfg.WikidataURL, WikipediaURL: cfg.WikipediaURL, UserAgent: mb.UserAgent()})

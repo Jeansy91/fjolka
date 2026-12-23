@@ -48,7 +48,7 @@ func TestJSONAnswers(t *testing.T) {
 		d.Similarity = similarity.New(similarity.Options{Pool: pool, Settings: settings.New(pool), Log: log})
 		d.ArtistFiles = artistfiles.New(artistfiles.Options{Pool: pool, Settings: settings.New(pool), MusicDir: d.MusicDir, Log: log})
 		d.CoverCheck = covercheck.New(covercheck.Options{Pool: pool, MusicDir: d.MusicDir, Log: log})
-		d.Artwork = artwork.New(artwork.Options{Pool: pool, Settings: settings.New(pool), Dir: t.TempDir(), Log: log,
+		d.Artwork = artwork.New(artwork.Options{MusicDir: d.MusicDir, Pool: pool, Settings: settings.New(pool), Dir: t.TempDir(), Log: log,
 			Finder: &artwork.Finder{MB: musicbrainz.New(musicbrainz.Options{}), CAA: artwork.NewCAA("", ""), Fanart: artwork.NewFanart("", "", "")}})
 		d.Retouch = retouch.New(retouch.Options{Pool: pool, Client: retouch.NewClient("http://127.0.0.1:1", nil), Dir: t.TempDir(), MusicDir: d.MusicDir, Log: log})
 		d.PlaylistImport = playlistimport.New(playlistimport.Options{

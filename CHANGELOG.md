@@ -79,6 +79,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **A scan started by hand did less than the automatic one.** It only read the artist files; now it also starts the MusicBrainz matching and the cover check.
 - **Subsonic apps could find out that private playlists exist.** Trying to change or delete another person's private playlist now answers "Playlist not found", as for a missing one.
 - **The cover check and cover retouch followed symlinks out of the music folder.** A cover file that is a symlink to somewhere outside is now ignored by them too, as the app already did when showing covers. Symlinked album folders keep working.
+- **The list of retouch proposals was not reloaded after closing the dialog.** Under Administration, Library, closing a proposal ran into a script error, so a preview made in the dialog did not show up.
+- **Tidy up showed "Nothing to do here" when its list could not be loaded.** It now says so and offers to try again.
+- **Three settings in `.env` had no effect with Docker Compose.** `compose.yaml` did not pass the fanart.tv key (`FJOLKA_FANARTTV_KEY`), the switch for online lyrics (`FJOLKA_LYRICS_ONLINE`) and the transcode cache limit (`FJOLKA_TRANSCODE_CACHE_SIZE`) to the container. If you use your own copy of the file, add the lines.
+- **The cover picker and the import followed cover links out of the music folder.** They now ignore such a symlink like the app does when showing covers, so the file is neither read nor copied into an album folder. Links that stay inside the music folder keep working.
 
 ## [0.3.0] - 2026-12-18
 

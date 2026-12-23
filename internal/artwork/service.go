@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/coverfile"
 	"github.com/jeansy91/fjolka/internal/job"
 	"github.com/jeansy91/fjolka/internal/safehttp"
 	"github.com/jeansy91/fjolka/internal/settings"
@@ -65,6 +66,8 @@ type Options struct {
 	Settings *settings.Store
 	// Dir holds downloaded covers; empty disables storing online art.
 	Dir string
+	// MusicDir is the library root, where the local covers are.
+	MusicDir string
 	// Online is false when lookups are switched off.
 	Online bool
 	Log    *slog.Logger
@@ -79,6 +82,7 @@ type Service struct {
 	finder *Finder
 	set    *settings.Store
 	dir    string
+	covers coverfile.Locator
 	online bool
 	log    *slog.Logger
 	http   *http.Client
@@ -117,7 +121,11 @@ func New(o Options) *Service {
 			o.Dir = ""
 		}
 	}
-	return &Service{pool: o.Pool, finder: o.Finder, set: o.Settings, dir: o.Dir, online: o.Online, log: o.Log, http: hc, ua: userAgent(o.Version),
+	musicDir := o.MusicDir
+	if abs, err := filepath.Abs(musicDir); err == nil && musicDir != "" {
+		musicDir = abs
+	}
+	return &Service{covers: coverfile.Locator{CacheDir: o.Dir, MusicDir: musicDir}, pool: o.Pool, finder: o.Finder, set: o.Settings, dir: o.Dir, online: o.Online, log: o.Log, http: hc, ua: userAgent(o.Version),
 		cache: map[cacheKey]cached{}, probeCap: probeTotal}
 }
 

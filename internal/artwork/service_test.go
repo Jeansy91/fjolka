@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.senan.xyz/taglib"
 
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/settings"
@@ -23,6 +24,8 @@ type env struct {
 	pool *pgxpool.Pool
 	svc  *Service
 	dir  string
+	// music is the library root; local covers must lie inside.
+	music string
 }
 
 func newEnv(t *testing.T, key string) *env {
@@ -30,11 +33,12 @@ func newEnv(t *testing.T, key string) *env {
 	pool := testdb.New(t)
 	f := newFakes(t)
 	dir := filepath.Join(t.TempDir(), "artwork")
+	music := t.TempDir()
 	svc := New(Options{
-		Pool: pool, Finder: f.finder(key), Settings: settings.New(pool), Dir: dir, Online: true,
+		Pool: pool, Finder: f.finder(key), Settings: settings.New(pool), Dir: dir, MusicDir: music, Online: true,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Version: "test",
 	})
-	return &env{fakes: f, pool: pool, svc: svc, dir: dir}
+	return &env{fakes: f, pool: pool, svc: svc, dir: dir, music: music}
 }
 
 // album inserts an album; rg and local may be empty.
@@ -427,7 +431,7 @@ func TestPreferenceChangeResetsAutomaticDecisions(t *testing.T) {
 func TestCandidatesList(t *testing.T) {
 	e := newEnv(t, fanartKey)
 	ctx := context.Background()
-	local := filepath.Join(t.TempDir(), "cover.png")
+	local := filepath.Join(e.music, "cover.png")
 	if err := os.WriteFile(local, pngBytes(3), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -604,7 +608,7 @@ func TestPickCover(t *testing.T) {
 	ctx := context.Background()
 
 	// A clean edition is found online and replaces the local cover.
-	local := filepath.Join(t.TempDir(), "cover.jpg")
+	local := filepath.Join(e.music, "cover.jpg")
 	if err := os.WriteFile(local, pngBytes(9), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -708,7 +712,7 @@ func TestFailingSourceDoesNotHideTheOthers(t *testing.T) {
 	e := newEnv(t, fanartKey)
 	e.svc.finder.Apple = NewApple(e.URL, "", "test")
 	ctx := context.Background()
-	local := filepath.Join(t.TempDir(), "cover.png")
+	local := filepath.Join(e.music, "cover.png")
 	if err := os.WriteFile(local, pngBytes(3), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -789,5 +793,60 @@ func TestPickAppleCover(t *testing.T) {
 	l, _ = e.svc.SourceCandidates(ctx, id, SourceApple)
 	if !currentIs(l, cid) {
 		t.Errorf("not current: %+v", l.Candidates)
+	}
+}
+
+// A cover file that is a symlink to somewhere outside the music folder is not
+// read, a link that stays inside is.
+func TestLocalCoverSymlinks(t *testing.T) {
+	e := newEnv(t, "")
+	ctx := context.Background()
+	outside := filepath.Join(t.TempDir(), "secret.png")
+	inside := filepath.Join(e.music, "real.png")
+	for _, p := range []string{outside, inside} {
+		if err := os.WriteFile(p, pngBytes(3), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An audio file with embedded art, outside as well.
+	audio := filepath.Join(t.TempDir(), "secret.mp3")
+	if err := os.WriteFile(audio, silentMP3, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := taglib.WriteImage(audio, testJPEG(70, 50)); err != nil {
+		t.Fatal(err)
+	}
+	link := func(target, name string) string {
+		t.Helper()
+		p := filepath.Join(e.music, name)
+		if err := os.Symlink(target, p); err != nil {
+			t.Skip("symlinks unsupported")
+		}
+		return p
+	}
+	for _, c := range []struct {
+		title, path string
+		read        bool
+	}{
+		{"Escaping", link(outside, "escaping.png"), false},
+		{"Embedded", link(audio, "escaping.mp3"), false},
+		{"Outside", outside, false},
+		{"Inside", link(inside, "inside.png"), true},
+	} {
+		id := e.album(t, c.title, "", "", c.path)
+		want := ""
+		if c.read {
+			want = c.path
+		}
+		if got, err := e.svc.Pick(ctx, id); err != nil || got != want {
+			t.Errorf("%s: picked %q %v, want %q", c.title, got, err, want)
+		}
+		l, err := e.svc.SourceCandidates(ctx, id, SourceLocal)
+		if err != nil || len(l.Candidates) != 1 {
+			t.Fatalf("%s: %+v %v", c.title, l, err)
+		}
+		if got := l.Candidates[0]; (got.Width > 0) != c.read {
+			t.Errorf("%s: size %dx%d", c.title, got.Width, got.Height)
+		}
 	}
 }
