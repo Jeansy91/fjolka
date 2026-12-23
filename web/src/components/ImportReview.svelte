@@ -3,12 +3,13 @@
   // won't file without a decision. Shows why, the releases it compared with and
   // how the files fit their tracks.
   import { m } from "../lib/paraglide/messages.js";
-  import { api, releaseCoverUrl, type ImportCandidate, type ImportItem, type ImportRow } from "../lib/api";
-  import { importReasonText, lengthText } from "../lib/downloads";
+  import { api, releaseCoverUrl, type ImportCandidate, type ImportItem } from "../lib/api";
+  import { importReasonText } from "../lib/downloads";
   import { toast } from "../lib/toast.svelte";
   import { requests } from "../lib/requests.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
+  import ImportCompare from "./ImportCompare.svelte";
   import MusicBrainzLink from "./MusicBrainzLink.svelte";
   import ReleaseSearchDialog from "./ReleaseSearchDialog.svelte";
   import StatusChip from "./StatusChip.svelte";
@@ -47,8 +48,6 @@
   }
 
   const label = (c: ImportCandidate) => [c.date?.slice(0, 4), c.country, c.format, c.disambiguation].filter(Boolean).join(" · ");
-  const number = (c: ImportCandidate, r: ImportRow) => (r.track ? (c.discs > 1 ? `${r.disc}-${String(r.track).padStart(2, "0")}` : String(r.track).padStart(2, "0")) : "–");
-  const drift = (r: ImportRow) => (r.fileMs && r.lengthMs ? Math.abs(r.fileMs - r.lengthMs) > 5000 : false);
   const percent = (f: number) => String(Math.round(f * 100));
 </script>
 
@@ -97,32 +96,7 @@
             </div>
           </div>
           {#if cur}
-            <div class="table" role="group" aria-label={m.imp_tracklist_aria()}>
-              <div class="thead" aria-hidden="true">
-                <span>#</span><span>{m.imp_col_release()}</span><span>{m.imp_col_file()}</span>
-              </div>
-              <ol class="tracks">
-                {#each cur.rows as r, i (i)}
-                  <li class:miss={!r.file} class:extra={!r.title}>
-                    <span class="n num">{number(cur, r)}</span>
-                    <span class="mb">
-                      {#if r.title}
-                        <span class="t">{r.title}</span><span class="len num">{lengthText(r.lengthMs)}</span>
-                      {:else}
-                        <span class="t none">{m.imp_row_extra()}</span>
-                      {/if}
-                    </span>
-                    <span class="fl">
-                      {#if r.file}
-                        <span class="t file">{r.file}</span><span class="len num" class:drift={drift(r)}>{lengthText(r.fileMs)}</span>
-                      {:else}
-                        <span class="t none">{m.imp_row_missing()}</span>
-                      {/if}
-                    </span>
-                  </li>
-                {/each}
-              </ol>
-            </div>
+            <ImportCompare rows={cur.rows} discs={cur.discs} />
           {/if}
         {:else}
           <p class="muted">{m.imp_no_candidates()}</p>
@@ -292,70 +266,6 @@
     font-weight: 700;
     color: var(--fj-text);
   }
-  .table {
-    border-radius: 14px;
-    box-shadow: inset 0 0 0 1px var(--fj-line);
-    overflow: hidden;
-  }
-  .thead,
-  .tracks li {
-    display: grid;
-    grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr);
-    gap: 4px 14px;
-    padding: 9px 16px;
-    align-items: baseline;
-  }
-  .thead {
-    background: var(--fj-bg);
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--fj-muted);
-  }
-  .tracks {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-  .tracks li {
-    border-top: 1px solid var(--fj-line);
-    font-size: 14px;
-  }
-  .tracks li.miss {
-    background: var(--fj-alt-tint);
-  }
-  .tracks li.extra {
-    background: var(--fj-tint);
-  }
-  .n {
-    color: var(--fj-muted);
-  }
-  .mb,
-  .fl {
-    display: flex;
-    justify-content: space-between;
-    gap: 10px;
-    min-width: 0;
-  }
-  .t {
-    overflow-wrap: anywhere;
-    min-width: 0;
-  }
-  .t.file {
-    color: var(--fj-muted);
-    font-size: 13px;
-  }
-  .t.none {
-    font-weight: 600;
-  }
-  .len {
-    color: var(--fj-muted);
-    flex-shrink: 0;
-  }
-  .len.drift {
-    color: var(--fj-text);
-    font-weight: 700;
-    text-decoration: underline wavy var(--fj-line);
-  }
   .actions {
     display: flex;
     flex-wrap: wrap;
@@ -383,16 +293,6 @@
   @media (max-width: 720px) {
     .item {
       padding: 18px 16px;
-    }
-    .thead {
-      display: none;
-    }
-    .tracks li {
-      grid-template-columns: 40px minmax(0, 1fr);
-      padding: 10px 14px;
-    }
-    .tracks li .fl {
-      grid-column: 2;
     }
     .cand {
       width: 100%;

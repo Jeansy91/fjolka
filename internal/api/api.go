@@ -382,6 +382,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/albums/{id}/retouch/accept", s.admin(s.retouchAction(s.retouch.Accept)))
 	api.HandleFunc("POST /api/albums/{id}/retouch/reject", s.admin(s.retouchAction(s.retouch.Reject)))
 	api.HandleFunc("POST /api/albums/{id}/retouch/restore", s.admin(s.retouchActionIf(s.retouch.Restore, func() bool { return s.retouch != nil })))
+	s.leftoverRoutes(api)
 	api.HandleFunc("GET /api/cleanup", s.admin(s.cleanupStatus))
 	api.HandleFunc("POST /api/cleanup/scan", s.admin(s.cleanupScan))
 	api.HandleFunc("POST /api/cleanup/scan/pause", s.admin(s.cleanupPause))

@@ -473,6 +473,67 @@ Members see "Wird importiert" and then "In der Bibliothek" on their wishes, noth
 | `POST /api/downloads/{id}/import` | `{releaseMbid}`: import with this release |
 | `POST /api/downloads/{id}/recheck`, `.../discard` | See above; 409 `not_blocked` when no decision is pending |
 
+## Old music in the downloads folder
+
+Downloads folders often hold music that no download of Fjolka owns: old downloads, copies, rips. An admin can have
+it sorted. Migration `0036_leftovers.sql`; the code is in `internal/importer/group.go` and
+`internal/acquisition/leftovers*.go`.
+
+**The scan never changes a file.** Only what an admin asks for afterwards moves anything.
+
+### What the scan finds
+
+- A folder with audio is one album; disc folders (`CD1`, `Disc 2`, ...) belong to the folder above. Loose files in a
+  downloads folder are grouped by artist and album. A folder with several albums gives one item per album, unless it
+  looks like a mix.
+- Left alone: hidden names, `Sample`, `Scans` and the like, `incomplete` and `_UNPACK_*` folders, links, the library,
+  and files whose name is not valid UTF-8 (their folder is skipped).
+- Albums with unfinished files next to them (`.part`, `.!qB`, `.aria2`, ...) or changed in the last 10 minutes are only
+  counted as busy.
+
+Each item is matched to a MusicBrainz release (by the release ID in the tags, else by the tags or the folder name)
+and compared with the library. Nothing is looked up again for files that didn't change.
+
+| Verdict | Meaning |
+|---------|---------|
+| `fits` | Not in the library, every track has a file |
+| `better` | In the library in a lower quality (or the clean edition), with no more tracks than this |
+| `duplicate` | Every track is in the library already, in this quality or better |
+| `unsure` | An admin should look: tracks missing or left over, poor match, unreadable files, or a partly matching library album |
+| `unknown` | No release found; choose one by searching or pasting a MusicBrainz link |
+| `in_use` | Belongs to a download of Fjolka, or to any torrent of an enabled qBittorrent client (seeding torrents are never moved) |
+
+### What an admin can do
+
+- **Import** moves the album into the library like a finished download, one at a time. `better` replaces the library's
+  version, as an [upgrade](#upgrades) does. If the library changed in the meantime so that this is no longer what was
+  asked for, the item is not imported and shows its new verdict.
+- **Trash** moves the audio and the side files to `<downloads folder>/.fjolka-trash/<item>/`, from where **Restore**
+  brings them back. Restore never overwrites. **Empty trash** deletes for good. "All duplicates" compares each one with
+  the library again right before moving it and leaves it when a library file is missing.
+- **Ignore** hides an item until its files change.
+
+Side files are the lyrics next to the audio and, when the album has its folder to itself, covers, `.nfo`, `.cue`,
+`.log` and the like. Everything else (a film, a setup program) stays where it is, and so does its folder. After an
+import the side files go to the trash.
+
+Before anything is moved, the files must be as the scan saw them (else: scan again), not be in use, and both the
+downloads and the library folders must be writable. When a torrent client can't be reached, nothing is moved.
+An import interrupted by a crash waits for the admin (`interrupted`); queued ones go on.
+
+### API (admin)
+
+| Endpoint | |
+|----------|-|
+| `GET /api/leftovers` | `{dirs, state, scan, clientsDown, counts, trash}` |
+| `POST /api/leftovers/scan`, `/scan/stop` | Start or resume (202); stop (204) |
+| `GET /api/leftovers/items?view=&offset=&limit=` | `view`: `fits`, `better`, `duplicate`, `unsure`, `unknown`, `in_use`, `ignored`, `queued`, `imported`, `trash` |
+| `GET /api/leftovers/items/{id}` | Item with `report` and `fileNames` |
+| `GET /api/leftovers/items/{id}/search?q=`, `POST .../match` `{release}` | Search releases; compare with one |
+| `POST /api/leftovers/import` | `{ids, release?}` or `{view: "fits"\|"better"}`: `{queued}` |
+| `POST /api/leftovers/trash` | `{ids}` or `{view: "duplicate"}`: `{moved, failed}` |
+| `POST /api/leftovers/restore` `{ids}`, `/trash/empty`, `/ignore` `{ids, ignore}` | |
+
 ## New releases of monitored artists
 
 Migration `0017_radar.sql`. The job `Service.RunReleases` (started from `cmd/fjolka`) checks the monitored artists

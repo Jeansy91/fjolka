@@ -177,6 +177,8 @@ type importJob struct {
 	Title string
 	// Manual: an admin chose the release, so it isn't judged by its quality.
 	Manual bool
+	// Files limits the import to these files (leftover items).
+	Files []string
 }
 
 // importOutcome is how an import ended.
@@ -347,6 +349,9 @@ func (s *Service) localSource(ctx context.Context, j importJob) (path, mappedRoo
 }
 
 func (s *Service) modeFor(cfg ImportSettings, protocol string) string {
+	if protocol == protocolFolder {
+		return importer.ModeMove
+	}
 	if protocol == "usenet" {
 		return cfg.ModeUsenet
 	}
@@ -391,7 +396,7 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 	if j.ClientPath == "" {
 		err = importer.ErrNotFound
 	} else {
-		src, err = importer.Scan(local)
+		src, err = s.readSource(j, local)
 	}
 	if err != nil {
 		// A repeated run after a crash: the files were moved already.
@@ -552,7 +557,7 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 		sum.Placed[i] = filepath.ToSlash(strings.TrimPrefix(p.dst, s.libraryDir+string(filepath.Separator)))
 	}
 	pre, _ := json.Marshal(sum)
-	if _, err := s.pool.Exec(ctx, `UPDATE downloads SET import_dir = $2, import_summary = $3 WHERE id = $1`, j.ID, albumDir, pre); err != nil {
+	if err := s.savePlan(ctx, j.ID, albumDir, pre); err != nil {
 		return importOutcome{retryAfter: retryLibrary, errCode: "database"}
 	}
 	var bk *backup
@@ -607,11 +612,12 @@ func (s *Service) runImport(ctx context.Context, j importJob) importOutcome {
 		var used []string
 		for _, p := range plan {
 			used = append(used, p.file.Path)
-			if p.file.Lyrics != "" {
+			// Of leftover items only the audio is removed; the rest goes to the trash.
+			if p.file.Lyrics != "" && j.Files == nil {
 				used = append(used, p.file.Lyrics)
 			}
 		}
-		if src.Cover != "" {
+		if src.Cover != "" && j.Files == nil {
 			used = append(used, src.Cover)
 		}
 		s.removeSource(ctx, local, mappedRoot, used)
