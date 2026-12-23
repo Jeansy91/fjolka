@@ -60,6 +60,13 @@
   }
 </script>
 
+{#snippet rich(str: string)}
+  <!-- `code` between backticks; plain split, no {@html}. A code run breaks only between its words. -->
+  {#each str.split("`") as part, i (i)}
+    {#if i % 2 === 1}<code>{#each part.split(" ") as word, j (j)}{#if j > 0}{" "}{/if}<span class="w">{word}</span>{/each}</code>{:else}{part}{/if}
+  {/each}
+{/snippet}
+
 <Modal {title} subtitle={m.sp_w_step({ n: String(step), total: String(total) })} width={520} {onclose}>
   <div class="progress" aria-hidden="true">
     <span class="dots">
@@ -68,7 +75,7 @@
   </div>
   {#if current}
     <h3>{current.title}</h3>
-    {#if current.text}<p class="text">{current.text}</p>{/if}
+    {#if current.text}<p class="text">{@render rich(current.text)}</p>{/if}
     {#if current.link}
       <a class="btn btn-secondary open" href={current.link.href} target="_blank" rel="noopener noreferrer">
         <Icon name="external" size={18} />{current.link.label}
@@ -77,12 +84,12 @@
     {#if current.items}
       <ol class="steps">
         {#each current.items as item, i (i)}
-          <li><span class="n num" aria-hidden="true">{i + 1}</span><span>{item}</span></li>
+          <li><span class="n num" aria-hidden="true">{i + 1}</span><span>{@render rich(item)}</span></li>
         {/each}
       </ol>
     {/if}
     {#if current.hint}
-      <p class="expect"><Icon name="clock" size={20} /><span>{current.hint}</span></p>
+      <p class="expect"><Icon name="clock" size={20} /><span>{@render rich(current.hint)}</span></p>
     {/if}
   {:else if field}
     <h3>{field.label}</h3>
@@ -223,6 +230,18 @@
   .expect :global(svg) {
     flex-shrink: 0;
     margin-top: 1px;
+  }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.9em;
+    padding: 1px 5px;
+    background: var(--fj-tint);
+    border-radius: 0;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  code .w {
+    white-space: nowrap;
   }
   .error {
     margin: 0;

@@ -7,8 +7,8 @@
   import AlbumRow from "../components/AlbumRow.svelte";
   import ArtistAvatar from "../components/ArtistAvatar.svelte";
   import Icon from "../components/Icon.svelte";
+  import InfoDialog from "../components/InfoDialog.svelte";
   import MissingAlbums from "../components/MissingAlbums.svelte";
-  import MusicBrainzLink from "../components/MusicBrainzLink.svelte";
   import TrackRow from "../components/TrackRow.svelte";
   import NotFound from "./NotFound.svelte";
 
@@ -17,6 +17,7 @@
   let artist = $state<ArtistDetail | null>(null);
   let status = $state<"loading" | "ok" | "missing" | "error">("loading");
   let busy = $state(false);
+  let showInfo = $state(false);
 
   $effect(() => {
     const ctrl = new AbortController();
@@ -34,12 +35,15 @@
     return () => ctrl.abort();
   });
 
-  // The biography in the UI language, else in the other one.
+  // The biography from artist.nfo wins; else Wikipedia in the UI language, else in the other one.
   const bioLang = $derived<"de" | "en" | null>(
-    !artist ? null : artist.bio[prefs.locale] ? prefs.locale : artist.bio.de ? "de" : artist.bio.en ? "en" : null,
+    !artist || artist.nfoBio ? null : artist.bio[prefs.locale] ? prefs.locale : artist.bio.de ? "de" : artist.bio.en ? "en" : null,
   );
-  const bio = $derived(artist && bioLang ? artist.bio[bioLang] : null);
+  const bio = $derived(artist?.nfoBio || (artist && bioLang ? artist.bio[bioLang] : null));
   const bioSource = $derived(artist && bioLang ? artist.wikipediaUrl[bioLang] : null);
+  // Only online sources are credited; the person's own files need no note.
+  const textCredit = $derived(!!bio && !!bioSource);
+  const imageCredit = $derived(artist?.hasImage ? artist.imageCreditUrl : null);
 
   // The text shows three lines; a button reveals the rest when there is more.
   let bioEl = $state<HTMLElement>();
@@ -71,6 +75,19 @@
   const years = $derived(
     artist?.firstYear ? (artist.firstYear === artist.lastYear ? `${artist.firstYear}` : `${artist.firstYear}–${artist.lastYear}`) : "",
   );
+
+  const infoRows = $derived(
+    artist
+      ? [
+          { label: m.info_albums(), value: String(artist.albums.length) },
+          { label: m.info_songs(), value: String(artist.trackCount) },
+          { label: m.info_duration(), value: longDuration(artist.durationMs) },
+          { label: m.info_years(), value: years },
+          { label: m.info_genres(), value: artist.genres.join(", ") },
+        ]
+      : [],
+  );
+  const infoLinks = $derived(artist?.mbid ? [{ label: m.info_mb_artist(), href: `https://musicbrainz.org/artist/${artist.mbid}` }] : []);
 
   const sourceLabel: Record<SimilaritySource, () => string> = {
     listenbrainz: () => "ListenBrainz",
@@ -119,7 +136,6 @@
             artist.durationMs,
           )}{years ? ` · ${years}` : ""}
           {#if artist.website}<span> ·&nbsp;</span><a class="ext muted" href={artist.website} target="_blank" rel="noopener noreferrer">{m.artist_website()}</a>{/if}
-          {#if artist.mbid}<span> ·&nbsp;</span><MusicBrainzLink kind="artist" mbid={artist.mbid} name={artist.name} />{/if}
         </p>
         {#if artist.genres.length}
           <ul class="genres">
@@ -136,31 +152,36 @@
           <button type="button" class="btn btn-secondary" disabled={busy} onclick={artistRadio}>
             <Icon name="radio" size={16} />{m.artist_radio()}
           </button>
+          <button type="button" class="icon-btn" aria-label={m.artist_info()} title={m.artist_info()} onclick={() => (showInfo = true)}>
+            <Icon name="info" />
+          </button>
         </div>
       </div>
     </header>
 
-    {#if bio || (artist.hasImage && artist.imageCreditUrl)}
+    {#if bio || imageCredit}
       <section class="bio">
         {#if bio}
-          <p class="text" class:clamp={!expanded} lang={bioLang} bind:this={bioEl} id="artist-bio">{bio}</p>
+          <p class="text" class:clamp={!expanded} lang={bioLang ?? ""} bind:this={bioEl} id="artist-bio">{bio}</p>
           {#if clamped || expanded}
             <button type="button" class="more" aria-expanded={expanded} aria-controls="artist-bio" onclick={() => (expanded = !expanded)}>
               {expanded ? m.artist_bio_less() : m.artist_bio_more()}
             </button>
           {/if}
         {/if}
-        <p class="credit muted">
-          {#if bio && bioSource}
-            {m.artist_credit_text()} <a href={bioSource} target="_blank" rel="noopener noreferrer">Wikipedia ({bioLang?.toUpperCase()})</a>,
-            <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>
-          {/if}
-          {#if artist.hasImage && artist.imageCreditUrl}
-            {#if bio && bioSource}·{/if}
-            {m.artist_credit_image()}
-            <a href={artist.imageCreditUrl} target="_blank" rel="noopener noreferrer">{artist.imageSource === "fanart" ? "fanart.tv" : "Wikipedia"}</a>
-          {/if}
-        </p>
+        {#if textCredit || imageCredit}
+          <p class="credit muted">
+            {#if textCredit}
+              {m.artist_credit_text()} <a href={bioSource} target="_blank" rel="noopener noreferrer">Wikipedia ({bioLang?.toUpperCase()})</a>,
+              <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>
+            {/if}
+            {#if imageCredit}
+              {#if textCredit}·{/if}
+              {m.artist_credit_image()}
+              <a href={imageCredit} target="_blank" rel="noopener noreferrer">{artist.imageSource === "fanart" ? "fanart.tv" : "Wikipedia"}</a>
+            {/if}
+          </p>
+        {/if}
       </section>
     {/if}
 
@@ -230,6 +251,10 @@
       </section>
     {/if}
   </div>
+{/if}
+
+{#if showInfo && artist}
+  <InfoDialog title={m.artist_info()} subtitle={artist.name} rows={infoRows} links={infoLinks} unmatched={m.info_mb_artist_unmatched()} onclose={() => (showInfo = false)} />
 {/if}
 
 <style>

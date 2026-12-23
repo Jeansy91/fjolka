@@ -41,7 +41,7 @@
   ]);
 
   // Only this tab looks again while something is on its way. Blocked imports wait for a person, so they don't count.
-  const busy = $derived(!!list.items?.some((d) => isLive(d) || d.status === "completed" || d.status === "importing"));
+  const busy = $derived(!!list.items?.some((d) => isLive(d) || d.status === "completed" || d.status === "importing" || d.status === "set_aside"));
   $effect(() => {
     if (!busy) return;
     const timer = setInterval(() => {
@@ -56,6 +56,20 @@
     list.refresh();
     loadImports();
     onchange();
+  };
+  const failureText = (code: string) => {
+    switch (code) {
+      case "cancelled":
+        return m.dl_reason_cancelled();
+      case "not_in_complete_folder":
+        return m.dl_reason_not_in_complete_folder();
+      case "misfit":
+        return m.dl_reason_misfit();
+      case "import_discarded":
+        return m.dl_reason_import_discarded();
+      default:
+        return code;
+    }
   };
   const percent = (f: number) => Math.round(f * 100);
   const speedText = (bytes: number) => (bytes > 0 ? `${fileSize(bytes, prefs.locale)}/s` : "");
@@ -92,12 +106,16 @@
         {#each list.items as d (d.id)}
           <li class="row act">
             <div class="main">
-              <span class="title">{d.album}</span>
+              {#if d.albumId}
+                <a class="title" href={`/albums/${d.albumId}`}>{d.album}</a>
+              {:else}
+                <span class="title">{d.album}</span>
+              {/if}
               <span class="meta">{[d.artist, d.formatLabel, d.size > 0 ? fileSize(d.size, prefs.locale) : "", admin && d.client ? m.dl_via({ client: d.client }) : ""].filter(Boolean).join(" · ")}</span>
               {#if admin && d.title}<span class="meta rel">{d.title}{d.indexer ? ` · ${d.indexer}` : ""}</span>{/if}
               {#if isLive(d)}
                 {#if progressKnown(d)}
-                  <div class="bar" role="progressbar" aria-label={m.dl_progress_aria({ title: d.album })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent(d.progress)}>
+                  <div class="dl-progress" role="progressbar" aria-label={m.dl_progress_aria({ title: d.album })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent(d.progress)}>
                     <span style:width="{percent(d.progress)}%"></span>
                   </div>
                   <span class="meta small">{[`${percent(d.progress)} %`, speedText(d.speed), d.eta > 0 ? m.dl_eta({ time: etaText(d.eta) }) : ""].filter(Boolean).join(" · ")}</span>
@@ -105,7 +123,9 @@
                   <span class="meta small">{m.dl_progress_unknown()}</span>
                 {/if}
               {:else if d.status === "failed" && admin && d.error}
-                <span class="meta small err">{d.error === "cancelled" ? m.dl_reason_cancelled() : d.error === "not_in_complete_folder" ? m.dl_reason_not_in_complete_folder() : d.error}</span>
+                <span class="meta small err wrap">{failureText(d.error)}</span>
+              {:else if d.status === "set_aside" && admin}
+                <span class="meta small wrap">{m.dl_set_aside_hint()}</span>
               {:else if d.status === "completed" && admin && d.error}
                 <span class="meta small err">{importErrorText(d.error)}</span>
               {:else if d.status === "imported" && admin && importSummaryParts(d.summary).length}
@@ -116,6 +136,9 @@
             </div>
             <div class="side">
               <StatusChip tone={activityTone(d)} label={d.status === "downloading" && progressKnown(d) ? m.dl_s_downloading({ percent: String(percent(d.progress)) }) : d.status === "import_blocked" && !admin ? m.dl_s_importing() : downloadStatusText[d.status]()} />
+              {#if d.albumId}
+                <a class="btn open-album" href={`/albums/${d.albumId}`} aria-label={m.dl_open_album_aria({ title: d.album })}>{m.dl_open_album()}</a>
+              {/if}
             </div>
           </li>
         {/each}
@@ -128,3 +151,10 @@
     {/if}
   </section>
 </div>
+
+<style>
+  .open-album {
+    background: var(--fj-tint);
+    color: var(--fj-text);
+  }
+</style>

@@ -1,8 +1,7 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { cast } from "../lib/cast.svelte";
+  import { devices } from "../lib/devices.svelte";
   import { player } from "../lib/player.svelte";
-  import { toast } from "../lib/toast.svelte";
   import { duration } from "../lib/format";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
@@ -12,27 +11,47 @@
   import UpNext from "./UpNext.svelte";
 
   import LyricsPanel from "./LyricsPanel.svelte";
+  import DevicePicker from "./DevicePicker.svelte";
 
-  // Queue and lyrics share the space above the player; one at a time.
-  let queueOpen = $state(false);
-  let lyricsOpen = $state(false);
+  // Queue, lyrics and devices share the space above the player; one at a time.
+  let panel = $state<"queue" | "lyrics" | "devices" | null>(null);
+  const toggle = (which: "queue" | "lyrics" | "devices") => (panel = panel === which ? null : which);
 
   const track = $derived(player.current);
   const progress = $derived(player.duration > 0 ? (player.currentTime / player.duration) * 100 : 0);
 
-  const device = $derived(cast.deviceName || m.cast_device_fallback());
+  const device = $derived(player.outputName || m.cast_device_fallback());
 
-  // The Chromecast can't reach an address that only this computer knows.
-  function castClick() {
-    if (!cast.connected && cast.localAddress) toast.show(m.cast_local_toast());
-    cast.toggleSession();
+  // What plays somewhere else is only news while this device is quiet.
+  const elsewhere = $derived(player.playing || player.casting || player.airplayActive ? undefined : devices.elsewhere);
+  const devicesOn = $derived(player.casting || !!devices.elsewhere);
+
+  // Swipe up on the bar (touch, small screens) opens the queue. A tap never
+  // moves far enough, so buttons and links keep working.
+  let swipe: { id: number; x: number; y: number } | null = null;
+  function swipeDown(e: PointerEvent) {
+    swipe = null;
+    if (e.pointerType === "mouse" || !matchMedia("(max-width: 900px)").matches) return;
+    if ((e.target as HTMLElement).closest("input")) return;
+    swipe = { id: e.pointerId, x: e.clientX, y: e.clientY };
   }
+  function swipeMove(e: PointerEvent) {
+    if (!swipe || e.pointerId !== swipe.id) return;
+    const dx = e.clientX - swipe.x;
+    const dy = e.clientY - swipe.y;
+    if (dy < -40 && Math.abs(dy) > Math.abs(dx) * 1.5) {
+      swipe = null;
+      panel = "queue";
+    }
+  }
+  const swipeEnd = () => (swipe = null);
 
   // Space toggles playback unless the user is typing or on a control.
   function onKeydown(e: KeyboardEvent) {
-    if (e.key === "Escape") queueOpen = lyricsOpen = false;
     const t = e.target as HTMLElement;
-    if (e.code !== "Space" || t.closest("input, textarea, button, a, [contenteditable]")) return;
+    // A dialog on top (adding a device) closes by itself; the panel below stays.
+    if (e.key === "Escape" && !t.closest("dialog")) panel = null;
+    if (e.code !== "Space" || t.closest("input, textarea, button, a, dialog, [contenteditable]")) return;
     e.preventDefault();
     player.toggle();
   }
@@ -40,10 +59,20 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<footer aria-label={m.player()} style:--progress={`${progress}%`}>
+<footer
+  aria-label={m.player()}
+  style:--progress={`${progress}%`}
+  onpointerdown={swipeDown}
+  onpointermove={swipeMove}
+  onpointerup={swipeEnd}
+  onpointercancel={swipeEnd}
+>
+  <span class="grab" aria-hidden="true"></span>
   <div class="now">
     {#if track}
-      <Cover albumId={track.album.id} hasCover={track.hasCover} rev={track.coverRev} size="44px" radius="10px" />
+      <a class="cover-link" href={`/albums/${track.album.id}`} aria-label={m.player_open_album({ name: track.album.name })}>
+        <Cover albumId={track.album.id} hasCover={track.hasCover} rev={track.coverRev} size="44px" radius="10px" />
+      </a>
       <div class="meta">
         <a class="title" href={`/albums/${track.album.id}`}>{track.title}</a>
         <span class="by">
@@ -59,6 +88,18 @@
   </div>
 
   <div class="transport">
+    <button
+      type="button"
+      class="ctl"
+      class:on={player.shuffled}
+      aria-label={m.shuffle()}
+      title={player.shuffled ? m.shuffle_off() : m.shuffle_on()}
+      aria-pressed={player.shuffled}
+      disabled={!track || !!player.radio}
+      onclick={() => player.toggleShuffle()}
+    >
+      <Icon name="shuffle" size={18} />
+    </button>
     <button type="button" class="ctl" aria-label={m.previous()} disabled={!track} onclick={() => player.previous()}>
       <Icon name="prev" size={16} />
     </button>
@@ -89,19 +130,17 @@
       oninput={(e) => player.seek(Number(e.currentTarget.value))}
     />
     <span class="time num">{duration(player.duration * 1000)}</span>
-    {#if cast.showButton}
-      <button
-        type="button"
-        class="queue-btn mobile-only"
-        class:on={cast.connected}
-        aria-label={cast.connected ? m.cast_stop() : m.cast_label()}
-        title={cast.connected ? m.cast_stop() : m.cast_label()}
-        aria-pressed={cast.connected}
-        onclick={castClick}
-      >
-        <Icon name="cast" />
-      </button>
-    {/if}
+    <button
+      type="button"
+      class="queue-btn mobile-only"
+      class:on={devicesOn || panel === "devices"}
+      aria-label={m.devices()}
+      title={m.devices()}
+      aria-expanded={panel === "devices"}
+      onclick={() => toggle("devices")}
+    >
+      <Icon name="devices" />
+    </button>
     {#if player.airplayAvailable}
       <button
         type="button"
@@ -117,22 +156,22 @@
     <button
       type="button"
       class="queue-btn mobile-only"
-      class:on={lyricsOpen}
+      class:on={panel === "lyrics"}
       aria-label={m.lyrics()}
       title={m.lyrics()}
-      aria-expanded={lyricsOpen}
-      onclick={() => ((lyricsOpen = !lyricsOpen), (queueOpen = false))}
+      aria-expanded={panel === "lyrics"}
+      onclick={() => toggle("lyrics")}
     >
       <Icon name="mic" />
     </button>
     <button
       type="button"
       class="queue-btn mobile-only"
-      class:on={queueOpen}
+      class:on={panel === "queue"}
       aria-label={m.queue()}
       title={m.queue()}
-      aria-expanded={queueOpen}
-      onclick={() => ((queueOpen = !queueOpen), (lyricsOpen = false))}
+      aria-expanded={panel === "queue"}
+      onclick={() => toggle("queue")}
     >
       <Icon name="queue" />
     </button>
@@ -143,42 +182,43 @@
       <span class="output " title={m.cast_playing_on({ device })}><Icon name="cast" size={13} /><span>{m.cast_playing_on({ device })}</span></span>
     {:else if player.airplayActive}
       <span class="output " title={m.airplay_playing()}><Icon name="airplay" size={13} /><span>{m.airplay_playing()}</span></span>
+    {:else if elsewhere}
+      {@const text = m.devices_playing_on({ device: elsewhere.name })}
+      <button type="button" class="output remote" title={text} onclick={() => (panel = "devices")}><Icon name="devices" size={13} /><span>{text}</span></button>
     {/if}
     <button
       type="button"
       class="queue-btn "
-      class:on={lyricsOpen}
+      class:on={panel === "lyrics"}
       aria-label={m.lyrics()}
       title={m.lyrics()}
-      aria-expanded={lyricsOpen}
-      onclick={() => ((lyricsOpen = !lyricsOpen), (queueOpen = false))}
+      aria-expanded={panel === "lyrics"}
+      onclick={() => toggle("lyrics")}
     >
       <Icon name="mic" />
     </button>
     <button
       type="button"
       class="queue-btn "
-      class:on={queueOpen}
+      class:on={panel === "queue"}
       aria-label={m.queue()}
       title={m.queue()}
-      aria-expanded={queueOpen}
-      onclick={() => ((queueOpen = !queueOpen), (lyricsOpen = false))}
+      aria-expanded={panel === "queue"}
+      onclick={() => toggle("queue")}
     >
       <Icon name="queue" />
     </button>
-    {#if cast.showButton}
-      <button
-        type="button"
-        class="queue-btn"
-        class:on={cast.connected}
-        aria-label={cast.connected ? m.cast_stop() : m.cast_label()}
-        title={cast.connected ? m.cast_stop() : m.cast_label()}
-        aria-pressed={cast.connected}
-        onclick={castClick}
-      >
-        <Icon name="cast" />
-      </button>
-    {/if}
+    <button
+      type="button"
+      class="queue-btn"
+      class:on={devicesOn || panel === "devices"}
+      aria-label={m.devices()}
+      title={m.devices()}
+      aria-expanded={panel === "devices"}
+      onclick={() => toggle("devices")}
+    >
+      <Icon name="devices" />
+    </button>
     {#if player.airplayAvailable}
       <button
         type="button"
@@ -193,7 +233,7 @@
     {/if}
     {#if player.radio}
       <RadioChip compact />
-    {:else if !player.casting && !player.airplayActive}
+    {:else if !player.casting && !player.airplayActive && !elsewhere}
       <span class="status">{m.radio_off()}</span>
     {/if}
     <label class="vol">
@@ -214,14 +254,18 @@
       <span class="output strip" title={m.cast_playing_on({ device })}><Icon name="cast" size={13} /><span>{m.cast_playing_on({ device })}</span></span>
     {:else if player.airplayActive}
       <span class="output strip" title={m.airplay_playing()}><Icon name="airplay" size={13} /><span>{m.airplay_playing()}</span></span>
+    {:else if elsewhere}
+      {@const text = m.devices_playing_on({ device: elsewhere.name })}
+      <button type="button" class="output strip remote" title={text} onclick={() => (panel = "devices")}><Icon name="devices" size={13} /><span>{text}</span></button>
     {/if}
 </footer>
 
-{#if queueOpen}
-  <UpNext onclose={() => (queueOpen = false)} />
-{/if}
-{#if lyricsOpen}
-  <LyricsPanel onclose={() => (lyricsOpen = false)} />
+{#if panel === "queue"}
+  <UpNext onclose={() => (panel = null)} />
+{:else if panel === "lyrics"}
+  <LyricsPanel onclose={() => (panel = null)} />
+{:else if panel === "devices"}
+  <DevicePicker onclose={() => (panel = null)} />
 {/if}
 
 <style>
@@ -253,6 +297,11 @@
     background: var(--fj-track);
     flex-shrink: 0;
   }
+  .cover-link {
+    display: flex;
+    flex-shrink: 0;
+    border-radius: 10px;
+  }
   .meta {
     min-width: 0;
     display: flex;
@@ -283,6 +332,12 @@
     flex-shrink: 0;
   }
   .strip {
+    display: none;
+  }
+  button.output {
+    border: 0;
+  }
+  .grab {
     display: none;
   }
   .output span {
@@ -336,6 +391,9 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+  }
+  .ctl.on {
+    background: var(--fj-tint);
   }
   button:disabled {
     opacity: 0.4;
@@ -438,18 +496,9 @@
     color: var(--fj-text);
   }
 
-  @media (max-width: 900px) {
-    footer {
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 12px;
-    }
-    .mobile-only {
-      display: flex;
-    }
-    .transport {
-      gap: 4px;
-    }
-    /* A flat strip on top of the bar: the narrow bar has no room for the text. */
+  /* Below this width the side column has no room for text: where the sound goes
+     is a flat strip on top of the bar. */
+  @media (max-width: 1500px) {
     .strip {
       display: flex;
       position: absolute;
@@ -461,9 +510,93 @@
       border-radius: 0;
       background: var(--fj-tint);
     }
+    /* The strip is flat; its touch area reaches further up. */
+    .strip.remote::before {
+      content: "";
+      position: absolute;
+      inset: -20px 0 0;
+    }
+    .side .output,
+    .status {
+      display: none;
+    }
+  }
+
+  /* Small desktop windows: the seek slider gets its own row below the buttons. */
+  @media (min-width: 901px) and (max-width: 1500px) {
+    footer {
+      grid-template-columns: minmax(0, 220px) minmax(0, 1fr) auto;
+      gap: 12px;
+      padding: 0 16px;
+    }
+    .transport {
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0 8px;
+    }
+    /* The row break. */
+    .transport::after {
+      content: "";
+      flex-basis: 100%;
+    }
+    .transport > .time,
+    .transport > .progress {
+      order: 1;
+    }
+    .play,
+    .ctl {
+      width: 40px;
+      height: 40px;
+    }
+    .side {
+      gap: 4px;
+    }
+    .side :global(.chip.compact) {
+      flex: 0 0 160px;
+    }
+    .vol {
+      width: 100px;
+    }
+  }
+
+  @media (min-width: 901px) and (max-width: 1100px) {
+    /* The radio chip is its icon and the stop button; the title names the seed. */
+    .side :global(.chip.compact) {
+      flex: none;
+      min-width: 0;
+    }
+    .side :global(.chip .label) {
+      display: none;
+    }
+  }
+
+  @media (max-width: 900px) {
+    footer {
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 12px;
+      touch-action: none;
+    }
+    .mobile-only {
+      display: flex;
+    }
+    .transport {
+      gap: 4px;
+    }
+    /* A hint that the bar can be swiped up: a short flat pill, centred on the top edge. */
+    .grab {
+      display: block;
+      position: absolute;
+      top: 5px;
+      left: 50%;
+      width: 36px;
+      height: 4px;
+      margin-left: -18px;
+      border-radius: 2px;
+      background: color-mix(in srgb, var(--fj-muted) 45%, transparent);
+      pointer-events: none;
+    }
     .side,
     .time,
-    .ctl,
     .progress {
       display: none;
     }
@@ -476,6 +609,62 @@
       height: 2px;
       width: var(--progress, 0%);
       background: var(--fj-text);
+    }
+  }
+
+  /* Phones: two rows. Song and panel buttons on top, transport and seek below. */
+  @media (max-width: 640px) {
+    footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-content: center;
+      gap: 4px;
+      padding: 0 12px;
+    }
+    /* The transport's children become items of the bar, so they can be split over both rows. */
+    .transport {
+      display: contents;
+    }
+    .transport > * {
+      order: 3;
+    }
+    .transport > .mobile-only {
+      order: 1;
+    }
+    .now {
+      flex: 1 1 0;
+      gap: 8px;
+    }
+    /* The row break. */
+    footer::after {
+      content: "";
+      order: 2;
+      flex-basis: 100%;
+      height: 0;
+    }
+    .queue-btn,
+    .ctl {
+      width: 40px;
+    }
+    .time {
+      display: block;
+    }
+    .progress {
+      display: block;
+    }
+    input.progress {
+      height: 44px;
+    }
+    /* No hover on touch: the thumb is always there. */
+    input.progress::-webkit-slider-thumb {
+      opacity: 1;
+    }
+    input.progress::-moz-range-thumb {
+      opacity: 1;
+    }
+    /* The slider shows the progress. */
+    footer::before {
+      display: none;
     }
   }
 </style>

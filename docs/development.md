@@ -11,15 +11,17 @@
 | `internal/auth` | Accounts, password hashing, sessions |
 | `internal/musicbrainz` | MusicBrainz web service client (rate limit, retries) |
 | `internal/metadata` | Matching job that fills in MusicBrainz IDs |
-| `internal/artwork` | Online cover art: Cover Art Archive, fanart.tv, clean-first ranking, cover job |
+| `internal/artwork` | Online cover art: Cover Art Archive, fanart.tv, logo-free-first ranking, cover job |
 | `internal/coverfile` | Finds and reads the image the cover endpoint serves for an album (shared by retouch and cover check) |
 | `internal/covercheck` | Cover check job: image heuristics (borders, skew, resolution, upscaling, JPEG quality), review queue |
 | `internal/artistinfo` | Artist biographies and photos: Wikidata, Wikipedia, fanart.tv, the job |
-| `internal/listenbrainz` | ListenBrainz client: similar artists (labs API), top recordings (rate limit, retries) |
+| `internal/artistfiles` | artist.nfo and artist images in the artist folders, read and written like Jellyfin does, see [artist-files.md](artist-files.md) |
+| `internal/listenbrainz` | ListenBrainz client: similar artists (labs API), play counts of recordings (rate limit, retries) |
 | `internal/lastfm` | Last.fm client: similar artists and tracks (needs an API key) |
 | `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
 | `internal/discovery` | Radio engine: candidates, scoring by discovery range, sequencing, reasons; radio stations; daily mixes; fresh finds |
 | `internal/playlistimport` | Playlist import from Spotify, Deezer, YouTube Music and CSV files: providers, matching, loading of missing albums, background job (see [playlist-import.md](playlist-import.md)) |
+| `internal/playback` | Devices of a person: the last playback state of every browser, the event stream and commands between them |
 | `internal/playlists` | Playlists of a person (songs, name, visibility, suggestions switch), shared by the JSON API and the Subsonic API |
 | `internal/acquisition` | Wishes and downloads: MusicBrainz catalog cache, requests, approval and quota, monitored artists, wanted albums, Prowlarr search, download clients, quality profiles, the search and poll job, the release job, upgrades, the release radar and weekly discovery, see [acquisition.md](acquisition.md) |
 | `internal/prowlarr` | Prowlarr client: search, indexer list, release fetch (rate limit) |
@@ -27,6 +29,7 @@
 | `internal/release` | Release title parsing, quality profiles, scoring and rejection reasons |
 | `internal/importer` | Import of finished downloads: reading the files, matching them to a MusicBrainz release, tags and tag policy, one tag block per file, file name template, cover files, copy, move or hard link, path mapping, replacement table, lyrics files (files only, no database) |
 | `internal/cleanup` | Library cleanup: background scan into a plan table, preview, apply with undo log, trash, see [library-cleanup.md](library-cleanup.md) |
+| `internal/cast` | Chromecasts found and controlled by the server: mDNS, CASTV2, play sessions (see [casting.md](casting.md#devices-found-by-the-server)) |
 | `internal/settings` | Server-wide settings stored in the database |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |
@@ -71,6 +74,7 @@ cd web && npm install && npm run dev
 | `FJOLKA_SETUP_TOKEN` | random | One-time token for the first-run setup in the web app (at least 16 characters; dashes, spaces and case are ignored). Without it a random token is generated on each start and printed to the log (`docker compose logs fjolka`). Held in memory only, invalid after the setup, ignored when an account exists or `FJOLKA_ADMIN_USER` is set. A configured token is not printed. |
 | `FJOLKA_TRUSTED_PROXIES` | loopback and private ranges | Comma-separated IPs/CIDRs whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed (login rate limit, Secure cookie). `none` trusts nobody |
 | `FJOLKA_SECURE_COOKIES` | `auto` | `auto` sets the Secure flag on the session cookie when the request came over HTTPS (also via a trusted proxy); `true` always sets it, `false` never forces it |
+| `FJOLKA_CAST_URL` | address of the request | Address Chromecasts controlled by the server fetch songs and covers from, e.g. `http://192.168.1.10:8090`, see [casting.md](casting.md#devices-found-by-the-server) |
 | `FJOLKA_SECRET_KEY` | generated, kept in the database | Base64 32-byte key for the Subsonic app passwords and the Prowlarr and download client secrets, see [subsonic.md](subsonic.md) |
 | `FJOLKA_FFMPEG` | `ffmpeg` | ffmpeg binary for transcoding |
 | `FJOLKA_CACHE_DIR` | user cache dir + `/fjolka` (`/cache` in Docker) | Transcodes and cover thumbnails |
@@ -84,7 +88,7 @@ cd web && npm install && npm run dev
 | `FJOLKA_COVERART_URL` | `https://coverartarchive.org` | Cover Art Archive (also used when `FJOLKA_METADATA_ONLINE` is on) |
 | `FJOLKA_FANARTTV_KEY` | unset | fanart.tv API key; without it fanart.tv is skipped |
 | `FJOLKA_APPLE_MUSIC` | `true` | Offer Apple Music (iTunes Search API, no key) as a cover source in the manual cover picker; sends artist and album title; follows `FJOLKA_METADATA_ONLINE` |
-| `FJOLKA_APPLE_MUSIC_COUNTRY` | `us` | Two-letter Apple Music store searched for covers |
+| `FJOLKA_APPLE_MUSIC_COUNTRY` | `us,de,gb,fr` | Two-letter Apple Music stores, comma-separated and searched in this order until one has the album (a single code works too) |
 | `FJOLKA_APPLE_MUSIC_URL` | `https://itunes.apple.com` | iTunes Search API, for mirrors and testing |
 | `FJOLKA_DEEZER_URL` | `https://api.deezer.com` | Deezer API for the playlist import, for mirrors and testing |
 | `FJOLKA_SPOTIFY_URL` | `https://open.spotify.com` | Spotify web player (embed pages) for the playlist import |
@@ -92,13 +96,13 @@ cd web && npm install && npm run dev
 | `FJOLKA_IMPORT_MAX_UPLOAD` | `200M` | Largest export (YouTube Takeout ZIP) a person may upload to the playlist import |
 | `FJOLKA_WIKIDATA_URL` | `https://www.wikidata.org` | Wikidata, for artist information (follows `FJOLKA_METADATA_ONLINE`) |
 | `FJOLKA_WIKIPEDIA_URL` | `https://{lang}.wikipedia.org` | Wikipedia; `{lang}` becomes `de` or `en` |
-| `FJOLKA_LISTENBRAINZ_URL` | `https://api.listenbrainz.org` | ListenBrainz API (top recordings; follows `FJOLKA_METADATA_ONLINE`) |
+| `FJOLKA_LISTENBRAINZ_URL` | `https://api.listenbrainz.org` | ListenBrainz API (play counts of recordings; follows `FJOLKA_METADATA_ONLINE`) |
 | `FJOLKA_LISTENBRAINZ_LABS_URL` | `https://labs.api.listenbrainz.org` | ListenBrainz labs API (similar artists) |
 | `FJOLKA_LISTENBRAINZ_TOKEN` | unset | Optional ListenBrainz user token, sent as `Authorization: Token <t>` |
 | `FJOLKA_LASTFM_URL` | `https://ws.audioscrobbler.com/2.0/` | Last.fm API |
-| `FJOLKA_LASTFM_KEY` | unset | Last.fm API key; an admin can also store one in Settings (that one wins). Without a key Last.fm is skipped |
+| `FJOLKA_LASTFM_KEY` | unset | Last.fm API key; an admin can also store one in the administration (that one wins). Without a key Last.fm is skipped |
 
-Prowlarr and the download clients have no environment variables: an admin enters them under Settings, Downloads.
+Prowlarr and the download clients have no environment variables: an admin enters them under Administration, Downloads.
 Tests of the acquisition package use fake Prowlarr, qBittorrent and SABnzbd servers (`httptest`) and a fake MusicBrainz that can list more release groups (`fakeMB.addGroup`) to test new releases; the release job, `RunRadar` and the weekly lists are driven by calling `releasePass`, `BuildRadar` and `BuildWeekly` directly, with the clock set through `Options.Now`. Tests that wipe the database must not share one with another running test process.
 
 ## Tests
@@ -107,7 +111,7 @@ Tests of the acquisition package use fake Prowlarr, qBittorrent and SABnzbd serv
 createdb fjolka_test   # a dedicated database: tests wipe it
 FJOLKA_TEST_DATABASE_URL=postgres://fjolka:fjolka@localhost:5432/fjolka_test \
   go test -p 1 ./...
-cd web && npm run check && npm run build
+cd web && npm run check && npm test && npm run build
 ```
 
 `-p 1` is needed because the database tests share one database.
@@ -144,16 +148,21 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/albums/{id}/cover?size=&v=` | Cover image (a chosen online cover, else the local one); with `size` 64, 128, 256 or 512 a square WebP thumbnail. `v` is the album's `coverRev`: a new value busts caches, and with online art the answer is cached as immutable |
 | `GET /api/albums/{id}/cover/candidates` | Covers the album could have, live: the local one and online ones, see below |
 | `PUT /api/albums/{id}/cover` | Admin: `{"candidate": "<id>"}`, `{"source": "local"}` or `{"source": "auto"}` |
+| `POST /api/albums/{id}/cover/upload` | Admin: multipart with `file` (JPEG, PNG or WebP, 20 MB), answers like `PUT`; errors `unsupported_image` (415) and `image_too_large` (413) |
 | `GET/PUT /api/settings/artwork` | Admin: `{"preference": "clean"\|"fill"\|"local", "maxSize": 0\|500\|600\|800\|1000\|1200\|1400}` (PUT takes either or both), plus `fanart` (key set) and `online`. `maxSize` is the longest edge in px that downloaded covers are scaled to (0 = no limit) |
 | `POST /api/artwork/run` | Admin: run the artwork job now |
 | `POST /api/artwork/shrink` | Admin: downscale stored downloaded covers to `maxSize` in the background (progress in `artwork.shrink` of the metadata status) |
 | `GET /api/tracks/{id}/stream` | Original audio file, supports `Range` |
 | `GET /api/tracks/{id}/stream?format=opus\|aac\|mp3&bitrate=&start=` | Transcoded audio, see below |
 | `GET /api/tracks/{id}/lyrics` | Lyrics, see below |
-| `GET /api/search?q=&limit=` | Artists, albums and tracks; case- and accent-insensitive |
+| `POST /api/tracks/lookup` | `{"ids": [1,2,3]}` (at most 5,000, else 400) answers `{"items": [Track]}` in that order, once per occurrence; unknown and deleted IDs are left out. The web player restores its queue with it |
+| `GET /api/search?q=&limit=&type=&offset=` | Artists, albums and tracks; case- and accent-insensitive. Without `type`, albums also match by album artist and tracks by artist and album, title matches first. With `type=artists\|albums\|tracks` only that kind is searched, by the artist name, album title or song title alone; `offset` pages through it and `total` is the number of matches |
 | `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan (admin) |
 | `GET /api/metadata/status` | MusicBrainz matching: counts of matched, unmatched and pending albums and artists, running state, current item |
 | `POST /api/artistinfo/run` | Admin: run the artist information job now |
+| `GET /api/artistfiles` | Admin: `{write, language, running, startedAt?, finishedAt?, processed, total, error?, writable, counts: {folders, artists, nfo, images, backdrops, broken}, last: {nfoRead, nfoWritten, imagesRead, imagesWritten, writeFailed}}`. `language` is `"de"`, `"en"` or `""` while none was chosen (English is used). `artists` are the album artists except "Various Artists", `folders` those with a found folder; `writable` is false when the music folder can't be written to; `writeFailed` counts files the run could not create |
+| `PUT /api/artistfiles/settings` | Admin: `{write, language}`; a missing field and an empty `language` stay as they are. Switching `write` on starts the job. Answers like the `GET` |
+| `POST /api/artistfiles/run` | Admin: run the artist files job now (202, 409 while it runs) |
 | `GET /api/discovery/status` | Similarity job: `online`, `lastfm` (key set), running state, progress, `counts` (artists checked and total, artist and track links, popular tracks) |
 | `POST /api/discovery/sync` | Admin: run the similarity job now |
 | `GET/PUT /api/settings/discovery` | Admin: `{"lastfmKey": "<key>"}` stores the Last.fm key (`""` removes it, a missing field changes nothing); answers `{"lastfm": bool, "online": bool}`, never the key |
@@ -170,6 +179,7 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/mixes/{id}` | A mix with `tracks: [{track, reason}]`; 404 for unknown mixes and for mixes of other people |
 | `POST /api/mixes/refresh` | Regenerate the mixes now; answers like `GET /api/mixes` |
 | `GET /api/discover/fresh?limit=7` | `{items: [{album, reason}]}`: albums by library artists the person never played that are similar to their top artists (`reason` is `similar_artist` with the artist it is similar to); random albums with `reason: null` fill up or stand in without history. `limit` max 20 |
+| `GET /api/discover/rediscover?limit=5` | `{items: [{album, plays, lastPlayedAt, likedSongs}]}`: albums the person played at least 5 times (skips not counted) or liked at least 2 songs of, without any play in the last 90 days; a varying selection of the strongest, one per artist, without various or unknown artists. `lastPlayedAt` is `null` for never played ones. `limit` max 20 |
 | `GET /api/radio?seed=track:1\|artist:2&range=0..4&exclude=1,2&limit=20&after=7` | Next batch of a song or artist radio: `{seed, context, items: [{track, reason}]}`. `range` defaults to the profile's discovery range, `limit` to 20 (max 50), `exclude` takes at most 500 IDs (played or queued), `after` is the last queued track. 404 for an unknown seed, 400 for bad parameters. Never cached |
 | `GET /api/radio/stations` | Seeds for the radio page: `top` (most played artists of 90 days), `liked` (artists of recently liked songs), `fresh` (never played, similar to the top artists), `likedMore` (more liked artists exist than the 12 listed); each `{kind: "artist", artist, reason}` |
 | `GET /api/radio/stations/liked?offset=0&limit=24` | Further pages of the liked artists (newest like, then most liked songs, then a stable per-user shuffle): `{items: [station], more}`; limit 1..60 |
@@ -188,7 +198,7 @@ albums also `releaseGroupMbid`.
 
 Libraries rarely have MusicBrainz IDs (MBIDs) on every file. A background job fills in
 what the tags don't provide, so MBIDs can be the stable identity for covers, bios and
-discovery. It runs after every scan and on demand (Settings → Library), one run at a time,
+discovery. It runs after every scan and on demand (Administration → Library), one run at a time,
 and stops on shutdown. Progress is logged and shown in the web app.
 
 For each album without a release ID it searches MusicBrainz by title and album artist and
@@ -233,10 +243,13 @@ MusicBrainz IDs to MusicBrainz, the Cover Art Archive (which redirects images to
 `*.archive.org`) and, with a key, fanart.tv, so it follows `FJOLKA_METADATA_ONLINE`.
 Behind a restrictive proxy these hosts must be reachable.
 
-**Preference** (Settings → Library, admin, stored in the `settings` table):
+**Preference** (Administration → Library, admin, stored in the `settings` table):
 
-- `clean` (default): use an online cover when one is marked clean; otherwise keep the local
-  cover; otherwise take the best online cover.
+- `clean` (default): use an online cover known to have no Parental Advisory logo; otherwise
+  keep the online cover the job chose before, if it is still offered and not known to have
+  the logo (so a later look doesn't bring back a local cover with the logo); otherwise keep
+  the local cover; otherwise take the best online cover. "Clean" is about the picture only,
+  never about the edition of the audio.
 - `fill`: local covers win; online covers only for albums without one.
 - `local`: never go online.
 
@@ -246,7 +259,7 @@ chooses "Automatic" again.
 
 **Job.** After matching (scan, then match, then artwork; also `POST /api/artwork/run`) the job
 handles albums with a release group that were never checked, and, under `clean`, albums
-without a clean cover that were checked more than 30 days ago. For each it lists the
+without a cover known to be logo-free that were checked more than 30 days ago. For each it lists the
 releases of the release group at MusicBrainz (shared rate limit), asks the Cover Art Archive
 for the front images of the best-ranked 12 releases one after another, adds fanart.tv
 covers (`/v3/music/albums/<release-group>`, only with a key), ranks them and decides by the
@@ -254,38 +267,60 @@ preference. The 1200 px image (else 500 px, else the original) is downloaded to
 `$FJOLKA_CACHE_DIR/artwork/<content hash>.<ext>`; unused files are removed after a run.
 A failed lookup leaves the album due; five failures in a row end the run.
 
-**Clean ranking** (`artwork.Rank`, a pure function). Candidates are ordered by, in this order:
+**Ranking** (`artwork.Rank`, a pure function). Candidates are ordered by, in this order:
 
-1. clean edition, then unknown, then explicit edition. Clean means the release
-   disambiguation or the image comment contains a whole word or phrase such as "clean",
-   "edited", "censored", "no content warning", "without parental advisory", "non-explicit"
-   (and German, French, Spanish, Italian, Dutch equivalents). Explicit means "explicit",
-   "with content warning", "parental advisory", or an upper-case "PA" in an image comment. Negated
-   phrases count as clean; contradicting text counts as unknown. An image comment overrides
-   the release's disambiguation.
-2. an image of the release the album is already matched to
-3. official releases
-4. approved images
-5. larger images (1000 px and more count the same)
-6. fanart.tv: more likes
-7. earlier release date
-8. Cover Art Archive before fanart.tv, then by ID
+1. known to have no Parental Advisory logo, then unknown, then known to have one. Only text
+   about the logo in the release disambiguation or the image comment counts: "parental
+   advisory", "advisory logo" (label, sticker) and an upper-case "PA"; negated ("no",
+   "without", "ohne", "sans", "sin", "senza", "zonder") it means there is none. Words such as
+   "clean", "edited", "censored", "explicit" or "content warning" say nothing about the
+   picture. Contradicting text counts as unknown. An image comment overrides the release's
+   disambiguation.
+2. images of a clean or edited edition (`edition.OfDisambiguation`, or Apple's "cleaned"),
+   which usually are printed without the logo. This is only a tie-break: it is not exposed,
+   stored or counted and replaces no local cover. An explicit edition gets no penalty.
+3. an image of the release the album is already matched to
+4. official releases
+5. approved images
+6. larger images (1000 px and more count the same)
+7. fanart.tv: more likes
+8. earlier release date
+9. Cover Art Archive before fanart.tv, then by ID
 
-fanart.tv covers have no release information, so they are neutral (clean unknown) and rank
+fanart.tv covers have no release information, so they are neutral (logo unknown) and rank
 after Cover Art Archive images of the same tier. Releases are pre-ranked the same way to
-choose the 12 to ask about, so clean editions are always among them.
+choose the 12 to ask about, so logo-free images and clean editions are always among them.
 
-**Storage.** `albums.art_source` (`local`, `caa`, `fanart`, null = undecided), `art_manual`,
+**Apple Music** (picker only, `FJOLKA_APPLE_MUSIC`) is searched by artist and album title in
+the stores of `FJOLKA_APPLE_MUSIC_COUNTRY`, one after another until one has the album. The
+first store takes at most 5 requests, a whole lookup at most 10 (Apple allows about 20 a
+minute per IP address). Artist IDs are the same in every store, so once the artist is found
+the following stores only list the artist's albums. Compilations (artist "Various Artists",
+"Verschiedene Interpreten", "VA" ...) are searched by title.
+
+**Own cover.** An admin can upload a picture (`POST /api/albums/{id}/cover/upload`): JPEG, PNG
+or WebP (judged by content), at most 20 MB and 50 megapixels. A JPEG with an EXIF orientation
+is turned upright, the maximum cover size applies, and the pick is manual. It needs neither
+online lookups nor a MusicBrainz match.
+
+**Storage.** `albums.art_source` (`local`, `caa`, `fanart`, `apple`, `upload`, `retouch`,
+null = undecided), `art_manual`,
 `art_path` (file in the artwork cache), `art_url`, `art_release_mbid`, `art_clean`
-(true, false, null = unknown), `art_checked_at` and `art_rev`. `art_rev` grows whenever the
+(true = the image is known to have no Parental Advisory logo, false = it is known to have one,
+null = unknown), `art_checked_at` and `art_rev`. `art_rev` grows whenever the
 stored image changes; the web app puts it in the cover URL (`?v=`).
 
 **Candidates.** `GET /api/albums/{id}/cover/candidates` returns `{mode, online, fanart,
-candidates}`; `mode` is `manual` after an admin pick. Each candidate has `id`, `source`
-(`local`, `caa`, `fanart`), `previewUrl` (served by this server, so browsers never contact
-the services), `width`/`height` when known, release `country`, `date`, `disambiguation`,
-`status`, the image `comment`, `clean` (true, false, null), `current`. The list is cached for
-ten minutes per album and ordered: clean ones, the local cover, unknown, explicit.
+candidates}`; `mode` is `manual` after an admin pick. `?source=upload|local|caa|apple|fanart`
+asks one source (`upload` lists the uploaded cover while it is in use). Each candidate has
+`id`, `source`, `previewUrl` (served by this server, so browsers never contact the services),
+`width`/`height` when known (read from the image itself; the Cover Art Archive's thumbnail
+names don't tell), `savedWidth`/`savedHeight` when the maximum cover size will scale it down,
+release `country` (for Apple Music the store), `date`, `disambiguation`, `status`, the image
+`comment`, `clean` (true = no Parental Advisory logo, false = with it, null = unknown),
+`current`. The list is cached for ten minutes per
+album (a listing with unknown sizes is asked again after one) and ordered: the uploaded
+cover, logo-free ones, the local cover, unknown, those with the logo.
 
 ### Artist biographies and photos
 
@@ -323,7 +358,42 @@ linked) and the text ("Text: Wikipedia (DE), CC BY-SA 4.0"). The fanart.tv backg
 **Storage.** Table `artist_info` (one row per looked-up artist, removed with the artist):
 `wikidata_qid`, `bio_de`, `bio_en`, `wikipedia_de_url`, `wikipedia_en_url`, `website`,
 `image_source`, `image_path`, `image_url`, `image_credit_url`, `image_rev` (grows when the stored
-picture changes), `background_url`, `checked_at`.
+picture changes), `background_url`, `checked_at`, `nfo_bio`.
+
+A biography (`nfo_bio`) and a picture (`image_source` `local`) from the artist folder win over
+the looked-up ones, see below. The job doesn't download a picture for an artist with a local one.
+
+### Artist files (artist.nfo and images)
+
+Package `artistfiles`; what users see is described in [artist-files.md](artist-files.md).
+
+**Job.** After every library scan (also offline, after imports and cleanup renames), again when
+the artist information job ends, on `POST /api/artistfiles/run` and when writing is switched on.
+A trigger during a run leads to one more pass.
+A run waits while the library is being scanned or cleanup moves files (status: running, total 0).
+
+**Folders.** One query over `tracks` joined with `albums`. The artist folder is an ancestor of
+the artist's tracks, below the library root, whose name is the artist's name (folded; also the
+sort name, "Beatles, The", the MusicBrainz name, and the characters the naming template
+replaces); of several the one with most tracks. Otherwise it is the common parent of the album
+folders (disc folders aside) if it holds at least two albums and nothing but this artist's
+tracks. Two artists never get the same folder.
+
+**Reading.** An NFO or picture is read again only when its name, size or modification time
+changed. All access goes through `os.Root`, so links can't leave the library. NFO files of up
+to 1 MB (UTF-8, ISO-8859-1, windows-1252; trailing text ignored) give `nfo_bio`, the
+MusicBrainz ID of an artist that has none (`mb_source` `nfo`, only if the name in the file
+fits) and genres (`artist_genres.source` `nfo`). Pictures of up to 12 MB (JPEG, PNG, WebP by
+content) are copied into the artist cache. What Fjolka wrote itself is recognised by hashes, in
+the comment of the NFO and in `artist_files`, and doesn't come back as a local file.
+
+**Writing** (setting `artistfiles.write`, off by default) creates `artist.nfo`, `folder.<ext>`
+and `backdrop.<ext>` where none exists, under a hidden temporary name that is then linked into
+place, mode 0644. Existing files are never changed. A failed backdrop download is retried after
+7 days, five failures in a row stop the downloads of a run.
+
+**Storage.** Table `artist_files` (one row per album artist): folder, names and stamps of the
+files found, broken NFO, failed backdrop download and the hashes of what was written.
 
 ### Radio
 
@@ -486,13 +556,16 @@ in the library; sources `lastfm` and `local`), `track_similarity_checked` (when 
 about a track), `track_popularity` (ListenBrainz listener and listen counts per track, by recording
 MBID) and `artists.similarity_checked_at`. Rows of one source are replaced as a whole.
 
-**Job.** Runs 3 minutes after start, every 6 hours and from Settings → Library → Discovery. For every
+**Job.** Runs 3 minutes after start, every 6 hours and from Administration → Library → Discovery. For every
 library artist (not "Various Artists") that is due, i.e. never checked or not for 30 days, never
-checked first: ListenBrainz similar artists and top recordings (artists with a MusicBrainz ID),
-Last.fm `artist.getSimilar` (with a key; by MBID, falling back to the name). Then Last.fm
+checked first: ListenBrainz similar artists (artists with a MusicBrainz ID) and the play counts of
+their recordings in the library (those with a recording MBID; no token needed), Last.fm
+`artist.getSimilar` (with a key; by MBID, falling back to the name). Then Last.fm
 `track.getSimilar` for up to 200 tracks per run that someone played at least 3 times (skips don't
 count) or liked, matched to library tracks by recording MBID or folded artist and title. A failed
-request leaves the old rows and the artist due; five failures in a row stop the online part. With
+request leaves the old rows and the artist due; five failures in a row stop the online part. One
+exception: if ListenBrainz refuses the play counts with 401 or 403, the similar artists are stored
+all the same, one warning is logged and play counts are skipped for the rest of the run. With
 `FJOLKA_METADATA_ONLINE=false` only the local source runs.
 
 **ListenBrainz parsing.** The labs answer is not documented and was not checked against the live
@@ -563,6 +636,9 @@ After 10 failed logins within 15 minutes per IP or per username, logins are refu
 | `POST /api/auth/login`, `POST /api/auth/logout` | |
 | `GET /api/me`, `PATCH /api/me`, `POST /api/me/password` | Own profile and password; `PATCH` takes `displayName`, `discoveryRange` (0..4, stored per profile, default 2) and `discoveryFetch` (bool, default true: load new music for the mixes, only for people without request limits) |
 | `GET/POST /api/users`, `PATCH/DELETE /api/users/{id}` | Admin: manage accounts |
+| `PUT /api/me/avatar` | Own profile picture: the raw image as body, JPEG or PNG, square, 64–1024 px a side, at most 2 MB (413; 400 for wrong dimensions, 415 for other formats). It is always re-encoded as JPEG (drops EXIF/GPS; transparency turns white). Answers the user |
+| `DELETE /api/me/avatar` | Removes the picture (fine without one); answers the user |
+| `GET /api/users/{id}/avatar?v=` | A person's picture as JPEG, for anyone signed in (404 without one), with an ETag; `v` is `avatarRev` from the user (0 = no picture) and makes the answer cacheable for good |
 
 ### Plays and likes
 
@@ -571,6 +647,11 @@ with `trackId`, `startedAt`, `playedMs`, `durationMs`, `skipped`, `context`). On
 actually listened counts, seeking doesn't. A play is `skipped` when the listener left before
 90 % of the track. Plays keep title, artist and album text, so history survives when a file
 is removed. These are the per-user signals for discovery later on.
+
+A second report with the same `trackId` and `startedAt` is the same play: it updates the
+listening time, duration and `skipped`, unless it has less listening time than the stored
+one. The web app relies on this when a page is reloaded during a song. A `startedAt` the
+server replaces (missing, in the future or older than a year) never matches.
 
 | Endpoint | |
 |----------|-|

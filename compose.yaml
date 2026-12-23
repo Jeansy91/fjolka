@@ -24,6 +24,9 @@ services:
       # Behind a reverse proxy, see docs/development.md: FJOLKA_TRUSTED_PROXIES, FJOLKA_SECURE_COOKIES.
       FJOLKA_TRUSTED_PROXIES: ${FJOLKA_TRUSTED_PROXIES:-}
       FJOLKA_SECURE_COOKIES: ${FJOLKA_SECURE_COOKIES:-}
+      # Address Chromecasts controlled by the server fetch music from, e.g. http://192.168.1.10:8090;
+      # empty = the address you use Fjolka with. See docs/casting.md.
+      FJOLKA_CAST_URL: ${FJOLKA_CAST_URL:-}
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -39,7 +42,7 @@ services:
       # The folder your download client saves finished downloads in (FJOLKA_DOWNLOADS_DIR,
       # default /downloads). Fjolka reads downloads only below it. Best: one data folder with
       # music and downloads on the same filesystem (allows hardlinks) and the same /downloads path
-      # in the client. Otherwise set a path mapping on the client in Settings, Downloads, with
+      # in the client. Otherwise set a path mapping on the client in Administration, Downloads, with
       # the Fjolka side inside /downloads. Add :ro when the importer copies only.
       # - ${DOWNLOADS_DIR:-./downloads}:/downloads
       # Torrents and Usenet on different mounts: list both folders in the environment
@@ -68,11 +71,13 @@ services:
   # Optional cover retouch (removes the Parental Advisory logo). Not started by
   # default: enable with `docker compose --profile retouch up -d` and set
   # FJOLKA_RETOUCH_URL=http://retouch:8091 for the fjolka service (see docs/retouch.md).
+  # Published image: latest = newest release, edge = main, or a version such as 0.4
+  # (set FJOLKA_RETOUCH_TAG). To build from source instead:
+  #   docker build -t ghcr.io/jeansy91/fjolka-retouch:latest retouch
   # Not published to the host and has no auth: keep it on the internal network.
   retouch:
     profiles: ["retouch"]
-    build: ./retouch
-    image: fjolka-retouch:dev
+    image: ghcr.io/jeansy91/fjolka-retouch:${FJOLKA_RETOUCH_TAG:-latest}
     restart: unless-stopped
     environment:
       # FJOLKA_RETOUCH_THREADS: 4

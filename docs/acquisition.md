@@ -18,13 +18,14 @@ SABnzbd), the **import** (finished downloads are matched, tagged and filed into 
    whose effective approval rule is "no approval", are approved immediately.
 4. **Approval.** Admins approve or reject (with an optional note) in the "Approvals" section.
 5. **Result.** An approved album request creates a row in `wanted_albums`. An approved artist
-   request adds the artist to `monitored_artists`. It does **not** make all of the artist's
-   albums wanted: monitoring is about future releases, and people pick albums themselves.
+   request adds the artist to `monitored_artists`. By default it does **not** make the artist's
+   albums wanted: monitoring is about future releases, and people pick albums themselves. Whoever asks can
+   choose to have the [older albums](#older-albums-of-monitored-artists) loaded too.
 
-## Rules (Settings, Requests, admin)
+## Rules (Administration, Requests)
 
 The two settings are the **defaults for everyone**. Each member can have their own override
-(Settings, People: "Wishes need approval" Default/Yes/No and "Weekly limit"
+(Administration, People: "Wishes need approval" Default/Yes/No and "Weekly limit"
 Default/Unlimited/number). Effective rule = the person's override, else the default. Admins
 are always approved and have no quota, whatever is stored.
 
@@ -46,7 +47,7 @@ Every wish in "Meine Wünsche" has a "Entfernen" button; "Erledigte entfernen" r
 - Pending: withdrawn, the row is deleted and the quota is free again (as cancelling was before).
 - Rejected and cancelled: leave the list.
 - Approved album: leaves the list, and the album is dropped from the wanted list too when it is still `wanted`, `searching` or `failed`, was added for that wish (`source = 'request'`, `requested_by` is the person, not an upgrade) and no other approved wish for the same album is left. A running download is not cancelled (admins do that under Downloads), an imported album stays in the library, albums found by artist monitoring or the upgrade search are not touched.
-- Approved artist: leaves the list; the artist stays monitored (admins manage that under "Beobachtet").
+- Approved artist: leaves the list; the artist stays monitored (admins manage that under "Beobachtet") and older albums that were queued stay wanted.
 - Quota: approved and rejected wishes are not deleted but hidden (`requests.removed_at`, migration 0021) and still count for the 7 days of the quota window, so removing them does not let anybody ask for more than the quota allows. Hidden rows older than the window are deleted for good the next time somebody removes a wish.
 
 ## Data
@@ -59,7 +60,7 @@ Migration `0013_acquisition.sql`:
 - `requests`: kind `album` or `artist`, status `pending`, `approved`, `rejected`, `cancelled` (old rows from before wishes could be removed; withdrawing now deletes). `removed_at` hides a removed approved or rejected wish.
   One open request per album or artist.
 - `wanted_albums`: status `wanted`, `searching`, `downloading`, `imported`, `failed`. Since 0014 also `quality_profile_id`, `status_detail`, `search_attempts`, `last_searched_at`, `next_search_at`.
-- `monitored_artists`: `monitor_new`, `last_checked_at` and (0016) `known_groups` drive the release job, see New releases.
+- `monitored_artists`: `monitor_new`, `last_checked_at` and (0016) `known_groups` drive the release job, see New releases; (0027) `monitor_past` and `past_loaded_at` the older albums.
 
 Migration `0014_downloads.sql` adds the download tables and `0015_import.sql` the import state, see below.
 
@@ -73,16 +74,16 @@ Covers of albums outside the library come from the Cover Art Archive through
 | Endpoint | |
 |----------|-|
 | `GET /api/acquisition/info` | The person's effective rules (override or default), quota usage, `online`, and (admin) `pending` |
-| `GET /api/acquisition/search?q=&limit=&songs=1` | `{artists, albums, songs}` from MusicBrainz with library/wanted/requested/monitored marks. `songs` (recordings) is only searched with `songs=1`, as it costs another MusicBrainz request; each song has the `album` it is best known from (an official studio album if there is one) and `libraryTrackId` when the library has the recording |
+| `GET /api/acquisition/search?q=&limit=&songs=1&type=` | `{artists, albums, songs}` from MusicBrainz with library/wanted/requested/monitored marks. With `type=artists\|albums\|tracks` only that kind is searched (one MusicBrainz request), albums and songs by title alone, and the other lists are empty; `type=tracks` searches songs without `songs=1`. `songs` (recordings) is only searched with `songs=1`, as it costs another MusicBrainz request; each song has the `album` it is best known from (an official studio album if there is one) and `libraryTrackId` when the library has the recording |
 | `GET /api/acquisition/artists/{mbid}` | Cached discography `{artist, groups: {albums, eps, singles, others}, fetchedAt, stale, online}`; admins can add `?refresh=1` |
 | `GET /api/artists/{id}/missing` | Same for a library artist, without what the library has; `{available: false}` without an MBID |
 | `GET /api/acquisition/cover/{mbid}?size=250\|500` | Front cover of a release group |
 | `GET /api/requests?scope=all&status=` | Own requests; admins can list all |
-| `POST /api/requests` | `{"kind": "album"\|"artist", "mbid": ...}` |
+| `POST /api/requests` | `{"kind": "album"\|"artist", "mbid": ..., "past": bool}`; `past` (optional, artists only) also asks for the older albums. Requests are listed with `past` |
 | `DELETE /api/requests/{id}` | Remove a wish, whatever its status: a pending one is withdrawn (deleted, quota given back), a decided one is hidden. Members: their own (else 404); admins: anybody's. See Removing wishes |
 | `DELETE /api/requests?done=1` | Remove all of your finished wishes (rejected, cancelled, approved artists, approved albums that are imported or no longer wanted); answers `{removed: n}` |
 | `POST /api/requests/{id}/approve`, `.../reject` | Admin; reject takes `{"note"}` |
-| `GET /api/monitored`, `PATCH`/`DELETE /api/monitored/{mbid}` | List; admin: `{"monitorNew"}`, remove |
+| `GET /api/monitored`, `PATCH`/`DELETE /api/monitored/{mbid}` | List (each with `monitorNew`, `monitorPast` and `pastPending`: older albums wanted but not queued yet); admin: `{"monitorNew", "monitorPast"}` (both optional, at least one, else 400), remove. `GET /api/acquisition/artists/{mbid}` has `monitorPast` on the artist |
 | `GET /api/wanted`, `DELETE /api/wanted/{mbid}` | List; admin: remove |
 | `GET`/`PUT /api/settings/requests` | Admin: the defaults `{approval, weeklyQuota}` |
 | `GET /api/settings/requests/users` | Admin: people with overrides, `{items: [{id, approval, weeklyQuota}]}` |
@@ -95,12 +96,12 @@ Migration `0014_downloads.sql` adds `prowlarr_config` (one row), `download_clien
 are sealed with the same AES-GCM key as the Subsonic passwords (`FJOLKA_SECRET_KEY`, or the key kept in the
 database) and re-sealed at startup when the key changes. The API never returns them; it
 answers `"set": true` instead, and an empty value on update keeps the stored one.
-Everything is configured in the web app (Settings, Downloads, admin only).
+Everything is configured in the web app (Administration, Downloads, admin only).
 
 ### Pieces
 
 - `internal/prowlarr`: `GET /api/v1/search?query=&categories=3000&type=search` and `/api/v1/indexer`
-  with `X-Api-Key`, one request per second. Release downloads go through Prowlarr's proxy link
+  with `X-Api-Key`, one request started per second (requests may overlap, see The job). Release downloads go through Prowlarr's proxy link
   (which carries the key); Fjolka fetches the .torrent/.nzb itself, or takes the magnet link
   Prowlarr redirects to. Those links never reach the browser.
 - `internal/downloadclient`: qBittorrent WebUI v2 (cookie login, logs in again on 403, torrent
@@ -125,18 +126,21 @@ A release is rejected (with a code the manual search shows) when: `wrong_artist`
 `discography`, `compilation`, `live`, `karaoke` (unless the wish is such a release), `format_unknown`,
 `format_not_allowed`, `few_seeders` (torrents), `ignored_word`, `size_small`, `size_large`
 (bounds from typical bitrate per format times a typical length for album, EP or single), `blocklisted`.
+For an upgrade the playing time of the library album is known (each track once; only when every length is known): postings far too small
+for it are `size_small` before anything is downloaded. Longer releases stay possible, the typical upper bound holds.
 
 The score of the rest: `(formats - rank) * 1000` where formats better than the cutoff count as the cutoff
 (so a well seeded FLAC beats a 24-bit release when FLAC is the cutoff) plus a small tie-break for the rank;
 seeders `min(70, 10*log2(1+s))`; usenet +50; year exact +50, one off +20, two or more off -100; title with extra words
-0 +40, each extra word beyond one -30; preferred words +100 each (up to 3); source CD +30, WEB +20, vinyl -60, tape -100.
+0 +40, each extra word beyond one -30; for an upgrade +60 once when the title names an edition word the library album has
+("Deluxe", "Anniversary" ...); preferred words +100 each (up to 3); source CD +30, WEB +20, vinyl -60, tape -100.
 
 ### Explicit editions are preferred
 
 The owner's rule: always prefer the explicit (uncensored) edition of songs and albums over a clean, edited or
 censored one. It is about the **audio**; covers are a separate matter and stay free of the Parental Advisory logo
-(see the artwork preference "clean"). The shared reader is `internal/edition`: `OfTitle` (indexer results, library
-album titles), `OfDisambiguation` (MusicBrainz release disambiguation, built on `artwork.CleanStatus`) and
+(see the artwork preference "clean"; an edition says nothing certain about the picture). The shared reader is `internal/edition`: `OfTitle` (indexer results, library
+album titles), `OfDisambiguation` (MusicBrainz release disambiguation) and
 `Kind.Rank` (explicit 2, unmarked 1, clean 0). A word like "Clean" only counts as a marker inside brackets, as a
 part between " - ", as a token of a scene name (`Artist-Album-CLEAN-WEB-2020-GRP`) or in phrases like "clean
 version" / "radio edit"; "Clean Bandit" and an album called "Clean" are no markers, and nothing is read from a title when the wanted
@@ -164,27 +168,60 @@ whole-library upgrade round (`upgrades.library`) does not look for clean albums.
 
 ### The job
 
-`Service.Run` (started from `cmd/fjolka`) loops: poll downloads, then search one due album.
-It waits 30 s while downloads are active, 5 min when idle (or until the next album is due), 2 s between searches, and
-wakes at once when a request is approved. Per album: search Prowlarr (category 3000, a few query
-variants), evaluate, grab the best, and record `downloads`. Nothing found means `wanted` with `next_search_at`
-backoff 30 min, 2 h, 6 h, then 24 h after ten tries. A failed or vanished download is blocklisted (its row stays with status `failed`)
-and the next best release is tried right away; after 3 failures the album becomes `failed` until an admin retries.
-A search stuck for 15 minutes is reset. At most one live download per album (unique index). Completed downloads
-have status `completed` ("waits for import"); `client_path` is the path as the client sees it.
+`Service.Run` (started from `cmd/fjolka`) runs two loops side by side, so a slow indexer doesn't hold up imports:
+
+- **Downloads and imports**: polls the clients, queues upgrades and imports finished downloads. Imports stay **one at a time**
+  (the MusicBrainz rate limit and the scanner). It waits 30 s while downloads are active, else 5 min.
+- **Searches**: keeps up to **`parallelSearches`** albums searching (Administration, Downloads, "Parallel searches", `search.parallel`,
+  1 to 10, default 3; a change takes effect without restart). A free slot takes the next due album at once. An error or
+  panic in one search stays with that album. The Prowlarr client still **starts** at most one request per second, shared by all searches.
+
+Both wake at once when a request is approved or a release is chosen, and `Run` returns when both and all searches have ended.
+
+Due albums are searched in this order: all others before [older albums](#older-albums-of-monitored-artists) (`source = 'catalog'`), then never searched or longest due first, then oldest wish first, then (for wishes added at the same moment) newest release first.
+
+Per album: search Prowlarr (category 3000, a few query variants), evaluate, grab the best, and record `downloads`. The
+interactive search runs its queries at the same time and orders the results the same way every time. Nothing found means
+`wanted` with `next_search_at` backoff 30 min, 2 h, 6 h, then 24 h after ten tries. A failed or vanished download is
+blocklisted (its row stays with status `failed`) and the next best release is tried right away; after 3 failures the album
+becomes `failed` until an admin retries. A search stuck for 15 minutes is reset. At most one live download per album
+(unique index). Completed downloads have status `completed` ("waits for import"); `client_path` is the path as the client sees it.
+
+### Releases that don't fit
+
+A downloaded release is a **misfit** when its import is blocked for `missing_tracks`, `extra_files`, `low_confidence`,
+`disc_mismatch`, `no_audio`, `unreadable`, `not_better` or `fewer_tracks`. When the job chose the release (not an admin, and no
+MusicBrainz release was chosen for the import), no one is asked yet:
+
+1. The download becomes **`set_aside`** (`error = misfit`, migration `0028`): its files stay at the client, and it is not the
+   album's live download any more. The wanted album becomes `wanted` with detail `trying_next` and is searched right away.
+2. The release is **blocklisted**, and so is the same posting on other indexers (same title, size within 10 %). This holds for
+   releases an admin discards as well. Failed downloads are only blocked by their ID, as before.
+3. When the next release is imported, the set aside ones are removed from their clients with their files (`failed`, `misfit`).
+4. When nothing else is found, or **5 releases** are set aside, the best one (highest confidence, then fewest missing tracks,
+   then score, then oldest) goes back to `import_blocked` for an admin to decide; the others are removed. The same happens when
+   three failed downloads would end the search. A query that failed or Prowlarr not answering decides nothing: the search is retried.
+5. An **upgrade** is never put before an admin this way: the set aside releases are removed and the upgrade is given up
+   (`upgrade_none`). The library keeps what it has.
+
+Misfits and discarded releases don't count towards the 3 failures. **Retry** with "clear blocklist" leaves them blocked; an
+admin can still take one in the manual search. Cancelling a download or removing the album also removes set aside downloads
+from their clients. A torrent another download uses too is left in the client.
+
+Migration `0028` also sends imports that were blocked before back to the importer once, as the matching got better.
 
 ### Download API
 
 | Endpoint | |
 |----------|-|
-| `GET /api/downloads` | Downloads with progress; members only see their own wishes (no release titles' URLs, no clients) |
+| `GET /api/downloads` | Downloads with progress; members only see their own wishes (no release titles' URLs, no clients). `albumId` is the library album of an `imported` download (also for members). Status `set_aside` counts as active |
 | `GET`/`PUT /api/settings/prowlarr`, `POST .../test` | Admin: `{url, apiKey, enabled}`; test accepts unsaved values |
 | `GET`/`POST /api/download-clients`, `PATCH`/`DELETE .../{id}`, `POST .../test` | Admin |
 | `GET`/`POST /api/quality-profiles`, `PATCH`/`DELETE .../{id}`, `POST .../{id}/default` | Admin; a profile in use as default can't be deleted |
 | `POST /api/wanted/{mbid}/search` | Admin: interactive search, `{profileId?}`; returns releases with score, `rejected` codes and a `token` |
-| `POST /api/wanted/{mbid}/grab` | Admin: `{token}` or the release key; also lets rejected releases through ("Trotzdem laden") |
+| `POST /api/wanted/{mbid}/grab` | Admin: `{token}` or the release key; also lets rejected releases through ("Trotzdem laden"). When the album's live download is `import_blocked`, that one is discarded (kept waiting if the new release can't be sent) |
 | `POST /api/wanted/{mbid}/retry`, `PUT .../profile` | Admin: search again now; change the album's profile |
-| `DELETE /api/downloads/{id}?files=1` | Admin: cancel, optionally with files |
+| `DELETE /api/downloads/{id}?files=1` | Admin: cancel, optionally with files. For a `set_aside` download only that one is dropped |
 
 Errors from Prowlarr or a client answer 502 `upstream` (URLs and keys removed); `not_configured`, `no_client`, `expired` (search results are cached 25 minutes), `download_active`, `name_taken`, `default_profile` are listed in the code. Without a secret key the endpoints storing secrets answer 503.
 
@@ -211,11 +248,11 @@ the states `importing` and `import_blocked` to `downloads`, and `import_report`,
   `..` and symbolic links resolved; `/downloads2` does not count as `/downloads`). So does the
   folder of a download without a mapping: the import is blocked with a reason when it lies outside.
   The client dialog shows the allowed folders and Test reports a path outside. An empty
-  `FJOLKA_DOWNLOADS_DIR` switches importing off; Settings, Downloads, Import says so.
+  `FJOLKA_DOWNLOADS_DIR` switches importing off; Administration, Downloads, Import says so.
 - Fjolka needs to **read the download folder** and to **write the library folder**
   (`FJOLKA_MUSIC_DIR`). Reading music stays possible from a read-only mount; only importing needs
   write access. In the container Fjolka runs as user 1000, so that user needs write access to the
-  library (`chown`, or a mount without `:ro`). When the library isn't writable, Settings, Downloads,
+  library (`chown`, or a mount without `:ro`). When the library isn't writable, Administration, Downloads,
   Import says so and finished downloads wait; they are imported once it works.
 - A download client in another container reports paths as *it* sees them. Give the client a
   **path mapping** (client dialog): the folder as the client sees it, for example `/downloads`, and the
@@ -295,20 +332,22 @@ With the NZB key Fjolka runs in add-only mode:
    media), sorts them by how close their track count is to the number of files (then by the
    preferences below) and looks up the first five in full, at most three of the same layout. A
    perfect fit stops the search early. Requests go through the shared MusicBrainz client, so the rate limit holds.
-3. **Score.** Each file is paired with the track it fits best: title 50 % (tag, or the file name),
+3. **Score.** Each file is paired with the track it fits best: title 50 % (tag, or the file name; both also without the track
+   number, artist, album and release noise of scene names such as `Artist-Title-16BIT-WEB-FLAC-2024-GRP`, which only adds candidates,
+   so no score gets worse),
    length 30 % (identical within 2 s or 1 %, falling to nothing at three times the tolerance of
    5 s or 3 %), track number 20 %. Unknown parts are left out. Confidence = mean pair score ×
    share of tracks that have a file × share of files that have a track, ×0.9 when the number of discs differs.
 4. **Decide.** The import runs by itself when **every track has a file, every file has a track, the number of discs fits and
-   the confidence is at least 0.80**. Otherwise the download becomes `import_blocked` with reasons and the
-   comparison, and nothing is written. Equal releases are told apart by: the release the files are
-   tagged with, clean over unknown over explicit (as for artwork), official, CD or digital over
+   the confidence is at least 0.80**. Otherwise nothing is written; a misfit chosen by the job makes room for the next
+   release (see Releases that don't fit), everything else becomes `import_blocked` with reasons and the comparison. Equal releases are told apart by: the release the files are
+   tagged with, explicit over unknown over clean (the audio edition, see above), official, CD or digital over
    vinyl, worldwide release, earliest.
-5. **Name.** The template (default `{albumartist_current}/{album} ({year})/{disc-}{track:02} {title}.{ext}`) is applied to the release,
+5. **Name.** The template (default `{albumartist_current}/{album} ({original_year})/{disc-}{track:02} {title}.{ext}`) is applied to the release,
    which gives Picard's file names: `01 Airbag.flac`, with several discs `2-03 The Tourist.flac` (`02-03 ...` from ten discs).
    `{disc-}` is `1-` only for releases of several discs (`{disc:?}` is the older spelling of the same). The folder part of the template stays as set.
    Characters a file name can't hold are swapped for look-alikes from the **replacement table** (see below), not `_`. Trailing dots and spaces go, reserved names such as `CON` get a prefix,
-   names are cut on a character boundary (120 bytes for folders, 150 for files, 230 for the whole path). `{year}` is the release's year, else that of the release group.
+   names are cut on a character boundary (120 bytes for folders, 150 for files, 230 for the whole path). `{year}` is the release's year, else that of the release group; `{original_year}` is the year of the first release (the release group's), else `{year}`: a 2016 reissue of "OK Computer" is filed under 1997. `{bitdepth}` (e.g. 24; empty when unknown, as for MP3) and `{samplerate}` (kHz: 44.1, 48, 96) are measured from each file and therefore only allowed in the file name.
 
    *Which artist name goes into the folder?* `{albumartist_current}` is the artist's **current MusicBrainz name** (`Artist.Name` of the credit), so a band that renamed itself
    (Eskimo Callboy, now Electric Callboy, same MBID) always lands in one folder, whatever the release credited. `{albumartist}` is the name as **credited on this release** and `{artist}` the track artist.
@@ -330,13 +369,25 @@ Written from the chosen release, the audio stays untouched: title, artist, album
 `ORIGINALDATE` (release group), media, release country and status, `MUSICBRAINZ_ALBUMID`, `_RELEASEGROUPID`, `_ARTISTID`, `_ALBUMARTISTID`,
 `_TRACKID` (recording), `_RELEASETRACKID`, and `COMPILATION` for Various Artists. The source file is never modified: tags are written to the copy.
 
+**Release data.** Also written, but not managed, so a file keeps its own value when MusicBrainz has none: `ORIGINALYEAR`, `DISCSUBTITLE` (title of the medium), `LABEL`, `CATALOGNUMBER`, `BARCODE`, `ISRC` and `RELEASETYPE` (lower case primary type, then secondary types). MusicBrainz's placeholders `[none]` and `[no label]` are skipped.
+
+**Other spellings** are carried over to the standard tag instead of being lost, then dropped: `ORIGYEAR`, `ORIG YEAR`, `ORIG_YEAR`, `ORIGINAL YEAR`, `ORIGINAL_YEAR` to `ORIGINALYEAR`; `ORIGDATE`, `ORIGINAL DATE`, `ORIGINAL_DATE`, `ORIGINALRELEASEDATE`, `ORIGINAL RELEASE DATE` to `ORIGINALDATE`; `DISC`, `DISK`, `DISKNUMBER`, `DISC NUMBER`, `DISK NUMBER` to `DISCNUMBER` (`2/3` also fills a missing `DISCTOTAL`); `TOTALDISKS`, `DISKTOTAL` to `DISCTOTAL`. The release's data wins. A value that holds no year or number is treated like any other tag.
+
+### Where the values come from
+
+| Values | Source | Note |
+|--------|--------|------|
+| Bit depth, sample rate, bitrate, channels | The audio stream of the file | Measured from this file, not a property of the original release: a 24-bit file says nothing about the first release. Text tags claiming them are removed |
+| Label, catalog number, barcode, ISRC, disc and track numbers, disc title, date, country, media | The MusicBrainz release | The edition the files are matched to |
+| Original date and year, release type | The MusicBrainz release group | The album across all its editions |
+
 **Cleanup.** Every other tag is subject to the `TagPolicy` (`internal/importer/policy.go`), the one place that decides what stays:
 
 - **Protected** tags are never removed, whatever the list says (`importer.Protected`): `MUSICBRAINZ_*`, `ACOUSTID_*`, `REPLAYGAIN_*`, `R128_*`, `ISRC`, `LABEL`, `ORGANIZATION`, `PUBLISHER`,
   catalog number and barcode tags, `GENRE`, credits (`COMPOSER`, `LYRICIST`, `CONDUCTOR`, `PERFORMER*`, ...), sort tags, `RELEASETYPE`, `COMPILATION`/`TCMP`, totals and `METADATA_BLOCK_PICTURE` (the embedded picture).
   `ORGANIZATION` and `PUBLISHER` used to be removed; they are protected now because they hold the label for many taggers. The settings screen lists them.
-- The **removal list** (`import.tag_remove`, Settings, Downloads, Import, "Diese Tags entfernen") is edited as chips: add, remove, reset to defaults. Entries compare case-insensitively;
-  a trailing `*` matches a prefix (`COMMENT*`). The defaults are the former built-in removals plus all tags of the owner's Picard "Delete Comments" list (`DefaultRemove`, 72 entries).
+- The **removal list** (`import.tag_remove`, Administration, Downloads, Import, "Diese Tags entfernen") is edited as chips: add, remove, reset to defaults. Entries compare case-insensitively;
+  a trailing `*` matches a prefix (`COMMENT*`). The defaults are the former built-in removals plus all tags of the owner's Picard "Delete Comments" list (`DefaultRemove`), plus audio properties stored as text (`BITDEPTH`, `SAMPLERATE`, `SAMPLINGRATE`, `BITRATE`, `CHANNELS`, `CODEC` and their spellings).
   Entries that name a protected tag are refused on save.
 - **Remove unknown tags** (`import.tag_remove_unknown`, off by default): drops every tag that is neither protected nor otherwise known. An explicit switch because it deletes things nobody listed.
 - Identical repeated values are collapsed ("ARTIST=A" twice); different values of a multi-valued tag (several artists, genres) stay.
@@ -376,7 +427,7 @@ An MP3 gets exactly one ID3v2.4 tag; no ID3v1 and no APEv2 (see "One tag contain
 
 ### File name replacements
 
-Settings, Downloads, Import, "Ersatzzeichen für Dateinamen" (`import.replacements`, JSON `{"windows": true, "table": [{"from", "to"}]}`). The defaults follow Picard:
+Administration, Downloads, Import, "Ersatzzeichen für Dateinamen" (`import.replacements`, JSON `{"windows": true, "table": [{"from", "to"}]}`). The defaults follow Picard:
 `\` → `⧵`, `/` → `∕` (U+2215), `"` → `″`, `*` → `＊`, `:` → `꞉`, `<` → `＜`, `>` → `＞`, `?` → `？`, `|` → `ǀ`. A `/` that is part of a **title** becomes `∕` with spaces around it
 when the title already has the look-alike (Picard's rule); in artist and album names it is `∕`. Rows can be added, removed and reset. A row is valid when "from" is one printable character, used once, and "to" has at most 8 bytes,
 contains no `/`, `\` or control character (it may be empty, then the character is dropped). The switch **Windows-kompatible Dateinamen** (`windows` in the same setting, on by default) decides whether the table applies:
@@ -384,7 +435,7 @@ off, only `/` and NUL are replaced (what Linux needs). The live preview and the 
 
 ### Modes
 
-Settings, Downloads, Import (admin; stored as `import.mode_torrent`, `import.mode_usenet`, `import.template`, `import.remove_from_client`, `import.cover`, `import.tag_remove`, `import.tag_remove_unknown`, `import.replacements`):
+Administration, Downloads, Import (admin; stored as `import.mode_torrent`, `import.mode_usenet`, `import.template`, `import.remove_from_client`, `import.cover`, `import.tag_remove`, `import.tag_remove_unknown`, `import.replacements`):
 
 | Mode | What happens | Default for |
 |------|--------------|-------------|
@@ -406,7 +457,7 @@ When a move deleted its source before the crash, the import is finished from wha
 ### Review (admin)
 
 Wishes, section "Review imports" ("Import prüfen" in German, admins only) lists blocked imports: the reasons (`source_missing`, `no_audio`, `unreadable`, `offline`, `no_release`,
-`low_confidence`, `missing_tracks`, `extra_files`, `disc_mismatch`, `already_in_library`, `target_exists`, `template_conflict`, `write_failed`),
+`low_confidence`, `missing_tracks`, `extra_files`, `disc_mismatch`, `fewer_tracks`, `already_in_library`, `target_exists`, `template_conflict`, `write_failed`),
 the releases that were compared with their confidence and a track list: MusicBrainz track and length next to the matched file and its length. Buttons:
 **Import with this release** (imports what fits: tracks without a file stay empty, files without a track are left out; the library check still applies),
 **Check again** (from scratch, for example after fixing the path mapping) and **Discard** (blocklists the release, deletes it from the client with its files, the album is searched again).
@@ -417,7 +468,7 @@ Members see "Wird importiert" and then "In der Bibliothek" on their wishes, noth
 | Endpoint | |
 |----------|-|
 | `GET`/`PUT /api/settings/import` | `{modeTorrent, modeUsenet, template, removeFromClient, cover}` plus `library: {path, status: ok\|not_found\|not_writable\|not_set}` |
-| `POST /api/settings/import/preview` | `{template}` gives `{ok, error?, single, multi}`, example paths |
+| `POST /api/settings/import/preview` | `{template}` gives `{ok, error?, single, multi, many, special, reissue}`, example paths |
 | `GET /api/imports` | Blocked imports with `report: {reasons, files, candidates: [{mbid, confidence, rows ...}]}` |
 | `POST /api/downloads/{id}/import` | `{releaseMbid}`: import with this release |
 | `POST /api/downloads/{id}/recheck`, `.../discard` | See above; 409 `not_blocked` when no decision is pending |
@@ -426,7 +477,7 @@ Members see "Wird importiert" and then "In der Bibliothek" on their wishes, noth
 
 Migration `0017_radar.sql`. The job `Service.RunReleases` (started from `cmd/fjolka`) checks the monitored artists
 one at a time. An artist is due when `last_checked_at` is empty (a new artist, right away) or older than the interval
-(Settings, Downloads, "New releases and upgrades": 6, 12, 24 (default), 72 or 168 hours). Between two artists it
+(Administration, Downloads, "New releases and upgrades": 6, 12, 24 (default), 72 or 168 hours). Between two artists it
 pauses 10 seconds on top of the MusicBrainz rate limit of 1 request per second, so a long list is spread out. A failed
 check (MusicBrainz down) leaves the artist alone for an hour. With lookups off (`FJOLKA_METADATA_ONLINE=false`) nothing is checked.
 
@@ -446,6 +497,37 @@ With `monitor_new` off the events are only recorded for the radar. The Requests 
 Besides the monitored artists the job keeps the discography of **artists people listen to** (played, not skipped, in the last year, or liked) up to date, one per round,
 once a week each, because the release radar reads them. Artists that are only in the library, without plays, show up on the radar when their discography is cached for other reasons (an artist page, the "Missing" section).
 
+### Older albums of monitored artists
+
+Migration `0027_monitor_past.sql`. Monitoring can include the back catalogue: `past` on an artist request (copied to
+`monitored_artists.monitor_past` on approval), or `monitorPast` on `PATCH /api/monitored/{mbid}` (admins).
+
+**Approval.** As for any request, with one exception: a member with a weekly quota who asks with `past` always waits for an
+admin, even when their approval rule is `never`, because one wish would otherwise buy a whole discography around the quota.
+
+**Queueing** happens in the release check, in the same transaction as the detection of new releases. An artist with
+`monitor_past` and empty `past_loaded_at` is due right away, before artists whose last check is merely old (not within an
+hour of a failed check). The albums become `wanted_albums` with `source = 'catalog'` and `requested_by` the person who added
+the artist, without a request and without using anybody's quota:
+
+- Albums without a secondary type, and EPs only when "Search new EPs automatically too" (`releases.auto_eps`) is on at that moment. They need a date and must be out; upcoming releases are left to the new release path. Turning the EP setting on later does not fetch older EPs that were skipped; switch `monitorPast` off and on again for that.
+- Albums in the library are skipped, by release group ID and, for library albums of the artist without one, by title. Albums already wanted are left as they are.
+- The first time all of them are queued. Later checks only add groups MusicBrainz didn't list before and that aren't new releases, which are late additions of old records. An album removed from the wanted list is therefore not added again.
+
+**Switching off** (`monitorPast: false`) and removing the artist from monitoring take the albums off the wanted list that
+nothing has happened to yet: `source = 'catalog'`, not an upgrade, status `wanted`, `searching` or `failed`, and no approved
+album wish for them. Running downloads and imported albums stay. An album that also credits another monitored artist with
+`monitor_past` is not removed but handed over to that artist (`artist_mbid`, and `requested_by` the person who added them),
+so switching that one off removes it. Switching on again queues the whole back catalogue anew.
+
+**Single wishes take over.** When an album wish is approved (or a playlist import asks for the album) while it waits as a
+`catalog` album that is not imported yet, the row becomes that wish (`source` `request` or `playlist`, `requested_by` the
+person): it is searched like any wish, they see it arrive, and removing the wish treats it as their own.
+
+**Search order.** `catalog` albums are searched only when no other wanted album is due, so a large discography doesn't hold
+up somebody's single wish. They show up under "Neu in deiner Bibliothek" for the person who added the artist, but don't count
+as new music for the mixes.
+
 ## Upgrades
 
 A profile with **"Look for upgrades"** (`quality_profiles.upgrade`, off by default) makes albums of the library below its cutoff (or, with no cutoff, below its best format) eligible for a new search.
@@ -458,8 +540,15 @@ Who is looked at, once an hour (`queueUpgrades`, at most 3 started per round and
 2. Albums an admin marked: the **"Look for upgrade"** button on the album page (admins, `POST /api/albums/{id}/upgrade`). It works whatever the profile flag says, as long as the album is below the cutoff and has a MusicBrainz release group.
 3. With the setting **"Upgrades for the whole library"** (`upgrades.library`, off by default) albums that were in the library before Fjolka, judged by the default profile (which needs the flag too). Without the setting pre-existing albums are never touched unless an admin marks them.
 
-An upgrade is a wanted album with `upgrade = true`. The search works as for any wish, but only releases **better than what the library has** are taken. Fruitless searches back off for 1, 3 and then 7 days; after 4 of them (or after repeated failed
+An upgrade is a wanted album with `upgrade = true`. The search works as for any wish (postings too small for the album are refused and
+the library's edition words score, see Scoring), but only releases **better than what the library has** are taken. Fruitless searches back off for 1, 3 and then 7 days; after 4 of them (or after repeated failed
 downloads) the album goes back to `imported`, rests 30 days (`upgrade_retry_at`) and may be tried again.
+
+**An upgrade never loses tracks, and takes the same release when it can.** The MusicBrainz release of the library album
+(`albums.mbid`) is looked up first and wins when it fits; else, among equal fits, a release with as many tracks as the library
+is preferred, and one with fewer never beats one that keeps them all. A download with fewer files than the library has distinct
+tracks (by disc and track number, else title, so an MP3 and a FLAC of one track count once; all editions of the release group
+together) is refused with `fewer_tracks` (detail `14>12`), also for a release an admin chose.
 
 **Import of an upgrade** (the importer's "already in library" check is skipped for these downloads only):
 
@@ -502,7 +591,7 @@ Each entry has the cover, the reason, the button of the normal request flow and 
 
 ## Neu in deiner Bibliothek
 
-On the Requests page members see "Neu in deiner Bibliothek": their own wishes (and new releases that were wanted on their behalf) imported in the last 30 days that are in the library, newest first, with a link to the album. No push or email. Albums loaded automatically for the mixes (source `discovery`) appear there too, marked "automatisch geladen". Upgrades don't appear there.
+On the Requests page members see "Neu in deiner Bibliothek": their own wishes (and new releases and older albums of monitored artists that were wanted on their behalf) imported in the last 30 days that are in the library, newest first, with a link to the album. No push or email. Albums loaded automatically for the mixes (source `discovery`) appear there too, marked "automatisch geladen". Upgrades don't appear there.
 
 ## New API
 
@@ -511,8 +600,8 @@ On the Requests page members see "Neu in deiner Bibliothek": their own wishes (a
 | `GET /api/releases` | `{upcoming, recent}`: events of monitored artists with the album fields, `upcoming`, `autoWanted`, `detectedAt` |
 | `GET /api/discover/radar` | `{items: [album fields + reason, upcoming], online}` of the signed-in person |
 | `GET /api/discover/weekly` | `{items: [album fields + via], week, pending}` |
-| `GET /api/arrivals` | `{items}`: the person's wishes imported in the last 30 days, each with `source` (`request`, `new_release` or `discovery`) |
-| `GET`/`PUT /api/settings/releases` | Admin: `{checkHours: 6..168, autoEps, upgradeLibrary}` |
+| `GET /api/arrivals` | `{items}`: the person's wishes imported in the last 30 days, each with `source` (`request`, `new_release`, `catalog`, `discovery` or `playlist`) |
+| `GET`/`PUT /api/settings/releases` | Admin: `{checkHours: 6..168, autoEps, upgradeLibrary, parallelSearches: 1..10}` |
 | `GET`/`POST /api/albums/{id}/upgrade` | Admin: `{format, formatLabel, cutoff, possible, searching}`; POST marks the album (409 `not_below_cutoff`, `unknown_quality`, `no_mbid`, `already_wanted`) |
 | `PATCH /api/quality-profiles/{id}` | accepts `{"upgrade": bool}` |
 

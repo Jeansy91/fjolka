@@ -4,17 +4,19 @@
   // "+" makes one a real entry at its place, "×" drops it. Suggestions are never saved by themselves.
   import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
-  import { api, ApiError, type Playlist, type PlaylistImport, type Suggestion, type Track } from "../lib/api";
+  import { api, ApiError, type ImportGap, type Playlist, type PlaylistImport, type Suggestion, type Track } from "../lib/api";
   import { duration } from "../lib/format";
-  import { blendedEntries, blendEvery, interleave, playEntries, suggestionCount, type Entry, type Placed } from "../lib/playlists";
+  import { blendEvery, insertGaps, interleave, playBlended, playEntries, suggestionCount, type Entry, type Placed } from "../lib/playlists";
   import { importErrorText } from "../lib/playlistImport";
   import { reasonText } from "../lib/reasons";
   import { router } from "../lib/router.svelte";
   import { session } from "../lib/session.svelte";
+  import { requests } from "../lib/requests.svelte";
   import { toast } from "../lib/toast.svelte";
+  import GapRow from "../components/GapRow.svelte";
+  import GapSearchDialog from "../components/GapSearchDialog.svelte";
   import Icon from "../components/Icon.svelte";
-  import ImportMissing from "../components/ImportMissing.svelte";
-  import ImportSource from "../components/ImportSource.svelte";
+    import ImportSource from "../components/ImportSource.svelte";
   import MixCover from "../components/MixCover.svelte";
   import Modal from "../components/Modal.svelte";
   import PlaylistNameDialog from "../components/PlaylistNameDialog.svelte";
@@ -61,8 +63,11 @@
 
   // --- Import ------------------------------------------------------------------------------
 
+  // The tab is in the background: nothing is polled until it is back.
+  let visible = $state(typeof document === "undefined" || document.visibilityState === "visible");
+
   // Matching is going on: look often. Albums on their way: look now and then, a song may have arrived.
-  const pollMs = $derived(!imp ? 0 : imp.working ? 3000 : imp.counts.queued > 0 ? 30000 : 0);
+  const pollMs = $derived(!imp || !visible ? 0 : imp.working ? 3000 : imp.counts.queued > 0 ? 30000 : 0);
 
   $effect(() => {
     const every = pollMs;
@@ -70,6 +75,90 @@
     const timer = setInterval(refreshImport, every);
     return () => clearInterval(timer);
   });
+
+  // The songs of the source that are not here yet, shown in place. Only for an import that has a playlist.
+  const importId = $derived(imp?.playlistId ? imp.id : 0);
+  let gaps = $state<ImportGap[]>([]);
+  let wishing = $state(false);
+  /** The gap whose manual search is open. */
+  let searchGap = $state<ImportGap | null>(null);
+
+  // Soon again while the lookup or a download is going on, now and then while albums wait for their turn;
+  // missing, failed and not found rows stay as they are until the person does something.
+  const gapPollMs = $derived.by(() => {
+    if (!importId || !visible) return 0;
+    let ms = imp?.working ? 3000 : 0;
+    for (const g of gaps) {
+      if (g.state === "matching" || g.state === "downloading" || g.state === "importing") return 3000;
+      if (g.state === "wanted" || g.state === "searching" || g.state === "requested") ms = ms || 15000;
+    }
+    return ms;
+  });
+
+  $effect(() => {
+    const every = gapPollMs;
+    if (!every) return;
+    const timer = setInterval(refreshGaps, every);
+    return () => clearInterval(timer);
+  });
+
+  // Load the gaps when the import (or the playlist) changes; forget them when it goes away.
+  $effect(() => {
+    const iid = importId;
+    untrack(() => {
+      gaps = [];
+      if (iid) refreshGaps();
+    });
+  });
+
+  let gapsBusy = false;
+
+  async function refreshGaps() {
+    const iid = importId;
+    if (!iid || gapsBusy) return;
+    gapsBusy = true;
+    try {
+      const now = (await api.playlistImportGaps(iid)).items;
+      if (importId !== iid) return;
+      if (JSON.stringify(now) === JSON.stringify(gaps)) return;
+      // A gap that is gone is a song that arrived: fetch the songs first, so the row turns into a song without a blink.
+      const left = new Set(now.map((g) => g.position));
+      if (gaps.some((g) => !left.has(g.position))) await refreshTracks();
+      if (importId === iid) gaps = now;
+    } catch {
+      /* the next round tries again */
+    } finally {
+      gapsBusy = false;
+    }
+  }
+
+  function onvisibility() {
+    visible = document.visibilityState === "visible";
+    if (visible) {
+      refreshImport();
+      refreshGaps();
+    }
+  }
+
+  async function wish(g: ImportGap) {
+    const rg = g.releaseGroup;
+    if (!rg || wishing) return;
+    wishing = true;
+    try {
+      await requests.submit("album", rg.mbid, rg.title);
+      await refreshGaps();
+    } finally {
+      wishing = false;
+    }
+  }
+
+  /** After a manual choice: the row changed, and a matched song may be in the playlist soon. */
+  async function gapChosen() {
+    searchGap = null;
+    await refreshGaps();
+    await refreshTracks();
+    refreshImport();
+  }
 
   /** Songs and numbers again, without the loading state. */
   async function refreshTracks() {
@@ -200,7 +289,7 @@
     });
   });
 
-  const entries = $derived<Entry[]>(interleave(tracks, active ? placed : []));
+  const entries = $derived<Entry[]>(insertGaps(interleave(tracks, active ? placed : []), importId ? gaps : []));
 
   function dismiss(s: Suggestion) {
     dismissed.push(s.track.id);
@@ -302,14 +391,11 @@
   }
 
   function shuffle() {
-    playEntries(
-      blendedEntries(
-        tracks,
-        placed.map((p) => p.suggestion),
-        active ? every : 0,
-        true,
-      ),
-      0,
+    playBlended(
+      tracks,
+      placed.map((p) => p.suggestion),
+      active ? every : 0,
+      true,
       id,
     );
   }
@@ -344,6 +430,7 @@
 </script>
 
 <svelte:window onpointerdown={outside} />
+<svelte:document onvisibilitychange={onvisibility} />
 
 {#if status === "missing"}
   <div class="page gone">
@@ -387,7 +474,7 @@
             <div class="menu-root" bind:this={menuRoot} {onfocusout} onkeydown={(e) => e.key === "Escape" && (menuOpen = false)}>
               <button
                 type="button"
-                class="icon-btn"
+                class="icon-btn on-tint"
                 aria-label={m.playlist_menu()}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
@@ -513,16 +600,18 @@
       </div>
     </header>
 
-    {#if tracks.length === 0}
+    {#if tracks.length === 0 && gaps.length === 0}
       <section class="card empty">
         <h2>{m.playlist_empty_title()}</h2>
         <p class="muted">{m.playlist_empty_body()}</p>
       </section>
     {:else}
-      <VirtualList items={entries} key={(e, i) => (e.kind === "song" ? `s${e.index}:${e.track.id}` : `g${e.track.id}:${i}`)} tag="ol" frame="card" class="playlist-list">
+      <VirtualList items={entries} key={(e, i) => (e.kind === "song" ? `s${e.index}:${e.track.id}` : e.kind === "gap" ? `p${e.gap.position}` : `g${e.track.id}:${i}`)} tag="ol" frame="card" class="playlist-list">
         {#snippet item(e, i)}
           {#if e.kind === "song"}
             <TrackRow track={e.track} number={e.index + 1} onplay={() => play(i)} onremove={own ? () => removeAt(e.index) : undefined} />
+          {:else if e.kind === "gap"}
+            <GapRow gap={e.gap} busy={wishing} onwish={own ? () => wish(e.gap) : undefined} onsearch={own ? () => (searchGap = e.gap) : undefined} />
           {:else}
             {@const p = placed.find((q) => q.suggestion.track.id === e.track.id)}
             <SuggestionRow
@@ -537,8 +626,6 @@
         {/snippet}
       </VirtualList>
     {/if}
-
-    {#if imp}<ImportMissing {imp} />{/if}
   </div>
 
   {#if unlinking && imp}
@@ -572,6 +659,10 @@
   {/if}
 {:else}
   <div class="page" aria-busy="true"></div>
+{/if}
+
+{#if searchGap && importId}
+  <GapSearchDialog {importId} gap={searchGap} onclose={() => (searchGap = null)} onchosen={gapChosen} />
 {/if}
 
 <style>

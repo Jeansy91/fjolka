@@ -98,11 +98,11 @@
   </div>
   <div class="text">
     {#if album.library}
-      <a class="title" href={`/albums/${album.library.id}`}>{album.title}</a>
+      <a class="name" href={`/albums/${album.library.id}`}>{album.title}</a>
     {:else}
-      <span class="title" title={album.title}>{album.title}</span>
+      <span class="name" title={album.title}>{album.title}</span>
     {/if}
-    <span class="meta" title={meta}>
+    <span class="facts" title={meta}>
       {#if artistHref}<a class="artist" href={artistHref}>{artistName}</a>{rest ? " · " + rest : ""}{:else}{meta}{/if}
     </span>
   </div>
@@ -260,22 +260,22 @@
     gap: 1px;
     min-width: 0;
   }
-  .title {
+  .name {
     font-size: 15px;
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  a.title:hover {
+  a.name:hover {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
-  .meta a:hover {
+  .facts a:hover {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
-  .meta {
+  .facts {
     font-size: 14px;
     color: var(--fj-muted);
     overflow: hidden;

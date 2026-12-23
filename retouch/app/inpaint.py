@@ -2,7 +2,7 @@
 
 The model works on 512x512 only. To keep sharpness we never shrink the whole
 cover: a square context window around the mask is cut at native resolution
-(padded to 512 when smaller, scaled down only when larger), and only the
+(scaled up to 512 when smaller, down only when larger), and only the
 masked pixels are pasted back into the untouched original.
 """
 
@@ -13,6 +13,8 @@ import math
 import cv2
 import numpy as np
 
+from . import lines, patch, postfx
+
 MODEL_SIZE = 512
 CONTEXT_FACTOR = 2.4  # context window side relative to the mask size
 SNAP_MAX = 45.0  # RGB distance below which a fill pixel may be pulled onto a palette colour
@@ -22,6 +24,9 @@ DILATE_FRAC = 0.05
 GROW_STEP = 7  # px added on a side with logo remnants (must clear the 3 px feather ramp)
 MAX_RETRIES = 2
 FEATHER = 3  # alpha ramp length in px, inside the mask only
+
+
+METHODS = ("lama", "patch")
 
 
 class BadBox(ValueError):
@@ -194,24 +199,35 @@ def _smooth_fix(rgb: np.ndarray, filled: np.ndarray, mask, off, side: int) -> np
     return out
 
 
+def _to_model_size(crop: np.ndarray, cm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Resize a square crop and its mask to the model size (down with AREA, up with CUBIC).
+
+    Small windows are scaled up instead of padded. Padding (reflect) puts a mirrored copy of the
+    logo next to the hole and LaMa copies it back as a ghost; edge padding leaves vertical streaks.
+    """
+    side = crop.shape[0]
+    interp = cv2.INTER_AREA if side > MODEL_SIZE else cv2.INTER_CUBIC
+    small = np.clip(cv2.resize(crop, (MODEL_SIZE, MODEL_SIZE), interpolation=interp), 0, 255).astype(np.uint8)
+    sm = cv2.resize(cm, (MODEL_SIZE, MODEL_SIZE), interpolation=cv2.INTER_NEAREST)
+    # Make sure the resized mask still covers the whole logo.
+    return small, cv2.dilate(sm, np.ones((3, 3), np.uint8))
+
+
 def _fill_window(engine, crop: np.ndarray, cm: np.ndarray) -> np.ndarray:
     """Run LaMa on a square crop (uint8 HxWx3) with mask `cm` (0/1). Returns float32 crop-sized fill."""
     side = crop.shape[0]
-    if side > MODEL_SIZE:
-        small = cv2.resize(crop, (MODEL_SIZE, MODEL_SIZE), interpolation=cv2.INTER_AREA)
-        sm = cv2.resize(cm, (MODEL_SIZE, MODEL_SIZE), interpolation=cv2.INTER_NEAREST)
-        # Make sure the downscaled mask still covers the whole logo.
-        sm = cv2.dilate(sm, np.ones((3, 3), np.uint8))
+    if side == MODEL_SIZE:
+        small, sm = crop, cm
     else:
-        pad = MODEL_SIZE - side
-        small = np.pad(crop, ((0, pad), (0, pad), (0, 0)), mode="reflect")
-        sm = np.pad(cm, ((0, pad), (0, pad)), mode="constant")
+        small, sm = _to_model_size(crop, cm)
     inp = np.ascontiguousarray(small.transpose(2, 0, 1)[None].astype(np.float32) / 255.0)
     out = engine.run(inp, sm[None, None].astype(np.float32))[0]
     out = np.clip(out.transpose(1, 2, 0), 0, 255)
+    if side == MODEL_SIZE:
+        return out
     if side > MODEL_SIZE:
         return _unsharp(cv2.resize(out, (side, side), interpolation=cv2.INTER_LANCZOS4))
-    return out[:side, :side]
+    return cv2.resize(out, (side, side), interpolation=cv2.INTER_AREA)
 
 
 def _remnant_sides(rgb: np.ndarray, mask) -> list[str]:
@@ -254,13 +270,15 @@ def _grow(mask, sides: list[str], W: int, H: int):
     )
 
 
-def inpaint(engine, rgb: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
+def inpaint(engine, rgb: np.ndarray, box: tuple[int, int, int, int], detail: bool = True, method: str = "lama") -> np.ndarray:
     """Remove the content inside `box` (x, y, w, h) from an HxWx3 uint8 image.
 
     If part of the logo survives right outside the mask (the box was a bit tight), the
     mask is grown on that side and the fill is redone, at most MAX_RETRIES times.
     """
     H, W = rgb.shape[:2]
+    if method not in METHODS:
+        raise BadBox(f"unknown method {method!r}")
     validate_box(box, W, H)
     if min(H, W) < 16:
         raise BadBox("image is too small")
@@ -270,10 +288,10 @@ def inpaint(engine, rgb: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarr
         if not sides:
             break
         mask = _grow(mask, sides, W, H)
-    return _inpaint_mask(engine, rgb, mask)
+    return _inpaint_mask(engine, rgb, mask, detail, method)
 
 
-def _inpaint_mask(engine, rgb: np.ndarray, mask) -> np.ndarray:
+def _inpaint_mask(engine, rgb: np.ndarray, mask, detail: bool = True, method: str = "lama") -> np.ndarray:
     H, W = rgb.shape[:2]
     mx0, my0, mx1, my1 = mask
     wx, wy, side = _window(mask, W, H)
@@ -283,9 +301,18 @@ def _inpaint_mask(engine, rgb: np.ndarray, mask) -> np.ndarray:
     cm = np.zeros((side, side), np.uint8)
     cm[ry0:ry1, rx0:rx1] = 1
 
-    # LaMa never sees the logo: the ONNX graph multiplies the image by (1 - mask) itself.
-    filled = _fill_window(engine, crop, cm)
-    filled = _fix_tone(rgb, filled, mask, (wx, wy), side)
+    if method == "patch":
+        # Real pixels copied from around the mask: no model, no sharpening needed.
+        pf, (px, py) = patch.fill(rgb, mask)
+        filled = crop.astype(np.float32)
+        filled[ry0:ry1, rx0:rx1] = pf[my0 - py : my1 - py, mx0 - px : mx1 - px]
+    else:
+        # LaMa never sees the logo: the ONNX graph multiplies the image by (1 - mask) itself.
+        filled = _fill_window(engine, crop, cm)
+        filled = _fix_tone(rgb, filled, mask, (wx, wy), side)
+        if detail:
+            filled = lines.enforce(filled, rgb, mask, (wx, wy), lines.detect(rgb, mask))
+            filled = postfx.match_detail(filled, rgb, mask, (wx, wy))
 
     region = np.clip(filled[ry0:ry1, rx0:rx1], 0, 255)
     alpha = _feather_alpha(mask, W, H)[..., None]

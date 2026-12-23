@@ -16,7 +16,7 @@
   import TrackMenu from "../components/TrackMenu.svelte";
   import LikeButton from "../components/LikeButton.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
-  import MusicBrainzLink from "../components/MusicBrainzLink.svelte";
+  import InfoDialog from "../components/InfoDialog.svelte";
   import NotFound from "./NotFound.svelte";
 
   let { id }: { id: number } = $props();
@@ -25,6 +25,7 @@
   let status = $state<"loading" | "ok" | "missing" | "error">("loading");
   let picking = $state(false);
   let retouching = $state(false);
+  let showInfo = $state(false);
 
   // Only admins can retouch; ask once whether the optional service is there.
   $effect(() => {
@@ -43,17 +44,28 @@
       .catch(() => {});
     return () => ctrl.abort();
   });
+  const upgradeSearching = $derived(!upgrade?.possible && !!upgrade?.searching);
+  // Album with a request in flight, against double clicks.
+  let asking: number | null = null;
   async function askUpgrade() {
-    if (!album) return;
+    if (!album || !upgrade?.possible || asking === album.id) return;
+    const albumId = album.id;
+    asking = albumId;
     try {
-      await api.requestUpgrade(album.id);
+      await api.requestUpgrade(albumId);
       toast.show(m.album_upgrade_started());
-      upgrade = await api.albumUpgrade(album.id);
+      // Another album may be on screen by now; leave its state alone.
+      if (album?.id === albumId && upgrade) upgrade = { ...upgrade, possible: false, searching: true };
+      // The request went through, so a failed refresh is not an error.
+      const fresh = await api.albumUpgrade(albumId).catch(() => null);
+      if (fresh && album?.id === albumId) upgrade = fresh;
     } catch (e) {
       const code = e instanceof ApiError ? e.code : "";
       toast.show(
         code === "not_below_cutoff" ? m.album_upgrade_not_below() : code === "unknown_quality" ? m.album_upgrade_unknown() : code === "no_mbid" ? m.album_upgrade_no_mbid() : m.error_generic(),
       );
+    } finally {
+      if (asking === albumId) asking = null;
     }
   }
 
@@ -168,6 +180,41 @@
   function toggleDisc(no: number) {
     openDiscs = openDiscs.includes(no) ? openDiscs.filter((n) => n !== no) : [...openDiscs, no];
   }
+  // One line per format, with the bitrate (kbit/s) or its range where known.
+  const formats = $derived.by(() => {
+    const rates = new Map<string, number[]>();
+    for (const t of album?.tracks ?? []) {
+      const name = t.format.toUpperCase();
+      const list = rates.get(name) ?? [];
+      if (t.bitrate) list.push(t.bitrate);
+      rates.set(name, list);
+    }
+    return [...rates].map(([name, list]) => {
+      if (!list.length) return name;
+      const min = Math.min(...list);
+      const max = Math.max(...list);
+      return `${name}, ${min === max ? min : `${min}–${max}`} kbit/s`;
+    });
+  });
+
+  const infoRows = $derived(
+    album
+      ? [
+          { label: m.info_artist(), value: album.artist.name },
+          { label: m.info_year(), value: album.year ? String(album.year) : "" },
+          { label: m.info_genre(), value: album.genre ?? "" },
+          { label: m.info_songs(), value: String(album.trackCount) },
+          { label: m.info_discs(), value: groups.length > 1 ? String(groups.length) : "" },
+          { label: m.info_duration(), value: duration(album.durationMs) },
+          { label: m.info_format(), value: formats.join("\n") },
+        ]
+      : [],
+  );
+  const infoLinks = $derived([
+    ...(album?.mbid ? [{ label: m.info_mb_release(), href: `https://musicbrainz.org/release/${album.mbid}` }] : []),
+    ...(album?.releaseGroupMbid ? [{ label: m.info_mb_release_group(), href: `https://musicbrainz.org/release-group/${album.releaseGroupMbid}` }] : []),
+  ]);
+
   // Starts at the disc's first track and continues with the following discs.
   function playDisc(start: number) {
     if (album) player.playTracks(album.tracks, start, `album:${album.id}`);
@@ -215,7 +262,6 @@
           {#if album.year}<span class="muted"> · {album.year}</span>{/if}
           {#if album.genre}<span class="muted"> · {album.genre}</span>{/if}
           <span class="muted num"> · {m.track_count({ count: String(album.trackCount) })} · {duration(album.durationMs)}</span>
-          {#if album.mbid}<span class="muted"> ·&nbsp;</span><MusicBrainzLink kind="release" mbid={album.mbid} name={album.title} />{/if}
         </p>
         {#if upgrade?.clean}
           <span class="edition" title={m.album_upgrade_clean()}><StatusChip tone="info" label={upgrade.searching ? m.album_clean_chip_searching() : m.album_clean_chip()} /></span>
@@ -225,12 +271,21 @@
             <Icon name="play" size={16} />
             {m.play_all()}
           </button>
-          {#if upgrade?.possible}
-            <button type="button" class="btn btn-secondary" title={m.album_upgrade_state({ format: upgrade.formatLabel, cutoff: upgrade.cutoff })} onclick={askUpgrade}>{m.album_upgrade_button()}</button>
-          {:else if upgrade?.searching}
-            <span class="muted small" role="status">{m.album_upgrade_searching()}</span>
+          {#if upgrade?.possible || upgrade?.searching}
+            <!-- One element for both states, so size and keyboard focus stay. Both labels share a cell; the wider one sets the width. -->
+            <button
+              type="button"
+              class="btn btn-secondary upgrade"
+              class:searching={upgradeSearching}
+              aria-disabled={upgradeSearching ? "true" : undefined}
+              title={upgradeSearching ? m.album_upgrade_searching() : m.album_upgrade_state({ format: upgrade.formatLabel, cutoff: upgrade.cutoff })}
+              onclick={askUpgrade}
+            >
+              <span class="up-label" class:off={upgradeSearching} aria-hidden={upgradeSearching ? "true" : undefined}>{m.album_upgrade_button()}</span>
+              <span class="up-label" class:off={!upgradeSearching} aria-hidden={upgradeSearching ? undefined : "true"}><span class="pulse" aria-hidden="true"></span>{m.album_upgrade_active()}</span>
+            </button>
           {/if}
-          <TrackMenu tracks={album.tracks} label={album.title} />
+          <TrackMenu tracks={album.tracks} label={album.title} oninfo={() => (showInfo = true)} />
         </div>
       </div>
     </header>
@@ -305,6 +360,10 @@
       </section>
     {/if}
   </div>
+{/if}
+
+{#if showInfo && album}
+  <InfoDialog title={m.album_info()} subtitle={album.title} rows={infoRows} links={infoLinks} unmatched={m.info_mb_album_unmatched()} onclose={() => (showInfo = false)} />
 {/if}
 
 {#if picking && album}
@@ -451,6 +510,66 @@
     display: flex;
     align-items: center;
     gap: 8px;
+  }
+  .upgrade {
+    display: inline-grid;
+    place-items: center;
+  }
+  .up-label {
+    grid-area: 1 / 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .up-label.off {
+    visibility: hidden;
+  }
+  /* The border stays, only transparent: same size, and the fill covers the whole pill. */
+  .upgrade.searching {
+    background: var(--fj-tint);
+    background-clip: border-box;
+    border-color: transparent;
+    cursor: default;
+  }
+  .pulse {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .searching .pulse {
+    animation: pulse 1.8s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    50% {
+      opacity: 0.25;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .searching .pulse {
+      animation: none;
+    }
+  }
+  /* Phones: play, upgrade and the menu fit in one line. */
+  @media (max-width: 440px) {
+    .album-head .actions .btn {
+      padding: 0 12px;
+    }
+  }
+  @media (max-width: 385px) {
+    .album-head .actions .btn {
+      font-size: 14px;
+    }
+    .actions {
+      gap: 6px;
+    }
+    .up-label {
+      gap: 4px;
+    }
+    .pulse {
+      width: 6px;
+      height: 6px;
+    }
   }
   .tracks {
     list-style: none;
@@ -629,6 +748,10 @@
       flex-direction: column;
       align-items: flex-start;
       gap: 20px;
+    }
+    /* Room for play, upgrade and the menu in one line. */
+    .actions .btn {
+      padding: 0 15px;
     }
     .fmt {
       display: none;

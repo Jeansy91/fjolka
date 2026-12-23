@@ -61,6 +61,9 @@ type User struct {
 	// PlaylistBlend is how many suggestions get mixed into playlists, 0 (off)
 	// to 3 (many).
 	PlaylistBlend int `json:"playlistBlend"`
+	// AvatarRev is 0 without a profile picture, else a value that changes
+	// with every upload.
+	AvatarRev int64 `json:"avatarRev"`
 }
 
 func (u User) IsAdmin() bool { return u.Role == RoleAdmin }
@@ -144,11 +147,11 @@ func cleanDisplayName(display, fallback string) string {
 	return display
 }
 
-const userCols = `id, username, display_name, role, created_at, last_login_at, discovery_range, discovery_fetch, playlist_blend`
+const userCols = `id, username, display_name, role, created_at, last_login_at, discovery_range, discovery_fetch, playlist_blend, avatar_rev`
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.DiscoveryFetch, &u.PlaylistBlend)
+	err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.DiscoveryFetch, &u.PlaylistBlend, &u.AvatarRev)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -310,7 +313,7 @@ func (s *Service) Login(ctx context.Context, username, password, clientIP, userA
 	var u User
 	var hash string
 	err := s.pool.QueryRow(ctx, `SELECT `+userCols+`, password_hash FROM users WHERE username_key = $1`, key).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.DiscoveryFetch, &u.PlaylistBlend, &hash)
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.DiscoveryFetch, &u.PlaylistBlend, &u.AvatarRev, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Spend the same time as a real check so usernames can't be probed by timing.
 		_, _ = CheckPasswordContext(ctx, dummyHash, password)
@@ -384,10 +387,10 @@ func (s *Service) Authenticate(ctx context.Context, token string) (u User, refre
 
 	var expires time.Time
 	err = s.pool.QueryRow(ctx, `
-		SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.last_login_at, u.discovery_range, u.discovery_fetch, u.playlist_blend, s.expires_at
+		SELECT u.id, u.username, u.display_name, u.role, u.created_at, u.last_login_at, u.discovery_range, u.discovery_fetch, u.playlist_blend, u.avatar_rev, s.expires_at
 		  FROM sessions s JOIN users u ON u.id = s.user_id
 		 WHERE s.token_hash = $1 AND s.expires_at > now()`, th[:]).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.DiscoveryFetch, &u.PlaylistBlend, &expires)
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.DiscoveryFetch, &u.PlaylistBlend, &u.AvatarRev, &expires)
 	if errors.Is(err, pgx.ErrNoRows) {
 		s.mu.Lock()
 		delete(s.cache, th)
@@ -412,6 +415,16 @@ func (s *Service) Authenticate(ctx context.Context, token string) (u User, refre
 	s.cache[th] = cachedSession{user: u, checked: time.Now()}
 	s.mu.Unlock()
 	return u, refreshed, nil
+}
+
+// SessionAlive reports whether the session of a token still exists. It asks
+// the database, not the cache, and does not extend the session, so long-lived
+// responses can check it without taking away the renewal of the cookie.
+func (s *Service) SessionAlive(ctx context.Context, token string) (bool, error) {
+	th := hashToken(token)
+	var alive bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = $1 AND expires_at > now())`, th[:]).Scan(&alive)
+	return alive, err
 }
 
 func (s *Service) Logout(ctx context.Context, token string) error {

@@ -1,10 +1,22 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
+  import { devices } from "../lib/devices.svelte";
+  import { player } from "../lib/player.svelte";
   import { session } from "../lib/session.svelte";
+  import Icon from "./Icon.svelte";
+  import UserAvatar from "./UserAvatar.svelte";
 
   let open = $state(false);
   const user = $derived(session.user);
-  const initial = $derived((user?.displayName || user?.username || "?").charAt(0).toUpperCase());
+
+  async function logout() {
+    open = false;
+    // First the devices (they need the session and what plays), then stop.
+    const left = devices.signOut();
+    player.signOut();
+    await left;
+    await session.logout();
+  }
 
   function onFocusOut(e: FocusEvent) {
     const next = e.relatedTarget as Node | null;
@@ -21,16 +33,22 @@
     aria-haspopup="menu"
     aria-expanded={open}
     title={user?.displayName}
-    onclick={() => (open = !open)}>{initial}</button
+    onclick={() => (open = !open)}
   >
+    {#if user}<UserAvatar {user} />{/if}
+  </button>
   {#if open && user}
     <div class="menu card" role="menu">
       <div class="who">
         <strong>{user.displayName}</strong>
         <span class="muted">{user.username} · {user.role === "admin" ? m.role_admin() : m.role_user()}</span>
       </div>
-      <a role="menuitem" href="/settings" onclick={() => (open = false)}>{m.settings()}</a>
-      <button role="menuitem" type="button" onclick={() => session.logout()}>{m.logout()}</button>
+      <a role="menuitem" href="/settings" onclick={() => (open = false)}><Icon name="gear" />{m.settings()}</a>
+      {#if session.isAdmin}
+        <a role="menuitem" href="/admin" onclick={() => (open = false)}><Icon name="shield" />{m.admin_title()}</a>
+      {/if}
+      <div class="separator" role="separator"></div>
+      <button role="menuitem" type="button" onclick={logout}><Icon name="logout" />{m.logout()}</button>
     </div>
   {/if}
 </div>
@@ -39,10 +57,14 @@
   .profile {
     position: relative;
   }
-  .avatar {
-    background: var(--fj-alt-tint);
+  .icon-btn.avatar {
+    padding: 0;
+    border-radius: 50%;
+    background: transparent;
     box-shadow: none;
-    font-weight: 700;
+  }
+  .avatar:hover :global(span) {
+    filter: brightness(0.95);
   }
   .menu {
     position: absolute;
@@ -69,6 +91,7 @@
   button {
     display: flex;
     align-items: center;
+    gap: 12px;
     height: 44px;
     padding: 0 12px;
     border: 0;
@@ -76,6 +99,11 @@
     background: transparent;
     font-size: 15px;
     text-align: left;
+  }
+  .separator {
+    height: 1px;
+    margin: 6px 12px;
+    background: var(--fj-line);
   }
   a:hover,
   button:hover,

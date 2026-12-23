@@ -29,9 +29,10 @@ The screenshots show a made-up demo library.
 - Streaming with on-the-fly transcoding (Opus/AAC, up to 320 kbit/s)
 - Multi-user accounts with likes, listening history and an editable queue
 - Synced lyrics from `.lrc` files, embedded tags or LRCLIB
-- MusicBrainz matching, with a preference for clean cover art and an optional retouch
-  of the "Parental Advisory" logo
+- MusicBrainz matching, with a preference for cover art without the "Parental Advisory"
+  logo and an optional retouch of it
 - Artist biographies and photos from Wikipedia
+- `artist.nfo` and artist images in your artist folders, shared with Jellyfin and Kodi (see [docs/artist-files.md](docs/artist-files.md))
 - Similarity graph from ListenBrainz, Last.fm and your own listening
 - Song and artist radio, daily mixes and a discovery mix, with a reason for every song
 - Theme playlists: name a theme ("Metal", "Kinderlieder") and get a dynamic playlist shaped by your likes and plays, plus ready-made genre playlists
@@ -44,6 +45,7 @@ The screenshots show a made-up demo library.
 - Library cleanup (names, tags, covers, orphaned lyrics) and a cover check
 - Subsonic/OpenSubsonic API with per-app passwords
 - Play on Chromecast and AirPlay devices (see [docs/casting.md](docs/casting.md))
+- See what plays on your other devices, continue there or here, and control them from any of your browsers
 - German and English interface, three themes in light and dark
 - Images for amd64 and arm64, including Raspberry Pi 5
 
@@ -61,7 +63,7 @@ You need Docker with Compose. Create a folder with these two files.
 ```yaml
 services:
   fjolka:
-    image: ghcr.io/jeansy91/fjolka:0.2
+    image: ghcr.io/jeansy91/fjolka:0.3
     restart: unless-stopped
     depends_on:
       postgres:
@@ -114,6 +116,53 @@ version is below 1.0, so read the [changelog](CHANGELOG.md) before moving to a n
 To build from source instead, clone the repository, copy `.env.example` to `.env`, set
 `MUSIC_DIR` and run `docker compose up -d --build`. Its `compose.yaml` uses `build: .`.
 Configuration options are listed in [docs/development.md](docs/development.md#configuration).
+
+## Optional: cover retouch
+
+Many explicit albums carry the "Parental Advisory" logo on the cover. Fjolka first looks for
+a cover without it; where none exists, the optional retouch service can paint the logo out.
+It suggests a result per album, you compare before and after, and nothing changes without
+your confirmation. The original cover is always kept.
+
+The service is a separate image, `ghcr.io/jeansy91/fjolka-retouch`, for amd64 and arm64
+(Raspberry Pi 5 included). It runs on the CPU, needs no GPU and about 1 GB of memory. To
+enable it, add the service and a volume to the quick-start `compose.yaml` above, and tell
+Fjolka where to find it:
+
+```yaml
+services:
+  fjolka:
+    # ... as above, plus:
+    environment:
+      FJOLKA_RETOUCH_URL: http://retouch:8091
+
+  retouch:
+    image: ghcr.io/jeansy91/fjolka-retouch:latest
+    restart: unless-stopped
+    volumes:
+      - retouch-models:/models
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 3g
+
+volumes:
+  retouch-models:
+```
+
+Then run `docker compose up -d`. The first start downloads the model (about 200 MB). When
+Administration, Library, Parental Advisory logos shows "ready", press "Check library". Fjolka has the same
+steps as a guide in that card. Do not publish the service's port: it has no authentication.
+
+With the `compose.yaml` of this repository the service is already defined in the profile
+`retouch`: set `FJOLKA_RETOUCH_URL=http://retouch:8091` in `.env` and run
+`docker compose --profile retouch up -d`. Tags: `latest` (newest release), `edge` (`main`)
+or a version such as `0.4`, chosen with `FJOLKA_RETOUCH_TAG`. Details, limits and speed are in
+[docs/retouch.md](docs/retouch.md).
 
 ## Exposing Fjolka
 
@@ -172,6 +221,7 @@ Details are in the [configuration table](docs/development.md#configuration).
 - [Requests, downloads and import](docs/acquisition.md)
 - [Cover check](docs/covercheck.md)
 - [Library cleanup](docs/library-cleanup.md)
+- [Artist files (artist.nfo and images)](docs/artist-files.md)
 - [Changelog](CHANGELOG.md)
 
 Documentation is written in English.

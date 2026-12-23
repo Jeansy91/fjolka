@@ -18,14 +18,15 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// DefaultTemplate names files like "Radiohead/OK Computer (1997)/01 Airbag.flac";
+// DefaultTemplate names files like "Radiohead/OK Computer (1997)/01 Airbag.flac",
+// with the year the album first came out (a 2016 reissue is filed under 1997);
 // of several discs "2-03 Title.flac" (and "02-03 Title.flac" of more than nine),
 // the way the owner's Picard script "Komplette Alben" does.
 //
 // The artist folder uses {albumartist_current}: the artist's present name at
 // MusicBrainz (an artist that was renamed keeps one folder), while the tags keep
 // the name credited on the release. {albumartist} is the credited name.
-const DefaultTemplate = "{albumartist_current}/{album} ({year})/{disc-}{track:02} {title}.{ext}"
+const DefaultTemplate = "{albumartist_current}/{album} ({original_year})/{disc-}{track:02} {title}.{ext}"
 
 // Limits of names, in bytes. File systems allow 255 bytes per name;
 // the shorter limits leave room for the folder of the library and keep the whole
@@ -45,10 +46,15 @@ type Data struct {
 	Artist             string
 	Album              string
 	// Year is 0 when unknown.
-	Year  int
-	Title string
-	Track int
-	Disc  int
+	Year int
+	// OriginalYear is the year of the first release of the album; 0 falls back to Year.
+	OriginalYear int
+	// BitDepth and SampleRate (in Hz) are measured from the file; 0 when unknown.
+	BitDepth   int
+	SampleRate int
+	Title      string
+	Track      int
+	Disc       int
 	// Discs is the number of discs of the release.
 	Discs int
 	// Ext is the extension without the dot.
@@ -71,9 +77,12 @@ type Template struct {
 
 // Placeholders lists the names a template may use.
 //
+// {bitdepth} and {samplerate} (in kHz) differ from file to file and are only
+// allowed in the file name.
+//
 // {disc-} is the disc number and a dash for a release of several discs and
 // nothing for one disc (two digits when the release has more than nine discs).
-var Placeholders = []string{"albumartist_current", "albumartist", "artist", "album", "year", "title", "track", "disc", "disc-", "ext"}
+var Placeholders = []string{"albumartist_current", "albumartist", "artist", "album", "year", "original_year", "bitdepth", "samplerate", "title", "track", "disc", "disc-", "ext"}
 
 func validName(n string) bool {
 	for _, p := range Placeholders {
@@ -158,6 +167,16 @@ func ParseTemplate(src string) (*Template, error) {
 	if !strings.Contains(fileName, "{track") && !strings.Contains(fileName, "{title") {
 		return nil, ErrTemplate("the file name needs {track} or {title}")
 	}
+	inFolder := false
+	for i := len(t.parts) - 1; i >= 0; i-- {
+		p := t.parts[i]
+		if p.name == "" && strings.Contains(p.lit, "/") {
+			inFolder = true
+		}
+		if inFolder && (p.name == "bitdepth" || p.name == "samplerate") {
+			return nil, ErrTemplate(fmt.Sprintf("{%s} is only allowed in the file name: it differs from file to file and would split an album into several folders (nur im Dateinamen erlaubt)", p.name))
+		}
+	}
 	for _, seg := range strings.Split(strings.ReplaceAll(src, "\\", "/"), "/") {
 		if strings.TrimSpace(seg) == "" || seg == ".." || seg == "." {
 			return nil, ErrTemplate("empty folder names and .. are not allowed")
@@ -174,7 +193,7 @@ func ParseTemplate(src string) (*Template, error) {
 
 func checkSpec(name, spec string) error {
 	switch name {
-	case "track", "disc", "year":
+	case "track", "disc", "year", "original_year":
 		if spec == "" || (spec == "?" && name == "disc") {
 			return nil
 		}
@@ -192,6 +211,9 @@ func checkSpec(name, spec string) error {
 
 // String returns the template as written.
 func (t *Template) String() string { return t.src }
+
+// Replacements returns the table of replacement characters of the template.
+func (t *Template) Replacements() Replacements { return t.repl }
 
 // With returns the template with another table of replacement characters.
 func (t *Template) With(r Replacements) *Template {
@@ -230,6 +252,22 @@ func (t *Template) Render(d Data) (string, error) {
 		case "year":
 			if d.Year > 0 {
 				b.WriteString(pad(d.Year, p.spec))
+			}
+		case "original_year":
+			y := d.OriginalYear
+			if y <= 0 {
+				y = d.Year
+			}
+			if y > 0 {
+				b.WriteString(pad(y, p.spec))
+			}
+		case "bitdepth":
+			if d.BitDepth > 0 {
+				b.WriteString(strconv.Itoa(d.BitDepth))
+			}
+		case "samplerate":
+			if d.SampleRate > 0 {
+				b.WriteString(strconv.FormatFloat(float64(d.SampleRate)/1000, 'f', -1, 64))
 			}
 		case "track":
 			if d.Track > 0 {

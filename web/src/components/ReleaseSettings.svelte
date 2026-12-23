@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings → Downloads → New releases and upgrades (admin).
+  // Administration → Downloads → New releases and upgrades (admin).
   import Select from "./Select.svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type ReleaseSettings } from "../lib/api";
@@ -9,6 +9,7 @@
   let hours = $state("24");
   let autoEps = $state(false);
   let upgradeLibrary = $state(false);
+  let parallel = $state("3");
   let busy = $state(false);
   let msg = $state("");
 
@@ -20,13 +21,16 @@
     ["168", () => m.rel_int_168()],
   ];
 
+  const parallelOptions = Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }));
+
   function apply(c: ReleaseSettings) {
     cfg = c;
     hours = String(c.checkHours);
     autoEps = c.autoEps;
     upgradeLibrary = c.upgradeLibrary;
+    parallel = String(c.parallelSearches);
   }
-  const dirty = $derived(!!cfg && (Number(hours) !== cfg.checkHours || autoEps !== cfg.autoEps || upgradeLibrary !== cfg.upgradeLibrary));
+  const dirty = $derived(!!cfg && (Number(hours) !== cfg.checkHours || autoEps !== cfg.autoEps || upgradeLibrary !== cfg.upgradeLibrary || Number(parallel) !== cfg.parallelSearches));
 
   $effect(() => {
     api.releaseSettings().then(apply).catch(() => (msg = m.error_generic()));
@@ -37,7 +41,7 @@
     busy = true;
     msg = "";
     try {
-      apply(await api.setReleaseSettings({ checkHours: Number(hours), autoEps, upgradeLibrary }));
+      apply(await api.setReleaseSettings({ checkHours: Number(hours), autoEps, upgradeLibrary, parallelSearches: Number(parallel) }));
       toast.show(m.saved());
     } catch (err) {
       msg = err instanceof ApiError && err.status === 400 ? m.dl_err_invalid({ message: err.message }) : m.error_generic();
@@ -56,6 +60,11 @@
     <label>
       <span>{m.rel_interval()}</span>
       <Select bind:value={hours} options={options.map(([value, label]) => ({ value, label: label() }))} label={m.rel_interval()} />
+    </label>
+    <label>
+      <span>{m.rel_parallel()}</span>
+      <Select bind:value={parallel} options={parallelOptions} label={m.rel_parallel()} />
+      <small class="muted">{m.rel_parallel_hint()}</small>
     </label>
     <label class="check">
       <input type="checkbox" bind:checked={autoEps} />

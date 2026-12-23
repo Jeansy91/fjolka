@@ -138,7 +138,7 @@ func TestJobCleanPreference(t *testing.T) {
 	noGroup := e.album(t, "No Group", "", "", "")
 	e.run(t)
 
-	// A clean edition exists: it replaces the local cover and is stored.
+	// A logo-free cover exists: it replaces the local cover and is stored.
 	for _, id := range []int64{withLocal, noLocal} {
 		a := e.art(t, id)
 		if a.source() != "caa" || a.Clean == nil || !*a.Clean || a.Path == nil || a.Release == nil || *a.Release != relClean || a.Rev != 1 || a.Manual {
@@ -148,11 +148,11 @@ func TestJobCleanPreference(t *testing.T) {
 			t.Errorf("album %d: stored file: %v", id, err)
 		}
 	}
-	// Nothing known to be clean: keep local.
+	// Nothing known to be logo-free: keep local.
 	if a := e.art(t, onlyLocal); a.source() != "local" || a.Path != nil || a.Clean != nil || !a.Checked || a.Rev != 0 {
 		t.Errorf("local kept: %+v", a)
 	}
-	// No local cover: the best online one, clean unknown.
+	// No local cover: the best online one, logo unknown.
 	if a := e.art(t, onlyOnline); a.source() != "caa" || a.Path == nil || a.Clean != nil {
 		t.Errorf("best online: %+v", a)
 	}
@@ -193,6 +193,41 @@ func TestJobCleanPreference(t *testing.T) {
 	st, _ = e.svc.Status(ctx)
 	if st.Processed != 1 {
 		t.Errorf("only the unknown one is due: %+v", st)
+	}
+}
+
+// An online cover the job chose earlier stays on the next look, instead of the
+// local one (which may carry the logo) coming back.
+func TestJobKeepsChosenCover(t *testing.T) {
+	e := newEnv(t, "")
+	ctx := context.Background()
+	id := e.album(t, "A", rgOnlyPlain, "", "")
+	e.run(t)
+	chosen := e.art(t, id)
+	if chosen.source() != "caa" || chosen.URL == nil || chosen.Clean != nil {
+		t.Fatalf("first look: %+v", chosen)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE albums SET cover_path = '/music/a/cover.jpg' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	e.age(t, id)
+	before := e.count("/release/")
+	e.run(t)
+	if a := e.art(t, id); e.count("/release/") == before || a.source() != "caa" || a.Rev != chosen.Rev || a.URL == nil || *a.URL != *chosen.URL {
+		t.Errorf("second look: %+v", a)
+	}
+	// Handing a manual pick back to the job decides afresh: the local cover.
+	if err := e.svc.ChooseLocal(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE albums SET art_url = $2 WHERE id = $1`, id, *chosen.URL); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Auto(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if a := e.art(t, id); a.source() != "local" {
+		t.Errorf("auto after a pick: %+v", a)
 	}
 }
 
@@ -417,7 +452,7 @@ func TestCandidatesList(t *testing.T) {
 			order = append(order, c.Disambiguation+"/"+c.Country)
 		}
 	}
-	want := []string{"clean/US", "local", "/GB", "fanart", "explicit/US"}
+	want := []string{"clean, no Parental Advisory/US", "local", "/GB", "fanart", "explicit, with Parental Advisory/US"}
 	if len(order) != len(want) {
 		t.Fatalf("order %v", order)
 	}
@@ -651,7 +686,7 @@ func TestSourceCandidates(t *testing.T) {
 	if l, err := e.svc.SourceCandidates(ctx, noRG, SourceApple); err != nil || !l.Available {
 		t.Errorf("apple needs no group: %+v %v", l, err)
 	}
-	if e.count("/") > n+maxAppleSearches {
+	if e.count("/") > n+maxAppleRequests {
 		t.Errorf("requests for unavailable sources: %d", e.count("/")-n)
 	}
 	e.svc.finder.Fanart = NewFanart(e.URL, "", "test")

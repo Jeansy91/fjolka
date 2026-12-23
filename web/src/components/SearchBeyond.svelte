@@ -1,15 +1,18 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, releaseCoverUrl, type AcqSearch, type AcqSongHit } from "../lib/api";
+  import { api, releaseCoverUrl, type AcqRequest, type AcqSearch, type AcqSongHit } from "../lib/api";
   import { duration } from "../lib/format";
+  import { matchesTitle } from "../lib/match";
   import { requests } from "../lib/requests.svelte";
   import { session } from "../lib/session.svelte";
   import { searchPath, type SearchType } from "../lib/router.svelte";
   import Cover from "./Cover.svelte";
+  import MonitorDialog from "./MonitorDialog.svelte";
   import NameTile from "./NameTile.svelte";
   import ReleaseCard from "./ReleaseCard.svelte";
   import StatusChip from "./StatusChip.svelte";
   import "./requests.css";
+  import { fitColumns } from "../lib/tiles";
 
   // What MusicBrainz knows for the search text and the library doesn't have:
   // artists, albums and songs, each with a way to wish for them. Without
@@ -44,6 +47,7 @@
   const online = $derived(requests.info?.online ?? true);
 
   let result = $state<AcqSearch | null>(null);
+  const apiType = { artists: "artists", albums: "albums", songs: "tracks" } as const;
   let loading = $state(false);
 
   $effect(() => {
@@ -57,7 +61,7 @@
     result = null;
     loading = true;
     api
-      .acqSearch(text, type === "all" ? 8 : 10, { songs: true, signal: ctrl.signal })
+      .acqSearch(text, type === "all" ? 8 : 10, type === "all" ? { songs: true, signal: ctrl.signal } : { type: apiType[type], signal: ctrl.signal })
       .then((r) => {
         result = r;
         loading = false;
@@ -77,19 +81,24 @@
   const foundSongs = $derived((result?.songs ?? []).filter((s) => s.libraryTrackId === null && s.album?.status !== "library"));
   // The overview is short: three artists, one row of albums, five songs.
   const overview = $derived(type === "all");
+  let rowWidth = $state(0);
+  const cols = $derived(Math.max(6, fitColumns(rowWidth)));
   const artists = $derived(type === "all" || type === "artists" ? (overview ? foundArtists.slice(0, 3) : foundArtists) : []);
-  const albums = $derived(type === "all" || type === "albums" ? (overview ? foundAlbums.slice(0, 6) : foundAlbums) : []);
+  const albums = $derived(type === "all" || type === "albums" ? (overview ? foundAlbums.slice(0, cols) : foundAlbums) : []);
   const songs = $derived(type === "all" || type === "songs" ? (overview ? foundSongs.slice(0, 5) : foundSongs) : []);
   const total = $derived(artists.length + albums.length + songs.length);
+
+  // The albums and songs chips only match titles, so "Show all" needs more
+  // title matches than the overview shows.
+  const titleMatches = (list: { title: string }[]) => list.filter((x) => matchesTitle(q, x.title)).length;
 
   $effect(() => {
     busy = !ready || loading;
     count = total;
   });
 
-  async function monitorArtist(hit: AcqSearch["artists"][number]) {
-    const req = await requests.submit("artist", hit.mbid, hit.name);
-    if (!req) return;
+  let asking = $state<AcqSearch["artists"][number] | null>(null);
+  function monitored(hit: AcqSearch["artists"][number], req: AcqRequest) {
     if (req.status === "approved") hit.monitored = true;
     else hit.requested = true;
   }
@@ -126,7 +135,7 @@
   <div class="req beyond" aria-busy={loading}>
     <header>
       <h2 class="beyond-title">{m.search_beyond_title()}</h2>
-      <p class="muted hint">{m.search_beyond_hint()}</p>
+      <p class="muted lead">{m.search_beyond_hint()}</p>
     </header>
 
     {#if loading}
@@ -156,7 +165,7 @@
                   {:else if hit.requested}
                     <StatusChip tone="wait" label={m.req_monitor_pending()} />
                   {:else}
-                    <button type="button" class="btn btn-quiet" onclick={() => monitorArtist(hit)}>{admin ? m.req_monitor() : m.req_monitor_request()}</button>
+                    <button type="button" class="btn btn-quiet" onclick={() => (asking = hit)}>{admin ? m.req_monitor() : m.req_monitor_request()}</button>
                   {/if}
                 </div>
               </li>
@@ -167,8 +176,8 @@
 
       {#if albums.length}
         <section>
-          {@render sub("albums", m.search_albums(), foundAlbums.length > albums.length)}
-          <div class={overview ? "tile-row" : "album-grid"}>
+          {@render sub("albums", m.search_albums(), titleMatches(foundAlbums) > albums.length)}
+          <div class={overview ? "tile-row" : "album-grid"} bind:clientWidth={rowWidth} style:--cols={cols}>
             {#each albums as album (album.mbid)}
               <ReleaseCard {album} showArtist {online} onchange={(s) => (album.status = s)} />
             {/each}
@@ -178,7 +187,7 @@
 
       {#if songs.length}
         <section>
-          {@render sub("songs", m.search_tracks(), foundSongs.length > songs.length)}
+          {@render sub("songs", m.search_tracks(), titleMatches(foundSongs) > songs.length)}
           <ul class="card rows">
             {#each songs as s (s.mbid)}
               {@const album = s.album}
@@ -219,6 +228,11 @@
   </div>
 {/if}
 
+{#if asking}
+  {@const hit = asking}
+  <MonitorDialog mbid={hit.mbid} name={hit.name} onclose={() => (asking = null)} ondone={(req) => monitored(hit, req)} />
+{/if}
+
 <style>
   .beyond {
     margin-top: 48px;
@@ -235,7 +249,7 @@
     font-weight: 600;
     letter-spacing: -0.01em;
   }
-  .hint {
+  .lead {
     margin: 0;
     font-size: 14px;
   }

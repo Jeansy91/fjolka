@@ -23,16 +23,27 @@
   import SearchView from "./views/SearchView.svelte";
   import NotFound from "./views/NotFound.svelte";
   import Settings from "./views/Settings.svelte";
+  import Admin from "./views/Admin.svelte";
   import Login from "./views/Login.svelte";
   import { session } from "./lib/session.svelte";
   import { player } from "./lib/player.svelte";
+  import { cast } from "./lib/cast.svelte";
+  import { devices } from "./lib/devices.svelte";
 
   const route = $derived(router.route);
 
   session.init();
-  // Signing out stops the music and forgets the queue.
+  // Without a session the music stops and the queue is forgotten. With one, the
+  // Cast receiver setting is read (it needs a session), and what played before a
+  // reload comes back.
   $effect(() => {
-    if (session.state !== "ready") untrack(() => player.reset());
+    if (session.state !== "ready") untrack(() => (devices.stop(), player.reset()));
+    else
+      untrack(() => {
+        cast.loadConfig();
+        player.resume(session.user!.id);
+        devices.start();
+      });
   });
 </script>
 
@@ -82,6 +93,8 @@
       <RequestArtist mbid={route.mbid} />
     {:else if route.name === "settings"}
       <Settings section={route.section} />
+    {:else if route.name === "admin" && session.isAdmin}
+      <Admin section={route.section} />
     {:else}
       <NotFound />
     {/if}

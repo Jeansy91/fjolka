@@ -112,15 +112,68 @@ export interface AcqCounts {
   arrivals: number;
 }
 
+/** One of the person's browsers, as the server knows it. */
+export interface Device {
+  id: string;
+  name: string;
+  kind: "phone" | "tablet" | "desktop";
+  online: boolean;
+  playing: boolean;
+  /** Already moved on to the moment of the answer. */
+  positionMs: number;
+  queueLength: number;
+  updatedAt: string;
+  tab: string;
+  track: Track | null;
+}
+
+export type DeviceAction = "play" | "pause" | "next" | "previous" | "seek" | "take";
+
+export interface DeviceCommand {
+  action: DeviceAction;
+  positionMs?: number;
+  from?: string;
+}
+
+/** What a device last stored; `queue` and `progress` are what it sent (see playbackState.ts). */
+export interface DevicePlayback {
+  queue?: unknown;
+  progress?: unknown;
+  positionMs: number;
+  playing: boolean;
+  device: Device;
+}
+
 export type ListFilter = "" | "active" | "failed" | "done";
+
+/** artist.nfo and artist images in the artist folders of the music library (admin). */
+export interface ArtistFilesStatus {
+  /** Whether missing files are created. */
+  write: boolean;
+  /** Language of the biographies in new artist.nfo files; "" until an admin chose one. */
+  language: "" | "de" | "en";
+  running: boolean;
+  startedAt?: string;
+  finishedAt?: string;
+  processed: number;
+  total: number;
+  error?: string;
+  /** False when the music folder cannot be written to. */
+  writable: boolean;
+  counts: { folders: number; artists: number; nfo: number; images: number; backdrops: number; broken: number };
+  /** What the last run read and created. */
+  last: { nfoRead: number; nfoWritten: number; imagesRead: number; imagesWritten: number; writeFailed: number };
+}
 
 export interface ArtistDetail extends Artist {
   /** Wikipedia summary and the articles it is from (attribution). */
   bio: Localized;
   wikipediaUrl: Localized;
+  /** Biography from the artist.nfo in the artist folder; shown instead of Wikipedia. */
+  nfoBio: string | null;
   website: string | null;
   /** Where the photo is from and the page that credits it. */
-  imageSource: "fanart" | "wikipedia" | null;
+  imageSource: "fanart" | "wikipedia" | "local" | null;
   imageCreditUrl: string | null;
   albums: Album[];
   trackCount: number;
@@ -497,6 +550,71 @@ export interface ImportTrack {
   releaseGroup?: { mbid: string; title: string; artist: string; type: string } | null;
 }
 
+export type ImportGapState = "matching" | "missing" | "requested" | "wanted" | "searching" | "downloading" | "importing" | "failed" | "not_found";
+
+/** A song of the source list that is not in the playlist (yet), with where it will go. */
+export interface ImportGap {
+  position: number;
+  title: string;
+  artists: string[];
+  album: string;
+  durationMs: number;
+  explicit: boolean;
+  status: ImportTrackStatus;
+  state: ImportGapState;
+  /** 0 to 1; only while downloading. */
+  progress?: number;
+  releaseGroup?: { mbid: string; title: string; artist: string; type: string } | null;
+  /** Library song of the nearest earlier / later source row that is in the playlist; the gap sits right after / before it. */
+  afterSong: number | null;
+  beforeSong: number | null;
+}
+
+export type GapGroupStatus = "none" | "library" | "wanted" | "requested";
+
+/** A song of the library that may be the source song (manual search at a gap). */
+export interface GapLibrarySong {
+  songId: number;
+  title: string;
+  artist: string;
+  album: string;
+  albumId: number;
+  durationMs: number;
+  hasCover: boolean;
+  coverRev: number;
+}
+
+/** An album (release group) a MusicBrainz recording appears on. */
+export interface GapGroup {
+  mbid: string;
+  title: string;
+  artist: string;
+  primaryType: string;
+  secondaryTypes: string[];
+  year: number | null;
+  explicit: boolean;
+  clean: boolean;
+  status: GapGroupStatus;
+  albumId: number | null;
+  /** The row is assigned to this album now. */
+  current: boolean;
+}
+
+export interface GapRecording {
+  mbid: string;
+  title: string;
+  artist: string;
+  lengthMs: number;
+  groups: GapGroup[];
+}
+
+export interface GapCandidates {
+  query: string;
+  current: { mbid: string; title: string; artist: string; type: string; year: number | null; status: GapGroupStatus } | null;
+  library: GapLibrarySong[];
+  musicbrainz: GapRecording[];
+}
+
 export interface PlaylistDetail extends Playlist {
   tracks: Track[];
 }
@@ -511,6 +629,13 @@ export interface FreshAlbum {
   album: Album;
   /** Why it fits; null for random albums. */
   reason: RadioReason | null;
+}
+
+export interface RediscoveredAlbum {
+  album: Album;
+  plays: number;
+  lastPlayedAt: string | null;
+  likedSongs: number;
 }
 
 export type CoverPreference = "local" | "fill" | "clean";
@@ -546,7 +671,7 @@ export interface ArtworkSettings {
   online: boolean;
 }
 
-export type CoverSource = "local" | "caa" | "apple" | "fanart";
+export type CoverSource = "upload" | "local" | "caa" | "apple" | "fanart";
 
 export interface CoverCandidate {
   id: string;
@@ -554,6 +679,9 @@ export interface CoverCandidate {
   previewUrl: string;
   width?: number;
   height?: number;
+  /** What the stored file will measure when the maximum cover size scales it down. */
+  savedWidth?: number;
+  savedHeight?: number;
   releaseMbid?: string;
   country?: string;
   date?: string;
@@ -638,8 +766,7 @@ export type CoverIssueCode =
   | "border"
   | "skewed"
   | "uneven_edges"
-  | "parental_advisory"
-  | "explicit_edition";
+  | "parental_advisory";
 
 export interface CoverIssue {
   code: CoverIssueCode;
@@ -663,7 +790,9 @@ export interface CoverFlag {
   width: number;
   height: number;
   format: "jpeg" | "png" | "webp" | "";
-  source: "local" | "embedded" | "online" | "retouch";
+  source: "local" | "embedded" | "online" | "upload" | "retouch";
+  /** Base name of the music folder file the cover comes from (source "local" or "embedded"). */
+  file?: string;
   issues: CoverIssue[];
   error?: string;
   checkedAt: string;
@@ -709,7 +838,12 @@ export interface User {
   playlistBlend: number;
   /** Load new music for the mixes automatically; only has an effect where RequestsInfo.autoFetch is true. */
   discoveryFetch: boolean;
+  /** Revision of the profile picture, part of its URL; 0 when there is none. */
+  avatarRev: number;
 }
+
+/** Where the profile picture of someone with `avatarRev > 0` is. */
+export const avatarUrl = (u: { id: number; avatarRev: number }) => `/api/users/${u.id}/avatar?v=${u.avatarRev}`;
 
 export interface AuthStatus {
   setupRequired: boolean;
@@ -785,6 +919,8 @@ export interface AcqArtist {
   libraryId: number | null;
   monitored: boolean;
   monitorNew: boolean;
+  /** The older albums are wanted too. */
+  monitorPast: boolean;
   requested: boolean;
 }
 
@@ -822,6 +958,8 @@ export interface AcqRequest {
   artistMbid: string | null;
   title: string;
   artist: string;
+  /** An artist request that includes the older albums. */
+  past: boolean;
   status: RequestStatus;
   user: Person;
   decidedBy: Person | null;
@@ -864,6 +1002,9 @@ export interface MonitoredArtist {
   mbid: string;
   name: string;
   monitorNew: boolean;
+  monitorPast: boolean;
+  /** The older albums are not on the wanted list yet. */
+  pastPending: boolean;
   libraryId: number | null;
   addedBy: Person | null;
   addedAt: string;
@@ -887,8 +1028,8 @@ export interface WantedAlbum {
   profileId: number | null;
   requestedBy: Person | null;
   addedAt: string;
-  /** request, new_release, discovery (loaded for the person's mixes), upgrade or upgrade_manual. */
-  source: "request" | "new_release" | "discovery" | "upgrade" | "upgrade_manual";
+  /** request, new_release, catalog (older albums of a monitored artist), discovery (loaded for the person's mixes), playlist, upgrade or upgrade_manual. */
+  source: "request" | "new_release" | "catalog" | "discovery" | "playlist" | "upgrade" | "upgrade_manual";
   /** True while a better copy of an album in the library is searched. */
   upgrade: boolean;
   download: WantedDownload | null;
@@ -902,10 +1043,11 @@ export type WantedDetail =
   | "send_failed"
   | "not_configured"
   | "download_failed"
+  | "trying_next"
   | "upgrade_none"
   | "cancelled";
 
-export type DownloadStatus = "queued" | "downloading" | "completed" | "importing" | "import_blocked" | "failed" | "imported";
+export type DownloadStatus = "queued" | "downloading" | "completed" | "importing" | "import_blocked" | "set_aside" | "failed" | "imported";
 
 /** The current download of a wanted album, as everybody sees it. */
 export interface WantedDownload {
@@ -927,6 +1069,8 @@ export interface Download {
   mbid: string;
   album: string;
   artist: string;
+  /** The library album of the release group (imported downloads only). */
+  albumId?: number;
   title?: string;
   indexer?: string;
   protocol: "torrent" | "usenet";
@@ -992,8 +1136,8 @@ export interface ImportInfo extends ImportSettings {
   protectedTags: string[];
 }
 
-export type CleanupCategory = "rename" | "tags" | "containers" | "lyrics" | "cover" | "orphans" | "folders";
-export const cleanupCategories: CleanupCategory[] = ["rename", "tags", "containers", "lyrics", "cover", "orphans", "folders"];
+export type CleanupCategory = "rename" | "fill" | "tags" | "containers" | "lyrics" | "cover" | "orphans" | "folders";
+export const cleanupCategories: CleanupCategory[] = ["rename", "fill", "tags", "containers", "lyrics", "cover", "orphans", "folders"];
 
 export interface CleanupCounts {
   pending: number;
@@ -1006,7 +1150,7 @@ export interface CleanupCounts {
 export interface CleanupScan {
   id: number;
   status: "scanning" | "paused" | "ready" | "failed";
-  phase: "names" | "tracks" | "folders" | "done";
+  phase: "names" | "years" | "tracks" | "folders" | "done";
   checkCover: boolean;
   total: number;
   done: number;
@@ -1058,6 +1202,7 @@ export interface TemplatePreview {
   multi?: string;
   many?: string;
   special?: string;
+  reissue?: string;
 }
 
 export interface ImportReason {
@@ -1212,14 +1357,16 @@ export interface Arrival {
   importedAt: string;
   primaryType: string;
   library: { id: number; hasCover: boolean; coverRev: number };
-  /** request, new_release or discovery (loaded for the person's mixes). */
-  source: "request" | "new_release" | "discovery";
+  /** request, new_release, catalog (older albums of a monitored artist), discovery (loaded for the person's mixes) or playlist. */
+  source: "request" | "new_release" | "catalog" | "discovery" | "playlist";
 }
 
 export interface ReleaseSettings {
   checkHours: number;
   autoEps: boolean;
   upgradeLibrary: boolean;
+  /** How many wished albums are searched at the same time (1 to 10). */
+  parallelSearches: number;
 }
 
 export interface UpgradeState {
@@ -1262,6 +1409,71 @@ export interface ReleaseSearch {
   results: ReleaseCandidate[];
 }
 
+/** A Chromecast the server found on its network, or one added by address. */
+export interface CastDevice {
+  id: string;
+  name: string;
+  model: string;
+  kind: "video" | "audio" | "group";
+  manual: boolean;
+  inUse: boolean;
+  /** Admins only. */
+  host?: string;
+}
+
+/** Playback the server runs on a Chromecast; it goes on without the browser. */
+export interface CastSession {
+  deviceId: string;
+  deviceName: string;
+  status: "connecting" | "playing" | "paused" | "buffering" | "ended" | "error";
+  error?: string;
+  index: number;
+  /** Seconds. */
+  position: number;
+  duration: number;
+  /** 0 to 1. */
+  volume: number;
+  muted: boolean;
+  queueVersion: number;
+  context: string;
+  updatedAt: string;
+  /** The play report of the current song. */
+  startedAt?: string;
+  listenedMs?: number;
+  /** Only when the queue was asked for. */
+  tracks?: Track[];
+  keys?: number[];
+}
+
+export interface CastQueue {
+  trackIds: number[];
+  keys: number[];
+  index: number;
+}
+
+export interface CastPlayRequest extends CastQueue {
+  deviceId: string;
+  position: number;
+  play: boolean;
+  quality: string;
+  context: string;
+  /** Handing over a play: the server goes on counting it. */
+  startedAt?: string;
+  listenedMs?: number;
+}
+
+/** Where a session was when this client took it back; the server recorded nothing for that play. */
+export interface CastLast {
+  trackId: number;
+  index: number;
+  position: number;
+  startedAt: string;
+  listenedMs: number;
+  playing: boolean;
+}
+
+export type CastAction = "play" | "pause" | "next" | "previous" | "jump" | "seek" | "volume" | "stop";
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -1282,12 +1494,13 @@ export function setUnauthorizedHandler(fn: () => void) {
 }
 
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  // Uploads go as they are: a form sets its Content-Type with the boundary, a file (Blob) has its type.
+  const raw = body instanceof FormData || body instanceof Blob;
   const res = await fetch(path, {
     method,
     signal,
-    // A form (file upload) sets its own Content-Type with the boundary.
-    headers: { Accept: "application/json", ...(body !== undefined && !(body instanceof FormData) ? { "Content-Type": "application/json" } : {}) },
-    body: body === undefined || body instanceof FormData ? (body as FormData | undefined) : JSON.stringify(body),
+    headers: { Accept: "application/json", ...(body !== undefined && !raw ? { "Content-Type": "application/json" } : {}) },
+    body: body === undefined || raw ? (body as FormData | Blob | undefined) : JSON.stringify(body),
   });
   if (!res.ok) {
     let message = `${res.status} ${path}`;
@@ -1373,6 +1586,8 @@ export const api = {
     request<{ playlistId: number }>("POST", `/api/themes/${id}/playlist${qs({ lang: getLocale() })}`, { name }),
   freshAlbums: (limit: number, signal?: AbortSignal) =>
     get<{ items: FreshAlbum[] }>(`/api/discover/fresh${qs({ limit })}`, signal).then((r) => r.items),
+  rediscoverAlbums: (limit: number, signal?: AbortSignal) =>
+    get<{ items: RediscoveredAlbum[] }>(`/api/discover/rediscover${qs({ limit })}`, signal).then((r) => r.items),
   setDiscoveryRange: (discoveryRange: number) => request<User>("PATCH", "/api/me", { discoveryRange }),
   setPlaylistBlend: (playlistBlend: number) => request<User>("PATCH", "/api/me", { playlistBlend }),
   playlists: (signal?: AbortSignal) => get<{ items: Playlist[] }>("/api/playlists", signal).then((r) => r.items),
@@ -1436,6 +1651,14 @@ export const api = {
     get<{ import: PlaylistImport; tracks: { items: ImportTrack[]; total: number } }>(`/api/playlist-import/${id}${qs(o)}`, signal),
   updateImport: (id: number, changes: { sync?: boolean; fetchMissing?: boolean }) =>
     request<PlaylistImport>("PATCH", `/api/playlist-import/${id}`, changes),
+  playlistImportGaps: (id: number, signal?: AbortSignal) =>
+    get<{ items: ImportGap[]; total: number }>(`/api/playlist-import/gaps/${id}`, signal),
+  /** Manual search at a gap. Errors: ApiError code `offline`, `musicbrainz_busy` or `lookup_failed`. */
+  gapCandidates: (id: number, position: number, q: string, signal?: AbortSignal) =>
+    get<GapCandidates>(`/api/playlist-import/gaps/${id}/${position}/candidates${qs({ q: q || undefined })}`, signal),
+  /** Assigns a gap to a song of the library, or to a recording and one of its albums. */
+  chooseGap: (id: number, position: number, choice: { songId: number } | { recordingMbid: string; releaseGroupMbid: string }) =>
+    request<void>("PUT", `/api/playlist-import/gaps/${id}/${position}`, choice),
   syncImport: (id: number) => request<PlaylistImport>("POST", `/api/playlist-import/${id}/sync`),
   /** Forgets the source; the playlist stays. */
   forgetImport: (id: number) => request<void>("DELETE", `/api/playlist-import/${id}`),
@@ -1449,6 +1672,12 @@ export const api = {
     get<CoverCandidates>(`/api/albums/${albumId}/cover/candidates${qs({ source })}`, signal),
   setCover: (albumId: number, pick: { candidate: string } | { source: "local" | "auto" }) =>
     request<{ coverRev: number; hasCover: boolean }>("PUT", `/api/albums/${albumId}/cover`, pick),
+  /** Makes an own picture the cover. Errors carry the code `unsupported_image` or `image_too_large`. */
+  uploadCover: (albumId: number, file: File) => {
+    const form = new FormData();
+    form.set("file", file);
+    return request<{ coverRev: number; hasCover: boolean }>("POST", `/api/albums/${albumId}/cover/upload`, form);
+  },
   retouchStatus: (signal?: AbortSignal) => get<RetouchStatus>("/api/retouch/status", signal),
   startRetouch: () => request<void>("POST", "/api/retouch/run"),
   retouchProposals: (offset: number, limit = 24, signal?: AbortSignal) =>
@@ -1470,18 +1699,22 @@ export const api = {
   recheckCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck`),
   ignoreCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck/ignore`),
   unignoreCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck/unignore`),
+  artistFiles: (signal?: AbortSignal) => get<ArtistFilesStatus>("/api/artistfiles", signal),
+  setArtistFiles: (settings: { write: boolean; language: "de" | "en" }) => request<ArtistFilesStatus>("PUT", "/api/artistfiles/settings", settings),
+  runArtistFiles: () => request<void>("POST", "/api/artistfiles/run"),
   startMatching: (retryUnmatched = false) => request<void>("POST", "/api/metadata/match", { retryUnmatched }),
 
   requestsInfo: (signal?: AbortSignal) => get<RequestsInfo>("/api/acquisition/info", signal),
-  acqSearch: (q: string, limit = 8, opts: { songs?: boolean; signal?: AbortSignal } = {}) =>
-    get<AcqSearch>(`/api/acquisition/search${qs({ q, limit, songs: opts.songs ? 1 : undefined })}`, opts.signal),
+  /** With `type` only that kind is searched, albums and songs by title only. */
+  acqSearch: (q: string, limit = 8, opts: { songs?: boolean; type?: "artists" | "albums" | "tracks"; signal?: AbortSignal } = {}) =>
+    get<AcqSearch>(`/api/acquisition/search${qs({ q, limit, songs: opts.songs ? 1 : undefined, type: opts.type })}`, opts.signal),
   acqArtist: (mbid: string, signal?: AbortSignal) => get<Discography>(`/api/acquisition/artists/${mbid}`, signal),
   missingAlbums: (artistId: number, signal?: AbortSignal) => get<MissingAlbums>(`/api/artists/${artistId}/missing`, signal),
   /** `all` lists everybody's requests (admin). */
   requests: (o: { scope?: "all"; status?: RequestStatus; limit?: number; cursor?: string } = {}, signal?: AbortSignal) =>
     get<PagedList<AcqRequest>>(`/api/requests${qs(o)}`, signal),
   acqCounts: (signal?: AbortSignal) => get<AcqCounts>("/api/acquisition/counts", signal),
-  createRequest: (kind: "album" | "artist", mbid: string) => request<AcqRequest>("POST", "/api/requests", { kind, mbid }),
+  createRequest: (kind: "album" | "artist", mbid: string, past = false) => request<AcqRequest>("POST", "/api/requests", { kind, mbid, past: past || undefined }),
   /** Withdraws a pending wish or removes a decided one (members: their own; admins: anybody's). */
   removeRequest: (id: number) => request<void>("DELETE", `/api/requests/${id}`),
   /** Removes all finished wishes of the signed-in person. */
@@ -1490,6 +1723,7 @@ export const api = {
   rejectRequest: (id: number, note: string) => request<AcqRequest>("POST", `/api/requests/${id}/reject`, { note }),
   monitored: (limit?: number, cursor?: string, signal?: AbortSignal) => get<PagedList<MonitoredArtist>>(`/api/monitored${qs({ limit, cursor })}`, signal),
   setMonitorNew: (mbid: string, monitorNew: boolean) => request<void>("PATCH", `/api/monitored/${mbid}`, { monitorNew }),
+  setMonitorPast: (mbid: string, monitorPast: boolean) => request<void>("PATCH", `/api/monitored/${mbid}`, { monitorPast }),
   removeMonitored: (mbid: string) => request<void>("DELETE", `/api/monitored/${mbid}`),
   wanted: (o: { filter?: ListFilter; mbids?: string[]; limit?: number; cursor?: string } = {}, signal?: AbortSignal) =>
     get<PagedList<WantedAlbum>>(`/api/wanted${qs({ filter: o.filter, mbids: o.mbids?.join(","), limit: o.limit, cursor: o.cursor })}`, signal),
@@ -1558,7 +1792,29 @@ export const api = {
     get<{ items: Album[] }>(`/api/plays/albums${qs({ limit })}`, signal).then((r) => r.items),
   /** A short-lived token for a Chromecast, which fetches songs and covers without our cookie. */
   castSession: () => request<{ token: string; expiresAt: string }>("POST", "/api/cast/session"),
+  /** The own Cast receiver ID; "" means Google's default receiver. */
+  castConfig: () => get<{ appId: string }>("/api/cast/config"),
+  setCastAppId: (appId: string) => request<{ appId: string }>("PUT", "/api/settings/cast", { appId }),
+  castDevices: (refresh = false) => get<{ items: CastDevice[]; discovery: "ok" | "none" }>(`/api/cast/devices${refresh ? "?refresh=1" : ""}`),
+  castAddDevice: (host: string, name?: string) => request<CastDevice>("POST", "/api/cast/devices", { host, name }),
+  castRemoveDevice: (id: string) => request<void>("DELETE", `/api/cast/devices/${encodeURIComponent(id)}`),
+  castPlayer: (queue = false) => get<{ session: CastSession | null }>(`/api/cast/player${queue ? "?queue=1" : ""}`),
+  castPlay: (body: CastPlayRequest) => request<{ session: CastSession | null }>("PUT", "/api/cast/player", body),
+  castQueue: (body: CastQueue & { version: number }) => request<{ session: CastSession | null }>("PUT", "/api/cast/player/queue", body),
+  castCommand: (action: CastAction, value?: number) => request<{ session: CastSession | null; last?: CastLast }>("POST", "/api/cast/player/command", { action, value }),
   recordPlay: (p: PlayReport) => request<void>("POST", "/api/plays", p),
+  /** The songs of these IDs (at most 5000); unknown ones are left out. */
+  lookupTracks: (ids: number[]) => request<{ items: Track[] }>("POST", "/api/tracks/lookup", { ids }).then((r) => r.items),
+
+  devices: () => get<{ items: Device[] }>("/api/playback/devices").then((r) => r.items),
+  /** Registers the device; with `state` (and `queue`) also tells what it plays. */
+  putDevice: (id: string, body: object, signal?: AbortSignal) =>
+    request<void>("PUT", `/api/playback/devices/${encodeURIComponent(id)}`, body, signal),
+  renameDevice: (id: string, name: string) => request<void>("PATCH", `/api/playback/devices/${encodeURIComponent(id)}`, { name }),
+  forgetDevice: (id: string) => request<void>("DELETE", `/api/playback/devices/${encodeURIComponent(id)}`),
+  deviceState: (id: string) => get<DevicePlayback>(`/api/playback/devices/${encodeURIComponent(id)}/state`),
+  deviceCommand: (id: string, command: DeviceCommand) =>
+    request<void>("POST", `/api/playback/devices/${encodeURIComponent(id)}/commands`, command),
 
   authStatus: () => get<AuthStatus>("/api/auth/status"),
   lyrics: (trackId: number) => get<Lyrics>(`/api/tracks/${trackId}/lyrics`),
@@ -1567,6 +1823,8 @@ export const api = {
   login: (username: string, password: string) => request<User>("POST", "/api/auth/login", { username, password }),
   logout: () => request<void>("POST", "/api/auth/logout"),
   updateMe: (displayName: string) => request<User>("PATCH", "/api/me", { displayName }),
+  setAvatar: (image: Blob) => request<User>("PUT", "/api/me/avatar", image),
+  deleteAvatar: () => request<User>("DELETE", "/api/me/avatar"),
   changePassword: (current: string, next: string) =>
     request<void>("POST", "/api/me/password", { current, new: next }),
   appPasswords: () => get<{ items: AppPassword[]; max: number }>("/api/me/app-passwords"),

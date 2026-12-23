@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings → Downloads → Import (admin): how finished downloads go into the library.
+  // Administration → Downloads → Import (admin): how finished downloads go into the library.
   import { m } from "../lib/paraglide/messages.js";
   import { api, ApiError, type ImportCover, type ImportInfo, type ImportMode, type Replacements, type TemplatePreview } from "../lib/api";
   import Icon from "./Icon.svelte";
@@ -207,6 +207,8 @@
           <dl>
             <dt>{m.imp_preview_single()}</dt>
             <dd class="mono">{preview.single}</dd>
+            <dt>{m.imp_preview_reissue()}</dt>
+            <dd class="mono">{preview.reissue}</dd>
             <dt>{m.imp_preview_multi()}</dt>
             <dd class="mono">{preview.multi}</dd>
             <dt>{m.imp_preview_many()}</dt>

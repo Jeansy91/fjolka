@@ -1,10 +1,11 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, ApiError, type AcqCounts, type AcqSearch } from "../lib/api";
+  import { api, ApiError, type AcqCounts, type AcqRequest, type AcqSearch } from "../lib/api";
   import { requests } from "../lib/requests.svelte";
   import { requestsTabPath, router, type RequestsTab } from "../lib/router.svelte";
   import { session } from "../lib/session.svelte";
   import Icon from "../components/Icon.svelte";
+  import MonitorDialog from "../components/MonitorDialog.svelte";
   import NameTile from "../components/NameTile.svelte";
   import ReleaseCard from "../components/ReleaseCard.svelte";
   import RequestsDownloads from "../components/RequestsDownloads.svelte";
@@ -103,9 +104,8 @@
 
   // Bumped after a wish from a search result, so the open tab loads again.
   let refresh = $state(0);
-  async function monitorArtist(hit: AcqSearch["artists"][number]) {
-    const req = await requests.submit("artist", hit.mbid, hit.name);
-    if (!req) return;
+  let asking = $state<AcqSearch["artists"][number] | null>(null);
+  function monitored(hit: AcqSearch["artists"][number], req: AcqRequest) {
     if (req.status === "approved") hit.monitored = true;
     else hit.requested = true;
     refresh++;
@@ -178,7 +178,7 @@
                 {/if}
                 <a class="btn btn-secondary" href={`/requests/artist/${hit.mbid}`} aria-label={m.req_open_discography_aria({ name: hit.name })}>{m.req_open_discography()}</a>
                 {#if !hit.monitored && !hit.requested}
-                  <button type="button" class="btn btn-quiet" onclick={() => monitorArtist(hit)}>{admin ? m.req_monitor() : m.req_monitor_request()}</button>
+                  <button type="button" class="btn btn-quiet" onclick={() => (asking = hit)}>{admin ? m.req_monitor() : m.req_monitor_request()}</button>
                 {/if}
               </div>
             </li>
@@ -214,6 +214,11 @@
     {/if}
   {/key}
 </div>
+
+{#if asking}
+  {@const hit = asking}
+  <MonitorDialog mbid={hit.mbid} name={hit.name} onclose={() => (asking = null)} ondone={(req) => monitored(hit, req)} />
+{/if}
 
 <style>
   .head {
@@ -254,6 +259,7 @@
     width: 100%;
     height: 52px;
     padding-left: 46px;
+    border: 1px solid var(--fj-line);
     border-radius: 26px;
     background: var(--fj-surface);
   }

@@ -9,6 +9,8 @@
   import { requests } from "../lib/requests.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
+  import MusicBrainzLink from "./MusicBrainzLink.svelte";
+  import ReleaseSearchDialog from "./ReleaseSearchDialog.svelte";
   import StatusChip from "./StatusChip.svelte";
 
   let { items, online = true, onchange }: { items: ImportItem[]; online?: boolean; onchange: () => void } = $props();
@@ -17,6 +19,12 @@
   let picked = $state<Record<number, string>>({});
   let confirmDiscard = $state<number | null>(null);
   let busy = $state<number | null>(null);
+  let searchFor = $state<ImportItem | null>(null);
+
+  function grabbed() {
+    searchFor = null;
+    onchange();
+  }
 
   const candidates = (it: ImportItem) => it.report.candidates ?? [];
   function shown(it: ImportItem): ImportCandidate | undefined {
@@ -58,8 +66,8 @@
           <Cover albumId={it.mbid.charCodeAt(0) + it.mbid.charCodeAt(1)} hasCover={online} src={releaseCoverUrl(it.mbid)} size="56px" radius="12px" />
           <div class="who">
             <strong class="album">{it.album}</strong>
-            <span class="meta">{[it.artist, it.formatLabel, m.imp_files({ n: String(it.report.files) })].filter(Boolean).join(" · ")}</span>
-            {#if it.title}<span class="meta rel">{it.title}</span>{/if}
+            <span class="info">{[it.artist, it.formatLabel, m.imp_files({ n: String(it.report.files) })].filter(Boolean).join(" · ")}</span>
+            {#if it.title}<span class="info rel">{it.title}</span>{/if}
           </div>
         </div>
 
@@ -74,7 +82,10 @@
 
         {#if candidates(it).length}
           <div class="cands">
-            <span class="label" id={`cands-${it.id}`}>{m.imp_candidates()}</span>
+            <div class="cands-head">
+              <span class="label" id={`cands-${it.id}`}>{m.imp_candidates()}</span>
+              {#if cur}<MusicBrainzLink kind="release" mbid={cur.mbid} name={[cur.title, label(cur)].filter(Boolean).join(" · ")} />{/if}
+            </div>
             <div class="chips" role="group" aria-labelledby={`cands-${it.id}`}>
               {#each candidates(it) as c (c.mbid)}
                 <button type="button" class="cand" aria-pressed={cur?.mbid === c.mbid} aria-label={`${m.imp_candidate_pick()}: ${c.title} ${label(c)}`} onclick={() => (picked[it.id] = c.mbid)}>
@@ -122,8 +133,9 @@
             <button type="button" class="btn btn-primary" disabled={busy === it.id || !cur.rows.some((r) => r.file && r.title)} aria-label={m.imp_import_with_aria({ title: it.album })} onclick={() => act(it, () => api.importWith(it.id, cur.mbid), m.imp_toast_queued())}>{m.imp_import_with()}</button>
           {/if}
           <button type="button" class="btn btn-secondary" disabled={busy === it.id} aria-label={m.imp_recheck_aria({ title: it.album })} onclick={() => act(it, () => api.recheckImport(it.id), m.imp_toast_queued())}>{m.imp_recheck()}</button>
+          <button type="button" class="btn btn-secondary" disabled={busy === it.id} aria-label={m.imp_search_other_aria({ title: it.album })} onclick={() => (searchFor = it)}>{m.imp_search_other()}</button>
           {#if confirmDiscard === it.id}
-            <span class="confirm">{m.imp_discard_confirm()}</span>
+            <span class="ask">{m.imp_discard_confirm()}</span>
             <button type="button" class="btn btn-secondary" disabled={busy === it.id} onclick={() => act(it, () => api.discardImport(it.id))}>{m.imp_discard_yes()}</button>
             <button type="button" class="btn btn-quiet" onclick={() => (confirmDiscard = null)}>{m.cancel()}</button>
           {:else}
@@ -135,6 +147,10 @@
     {/each}
   </ul>
 </section>
+
+{#if searchFor}
+  <ReleaseSearchDialog mbid={searchFor.mbid} title={searchFor.album} artist={searchFor.artist} profileId={null} onclose={() => (searchFor = null)} ongrabbed={grabbed} />
+{/if}
 
 <style>
   section {
@@ -195,12 +211,12 @@
     font-size: 18px;
     letter-spacing: -0.01em;
   }
-  .meta {
+  .info {
     color: var(--fj-muted);
     font-size: 14px;
     overflow-wrap: anywhere;
   }
-  .meta.rel {
+  .info.rel {
     font-size: 13px;
   }
   .label {
@@ -229,6 +245,14 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  .cands-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 12px;
+    font-size: 13px;
   }
   .chips {
     display: flex;
@@ -338,7 +362,7 @@
     align-items: center;
     gap: 8px;
   }
-  .confirm {
+  .ask {
     font-size: 14px;
     font-weight: 600;
     flex-basis: 100%;

@@ -86,7 +86,9 @@ func setupWith(t *testing.T, tweak func(d *Deps, pool *pgxpool.Pool, log *slog.L
 	if tweak != nil {
 		tweak(&deps, pool, log)
 	}
-	srv := httptest.NewServer(New(context.Background(), deps).Handler())
+	app := New(context.Background(), deps)
+	t.Cleanup(app.Close)
+	srv := httptest.NewServer(app.Handler())
 	t.Cleanup(srv.Close)
 	return srv, pool
 }
@@ -323,6 +325,72 @@ func TestBrowseSearchStream(t *testing.T) {
 	if res := get(t, srv.URL+"/library/albums", nil); res.StatusCode != 200 {
 		t.Errorf("spa fallback: %d", res.StatusCode)
 	}
+}
+
+// With a type the search only matches the field itself; without one it stays
+// broad and puts title matches first.
+func TestSearchByTitle(t *testing.T) {
+	var lib *library.Library
+	srv, pool := setupWith(t, func(d *Deps, _ *pgxpool.Pool, _ *slog.Logger) {
+		lib = d.Library
+		for dir, tags := range map[string][3]string{
+			"a": {"Nights at the Café", "Zed", "Harbour"},
+			"b": {"Morning", "Café Crew", "Blue"},
+			"c": {"Evening", "Zed", "Le Café Sessions"},
+		} {
+			testaudio.Write(t, filepath.Join(d.MusicDir, "title", dir, "01.mp3"), map[string]string{
+				"title": tags[0], "artist": tags[1], "album": tags[2], "track": "1",
+			})
+		}
+		if err := d.Scanner.Run(context.Background(), false); err != nil {
+			t.Fatal(err)
+		}
+	})
+	loginAdmin(t, srv)
+
+	search := func(query string) library.SearchResult {
+		t.Helper()
+		var res library.SearchResult
+		getJSON(t, srv.URL+"/api/search?q="+query, &res)
+		return res
+	}
+	check := func() {
+		t.Helper()
+		tracks := search("cafe&type=tracks")
+		if tracks.Total != 1 || len(tracks.Tracks) != 1 || tracks.Tracks[0].Title != "Nights at the Café" {
+			t.Fatalf("tracks by title = %+v", tracks)
+		}
+		albums := search("caf%C3%A9&type=albums")
+		if albums.Total != 1 || len(albums.Albums) != 1 || albums.Albums[0].Title != "Le Café Sessions" {
+			t.Fatalf("albums by title = %+v", albums)
+		}
+	}
+	check()
+
+	broad := search("cafe")
+	if len(broad.Tracks) != 3 || broad.Tracks[0].Title != "Nights at the Café" {
+		t.Fatalf("broad tracks = %+v", broad.Tracks)
+	}
+	if len(broad.Albums) != 2 || broad.Albums[0].Title != "Le Café Sessions" {
+		t.Fatalf("broad albums = %+v", broad.Albums)
+	}
+	if res := search("zed+evening&type=tracks"); res.Total != 0 {
+		t.Fatalf("title and artist with a type = %+v", res)
+	}
+
+	// Rows from before the column existed are filled at startup.
+	for _, q := range []string{`UPDATE tracks SET title_key = ''`, `UPDATE albums SET title_key = ''`} {
+		if _, err := pool.Exec(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if res := search("cafe&type=tracks"); res.Total != 0 {
+		t.Fatalf("without title keys = %+v", res)
+	}
+	if err := lib.FillTitleKeys(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	check()
 }
 
 func testKeys(t *testing.T) *auth.Keys {

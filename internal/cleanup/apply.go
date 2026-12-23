@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"go.senan.xyz/taglib"
 
+	"github.com/jeansy91/fjolka/internal/artistfiles"
 	"github.com/jeansy91/fjolka/internal/importer"
 )
 
@@ -36,7 +38,7 @@ type runner struct {
 	category string
 	// moved maps the folder files left it to the folders they went to.
 	moved map[string]map[string]bool
-	// coverDirs are folders whose covers changed and need a rescan.
+	// coverDirs are folders whose covers or disc numbers changed and need a rescan.
 	coverDirs map[string]bool
 	moves     int
 }
@@ -177,9 +179,9 @@ func (r *runner) run(ctx context.Context, scanID int64, ids []int64, release fun
 	}
 	r.finishMoves(fin)
 	release()
-	// Let the library scanner see covers that appeared; renamed files were
+	// Let the library scanner see covers and disc numbers that appeared; renamed files were
 	// remapped in the database and need no re-reading.
-	if s.scan != nil && (r.category == CatCover || r.category == CatRename) {
+	if s.scan != nil && (r.category == CatCover || r.category == CatRename || len(r.coverDirs) > 0) {
 		for d := range r.coverDirs {
 			if err := s.scan(fin, d, true); err != nil {
 				s.log.Warn("library cleanup: scan of a folder failed, the next scan will find it", "err", err)
@@ -204,6 +206,8 @@ func (r *runner) apply(ctx context.Context, it pendingItem) outcome {
 	switch r.category {
 	case CatRename:
 		return r.rename(ctx, it)
+	case CatFill:
+		return r.fill(ctx, it)
 	case CatTags, CatContainers:
 		return r.rewrite(ctx, it)
 	case CatLyrics:
@@ -339,7 +343,8 @@ func (r *runner) finishMoves(ctx context.Context) {
 			continue
 		}
 		for _, e := range entries {
-			if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") {
+			// An artist.nfo belongs to the artist, not to an album: see below.
+			if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") || artistfiles.IsNFO(e.Name()) {
 				continue
 			}
 			from, to := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
@@ -352,10 +357,94 @@ func (r *runner) finishMoves(ctx context.Context) {
 		}
 		s.removeEmptyParents(src)
 	}
+	r.moveArtistFiles(ctx)
 	// Folders that the moves emptied.
 	for src := range r.moved {
 		s.removeEmptyParents(src)
 	}
+}
+
+// moveArtistFiles takes artist.nfo and the artist images along when a whole
+// artist folder was renamed: the albums left the old folder one by one for one
+// new folder, and nothing to play stayed behind.
+func (r *runner) moveArtistFiles(ctx context.Context) {
+	s := r.s
+	albumOf := func(dir string) string {
+		if artistfiles.IsDiscFolder(filepath.Base(dir)) {
+			return filepath.Dir(dir)
+		}
+		return dir
+	}
+	moves := map[string]map[string]bool{} // old artist folder -> new ones
+	for src, dsts := range r.moved {
+		// Tracks that lay in the artist folder itself.
+		flat := hasNFO(src)
+		for dst := range dsts {
+			old, to := filepath.Dir(albumOf(src)), filepath.Dir(albumOf(dst))
+			if flat {
+				old = src
+				if to == s.root {
+					to = albumOf(dst)
+				}
+			}
+			if moves[old] == nil {
+				moves[old] = map[string]bool{}
+			}
+			moves[old][to] = true
+		}
+	}
+	for old, news := range moves {
+		if len(news) != 1 || old == s.root || !importer.Under(s.root, old) {
+			continue
+		}
+		var to string
+		for d := range news {
+			to = d
+		}
+		if to == old || to == s.root || hasAudioBelow(old) {
+			continue
+		}
+		entries, err := os.ReadDir(old)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if !e.Type().IsRegular() || !artistfiles.IsArtistFile(e.Name()) || (artistfiles.IsNFO(e.Name()) && hasNFO(to)) {
+				continue
+			}
+			from, dst := filepath.Join(old, e.Name()), filepath.Join(to, e.Name())
+			if err := s.moveInto(from, dst); err != nil {
+				continue // a file of that name is there already: it stays
+			}
+			_ = s.remapPath(ctx, from, dst, 0)
+			r.record(0, "rename", s.relOf(from), s.relOf(dst), nil)
+			r.moves++
+		}
+		s.removeEmptyParents(old)
+	}
+}
+
+// hasNFO reports whether dir holds an artist.nfo, in any case of letters.
+func hasNFO(dir string) bool {
+	entries, _ := os.ReadDir(dir)
+	return slices.ContainsFunc(entries, func(e os.DirEntry) bool { return artistfiles.IsNFO(e.Name()) })
+}
+
+// hasAudioBelow reports whether dir or a folder in it holds audio, or could
+// not be looked through.
+func hasAudioBelow(dir string) bool {
+	found := false
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && !strings.HasPrefix(d.Name(), ".") && importer.IsAudio(d.Name()) {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found || err != nil
 }
 
 // --- tags and containers ------------------------------------------------
@@ -381,7 +470,7 @@ func (r *runner) rewrite(ctx context.Context, it pendingItem) outcome {
 	if _, err := s.regularFile(cur); err != nil {
 		return failed(err)
 	}
-	pol := importer.TagPolicy{Keep: nil}
+	pol := importer.TagPolicy{KeepAliases: true}
 	if r.category == CatTags {
 		pol = r.cfg.Policy
 	}
@@ -416,6 +505,7 @@ func (r *runner) rewrite(ctx context.Context, it pendingItem) outcome {
 			}
 		}
 	}
+	added := addedTags(tags, change)
 	if err := r.rewriteFile(ctx, cur, change.Result); err != nil {
 		if lrc != "" {
 			// The tags stay as they were, so the extra file is not needed.
@@ -430,9 +520,62 @@ func (r *runner) rewrite(ctx context.Context, it pendingItem) outcome {
 			UPDATE cleanup_items SET status = 'skipped', error = 'with_tags', run_id = $2
 			 WHERE scan_id = (SELECT max(id) FROM cleanup_scans) AND category = 'lyrics' AND track_id = $1 AND status IN ('pending', 'failed')`, it.trackID, r.runID)
 	}
-	if len(removed) > 0 { // doubled containers and repeated values can't be put back
-		r.record(it.id, "tags", s.relOf(cur), s.relOf(cur), map[string]any{"removed": removed})
+	r.recordTags(it.id, cur, removed, added)
+	return applied()
+}
+
+// recordTags writes the undo step of a tag change and remembers folders whose
+// disc numbers the scanner has to read again.
+func (r *runner) recordTags(itemID int64, path string, removed, added map[string][]string) {
+	if len(removed) == 0 && len(added) == 0 { // doubled containers and repeated values can't be put back
+		return
 	}
+	data := map[string]any{"removed": removed}
+	if len(added) > 0 {
+		data["added"] = added
+	}
+	if _, ok := added[taglib.DiscNumber]; ok {
+		r.coverDirs[filepath.Dir(path)] = true
+	}
+	rel := r.s.relOf(path)
+	r.record(itemID, "tags", rel, rel, data)
+}
+
+// fill adds the tags that are missing and known. It plans from the file as it
+// is now; nothing is overwritten.
+func (r *runner) fill(ctx context.Context, it pendingItem) outcome {
+	s := r.s
+	cur, err := r.trackPath(ctx, it.trackID)
+	if err != nil {
+		return skipped("track_gone")
+	}
+	if _, err := s.regularFile(cur); err != nil {
+		return failed(err)
+	}
+	var date string
+	if err := s.pool.QueryRow(ctx, `SELECT al.original_date FROM tracks t JOIN albums al ON al.id = t.album_id WHERE t.id = $1`, it.trackID).Scan(&date); err != nil {
+		return failed(err)
+	}
+	tags, err := taglib.ReadTags(cur)
+	if err != nil {
+		return failed(err)
+	}
+	change := importer.PlanFill(tags, date)
+	if len(change.Changed) == 0 {
+		return skipped("nothing_to_do")
+	}
+	removed := map[string][]string{}
+	for _, k := range change.Removed {
+		for have, v := range tags {
+			if strings.EqualFold(have, k) {
+				removed[have] = v
+			}
+		}
+	}
+	if err := r.rewriteFile(ctx, cur, change.Result); err != nil {
+		return failed(err)
+	}
+	r.recordTags(it.id, cur, removed, addedTags(tags, change))
 	return applied()
 }
 

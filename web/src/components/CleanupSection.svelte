@@ -29,6 +29,7 @@
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
   const catLabel: Record<CleanupCategory, () => string> = {
     rename: () => m.cl_cat_rename(),
+    fill: () => m.cl_cat_fill(),
     tags: () => m.cl_cat_tags(),
     containers: () => m.cl_cat_containers(),
     lyrics: () => m.cl_cat_lyrics(),
@@ -38,6 +39,7 @@
   };
   const catHint: Record<CleanupCategory, () => string> = {
     rename: () => m.cl_cat_rename_hint(),
+    fill: () => m.cl_cat_fill_hint(),
     tags: () => m.cl_cat_tags_hint(),
     containers: () => m.cl_cat_containers_hint(),
     lyrics: () => m.cl_cat_lyrics_hint(),
@@ -203,6 +205,7 @@
     return known || m.cl_err_other({ error: e });
   }
   const tagLabel = (t: { key: string; value: string }) => (t.value ? `${t.key} = ${t.value}` : t.key);
+  const addedLabel = (t: { key: string; value: string }) => `+${t.key} = ${t.value}`;
   const coverSource = (src: string) => (src === "folder" ? m.cl_cover_source_folder() : src);
 
   const lastRun = $derived(status?.run);
@@ -234,11 +237,12 @@
         {:else if scan.status === "scanning"}
           <strong>
             {#if scan.phase === "names"}{m.cl_scan_names({ done: n(scan.done), total: n(scan.total) })}
+            {:else if scan.phase === "years"}{m.cl_scan_years({ done: n(scan.done), total: n(scan.total) })}
             {:else if scan.phase === "tracks"}{m.cl_scan_tracks({ done: n(scan.done), total: n(scan.total) })}
             {:else}{m.cl_scan_folders({ n: n(scan.foldersSeen) })}{/if}
           </strong>
         {:else if scan.status === "paused"}
-          <span>{m.cl_scan_paused({ done: n(scan.done), total: n(scan.total) })}</span>
+          <span>{scan.phase === "names" || scan.phase === "years" ? m.cl_scan_paused_prep() : m.cl_scan_paused({ done: n(scan.done), total: n(scan.total) })}</span>
         {:else if scan.status === "failed"}
           <span>{m.cl_scan_failed({ error: scan.error ?? "" })}</span>
         {:else}
@@ -365,9 +369,19 @@
                 <div class="ba"><span class="tag">{m.cl_before()}</span><span class="mono">{it.detail.from}</span></div>
                 <div class="ba"><span class="tag after">{m.cl_after()}</span><span class="mono">{it.detail.to}</span></div>
                 {#if it.detail.conflict}<p class="warn">{m.cl_conflict()}</p>{/if}
+              {:else if it.category === "fill"}
+                <span class="mono path">{it.path}</span>
+                <ul class="chips">
+                  {#each it.detail.added ?? [] as t (t.key)}
+                    <li class="chip added mono" title={addedLabel(t)}>{addedLabel(t)}</li>
+                  {/each}
+                </ul>
               {:else if it.category === "tags"}
                 <span class="mono path">{it.path}</span>
                 <ul class="chips">
+                  {#each it.detail.added ?? [] as t (t.key)}
+                    <li class="chip added mono" title={addedLabel(t)}>{addedLabel(t)}</li>
+                  {/each}
                   {#each it.detail.removed ?? [] as t (t.key)}
                     <li class="chip mono" title={tagLabel(t)}>{tagLabel(t)}</li>
                   {/each}
@@ -558,29 +572,30 @@
     max-width: 60ch;
   }
   .cats {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 8px;
   }
+  /* As wide as the content; the weight stays, so selecting moves nothing. */
   .cat {
-    min-height: 48px;
-    padding: 0 16px;
-    border-radius: 24px;
+    height: 46px;
+    max-width: 100%;
+    padding: 0 9px 0 18px;
+    border-radius: 23px;
     border: 0;
     background: var(--fj-bg);
-    box-shadow: 0 0 0 1px var(--fj-line);
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 10px;
     font-size: 15px;
-    text-align: left;
+    font-weight: 500;
+    white-space: nowrap;
   }
   .cat[aria-pressed="true"] {
-    box-shadow: 0 0 0 2px var(--fj-text);
-    font-weight: 600;
+    background: var(--fj-tint);
   }
   .count {
+    flex-shrink: 0;
     min-width: 28px;
     padding: 2px 9px;
     border-radius: 14px;
@@ -593,6 +608,10 @@
     background: transparent;
     color: var(--fj-muted);
     font-weight: 400;
+  }
+  .cat[aria-pressed="true"] .count {
+    background: var(--fj-text);
+    color: var(--fj-bg);
   }
   .catbody {
     display: flex;
@@ -723,6 +742,12 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* The value is what matters here, so it wraps instead of being cut off. */
+  .chip.added {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+  }
   .plain {
     margin: 0;
     padding-left: 18px;
@@ -767,9 +792,6 @@
   @media (max-width: 720px) {
     section {
       padding: 22px 18px;
-    }
-    .cats {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .item {
       flex-wrap: wrap;

@@ -22,6 +22,31 @@ func (s *Server) recordPlay(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// maxLookupIDs bounds one lookup; that many IDs fit into readJSON's body limit.
+const maxLookupIDs = 5000
+
+// lookupTracks answers the tracks of the given IDs, so the web player can
+// restore its queue. They come in the order asked for, once per occurrence;
+// unknown and deleted IDs are left out.
+func (s *Server) lookupTracks(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs []int64 `json:"ids"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if len(body.IDs) > maxLookupIDs {
+		writeError(w, http.StatusBadRequest, "too many ids")
+		return
+	}
+	tracks, err := s.lib.TracksByIDs(r.Context(), currentUser(r).ID, body.IDs)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, r, map[string]any{"items": tracks})
+}
+
 func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	page, err := s.lib.History(r.Context(), currentUser(r).ID, r.URL.Query().Get("cursor"), queryInt(r, "limit"))
 	if err != nil {

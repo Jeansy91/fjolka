@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -69,10 +70,14 @@ type ArtistDetail struct {
 	// it comes from (attribution).
 	Bio          Localized `json:"bio"`
 	WikipediaURL Localized `json:"wikipediaUrl"`
+	// NFOBio is a biography from the artist.nfo of the artist folder; it is
+	// shown instead of Bio.
+	NFOBio *string `json:"nfoBio"`
 	// Website is the official website.
 	Website *string `json:"website"`
-	// ImageSource is "fanart" or "wikipedia" and ImageCreditURL the page that
-	// credits the photo; both are null without a photo.
+	// ImageSource is "fanart", "wikipedia" or "local" (from the artist folder)
+	// and ImageCreditURL the page that credits the photo; both are null without
+	// a photo, and the credit also for a local one.
 	ImageSource    *string  `json:"imageSource"`
 	ImageCreditURL *string  `json:"imageCreditUrl"`
 	Albums         []Album  `json:"albums"`
@@ -285,9 +290,9 @@ func (l *Library) Artist(ctx context.Context, id, userID int64) (ArtistDetail, e
 	err = l.pool.QueryRow(ctx, `
 		SELECT bio_de, bio_en, wikipedia_de_url, wikipedia_en_url, website,
 		       CASE WHEN image_path IS NOT NULL THEN image_source END,
-		       CASE WHEN image_path IS NOT NULL THEN image_credit_url END
+		       CASE WHEN image_path IS NOT NULL THEN image_credit_url END, nfo_bio
 		  FROM artist_info WHERE artist_id = $1`, id).Scan(&d.Bio.DE, &d.Bio.EN, &d.WikipediaURL.DE, &d.WikipediaURL.EN,
-		&d.Website, &d.ImageSource, &d.ImageCreditURL)
+		&d.Website, &d.ImageSource, &d.ImageCreditURL, &d.NFOBio)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return d, err
 	}
@@ -520,7 +525,8 @@ func (l *Library) Album(ctx context.Context, id, userID int64) (AlbumDetail, err
 }
 
 // Search matches every word of q against artists, albums and tracks,
-// ignoring case and accents.
+// ignoring case and accents. Albums also match by their artist and tracks by
+// their artist and album; hits whose title has all words come first.
 func (l *Library) Search(ctx context.Context, q string, limit int, userID int64) (SearchResult, error) {
 	return l.SearchPage(ctx, q, "", limit, 0, userID)
 }
@@ -534,7 +540,9 @@ const (
 
 // SearchPage is Search for one kind ("artists", "albums" or "tracks"; empty
 // means all three) with an offset, to page through the matches. With a kind,
-// the result's Total is the number of matches.
+// only the field itself counts: the artist name, the album title or the song
+// title, and the result's Total is the number of matches. Without a kind it
+// searches as broadly as Search.
 func (l *Library) SearchPage(ctx context.Context, q, kind string, limit, offset int, userID int64) (SearchResult, error) {
 	res := SearchResult{Artists: []Artist{}, Albums: []Album{}, Tracks: []Track{}}
 	tokens := textnorm.Tokens(q)
@@ -557,6 +565,19 @@ func (l *Library) SearchPage(ctx context.Context, q, kind string, limit, offset 
 		return `(` + col + ` = $2) DESC, (` + col + ` LIKE $3) DESC, length(` + col + `)`
 	}
 	prefix := escapeLike(folded) + "%"
+
+	// Albums and tracks: with a kind the title alone has to match (search_key
+	// contains the title and stays the indexed condition). Without one, the
+	// broad matches are kept and those by title are ranked first.
+	titled := func(alias string) (where, orderBy string) {
+		where = alias + ".search_key LIKE ALL ($1)"
+		if kind != "" {
+			return where + " AND " + alias + ".title_key LIKE ALL ($1)", order(alias + ".title_key")
+		}
+		title := alias + ".title_key"
+		return where, `(` + title + ` LIKE ALL ($1)) DESC, (` + title + ` = $2) DESC, (` +
+			title + ` LIKE $3) DESC, length(` + alias + `.search_key)`
+	}
 
 	if kind == "" || kind == SearchArtists {
 		rows, err := l.pool.Query(ctx, `
@@ -587,11 +608,12 @@ func (l *Library) SearchPage(ctx context.Context, q, kind string, limit, offset 
 	}
 
 	if kind == "" || kind == SearchAlbums {
+		where, orderBy := titled("al")
 		rows, err := l.pool.Query(ctx, `
 		SELECT `+albumCols+`
 		  FROM albums al JOIN artists ar ON ar.id = al.artist_id
-		 WHERE al.search_key LIKE ALL ($1)
-		 ORDER BY `+order("al.search_key")+`, al.sort_key
+		 WHERE `+where+`
+		 ORDER BY `+orderBy+`, al.sort_key
 		 LIMIT $4 OFFSET $5`, patterns, folded, prefix, limit, offset)
 		if err != nil {
 			return res, err
@@ -600,16 +622,17 @@ func (l *Library) SearchPage(ctx context.Context, q, kind string, limit, offset 
 			return res, err
 		}
 		if kind != "" {
-			err = l.pool.QueryRow(ctx, `SELECT count(*) FROM albums al WHERE al.search_key LIKE ALL ($1)`, patterns).Scan(&res.Total)
+			err = l.pool.QueryRow(ctx, `SELECT count(*) FROM albums al WHERE `+where, patterns).Scan(&res.Total)
 			return res, err
 		}
 	}
 
+	where, orderBy := titled("t")
 	rows, err := l.pool.Query(ctx, `
 		SELECT `+trackCols("$5")+`
 		  FROM tracks t`+trackJoins+`
-		 WHERE t.search_key LIKE ALL ($1)
-		 ORDER BY `+order("t.search_key")+`, t.id
+		 WHERE `+where+`
+		 ORDER BY `+orderBy+`, t.id
 		 LIMIT $4 OFFSET $6`, patterns, folded, prefix, limit, userID, offset)
 	if err != nil {
 		return res, err
@@ -618,9 +641,57 @@ func (l *Library) SearchPage(ctx context.Context, q, kind string, limit, offset 
 		return res, err
 	}
 	if kind != "" {
-		err = l.pool.QueryRow(ctx, `SELECT count(*) FROM tracks t WHERE t.search_key LIKE ALL ($1)`, patterns).Scan(&res.Total)
+		err = l.pool.QueryRow(ctx, `SELECT count(*) FROM tracks t WHERE `+where, patterns).Scan(&res.Total)
 	}
 	return res, err
+}
+
+// titleKeyBatch is the number of rows FillTitleKeys updates at once.
+const titleKeyBatch = 5000
+
+// FillTitleKeys sets title_key of albums and tracks that don't have one yet,
+// such as rows from before the column existed: unchanged files are not read
+// again by the scanner. It runs at startup.
+func (l *Library) FillTitleKeys(ctx context.Context) error {
+	for _, table := range []string{"albums", "tracks"} {
+		if err := l.fillTitleKeys(ctx, table); err != nil {
+			return fmt.Errorf("fill %s.title_key: %w", table, err)
+		}
+	}
+	return nil
+}
+
+func (l *Library) fillTitleKeys(ctx context.Context, table string) error {
+	// Paging by id: a title that folds to "" stays empty and must not come back.
+	var last int64
+	for {
+		rows, err := l.pool.Query(ctx,
+			`SELECT id, title FROM `+table+` WHERE title_key = '' AND id > $1 ORDER BY id LIMIT $2`, last, titleKeyBatch)
+		if err != nil {
+			return err
+		}
+		var ids []int64
+		var keys []string
+		var id int64
+		var title string
+		if _, err := pgx.ForEachRow(rows, []any{&id, &title}, func() error {
+			ids = append(ids, id)
+			keys = append(keys, textnorm.Fold(title))
+			return nil
+		}); err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		last = ids[len(ids)-1]
+		if _, err := l.pool.Exec(ctx, `
+			UPDATE `+table+` x SET title_key = k.key
+			  FROM unnest($1::bigint[], $2::text[]) AS k(id, key)
+			 WHERE x.id = k.id`, ids, keys); err != nil {
+			return err
+		}
+	}
 }
 
 func escapeLike(s string) string {
