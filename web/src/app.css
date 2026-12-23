@@ -164,6 +164,27 @@ html:has(dialog[open]) {
   opacity: 0.5;
   cursor: default;
 }
+/* An on/off setting; the state is in aria-pressed. */
+.btn-toggle {
+  position: relative;
+  background: transparent;
+  color: var(--fj-muted);
+  box-shadow: inset 0 0 0 1px var(--fj-line);
+  height: 36px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+/* A 44 px tall touch target around the 36 px button. */
+.btn-toggle::before {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+.btn-toggle[aria-pressed="true"] {
+  background: var(--fj-tint);
+  color: var(--fj-text);
+  box-shadow: inset 0 0 0 2px var(--fj-text);
+}
 .icon-btn {
   width: 44px;
   height: 44px;

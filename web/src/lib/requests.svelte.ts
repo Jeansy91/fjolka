@@ -42,10 +42,11 @@ class Requests {
   /**
    * Asks for an album or an artist and tells the person what happened.
    * Returns the request, or null when it was refused (the reason is shown).
+   * `past` also wants the older albums of an artist.
    */
-  async submit(kind: "album" | "artist", mbid: string, title: string): Promise<AcqRequest | null> {
+  async submit(kind: "album" | "artist", mbid: string, title: string, past = false): Promise<AcqRequest | null> {
     try {
-      const req = await api.createRequest(kind, mbid);
+      const req = await api.createRequest(kind, mbid, past);
       const done = req.status === "approved";
       toast.show(
         kind === "album"
@@ -53,7 +54,9 @@ class Requests {
             ? m.req_done_wanted({ title })
             : m.req_done_pending({ title })
           : done
-            ? m.req_done_monitor({ name: title })
+            ? past
+              ? m.req_done_monitor_past({ name: title })
+              : m.req_done_monitor({ name: title })
             : m.req_done_monitor_pending({ name: title }),
       );
       this.loadInfo();
