@@ -1082,8 +1082,8 @@ export interface ImportInfo extends ImportSettings {
   protectedTags: string[];
 }
 
-export type CleanupCategory = "rename" | "tags" | "containers" | "lyrics" | "cover" | "orphans" | "folders";
-export const cleanupCategories: CleanupCategory[] = ["rename", "tags", "containers", "lyrics", "cover", "orphans", "folders"];
+export type CleanupCategory = "rename" | "fill" | "tags" | "containers" | "lyrics" | "cover" | "orphans" | "folders";
+export const cleanupCategories: CleanupCategory[] = ["rename", "fill", "tags", "containers", "lyrics", "cover", "orphans", "folders"];
 
 export interface CleanupCounts {
   pending: number;
@@ -1096,7 +1096,7 @@ export interface CleanupCounts {
 export interface CleanupScan {
   id: number;
   status: "scanning" | "paused" | "ready" | "failed";
-  phase: "names" | "tracks" | "folders" | "done";
+  phase: "names" | "years" | "tracks" | "folders" | "done";
   checkCover: boolean;
   total: number;
   done: number;
@@ -1148,6 +1148,7 @@ export interface TemplatePreview {
   multi?: string;
   many?: string;
   special?: string;
+  reissue?: string;
 }
 
 export interface ImportReason {

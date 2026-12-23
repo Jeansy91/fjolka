@@ -236,8 +236,9 @@ func run(log *slog.Logger) error {
 			}
 			return cleanup.Config{Template: tpl.With(c.Replacements), Policy: c.TagPolicy(), Cover: c.Cover}, nil
 		},
-		ArtistName: acq.ArtistName,
-		Hold:       sc.Hold,
+		ArtistName:   acq.ArtistName,
+		OriginalDate: acq.OriginalDate,
+		Hold:         sc.Hold,
 		Scan: func(ctx context.Context, dir string, reread bool) error {
 			scan := sc.RunPath
 			if reread {

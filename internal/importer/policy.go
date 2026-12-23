@@ -24,6 +24,9 @@ type TagPolicy struct {
 	// RemoveUnknown drops every tag that is in neither list. It is a setting of
 	// its own ("Remove unknown tags"): with it off only the Remove list acts.
 	RemoveUnknown bool
+	// KeepAliases leaves other spellings of standard tags (see aliases.go)
+	// alone instead of carrying them over.
+	KeepAliases bool
 }
 
 // Protected are tags that are never removed: what MusicBrainz, AcoustID and
@@ -61,6 +64,9 @@ func DefaultRemove() []string {
 		"URL", "WWW*", "WOAR*", "WXXX*", "WEBSITE", "ITUN*", "UNIQUEFILEID*", "GROUPING", "TRACKID", "OWNER", "PURCHASE*",
 		// Lyrics live in .lrc files.
 		"LYRICS*", "UNSYNCEDLYRICS*", "SYNCEDLYRICS*", "USLT*", "SYLT*",
+		// Properties of the audio stream stored as text: the stream itself says it.
+		"BITDEPTH", "BIT DEPTH", "BIT_DEPTH", "BITSPERSAMPLE", "BITS PER SAMPLE", "SAMPLERATE", "SAMPLE RATE", "SAMPLE_RATE",
+		"SAMPLINGRATE", "SAMPLING RATE", "SAMPLING_RATE", "SAMPLEFREQUENCY", "BITRATE", "CHANNELS", "CODEC",
 	}
 }
 
@@ -145,8 +151,16 @@ func PlanTags(existing, want map[string][]string, p TagPolicy) TagChange {
 		have[strings.ToUpper(k)] = v
 	}
 	c := TagChange{Result: map[string][]string{}}
+	var carried map[string]string
+	var aliased []string
+	if !p.KeepAliases {
+		carried, aliased = carryAliases(have)
+		c.Removed = append(c.Removed, aliased...)
+	}
 	for k, v := range have {
 		switch {
+		case slices.Contains(aliased, k):
+			// carried over to the standard tag
 		case slices.Contains(managed, k):
 			// replaced below
 		case p.Keeps(k):
@@ -171,13 +185,20 @@ func PlanTags(existing, want map[string][]string, p TagPolicy) TagChange {
 			c.Changed = append(c.Changed, k)
 		}
 	}
+	for k, v := range carried {
+		if _, ok := c.Result[k]; !ok { // the release's data wins
+			c.Result[k] = []string{v}
+			c.Changed = append(c.Changed, k)
+		}
+	}
 	slices.Sort(c.Removed)
 	slices.Sort(c.Changed)
 	return c
 }
 
 // PlanCleanup plans cleaning the tags of a file without changing any of the
-// data MusicBrainz tags carry: the policy applies, repeated values go.
+// data MusicBrainz tags carry: the policy applies, other spellings of standard
+// tags move to the standard name, repeated values go.
 func PlanCleanup(existing map[string][]string, p TagPolicy) TagChange {
 	want := map[string][]string{}
 	for k, v := range existing {

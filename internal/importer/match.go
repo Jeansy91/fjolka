@@ -29,6 +29,8 @@ type Track struct {
 	// ID is the release track ID, Recording the recording ID.
 	ID, Recording string
 	Credit        []musicbrainz.Credit
+	// ISRCs are the codes of the recording.
+	ISRCs []string
 }
 
 // Tracks flattens the media of a release.
@@ -55,7 +57,7 @@ func Tracks(rel *musicbrainz.Release) []Track {
 			if total == 0 {
 				total = len(m.Tracks)
 			}
-			out = append(out, Track{Disc: max(m.Position, 1), Pos: t.Position, Total: total, Title: title, LengthMS: length, ID: t.ID, Recording: t.Recording.ID, Credit: credit})
+			out = append(out, Track{Disc: max(m.Position, 1), Pos: t.Position, Total: total, Title: title, LengthMS: length, ID: t.ID, Recording: t.Recording.ID, Credit: credit, ISRCs: t.Recording.ISRCs})
 		}
 	}
 	return out
