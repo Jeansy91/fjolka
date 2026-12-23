@@ -6,6 +6,7 @@
   import { prefs } from "../lib/prefs.svelte";
   import { toast } from "../lib/toast.svelte";
   import RetouchCard from "./RetouchCard.svelte";
+  import ArtistFilesSection from "./ArtistFilesSection.svelte";
   import Select from "./Select.svelte";
 
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
@@ -209,6 +210,7 @@
       </div>
     {/if}
   </section>
+  <ArtistFilesSection />
   <section class="card">
     <h2>{m.cover_section()}</h2>
     {#if artSettings}

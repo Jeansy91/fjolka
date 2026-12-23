@@ -193,6 +193,9 @@ func checkSpec(name, spec string) error {
 // String returns the template as written.
 func (t *Template) String() string { return t.src }
 
+// Replacements returns the table of replacement characters of the template.
+func (t *Template) Replacements() Replacements { return t.repl }
+
 // With returns the template with another table of replacement characters.
 func (t *Template) With(r Replacements) *Template {
 	c := *t

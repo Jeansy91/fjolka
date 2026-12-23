@@ -15,6 +15,7 @@
 | `internal/coverfile` | Finds and reads the image the cover endpoint serves for an album (shared by retouch and cover check) |
 | `internal/covercheck` | Cover check job: image heuristics (borders, skew, resolution, upscaling, JPEG quality), review queue |
 | `internal/artistinfo` | Artist biographies and photos: Wikidata, Wikipedia, fanart.tv, the job |
+| `internal/artistfiles` | artist.nfo and artist images in the artist folders, read and written like Jellyfin does, see [artist-files.md](artist-files.md) |
 | `internal/listenbrainz` | ListenBrainz client: similar artists (labs API), play counts of recordings (rate limit, retries) |
 | `internal/lastfm` | Last.fm client: similar artists and tracks (needs an API key) |
 | `internal/similarity` | Similarity graph job: ListenBrainz, Last.fm and local co-listening |
@@ -155,6 +156,9 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/scan`, `POST /api/scan?full=1` | Scan status, start a scan (admin) |
 | `GET /api/metadata/status` | MusicBrainz matching: counts of matched, unmatched and pending albums and artists, running state, current item |
 | `POST /api/artistinfo/run` | Admin: run the artist information job now |
+| `GET /api/artistfiles` | Admin: `{write, language, running, startedAt?, finishedAt?, processed, total, error?, writable, counts: {folders, artists, nfo, images, backdrops, broken}, last: {nfoRead, nfoWritten, imagesRead, imagesWritten, writeFailed}}`. `language` is `"de"`, `"en"` or `""` while none was chosen (English is used). `artists` are the album artists except "Various Artists", `folders` those with a found folder; `writable` is false when the music folder can't be written to; `writeFailed` counts files the run could not create |
+| `PUT /api/artistfiles/settings` | Admin: `{write, language}`; a missing field and an empty `language` stay as they are. Switching `write` on starts the job. Answers like the `GET` |
+| `POST /api/artistfiles/run` | Admin: run the artist files job now (202, 409 while it runs) |
 | `GET /api/discovery/status` | Similarity job: `online`, `lastfm` (key set), running state, progress, `counts` (artists checked and total, artist and track links, popular tracks) |
 | `POST /api/discovery/sync` | Admin: run the similarity job now |
 | `GET/PUT /api/settings/discovery` | Admin: `{"lastfmKey": "<key>"}` stores the Last.fm key (`""` removes it, a missing field changes nothing); answers `{"lastfm": bool, "online": bool}`, never the key |
@@ -341,7 +345,42 @@ linked) and the text ("Text: Wikipedia (DE), CC BY-SA 4.0"). The fanart.tv backg
 **Storage.** Table `artist_info` (one row per looked-up artist, removed with the artist):
 `wikidata_qid`, `bio_de`, `bio_en`, `wikipedia_de_url`, `wikipedia_en_url`, `website`,
 `image_source`, `image_path`, `image_url`, `image_credit_url`, `image_rev` (grows when the stored
-picture changes), `background_url`, `checked_at`.
+picture changes), `background_url`, `checked_at`, `nfo_bio`.
+
+A biography (`nfo_bio`) and a picture (`image_source` `local`) from the artist folder win over
+the looked-up ones, see below. The job doesn't download a picture for an artist with a local one.
+
+### Artist files (artist.nfo and images)
+
+Package `artistfiles`; what users see is described in [artist-files.md](artist-files.md).
+
+**Job.** After every library scan (also offline, after imports and cleanup renames), again when
+the artist information job ends, on `POST /api/artistfiles/run` and when writing is switched on.
+A trigger during a run leads to one more pass.
+A run waits while the library is being scanned or cleanup moves files (status: running, total 0).
+
+**Folders.** One query over `tracks` joined with `albums`. The artist folder is an ancestor of
+the artist's tracks, below the library root, whose name is the artist's name (folded; also the
+sort name, "Beatles, The", the MusicBrainz name, and the characters the naming template
+replaces); of several the one with most tracks. Otherwise it is the common parent of the album
+folders (disc folders aside) if it holds at least two albums and nothing but this artist's
+tracks. Two artists never get the same folder.
+
+**Reading.** An NFO or picture is read again only when its name, size or modification time
+changed. All access goes through `os.Root`, so links can't leave the library. NFO files of up
+to 1 MB (UTF-8, ISO-8859-1, windows-1252; trailing text ignored) give `nfo_bio`, the
+MusicBrainz ID of an artist that has none (`mb_source` `nfo`, only if the name in the file
+fits) and genres (`artist_genres.source` `nfo`). Pictures of up to 12 MB (JPEG, PNG, WebP by
+content) are copied into the artist cache. What Fjolka wrote itself is recognised by hashes, in
+the comment of the NFO and in `artist_files`, and doesn't come back as a local file.
+
+**Writing** (setting `artistfiles.write`, off by default) creates `artist.nfo`, `folder.<ext>`
+and `backdrop.<ext>` where none exists, under a hidden temporary name that is then linked into
+place, mode 0644. Existing files are never changed. A failed backdrop download is retried after
+7 days, five failures in a row stop the downloads of a run.
+
+**Storage.** Table `artist_files` (one row per album artist): folder, names and stamps of the
+files found, broken NFO, failed backdrop download and the hashes of what was written.
 
 ### Radio
 

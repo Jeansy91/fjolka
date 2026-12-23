@@ -32,6 +32,7 @@ The screenshots show a made-up demo library.
 - MusicBrainz matching, with a preference for clean cover art and an optional retouch
   of the "Parental Advisory" logo
 - Artist biographies and photos from Wikipedia
+- `artist.nfo` and artist images in your artist folders, shared with Jellyfin and Kodi (see [docs/artist-files.md](docs/artist-files.md))
 - Similarity graph from ListenBrainz, Last.fm and your own listening
 - Song and artist radio, daily mixes and a discovery mix, with a reason for every song
 - Theme playlists: name a theme ("Metal", "Kinderlieder") and get a dynamic playlist shaped by your likes and plays, plus ready-made genre playlists
@@ -219,6 +220,7 @@ Details are in the [configuration table](docs/development.md#configuration).
 - [Requests, downloads and import](docs/acquisition.md)
 - [Cover check](docs/covercheck.md)
 - [Library cleanup](docs/library-cleanup.md)
+- [Artist files (artist.nfo and images)](docs/artist-files.md)
 - [Changelog](CHANGELOG.md)
 
 Documentation is written in English.
