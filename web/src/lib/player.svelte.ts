@@ -1,7 +1,6 @@
 // The audio player. The <audio> element lives outside the component tree,
 // so playback survives navigation and language switches.
 import { api, ApiError, coverUrl, type CastLast, type CastSession, type RadioKind, type RadioReason, type Track } from "./api";
-import { discoveryRange } from "./discoveryRange.svelte";
 import { cast, type CastRunning } from "./cast.svelte";
 import { covers } from "./covers.svelte";
 import { serverCast } from "./serverCast.svelte";
@@ -9,16 +8,12 @@ import { streaming } from "./stream.svelte";
 import { toast } from "./toast.svelte";
 import { m } from "./paraglide/messages.js";
 import { PlayQueue } from "./player/queue.svelte";
+import { Radio, type ActiveRadio } from "./player/radio.svelte";
 import { permutation, shuffleTracks } from "./shuffle";
 import { clearPlayback, loadPlayback, saveProgress, saveQueue, PLAYBACK_VERSION, type PlaybackState, type ProgressState, type QueueState } from "./playbackState";
 
 // A play shorter than this isn't reported (accidental clicks).
 const MIN_REPORT_MS = 1000;
-
-// A radio fetches its next batch when this many songs or fewer are left.
-const RADIO_REFILL_AT = 5;
-// How many song IDs a radio request excludes (the server accepts 500).
-const RADIO_EXCLUDE_MAX = 500;
 
 // After this many songs in a row that don't play, stop trying.
 const MAX_FAILURES = 5;
@@ -50,13 +45,7 @@ const REMOTE_TICK_MS = 500;
 const tabStore = () => sessionStorage;
 const browserStore = () => localStorage;
 
-/** The radio that is feeding the queue. */
-export interface ActiveRadio {
-  kind: RadioKind;
-  id: number;
-  /** Shown as "Radio: <label>": the artist's name or the song's title. */
-  label: string;
-}
+export type { ActiveRadio };
 
 class Player {
   // The queue and its order; the player loads, stores and sends what it says.
@@ -105,14 +94,16 @@ class Player {
   /** Track id -> when it was last heard, so the shuffle can put it later. */
   readonly recent = new Map<number, number>();
 
-  /** Set while a radio keeps the queue filled; null otherwise. */
-  radio = $state<ActiveRadio | null>(null);
-  // Songs this radio already queued or played, oldest first.
-  private radioSeen: number[] = [];
-  private radioLoading = false;
-  private radioDone = false;
-  // Bumped whenever a radio starts or ends, so late answers are dropped.
-  private radioGen = 0;
+  // Keeps the queue filled while a radio runs.
+  private station = new Radio({
+    ahead: () => this.queue.length - this.index - 1,
+    trackIds: () => this.queue.map((t) => t.id),
+    append: (items) => {
+      this.list.appendRadio(items);
+      this.queueChanged();
+      this.resumeRadio();
+    },
+  });
 
   private audio: HTMLAudioElement;
   // Listening time of the current track, counted from timeupdate deltas so
@@ -297,6 +288,11 @@ class Player {
     return this.list.current;
   }
 
+  /** Set while a radio keeps the queue filled; null otherwise. */
+  get radio(): ActiveRadio | null {
+    return this.station.active;
+  }
+
   get upNext(): Track[] {
     return this.queue.slice(this.index + 1);
   }
@@ -340,10 +336,10 @@ class Player {
    * when the radio has no songs. Errors are thrown (nothing changes then).
    */
   async startRadio(kind: RadioKind, id: number): Promise<boolean> {
-    const gen = ++this.radioGen;
+    const request = this.station.request(kind, id);
     this.replaced++;
-    const batch = await api.radio({ kind, id }, { range: discoveryRange.current(), limit: 20 });
-    if (gen !== this.radioGen) return true; // another playback or radio took over
+    const batch = await request;
+    if (!batch) return true; // another playback or radio took over
     if (batch.items.length === 0) return false;
     this.stopRadio(); // a radio that was running must not refill the new queue
     this.startQueue(
@@ -351,56 +347,17 @@ class Player {
       0,
       batch.context,
     );
-    this.radio = { kind, id, label: (kind === "track" ? batch.seed.title : batch.seed.name) ?? batch.seed.artistName };
-    this.radioSeen = batch.items.map((i) => i.track.id);
-    this.radioDone = false;
-    this.radioLoading = false;
+    this.station.begin(kind, id, batch);
     this.list.setReasons(batch.items.map((i) => i.reason));
     this.queueChanged();
-    this.refillRadio();
+    this.station.refill();
     return true;
   }
 
   /** Leave radio mode. The queue and the current song stay as they are. */
   stopRadio() {
     if (this.radio) this.queueChanged();
-    this.radioGen++;
-    this.radio = null;
-    this.radioSeen = [];
-    this.radioLoading = false;
-    this.radioDone = false;
-  }
-
-  /** Append the next batch when the queue of a radio runs low. */
-  private async refillRadio() {
-    const radio = this.radio;
-    if (!radio || this.radioLoading || this.radioDone) return;
-    if (this.queue.length - this.index - 1 > RADIO_REFILL_AT) return;
-    const gen = this.radioGen;
-    this.radioLoading = true;
-    try {
-      // Everything played or queued so far, newest last, without duplicates.
-      const all = [...this.radioSeen, ...this.queue.map((t) => t.id)];
-      const exclude = [...new Set(all.reverse())].reverse().slice(-RADIO_EXCLUDE_MAX);
-      const batch = await api.radio(
-        { kind: radio.kind, id: radio.id },
-        { range: discoveryRange.current(), limit: 20, exclude, after: this.queue[this.queue.length - 1]?.id },
-      );
-      if (gen !== this.radioGen) return;
-      if (batch.items.length === 0) {
-        this.radioDone = true;
-        return;
-      }
-      this.list.appendRadio(batch.items);
-      this.radioSeen.push(...batch.items.map((i) => i.track.id));
-      if (this.radioSeen.length > RADIO_EXCLUDE_MAX * 2) this.radioSeen.splice(0, this.radioSeen.length - RADIO_EXCLUDE_MAX);
-      this.queueChanged();
-      this.resumeRadio();
-    } catch {
-      // The next song change tries again.
-    } finally {
-      if (gen === this.radioGen) this.radioLoading = false;
-    }
+    this.station.stop();
   }
 
   /** Play the songs in random order. */
@@ -440,7 +397,7 @@ class Player {
   remove(index: number) {
     if (!this.list.remove(index)) return;
     this.edited();
-    this.refillRadio();
+    this.station.refill();
   }
 
   /** Move an upcoming song to another upcoming position. */
@@ -452,7 +409,7 @@ class Player {
   clearUpcoming() {
     this.list.clearUpcoming();
     this.edited();
-    this.refillRadio();
+    this.station.refill();
   }
 
   // The listener changed the queue.
@@ -1060,8 +1017,7 @@ class Player {
     this.replaced++;
     this.list.restore(tracks, state, (i) => at.get(i));
     this.context = state.context;
-    this.radio = state.radio;
-    this.radioSeen = [...state.radioSeen];
+    this.station.restore(state.radio, state.radioSeen);
     this.failures = 0;
 
     this.select(index);
@@ -1101,7 +1057,7 @@ class Player {
         if (!(await this.startRemote(position, autoplay, handed))) return "replaced";
       } else this.setSource(position, this.autoplaying);
     }
-    this.refillRadio();
+    this.station.refill();
     return "restored";
   }
 
@@ -1136,7 +1092,7 @@ class Player {
       userId: this.userId!,
       context: this.context,
       radio: this.radio ? { ...this.radio } : null,
-      radioSeen: this.radio ? this.radioSeen.slice(-RADIO_EXCLUDE_MAX) : [],
+      radioSeen: this.radio ? this.station.lastSeen() : [],
       reasons: this.radio ? queue.reasons : {},
     };
   }
@@ -1240,7 +1196,7 @@ class Player {
     this.autoplaying = false;
     this.setSource(0, play);
     this.saveProgress();
-    this.refillRadio();
+    this.station.refill();
   }
 
   // Make a queue entry the current song, without loading it.
@@ -1407,13 +1363,12 @@ class Player {
     this.adoptQueue(session);
     if (stored && stored.trackIds.join() === this.queue.map((t) => t.id).join()) {
       this.list.apply(stored);
-      this.radio = stored.radio;
-      this.radioSeen = [...stored.radioSeen];
+      this.station.restore(stored.radio, stored.radioSeen);
     }
     this.wantPlay = session.status !== "paused" && session.status !== "ended";
     this.follow(session);
     this.queueChanged();
-    this.refillRadio();
+    this.station.refill();
   }
 
   // The server's queue replaces ours.
@@ -1436,7 +1391,7 @@ class Player {
     const at = this.keys.indexOf(this.serverKeys[session.index]);
     if (at >= 0 && at !== this.index) {
       this.select(at);
-      this.refillRadio();
+      this.station.refill();
     }
     // Near the end of the window: send the next part of a very long queue.
     if (session.index > this.serverKeys.length - REMOTE_QUEUE_MARGIN && this.serverKeys.at(-1) !== this.keys.at(-1)) this.queueChanged();
@@ -1495,7 +1450,7 @@ class Player {
     if (at < 0) void this.startRemote(0, true);
     else serverCast.command(action, action === "jump" ? at : undefined);
     this.saveProgress();
-    this.refillRadio();
+    this.station.refill();
   }
 
   private queueWindow() {
