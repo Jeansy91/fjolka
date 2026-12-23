@@ -76,6 +76,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **The cover check and cover retouch followed symlinks out of the music folder.** A cover file that is a symlink to somewhere outside is now ignored by them too, as the app already did when showing covers. Symlinked album folders keep working.
 - **The list of retouch proposals was not reloaded after closing the dialog.** Under Administration, Library, closing a proposal ran into a script error, so a preview made in the dialog did not show up.
 - **Tidy up showed "Nothing to do here" when its list could not be loaded.** It now says so and offers to try again.
+- **A fanart.tv key in `.env` had no effect with Docker Compose.** `compose.yaml` did not pass `FJOLKA_FANARTTV_KEY` to the container. If you use your own copy of the file, add the line.
 
 ## [0.3.0] - 2026-12-18
 
