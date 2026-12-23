@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/jeansy91/fjolka/internal/importer"
+	"github.com/jeansy91/fjolka/internal/logsafe"
 )
 
 // protocolFolder marks an import job of a leftover item: its files are moved.
@@ -55,7 +56,7 @@ func (s *Service) resetLeftovers(ctx context.Context) {
 		`UPDATE leftover_items SET status = 'open', error = '` + errInterrupted + `' WHERE status = 'importing'`,
 	} {
 		if _, err := s.pool.Exec(ctx, q); err != nil && ctx.Err() == nil {
-			s.log.Warn("reset leftovers", "err", err)
+			s.log.Warn("reset leftovers", "err", logsafe.Err(err))
 		}
 	}
 }
@@ -466,7 +467,7 @@ func (s *Service) trashOne(ctx context.Context, id int64, use *leftoverUse) (boo
 		abs = append(abs, filepath.Join(it.Root, filepath.FromSlash(f.Path)))
 	}
 	if err := moveAll(r, moves); err != nil {
-		s.log.Warn("could not move leftovers to the trash", "item", id, "err", err)
+		s.log.Warn("could not move leftovers to the trash", "item", id, "err", logsafe.Err(err))
 		status := it.Status
 		if errors.Is(err, errPutBack) {
 			status = LeftoverTrashed // restore can bring the rest back
@@ -550,7 +551,7 @@ func (s *Service) restoreOne(ctx context.Context, id int64) (bool, error) {
 		}
 	}
 	if err := moveAll(r, moves); err != nil {
-		s.log.Warn("could not restore leftovers", "item", id, "err", err)
+		s.log.Warn("could not restore leftovers", "item", id, "err", logsafe.Err(err))
 		if errors.Is(err, os.ErrExist) {
 			return fail(errExists)
 		}
@@ -739,15 +740,15 @@ func (s *Service) leftoverNext(ctx context.Context) time.Duration {
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			s.log.Warn("import leftovers", "err", err)
+			s.log.Warn("import leftovers", "err", logsafe.Err(err))
 		}
 		return idleInterval
 	}
 	if err := s.importLeftover(ctx, id); err != nil {
-		s.log.Warn("import leftover", "item", id, "err", err)
+		s.log.Warn("import leftover", "item", id, "err", logsafe.Err(err))
 		if _, err := s.pool.Exec(context.WithoutCancel(ctx), `UPDATE leftover_items SET status = 'queued', retry_at = $2 WHERE id = $1 AND status = 'importing'`,
 			id, s.now().Add(retryLibrary)); err != nil {
-			s.log.Warn("queue leftover again", "err", err)
+			s.log.Warn("queue leftover again", "err", logsafe.Err(err))
 		}
 	}
 	return searchPause
@@ -866,7 +867,7 @@ func (s *Service) finishLeftover(ctx context.Context, it *leftoverRow, out impor
 		UPDATE wanted_albums SET status = 'imported', status_detail = '', upgrade = false, upgrade_retry_at = NULL, status_changed_at = $2
 		 WHERE release_group_mbid = $1 AND status = 'wanted' AND NOT EXISTS (SELECT 1 FROM downloads d WHERE d.release_group_mbid = $1
 		       AND d.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked', 'set_aside'))`, it.Group, s.now()); err != nil {
-		s.log.Warn("mark wanted album as imported", "err", err)
+		s.log.Warn("mark wanted album as imported", "err", logsafe.Err(err))
 	}
 	s.log.Info("imported leftover", "album", it.MatchAlbum, "artist", it.MatchArtist, "to", out.albumDir)
 	s.notifyImported()
@@ -894,13 +895,13 @@ func (s *Service) tidyLeftover(ctx context.Context, it *leftoverRow, use *leftov
 	if ok && len(side) > 0 && trashSafe(r) == nil {
 		raw, _ := json.Marshal(side)
 		if _, err := s.pool.Exec(ctx, `UPDATE leftover_items SET trash_files = $2 WHERE id = $1`, it.ID, raw); err != nil {
-			s.log.Warn("record side files", "err", err)
+			s.log.Warn("record side files", "err", logsafe.Err(err))
 			return
 		}
 		var moved []leftoverFile
 		for _, f := range side {
 			if err := moveInRoot(r, f.Path, trashPath(it.ID, f.Path)); err != nil {
-				s.log.Warn("could not move a side file to the trash", "item", it.ID, "err", err)
+				s.log.Warn("could not move a side file to the trash", "item", it.ID, "err", logsafe.Err(err))
 				continue
 			}
 			moved = append(moved, f)
@@ -913,7 +914,7 @@ func (s *Service) tidyLeftover(ctx context.Context, it *leftoverRow, use *leftov
 				raw, _ = json.Marshal(moved)
 			}
 			if _, err := s.pool.Exec(ctx, `UPDATE leftover_items SET trash_files = $2 WHERE id = $1`, it.ID, raw); err != nil {
-				s.log.Warn("record side files", "err", err)
+				s.log.Warn("record side files", "err", logsafe.Err(err))
 			}
 		}
 	}
