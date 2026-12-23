@@ -1,0 +1,47 @@
+/* Buttons of the downloads folder section and its dialog. Flat fills only: no outlines
+   around the rounded shapes. */
+.lo .btn-flat {
+  background: var(--fj-track);
+  color: var(--fj-text);
+}
+.lo .btn-quiet {
+  background: transparent;
+  color: var(--fj-text);
+  padding: 0 14px;
+}
+.lo .btn-quiet:hover:not(:disabled) {
+  background: var(--fj-track);
+}
+.lo .btn-row {
+  height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+  position: relative;
+}
+/* A 44 px tall touch target around the 36 px button. */
+.lo .btn-row::before {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+.lo .confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: var(--fj-alt-tint);
+  border-radius: 14px;
+  padding: 12px 16px;
+  font-size: 14px;
+}
+.lo .confirm > span {
+  flex: 1 1 260px;
+  overflow-wrap: anywhere;
+}
+.lo .buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}

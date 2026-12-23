@@ -6,6 +6,7 @@
   import AdminLibrary from "../components/admin/AdminLibrary.svelte";
   import CoverCheckSection from "../components/admin/CoverCheckSection.svelte";
   import CleanupSection from "../components/admin/CleanupSection.svelte";
+  import LeftoversSection from "../components/admin/LeftoversSection.svelte";
   import AdminRequests from "../components/admin/AdminRequests.svelte";
   import DownloadsSettings from "../components/admin/DownloadsSettings.svelte";
   import AdminPeople from "../components/admin/AdminPeople.svelte";
@@ -17,6 +18,7 @@
     { id: "library", label: m.library_section(), icon: "disc" },
     { id: "covers", label: m.covercheck_section(), icon: "imagecheck" },
     { id: "cleanup", label: m.cl_section(), icon: "broom" },
+    { id: "leftovers", label: m.lo_section(), icon: "inbox" },
     { id: "requests", label: m.requests_section(), icon: "inbox" },
     { id: "downloads", label: m.downloads_section(), icon: "download" },
     { id: "chromecast", label: m.cast_section(), icon: "cast" },
@@ -31,6 +33,8 @@
     <CoverCheckSection />
   {:else if section === "cleanup"}
     <CleanupSection />
+  {:else if section === "leftovers"}
+    <LeftoversSection />
   {:else if section === "requests"}
     <AdminRequests />
   {:else if section === "downloads"}
