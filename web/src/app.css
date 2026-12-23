@@ -7,6 +7,7 @@
   --fj-header-h: 72px;
   --fj-player-h: 76px;
   --fj-gutter: 40px;
+  --fj-fade-width: 56px;
 }
 
 /* The player bar has two rows on phones (PlayerBar.svelte). */
@@ -273,6 +274,55 @@ html:has(dialog[open]) {
 .album-grid > * {
   content-visibility: auto;
   contain-intrinsic-size: auto 240px;
+}
+
+/* Sideways rows of cards fade out at an edge while more lies beyond it
+   (lib/rowScroll.svelte.ts sets the attributes). A mask, so it works on every
+   background and theme. Rows that reach the screen edge on phones add
+   `.bleeds`: there the screen cuts the card. */
+@property --fj-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fj-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.fade-row {
+  transition:
+    --fj-fade-start 0.2s,
+    --fj-fade-end 0.2s;
+}
+/* Only when it overflows: a mask also clips what reaches outside the box.
+   The second layer keeps the scrollbar solid. */
+.fade-row[data-overflows] {
+  mask-image:
+    linear-gradient(to right, transparent, #000 var(--fj-fade-start), #000 calc(100% - var(--fj-fade-end)), transparent),
+    linear-gradient(#000, #000);
+  mask-size:
+    100% 100%,
+    100% var(--fj-fade-bar, 0px);
+  mask-position:
+    0 0,
+    0 100%;
+  mask-repeat: no-repeat;
+}
+.fade-row[data-more-start] {
+  --fj-fade-start: var(--fj-fade-width);
+}
+.fade-row[data-more-end] {
+  --fj-fade-end: var(--fj-fade-width);
+}
+/* The focus ring of the row itself lies outside its box. */
+.fade-row:focus-visible {
+  mask-image: none;
+}
+@media (max-width: 720px) {
+  .fade-row.bleeds {
+    mask-image: none;
+  }
 }
 
 /* One row of covers or avatars for overviews: as many as fit (the caller

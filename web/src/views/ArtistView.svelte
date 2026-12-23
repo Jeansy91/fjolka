@@ -3,6 +3,7 @@
   import { api, type ArtistDetail, type SimilaritySource } from "../lib/api";
   import { player } from "../lib/player.svelte";
   import { prefs } from "../lib/prefs.svelte";
+  import { RowScroll } from "../lib/rowScroll.svelte";
   import { toast } from "../lib/toast.svelte";
   import AlbumRow from "../components/AlbumRow.svelte";
   import ArtistAvatar from "../components/ArtistAvatar.svelte";
@@ -18,6 +19,7 @@
   let status = $state<"loading" | "ok" | "missing" | "error">("loading");
   let busy = $state(false);
   let showInfo = $state(false);
+  const similarScroll = new RowScroll();
 
   $effect(() => {
     const ctrl = new AbortController();
@@ -212,7 +214,7 @@
       <section aria-labelledby="similar-title">
         <h2 class="section-title" id="similar-title">{m.similar_artists()}</h2>
         {#if inLibrary.length}
-          <ul class="similar">
+          <ul class="similar fade-row" {@attach similarScroll.attach}>
             {#each inLibrary as s (s.id)}
               <li>
                 <a href={`/artists/${s.id}`} title={m.similar_in_library_title({ sources: sourceNames(s.sources) })}>
@@ -361,8 +363,10 @@
   }
   .similar {
     list-style: none;
-    margin: 0;
-    padding: 4px 0 8px;
+    /* Room for focus rings at the sides. */
+    margin: 0 -5px;
+    padding: 4px 5px 8px;
+    scroll-padding-inline: var(--fj-fade-width);
     display: flex;
     gap: 20px;
     overflow-x: auto;
