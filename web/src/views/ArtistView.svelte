@@ -40,9 +40,9 @@
   );
   const bio = $derived(artist?.nfoBio || (artist && bioLang ? artist.bio[bioLang] : null));
   const bioSource = $derived(artist && bioLang ? artist.wikipediaUrl[bioLang] : null);
-  const textCredit = $derived(!!bio && (!!artist?.nfoBio || !!bioSource));
-  const localImage = $derived(!!artist?.hasImage && artist.imageSource === "local");
-  const imageCredit = $derived(localImage || !!(artist?.hasImage && artist.imageCreditUrl));
+  // Only online sources are credited; the person's own files need no note.
+  const textCredit = $derived(!!bio && !!bioSource);
+  const imageCredit = $derived(artist?.hasImage ? artist.imageCreditUrl : null);
 
   // The text shows three lines; a button reveals the rest when there is more.
   let bioEl = $state<HTMLElement>();
@@ -153,23 +153,19 @@
             </button>
           {/if}
         {/if}
-        <p class="credit muted">
-          {#if bio && artist.nfoBio}
-            {m.artist_credit_text()} artist.nfo
-          {:else if bio && bioSource}
-            {m.artist_credit_text()} <a href={bioSource} target="_blank" rel="noopener noreferrer">Wikipedia ({bioLang?.toUpperCase()})</a>,
-            <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>
-          {/if}
-          {#if imageCredit}
-            {#if textCredit}·{/if}
-            {m.artist_credit_image()}
-            {#if localImage}
-              {m.artist_credit_folder()}
-            {:else}
-              <a href={artist.imageCreditUrl} target="_blank" rel="noopener noreferrer">{artist.imageSource === "fanart" ? "fanart.tv" : "Wikipedia"}</a>
+        {#if textCredit || imageCredit}
+          <p class="credit muted">
+            {#if textCredit}
+              {m.artist_credit_text()} <a href={bioSource} target="_blank" rel="noopener noreferrer">Wikipedia ({bioLang?.toUpperCase()})</a>,
+              <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>
             {/if}
-          {/if}
-        </p>
+            {#if imageCredit}
+              {#if textCredit}·{/if}
+              {m.artist_credit_image()}
+              <a href={imageCredit} target="_blank" rel="noopener noreferrer">{artist.imageSource === "fanart" ? "fanart.tv" : "Wikipedia"}</a>
+            {/if}
+          </p>
+        {/if}
       </section>
     {/if}
 

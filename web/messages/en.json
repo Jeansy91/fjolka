@@ -1455,7 +1455,6 @@
   "pgap_hint_failed": "No usable download was found for the album.",
   "pgap_hint_not_found": "The song is neither in the library nor on MusicBrainz.",
   "pgap_unavailable": "Not in the library yet",
-  "artist_credit_folder": "music folder",
   "af_title": "Artist files",
   "af_intro": "Fjolka reads artist.nfo and pictures from your artist folders, like Jellyfin and Kodi. Your own files win over online data.",
   "af_write": "Create missing files",
