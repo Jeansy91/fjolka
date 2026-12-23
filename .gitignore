@@ -5,3 +5,4 @@ web/dist/
 web/src/lib/paraglide/
 .env
 *.local
+__pycache__/

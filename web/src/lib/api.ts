@@ -482,25 +482,6 @@ export interface SpotifyConnection {
   customRedirect: string;
 }
 
-export interface SpotifyPlaylist {
-  id: string;
-  /** What `importPlaylist` takes as `ref`. */
-  ref: string;
-  name: string;
-  imageUrl: string;
-  trackCount: number;
-  /** Own or shared: the whole list can be imported. */
-  owned: boolean;
-  url: string;
-  imported: boolean;
-  playlistId: number;
-}
-
-export interface SpotifyLists {
-  liked: { ref: string; trackCount: number; imported: boolean; playlistId: number };
-  items: SpotifyPlaylist[];
-}
-
 export type ImportTrackStatus = "pending" | "matched" | "missing" | "queued" | "not_found" | "removed";
 
 /** A playlist taken over from another service and what became of its songs. */
@@ -1326,11 +1307,6 @@ export interface ReleaseEvent extends AcqAlbum {
   autoWanted: boolean;
 }
 
-export interface ReleaseList {
-  upcoming: ReleaseEvent[];
-  recent: ReleaseEvent[];
-}
-
 export interface RadarItem extends AcqAlbum {
   reason: "listen" | "library" | "monitored";
   upcoming: boolean;
@@ -1612,7 +1588,6 @@ export const api = {
   /** Finishes the connection with the address Spotify sent the browser to. */
   spotifyCallback: (url: string) => request<SpotifyConnection>("POST", "/api/spotify/callback", { url }),
   spotifyDisconnect: () => request<void>("DELETE", "/api/spotify/connection"),
-  spotifyPlaylists: (signal?: AbortSignal) => get<SpotifyLists>("/api/spotify/playlists", signal),
   /** Takes a playlist over from a link, from a service and reference (`spotify`, a playlist id or `me:liked`), or from a CSV file when `file` is set. */
   importLibrary: (provider: string, signal?: AbortSignal) => get<Library>(`/api/playlist-import/library/${provider}`, signal),
   /** Remembers the public profile of the person at a service (Deezer) by its link and lists it. */
@@ -1693,7 +1668,6 @@ export const api = {
   setCoverCheckMinSize: (minSize: number) => request<{ minSize: number }>("PUT", "/api/covercheck/settings", { minSize }),
   coverCheckAlbums: (q: CoverCheckQuery, offset: number, limit = 50, signal?: AbortSignal) =>
     get<{ items: CoverFlag[]; total: number }>(`/api/covercheck/albums${qs({ ...q, limit, offset })}`, signal),
-  albumCoverCheck: (albumId: number, signal?: AbortSignal) => get<CoverFlag>(`/api/albums/${albumId}/covercheck`, signal),
   recheckCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck`),
   ignoreCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck/ignore`),
   unignoreCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck/unignore`),
