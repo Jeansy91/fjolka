@@ -3,14 +3,15 @@
 // Fjolka prefers the explicit (uncensored) edition everywhere it can choose:
 // release search, the MusicBrainz release an import is matched to, and the
 // release a song is shown with. This is about the audio only. Covers are a
-// separate matter (package artwork) and stay free of the Parental Advisory logo.
+// separate matter (package artwork): an edition says nothing certain about
+// whether a picture carries the Parental Advisory logo.
 package edition
 
 import (
 	"regexp"
 	"strings"
+	"unicode"
 
-	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
 
@@ -143,22 +144,87 @@ func OfTitle(title, own string) Kind {
 	return kind(clean, explicit)
 }
 
+// Phrases of release disambiguations, matched against text folded to
+// lowercase letters and digits (accents removed, punctuation turned into
+// spaces), as whole words.
+var (
+	// cleanPhrases mark a clean edition. They are checked first, because
+	// several contain explicit phrases ("no content warning").
+	cleanPhrases = []string{
+		"no content warning", "without content warning", "no parental advisory", "without parental advisory",
+		"no explicit content", "without explicit content", "non explicit", "not explicit",
+		"clean", "edited", "censored", "family friendly", "kid friendly",
+		// German, French, Spanish, Italian, Dutch.
+		"bereinigt", "zensiert", "ohne parental advisory", "ohne warnhinweis", "ohne explicit", "jugendfrei",
+		"sans parental advisory", "sans avertissement", "sans mention", "propre", "censure",
+		"sin advertencia", "sin contenido explicito", "limpio", "censurado",
+		"senza parental advisory", "pulito", "censurato",
+		"zonder parental advisory", "schoon",
+	}
+	explicitPhrases = []string{
+		"explicit", "parental advisory", "content warning", "uncensored", "explicit content",
+		"explizit", "avec avertissement", "avec parental advisory", "mit parental advisory", "mit warnhinweis",
+		"explicito", "con advertencia", "esplicito", "met parental advisory",
+	}
+)
+
+// words turns text into a space-padded, folded string so phrases can be
+// found as whole words.
+func words(s string) string {
+	s = textnorm.Fold(s)
+	var b strings.Builder
+	b.WriteByte(' ')
+	space := true
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+			space = false
+		} else if !space {
+			b.WriteByte(' ')
+			space = true
+		}
+	}
+	if !space {
+		b.WriteByte(' ')
+	}
+	return b.String()
+}
+
+// removePhrases deletes every whole-word occurrence of the phrases from w and
+// reports whether there was one.
+func removePhrases(w string, phrases []string) (string, bool) {
+	found := false
+	for _, p := range phrases {
+		needle := " " + p + " "
+		for strings.Contains(w, needle) {
+			w = strings.Replace(w, needle, " ", 1)
+			found = true
+		}
+	}
+	return w, found
+}
+
 // OfDisambiguation reads the edition from a MusicBrainz release
 // disambiguation ("clean", "explicit", "edited version", "mit Parental
 // Advisory"). Here a marker counts anywhere, because the text is about the
-// edition. Both kinds in one text, or none, is Unknown.
+// edition. Matching is case-insensitive on whole words, so "clean" doesn't
+// match "cleaner"; negated phrases such as "no content warning" count as
+// clean, not explicit. A bare "PA" (upper case only) is explicit. Both kinds
+// in one text, or none, is Unknown.
 func OfDisambiguation(s string) Kind {
-	c := artwork.CleanStatus(s)
-	switch {
-	case c == nil:
-		if reCleanAnywhere.MatchString(norm(s)) {
-			return Clean
+	rest, clean := removePhrases(words(s), cleanPhrases)
+	_, explicit := removePhrases(rest, explicitPhrases)
+	if !explicit {
+		for _, f := range strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+			if f == "PA" {
+				explicit = true
+			}
 		}
-		return Unknown
-	case *c:
+	}
+	if clean == explicit && reCleanAnywhere.MatchString(norm(s)) {
 		return Clean
 	}
-	return Explicit
+	return kind(clean, explicit)
 }
 
 func kind(clean, explicit bool) Kind {

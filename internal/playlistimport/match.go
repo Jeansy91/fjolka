@@ -121,9 +121,7 @@ type libCand struct {
 	AlbumArtistKey string
 	Album       string
 	Compilation bool
-	// ArtClean is the album cover's clean/explicit mark (nil unknown).
-	ArtClean *bool
-	MBID     string
+	MBID        string
 }
 
 var (
@@ -141,13 +139,6 @@ func editionScore(c libCand) int {
 	}
 	if explicitWord.MatchString(text) {
 		s += 150
-	}
-	if c.ArtClean != nil {
-		if *c.ArtClean {
-			s -= 80
-		} else {
-			s += 80
-		}
 	}
 	return s
 }
@@ -220,7 +211,7 @@ func best(cands []libCand, t SourceTrack, k srcKeys) int64 {
 }
 
 const candSelect = `
-	SELECT t.id, t.title, t.duration_ms, ta.name_key, aa.name_key, al.title, al.compilation, al.art_clean, coalesce(t.mbid::text, '')
+	SELECT t.id, t.title, t.duration_ms, ta.name_key, aa.name_key, al.title, al.compilation, coalesce(t.mbid::text, '')
 	  FROM tracks t
 	  JOIN artists ta ON ta.id = t.artist_id
 	  JOIN albums al ON al.id = t.album_id
@@ -260,7 +251,7 @@ func (s *Service) matchLocal(ctx context.Context, tracks []SourceTrack, fallback
 	}
 	for rows.Next() {
 		var c libCand
-		if err := rows.Scan(&c.ID, &c.Title, &c.DurationMs, &c.TrackArtistKey, &c.AlbumArtistKey, &c.Album, &c.Compilation, &c.ArtClean, &c.MBID); err != nil {
+		if err := rows.Scan(&c.ID, &c.Title, &c.DurationMs, &c.TrackArtistKey, &c.AlbumArtistKey, &c.Album, &c.Compilation, &c.MBID); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -312,7 +303,7 @@ func (s *Service) matchBySearchKey(ctx context.Context, t SourceTrack, k srcKeys
 	var cands []libCand
 	for rows.Next() {
 		var c libCand
-		if err := rows.Scan(&c.ID, &c.Title, &c.DurationMs, &c.TrackArtistKey, &c.AlbumArtistKey, &c.Album, &c.Compilation, &c.ArtClean, &c.MBID); err != nil {
+		if err := rows.Scan(&c.ID, &c.Title, &c.DurationMs, &c.TrackArtistKey, &c.AlbumArtistKey, &c.Album, &c.Compilation, &c.MBID); err != nil {
 			return 0, err
 		}
 		// The library's artist may be "Primary feat. Guest": it counts when it starts with the primary artist as a word.

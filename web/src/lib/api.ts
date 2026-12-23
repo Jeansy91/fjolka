@@ -114,13 +114,34 @@ export interface AcqCounts {
 
 export type ListFilter = "" | "active" | "failed" | "done";
 
+/** artist.nfo and artist images in the artist folders of the music library (admin). */
+export interface ArtistFilesStatus {
+  /** Whether missing files are created. */
+  write: boolean;
+  /** Language of the biographies in new artist.nfo files; "" until an admin chose one. */
+  language: "" | "de" | "en";
+  running: boolean;
+  startedAt?: string;
+  finishedAt?: string;
+  processed: number;
+  total: number;
+  error?: string;
+  /** False when the music folder cannot be written to. */
+  writable: boolean;
+  counts: { folders: number; artists: number; nfo: number; images: number; backdrops: number; broken: number };
+  /** What the last run read and created. */
+  last: { nfoRead: number; nfoWritten: number; imagesRead: number; imagesWritten: number; writeFailed: number };
+}
+
 export interface ArtistDetail extends Artist {
   /** Wikipedia summary and the articles it is from (attribution). */
   bio: Localized;
   wikipediaUrl: Localized;
+  /** Biography from the artist.nfo in the artist folder; shown instead of Wikipedia. */
+  nfoBio: string | null;
   website: string | null;
   /** Where the photo is from and the page that credits it. */
-  imageSource: "fanart" | "wikipedia" | null;
+  imageSource: "fanart" | "wikipedia" | "local" | null;
   imageCreditUrl: string | null;
   albums: Album[];
   trackCount: number;
@@ -661,8 +682,7 @@ export type CoverIssueCode =
   | "border"
   | "skewed"
   | "uneven_edges"
-  | "parental_advisory"
-  | "explicit_edition";
+  | "parental_advisory";
 
 export interface CoverIssue {
   code: CoverIssueCode;
@@ -1520,6 +1540,9 @@ export const api = {
   recheckCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck`),
   ignoreCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck/ignore`),
   unignoreCover: (albumId: number) => request<CoverFlag>("POST", `/api/albums/${albumId}/covercheck/unignore`),
+  artistFiles: (signal?: AbortSignal) => get<ArtistFilesStatus>("/api/artistfiles", signal),
+  setArtistFiles: (settings: { write: boolean; language: "de" | "en" }) => request<ArtistFilesStatus>("PUT", "/api/artistfiles/settings", settings),
+  runArtistFiles: () => request<void>("POST", "/api/artistfiles/run"),
   startMatching: (retryUnmatched = false) => request<void>("POST", "/api/metadata/match", { retryUnmatched }),
 
   requestsInfo: (signal?: AbortSignal) => get<RequestsInfo>("/api/acquisition/info", signal),

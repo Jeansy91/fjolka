@@ -18,6 +18,7 @@ import (
 
 	"github.com/jeansy91/fjolka/internal/acquisition"
 	"github.com/jeansy91/fjolka/internal/api"
+	"github.com/jeansy91/fjolka/internal/artistfiles"
 	"github.com/jeansy91/fjolka/internal/artistinfo"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
@@ -135,10 +136,34 @@ func run(log *slog.Logger) error {
 		Pool: pool, Settings: settings.New(pool), Dir: subdir(cfg.CacheDir, "artwork"), Online: cfg.MetadataOnline, Log: log, Version: version,
 		Finder: &artwork.Finder{MB: mb, CAA: artwork.NewCAA(cfg.CoverArtURL, version), Fanart: fanart, Apple: apple, Log: log},
 	})
+	wiki := artistinfo.NewWiki(artistinfo.WikiOptions{WikidataURL: cfg.WikidataURL, WikipediaURL: cfg.WikipediaURL, UserAgent: mb.UserAgent()})
 	info := artistinfo.New(artistinfo.Options{
 		Pool: pool, MB: mb, Fanart: fanart, Dir: subdir(cfg.CacheDir, "artists"), Online: cfg.MetadataOnline, Log: log,
-		Wiki: artistinfo.NewWiki(artistinfo.WikiOptions{WikidataURL: cfg.WikidataURL, WikipediaURL: cfg.WikipediaURL, UserAgent: mb.UserAgent()}),
+		Wiki: wiki,
 	})
+	var acq *acquisition.Service
+	// artist.nfo and artist pictures in the music folder.
+	files := artistfiles.New(artistfiles.Options{
+		Pool: pool, Settings: settings.New(pool), MusicDir: cfg.MusicDir, Dir: subdir(cfg.CacheDir, "artists"),
+		Images: wiki, Online: cfg.MetadataOnline, Log: log, Busy: sc.Busy,
+		Template: func(ctx context.Context) (*importer.Template, error) {
+			c, err := acq.ImportSettings(ctx)
+			if err != nil {
+				return nil, err
+			}
+			tpl, err := importer.ParseTemplate(c.Template)
+			if err != nil {
+				return nil, err
+			}
+			return tpl.With(c.Replacements), nil
+		},
+	})
+	// The job lives as long as the server, whoever asks for it.
+	syncArtistFiles := func(context.Context) {
+		if err := files.Start(ctx); err != nil && !errors.Is(err, artistfiles.ErrRunning) {
+			log.Error("artist files job failed to start", "err", err)
+		}
+	}
 	sim := similarity.New(similarity.Options{
 		Pool: pool, Settings: settings.New(pool), Online: cfg.MetadataOnline, Log: log, LastfmKey: cfg.LastfmKey, MusicBrainz: mb,
 		ListenBrainz: listenbrainz.New(listenbrainz.Options{
@@ -149,7 +174,7 @@ func run(log *slog.Logger) error {
 	go similarityLoop(ctx, sim, log)
 	images := imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log)
 	lyricsSvc := lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL)
-	acq := acquisition.New(acquisition.Options{
+	acq = acquisition.New(acquisition.Options{
 		Pool: pool, Settings: settings.New(pool), MB: mb, Online: cfg.MetadataOnline, CoverArtURL: cfg.CoverArtURL, Version: version, Log: log,
 		Keys: keys, MusicDir: cfg.MusicDir, DownloadsDirs: acquisition.SplitDirs(cfg.DownloadsDir), Covers: art, Images: images, Lyrics: lyricsSvc,
 		// After an import the new album folder is read, then matching and artwork follow like after any scan.
@@ -164,6 +189,7 @@ func run(log *slog.Logger) error {
 			if err := matcher.Start(ctx, metadata.Options{}); err != nil && !errors.Is(err, metadata.ErrRunning) && !errors.Is(err, metadata.ErrOffline) {
 				log.Error("metadata matching failed to start", "err", err)
 			}
+			syncArtistFiles(ctx)
 			return nil
 		},
 	})
@@ -217,7 +243,11 @@ func run(log *slog.Logger) error {
 			if reread {
 				scan = sc.RescanPath
 			}
-			return scan(ctx, dir)
+			if err := scan(ctx, dir); err != nil {
+				return err
+			}
+			syncArtistFiles(ctx) // files may have moved to another artist folder
+			return nil
 		},
 	})
 	if err != nil {
@@ -242,6 +272,10 @@ func run(log *slog.Logger) error {
 		}
 	}
 	// One chain: scan, then matching, then artwork, then artist information.
+	// Artist files are read after each scan and again after the artist
+	// information, which they are written from.
+	info.OnFinish(syncArtistFiles)
+	sc.OnFinish(syncArtistFiles)
 	// The cover check runs after the scan and after the artwork job, which both
 	// can change what covers look like.
 	art.OnFinish(func(ctx context.Context) {
@@ -255,12 +289,16 @@ func run(log *slog.Logger) error {
 			log.Error("artwork job failed to start", "err", err)
 		}
 	})
-	go scanLoop(ctx, sc, matcher, checkCovers, cfg, log)
+	after := func(ctx context.Context) {
+		syncArtistFiles(ctx)
+		checkCovers(ctx)
+	}
+	go scanLoop(ctx, sc, matcher, after, cfg, log)
 
 	srv := &http.Server{
 		Addr: cfg.Listen,
 		Handler: api.New(ctx, api.Deps{
-			Library: library.New(pool), Playlists: playlistStore, PlaylistImport: imports, Spotify: spotify, Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Keys: keys, Pool: pool, Version: version,
+			Library: library.New(pool), Playlists: playlistStore, PlaylistImport: imports, Spotify: spotify, Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, ArtistFiles: files, Auth: accounts, AppPasswords: appPasswords, Keys: keys, Pool: pool, Version: version,
 			TrustedProxies: proxies, SecureCookies: cfg.SecureCookies, SetupToken: setupToken,
 			MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, Log: log,
 			Lyrics: lyricsSvc,
@@ -313,9 +351,9 @@ func connect(ctx context.Context, url string, log *slog.Logger) (*pgxpool.Pool, 
 }
 
 // scanLoop scans on start and periodically. After each scan the matcher looks
-// for MusicBrainz IDs and the cover check looks at new and changed covers, both
-// in the background.
-func scanLoop(ctx context.Context, sc *scanner.Scanner, mt *metadata.Matcher, checkCovers func(context.Context), cfg config.Config, log *slog.Logger) {
+// for MusicBrainz IDs, and the artist files are read and new and changed covers
+// checked, all in the background.
+func scanLoop(ctx context.Context, sc *scanner.Scanner, mt *metadata.Matcher, after func(context.Context), cfg config.Config, log *slog.Logger) {
 	scan := func() {
 		if err := sc.Run(ctx, false); err != nil {
 			if !errors.Is(err, scanner.ErrRunning) {
@@ -327,7 +365,7 @@ func scanLoop(ctx context.Context, sc *scanner.Scanner, mt *metadata.Matcher, ch
 			!errors.Is(err, metadata.ErrRunning) && !errors.Is(err, metadata.ErrOffline) {
 			log.Error("metadata matching failed to start", "err", err)
 		}
-		checkCovers(ctx)
+		after(ctx)
 	}
 	if cfg.ScanOnStart {
 		scan()

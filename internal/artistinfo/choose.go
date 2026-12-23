@@ -168,6 +168,10 @@ func tidyExtract(s string) string {
 	return cut + "…"
 }
 
+// TidyExtract collapses the white space of a biography and cuts it to a sane
+// length, at the end of a sentence if possible.
+func TidyExtract(s string) string { return tidyExtract(s) }
+
 // bestFanart returns the image with the most likes; the first one wins ties.
 func bestFanart(imgs []artwork.FanartImage) (artwork.FanartImage, bool) {
 	var best artwork.FanartImage
