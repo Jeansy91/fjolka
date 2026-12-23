@@ -22,6 +22,107 @@ type oldTrack struct {
 	Path        string
 	Disc, Track int
 	Title       string
+	DurationMS  int
+}
+
+// identity is what two files of the same track share: disc and number, else
+// the title (the library can hold a track as MP3 and as FLAC).
+func (o oldTrack) identity() string {
+	if o.Track > 0 {
+		return fmt.Sprintf("%d/%d", max(o.Disc, 1), o.Track)
+	}
+	return "t " + textnorm.Fold(o.Title)
+}
+
+// distinctTracks counts the tracks and sums their playing time, each once (the
+// shortest of its files). The time is 0 when one of them is unknown.
+func distinctTracks(tracks []oldTrack) (count, totalMS int) {
+	length := map[string]int{}
+	for _, t := range tracks {
+		k := t.identity()
+		if prev, ok := length[k]; !ok || (t.DurationMS > 0 && (prev == 0 || t.DurationMS < prev)) {
+			length[k] = t.DurationMS
+		}
+	}
+	known := true
+	for _, ms := range length {
+		totalMS += ms
+		known = known && ms > 0
+	}
+	if !known {
+		totalMS = 0
+	}
+	return len(length), totalMS
+}
+
+// libraryAlbum is what searching and matching an upgrade need to know about the
+// albums of a release group in the library (there can be several editions).
+type libraryAlbum struct {
+	Tracks  int
+	Minutes int
+	// Editions are the edition words of the titles.
+	Editions []string
+	// Release is the MusicBrainz release of the album with the most tracks, "" when unknown.
+	Release string
+}
+
+func (s *Service) libraryAlbumOf(ctx context.Context, group string) (libraryAlbum, error) {
+	var out libraryAlbum
+	rows, err := s.pool.Query(ctx, `
+		SELECT t.id, t.album_id, coalesce(t.disc_no, 0), coalesce(t.track_no, 0), t.title, t.duration_ms, a.title, coalesce(a.mbid::text, '')
+		  FROM tracks t JOIN albums a ON a.id = t.album_id WHERE a.release_group_mbid = $1::uuid ORDER BY a.id, t.id`, group)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	var tracks []oldTrack
+	size := map[int64]int{}
+	mbids := map[int64]string{}
+	seen := map[string]bool{}
+	var albums []int64
+	for rows.Next() {
+		var o oldTrack
+		var title, mbid string
+		if err := rows.Scan(&o.ID, &o.AlbumID, &o.Disc, &o.Track, &o.Title, &o.DurationMS, &title, &mbid); err != nil {
+			return out, err
+		}
+		tracks = append(tracks, o)
+		if size[o.AlbumID] == 0 {
+			albums = append(albums, o.AlbumID)
+			mbids[o.AlbumID] = mbid
+			for _, w := range release.EditionWords(title) {
+				if !seen[w] {
+					seen[w] = true
+					out.Editions = append(out.Editions, w)
+				}
+			}
+		}
+		size[o.AlbumID]++
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	most := 0
+	for _, id := range albums {
+		if mbids[id] != "" && size[id] > most {
+			out.Release, most = mbids[id], size[id]
+		}
+	}
+	var ms int
+	out.Tracks, ms = distinctTracks(tracks)
+	out.Minutes = (ms + 30_000) / 60_000
+	return out, nil
+}
+
+// describeUpgrade adds to a wanted upgrade what the library has of the album,
+// so the search can tell postings that are too small for it.
+func (s *Service) describeUpgrade(ctx context.Context, w *wantedRow) error {
+	lib, err := s.libraryAlbumOf(ctx, w.MBID)
+	if err != nil {
+		return err
+	}
+	w.Minutes, w.Editions = lib.Minutes, lib.Editions
+	return nil
 }
 
 // upgradePlan is what an upgrade replaces and how the old and new files compare.
@@ -65,10 +166,11 @@ func sourceFormat(files []importer.File) string {
 // planUpgrade finds the files of the library album the download replaces.
 // It returns a nil plan when the library holds no files of the album (the
 // import is then an ordinary one) and a reason when the upgrade must not go on:
-// the files are outside the library, or the download isn't better. A repeated run
-// of an interrupted import (replace) skips the quality check, because the new
-// files may be in the library already.
-func (s *Service) planUpgrade(ctx context.Context, j importJob, rel *musicbrainz.Release, files []importer.File, replace bool) (*upgradePlan, *Reason, error) {
+// the files are outside the library, the download has fewer tracks (pairs, the
+// files that will be placed) or isn't better. A repeated run of an interrupted
+// import (replace) skips both checks, because the new files may be in the
+// library already. Fewer tracks are refused for chosen releases too.
+func (s *Service) planUpgrade(ctx context.Context, j importJob, rel *musicbrainz.Release, files []importer.File, pairs int, replace bool) (*upgradePlan, *Reason, error) {
 	key := textnorm.Fold(musicbrainz.CreditName(rel.ArtistCredit)) + "\x1f" + textnorm.Fold(rel.Title)
 	rows, err := s.pool.Query(ctx, `
 		SELECT t.id, t.album_id, t.path, coalesce(t.disc_no, 0), coalesce(t.track_no, 0), t.title
@@ -97,6 +199,9 @@ func (s *Service) planUpgrade(ctx context.Context, j importJob, rel *musicbrainz
 	}
 	if len(up.old) == 0 {
 		return nil, nil, nil
+	}
+	if n, _ := distinctTracks(up.old); !replace && pairs < n {
+		return nil, &Reason{Code: ReasonFewerTracks, Detail: fmt.Sprintf("%d>%d", n, pairs)}, nil
 	}
 	if up.from, err = s.albumFormat(ctx, j.MBID); err != nil {
 		return nil, nil, err

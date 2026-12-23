@@ -38,9 +38,9 @@ func (s *Service) Counts(ctx context.Context, userID int64, admin bool) (Counts,
 		  (SELECT count(*) FROM wanted_albums WHERE status <> 'imported'),
 		  (SELECT count(*) FROM downloads d JOIN wanted_albums w ON w.release_group_mbid = d.release_group_mbid
 		    WHERE ($1 = 0 OR w.requested_by = $1)
-		      AND (d.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked') OR d.updated_at > $2)),
+		      AND (d.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked', 'set_aside') OR d.updated_at > $2)),
 		  (SELECT count(*) FROM downloads d JOIN wanted_albums w ON w.release_group_mbid = d.release_group_mbid
-		    WHERE ($1 = 0 OR w.requested_by = $1) AND d.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked')),
+		    WHERE ($1 = 0 OR w.requested_by = $1) AND d.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked', 'set_aside')),
 		  (SELECT count(*) FROM monitored_artists),
 		  (SELECT count(*) FROM release_events e JOIN monitored_artists m ON m.artist_mbid = e.artist_mbid
 		    WHERE e.handled_at IS NULL OR e.detected_at > $4)`,

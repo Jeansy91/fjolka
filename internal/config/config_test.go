@@ -70,7 +70,7 @@ func TestProxyAndCookieSettings(t *testing.T) {
 
 func TestAppleMusicSettings(t *testing.T) {
 	c, err := Load()
-	if err != nil || !c.AppleMusic || c.AppleMusicCountry != "us" || c.AppleMusicURL != "https://itunes.apple.com" {
+	if err != nil || !c.AppleMusic || c.AppleMusicCountry != "us,de,gb,fr" || c.AppleMusicURL != "https://itunes.apple.com" {
 		t.Fatalf("defaults: %+v, %v", c, err)
 	}
 	t.Setenv("FJOLKA_APPLE_MUSIC", "false")
@@ -82,6 +82,16 @@ func TestAppleMusicSettings(t *testing.T) {
 	t.Setenv("FJOLKA_APPLE_MUSIC_COUNTRY", "germany")
 	if _, err = Load(); err == nil {
 		t.Error("a country name must be refused")
+	}
+	t.Setenv("FJOLKA_APPLE_MUSIC_COUNTRY", " DE, us,de ,CH")
+	if c, err = Load(); err != nil || c.AppleMusicCountry != "de,us,ch" {
+		t.Errorf("list: %q %v", c.AppleMusicCountry, err)
+	}
+	for _, bad := range []string{"", "us,", "us,germany", "us,1x", "us;de"} {
+		t.Setenv("FJOLKA_APPLE_MUSIC_COUNTRY", bad)
+		if _, err = Load(); err == nil {
+			t.Errorf("%q must be refused", bad)
+		}
 	}
 }
 
