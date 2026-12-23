@@ -130,6 +130,32 @@ export class FakeMediaSession {
   }
 }
 
+/** Web Locks of one browser, as far as the player uses them: one holder per name. */
+export class FakeLocks {
+  private held = new Map<string, (reason: Error) => void>();
+
+  request(name: string, options: { steal?: boolean; ifAvailable?: boolean }, callback: (lock: object | null) => unknown): Promise<unknown> {
+    if (this.held.has(name)) {
+      if (options.ifAvailable) return Promise.resolve().then(() => callback(null));
+      // The player only ever steals or asks without waiting.
+      this.held.get(name)!(Object.assign(new Error("stolen"), { name: "AbortError" }));
+    }
+    return new Promise((resolve, reject) => {
+      this.held.set(name, reject);
+      queueMicrotask(async () => {
+        await callback({ name });
+        if (this.held.get(name) === reject) this.held.delete(name);
+        resolve(undefined);
+      });
+    });
+  }
+
+  /** Another tab takes the lock and keeps it. */
+  steal(name: string) {
+    this.request(name, { steal: true }, () => new Promise(() => {})).catch(() => {});
+  }
+}
+
 export class FakeMediaMetadata {
   constructor(init: Record<string, unknown>) {
     Object.assign(this, init);

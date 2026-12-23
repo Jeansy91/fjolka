@@ -3,13 +3,15 @@
 // storage and server. Time is mocked; nothing waits for real.
 import "./hooks.ts";
 import type { TestContext } from "node:test";
-import { FakeAudio, FakeElement, FakeMediaMetadata, FakeMediaSession, FakeStorage, setGlobal } from "./browser.ts";
+import { FakeAudio, FakeElement, FakeLocks, FakeMediaMetadata, FakeMediaSession, FakeStorage, setGlobal } from "./browser.ts";
 import { FakeCastSdk } from "./castSdk.ts";
 import { FakeServer } from "./server.ts";
 
 export const START = Date.parse("2026-01-01T12:00:00.000Z");
 
 export interface PageOptions {
+  /** A browser with Web Locks. */
+  locks?: boolean;
   /** A Chromium browser with Google's Cast SDK. */
   castSdk?: boolean;
   /** MIME types the browser can play. */
@@ -28,6 +30,7 @@ interface Shared {
   server: FakeServer;
   local: FakeStorage;
   session: FakeStorage;
+  locks: FakeLocks;
 }
 
 let pages = 0;
@@ -40,12 +43,12 @@ export async function settle() {
 export async function openPlayer(t: TestContext, options: PageOptions = {}) {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: START });
   t.mock.method(performance, "now", () => Date.now());
-  const shared: Shared = { server: new FakeServer(), local: new FakeStorage(), session: new FakeStorage() };
+  const shared: Shared = { server: new FakeServer(), local: new FakeStorage(), session: new FakeStorage(), locks: new FakeLocks() };
   return load(t, shared, options);
 }
 
 async function load(t: TestContext, shared: Shared, options: PageOptions) {
-  const { server, local, session } = shared;
+  const { server, local, session, locks } = shared;
   const events = new EventTarget();
   const document = Object.assign(new EventTarget(), {
     visibilityState: "visible",
@@ -58,6 +61,7 @@ async function load(t: TestContext, shared: Shared, options: PageOptions) {
     userAgent: "Chrome",
     onLine: true,
     mediaSession: media,
+    locks: options.locks ? locks : undefined,
     sendBeacon: (_url: string, body: Blob) => (beacons.push(body), true),
   };
   const sdk = new FakeCastSdk();
@@ -108,6 +112,7 @@ async function load(t: TestContext, shared: Shared, options: PageOptions) {
     sdk,
     media,
     navigator,
+    locks,
     beacons,
     settle,
     /** Moves the clock, running timers on the way. */

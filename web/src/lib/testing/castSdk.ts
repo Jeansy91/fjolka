@@ -140,6 +140,7 @@ export class FakeCastSdk {
   }
   /** A session came back after a reload, playing `media` (or nothing). */
   resume(media?: { path: string; time?: number; state?: string; idleReason?: string; duration?: number }, volume = 0.4) {
+    this.media = null;
     this.newSession(volume);
     if (media) {
       this.media = this.makeMedia(`http://fjolka.test/api/cast/token${media.path}`, media.duration ?? 200);
