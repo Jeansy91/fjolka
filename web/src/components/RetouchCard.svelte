@@ -9,6 +9,7 @@
   import { api, coverUrl, type RetouchProposal, type RetouchStatus } from "../lib/api";
   import { covers } from "../lib/covers.svelte";
   import { number } from "../lib/format";
+  import { OffsetItems } from "../lib/paged.svelte";
   import { poll } from "../lib/poll";
   import { prefs } from "../lib/prefs.svelte";
   import { retouch } from "../lib/retouch.svelte";
@@ -20,11 +21,6 @@
   const PAGE = 24;
 
   let status = $state<RetouchStatus | null>(null);
-  let items = $state<RetouchProposal[]>([]);
-  let total = $state(0);
-  let loading = $state(false);
-  let loadFailed = $state(false);
-  let ended = $state(false);
   let reviewing = $state<RetouchProposal | null>(null);
   let busyId = $state<number | null>(null);
   let guide = $state(false);
@@ -39,8 +35,7 @@
       link: { href: "https://github.com/Jeansy91/fjolka/blob/main/docs/retouch.md", label: m.retouch_g4_link() },
     },
   ]);
-  // Bumped to drop answers of an older list request.
-  let generation = 0;
+  const list = new OffsetItems<RetouchProposal>((offset, limit) => api.retouchProposals(offset, limit), PAGE);
 
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
 
@@ -52,7 +47,7 @@
         const s = await api.retouchStatus();
         status = s;
         retouch.status = s;
-        if (s.enabled && wasRunning && !s.running) reload();
+        if (s.enabled && wasRunning && !s.running) list.reload();
         wasRunning = s.running;
       },
       () => (status?.running ? 1500 : 10000),
@@ -64,43 +59,13 @@
   $effect(() => {
     if (status?.enabled && !started) {
       started = true;
-      reload();
+      list.reload();
     }
   });
 
-  function reload() {
-    generation++;
-    items = [];
-    total = 0;
-    ended = false;
-    loadFailed = false;
-    loading = false;
-    more();
-  }
-
-  async function more() {
-    if (loading || ended) return;
-    loading = true;
-    const gen = generation;
-    try {
-      const page = await api.retouchProposals(items.length, PAGE);
-      if (gen !== generation) return;
-      items = [...items, ...page.items];
-      total = page.total;
-      ended = page.items.length < PAGE || items.length >= page.total;
-    } catch {
-      if (gen === generation) {
-        loadFailed = true;
-        ended = true;
-      }
-    } finally {
-      if (gen === generation) loading = false;
-    }
-  }
-
   function dropped(albumId: number) {
-    items = items.filter((p) => p.albumId !== albumId);
-    total = Math.max(0, total - 1);
+    list.items = list.items.filter((p) => p.albumId !== albumId);
+    list.total = Math.max(0, list.total - 1);
     api.retouchStatus().then((s) => (status = retouch.status = s)).catch(() => {});
   }
 
@@ -174,13 +139,13 @@
       </div>
 
       <h3>{m.retouch_review()}</h3>
-      {#if loadFailed && items.length === 0}
+      {#if list.failed && list.items.length === 0}
         <p class="note" role="alert">{m.retouch_load_failed()}</p>
-      {:else if items.length === 0 && !loading}
+      {:else if list.items.length === 0 && !list.loading}
         <p class="muted">{m.retouch_review_empty()}</p>
       {/if}
       <ul class="list">
-        {#each items as p (p.albumId)}
+        {#each list.items as p (p.albumId)}
           <li>
             <button type="button" class="pair" aria-label={m.retouch_review_open({ title: p.title, artist: p.artist })} onclick={() => (reviewing = p)}>
               <span class="thumb">
@@ -204,9 +169,9 @@
           </li>
         {/each}
       </ul>
-      {#if !ended}<LoadMore onvisible={more} />{/if}
-      {#if total > items.length}
-        <p class="muted num small">{m.retouch_more({ shown: number(items.length, prefs.locale), total: number(total, prefs.locale) })}</p>
+      {#if !list.ended}<LoadMore onvisible={() => list.more()} />{/if}
+      {#if list.total > list.items.length}
+        <p class="muted num small">{m.retouch_more({ shown: number(list.items.length, prefs.locale), total: number(list.total, prefs.locale) })}</p>
       {/if}
     {/if}
   {/if}
@@ -224,7 +189,7 @@
     onclose={() => {
       reviewing = null;
       // A preview made in the dialog replaced the thumbnail; show the current state.
-      if (items.some((p) => p.albumId === r.albumId)) reload();
+      if (list.items.some((p) => p.albumId === r.albumId)) list.reload();
     }}
     onchanged={() => dropped(r.albumId)}
   />
