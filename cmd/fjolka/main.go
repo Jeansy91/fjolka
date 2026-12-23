@@ -148,23 +148,12 @@ func run(log *slog.Logger) error {
 		Pool: pool, Settings: settings.New(pool), MusicDir: cfg.MusicDir, Dir: subdir(cfg.CacheDir, "artists"),
 		Images: wiki, Online: cfg.MetadataOnline, Log: log, Busy: sc.Busy,
 		Template: func(ctx context.Context) (*importer.Template, error) {
-			c, err := acq.ImportSettings(ctx)
-			if err != nil {
-				return nil, err
-			}
-			tpl, err := importer.ParseTemplate(c.Template)
-			if err != nil {
-				return nil, err
-			}
-			return tpl.With(c.Replacements), nil
+			_, tpl, err := importTemplate(ctx, acq)
+			return tpl, err
 		},
 	})
-	// The job lives as long as the server, whoever asks for it.
-	syncArtistFiles := func(context.Context) {
-		if err := files.Start(ctx); err != nil && !errors.Is(err, artistfiles.ErrRunning) {
-			log.Error("artist files job failed to start", "err", err)
-		}
-	}
+	// The job chain; coverCheck is added once it exists, before the chain is connected.
+	chain := &jobs{ctx: ctx, log: log, scanner: sc, matcher: matcher, artwork: art, artistInfo: info, artistFiles: files}
 	sim := similarity.New(similarity.Options{
 		Pool: pool, Settings: settings.New(pool), Online: cfg.MetadataOnline, Log: log, LastfmKey: cfg.LastfmKey, MusicBrainz: mb,
 		ListenBrainz: listenbrainz.New(listenbrainz.Options{
@@ -179,20 +168,7 @@ func run(log *slog.Logger) error {
 		Pool: pool, Settings: settings.New(pool), MB: mb, Online: cfg.MetadataOnline, CoverArtURL: cfg.CoverArtURL, Version: version, Log: log,
 		Keys: keys, MusicDir: cfg.MusicDir, DownloadsDirs: acquisition.SplitDirs(cfg.DownloadsDir), Covers: art, Images: images, Lyrics: lyricsSvc,
 		// After an import the new album folder is read, then matching and artwork follow like after any scan.
-		Scan: func(ctx context.Context, dir string, reread bool) error {
-			scan := sc.RunPath
-			if reread {
-				scan = sc.RescanPath
-			}
-			if err := scan(ctx, dir); err != nil {
-				return err
-			}
-			if err := matcher.Start(ctx, metadata.Options{}); err != nil && !errors.Is(err, metadata.ErrRunning) && !errors.Is(err, metadata.ErrOffline) {
-				log.Error("metadata matching failed to start", "err", err)
-			}
-			syncArtistFiles(ctx)
-			return nil
-		},
+		Scan: chain.scanDir(true),
 	})
 	if err := acq.ReencryptSecrets(ctx); err != nil {
 		return fmt.Errorf("re-encrypt download client secrets: %w", err)
@@ -226,30 +202,16 @@ func run(log *slog.Logger) error {
 	cleaning, err := cleanup.New(ctx, cleanup.Options{
 		Pool: pool, LibraryDir: cfg.MusicDir, Log: log, Images: images,
 		Config: func(ctx context.Context) (cleanup.Config, error) {
-			c, err := acq.ImportSettings(ctx)
+			c, tpl, err := importTemplate(ctx, acq)
 			if err != nil {
 				return cleanup.Config{}, err
 			}
-			tpl, err := importer.ParseTemplate(c.Template)
-			if err != nil {
-				return cleanup.Config{}, err
-			}
-			return cleanup.Config{Template: tpl.With(c.Replacements), Policy: c.TagPolicy(), Cover: c.Cover}, nil
+			return cleanup.Config{Template: tpl, Policy: c.TagPolicy(), Cover: c.Cover}, nil
 		},
 		ArtistName:   acq.ArtistName,
 		OriginalDate: acq.OriginalDate,
 		Hold:         sc.Hold,
-		Scan: func(ctx context.Context, dir string, reread bool) error {
-			scan := sc.RunPath
-			if reread {
-				scan = sc.RescanPath
-			}
-			if err := scan(ctx, dir); err != nil {
-				return err
-			}
-			syncArtistFiles(ctx) // files may have moved to another artist folder
-			return nil
-		},
+		Scan:         chain.scanDir(false), // files may have moved to another artist folder
 	})
 	if err != nil {
 		return fmt.Errorf("library cleanup: %w", err)
@@ -267,34 +229,9 @@ func run(log *slog.Logger) error {
 	covers := covercheck.New(covercheck.Options{
 		Pool: pool, Settings: settings.New(pool), Retouch: retouching, Dir: subdir(cfg.CacheDir, "artwork"), MusicDir: cfg.MusicDir, Log: log,
 	})
-	checkCovers := func(ctx context.Context) {
-		if err := covers.Start(ctx); err != nil && !errors.Is(err, covercheck.ErrRunning) {
-			log.Error("cover check failed to start", "err", err)
-		}
-	}
-	// One chain: scan, then matching, then artwork, then artist information.
-	// Artist files are read after each scan and again after the artist
-	// information, which they are written from.
-	info.OnFinish(syncArtistFiles)
-	sc.OnFinish(syncArtistFiles)
-	// The cover check runs after the scan and after the artwork job, which both
-	// can change what covers look like.
-	art.OnFinish(func(ctx context.Context) {
-		if err := info.Start(ctx); err != nil && !errors.Is(err, artistinfo.ErrRunning) && !errors.Is(err, artistinfo.ErrOffline) {
-			log.Error("artist info job failed to start", "err", err)
-		}
-		checkCovers(ctx)
-	})
-	matcher.OnFinish(func(ctx context.Context) {
-		if err := art.Start(ctx); err != nil && !errors.Is(err, artwork.ErrRunning) && !errors.Is(err, artwork.ErrOffline) {
-			log.Error("artwork job failed to start", "err", err)
-		}
-	})
-	after := func(ctx context.Context) {
-		syncArtistFiles(ctx)
-		checkCovers(ctx)
-	}
-	go scanLoop(ctx, sc, matcher, after, cfg, log)
+	chain.coverCheck = covers
+	chain.connect()
+	go chain.scanLoop(ctx, cfg)
 
 	app := api.New(ctx, api.Deps{
 		Library: library.New(pool), Playlists: playlistStore, PlaylistImport: imports, Spotify: spotify, Playback: playback.New(pool, library.New(pool)), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, ArtistFiles: files, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Keys: keys, Pool: pool, Version: version,
@@ -355,93 +292,6 @@ func connect(ctx context.Context, url string, log *slog.Logger) (*pgxpool.Pool, 
 	}
 }
 
-// scanLoop scans on start and periodically. After each scan the matcher looks
-// for MusicBrainz IDs, and the artist files are read and new and changed covers
-// checked, all in the background.
-func scanLoop(ctx context.Context, sc *scanner.Scanner, mt *metadata.Matcher, after func(context.Context), cfg config.Config, log *slog.Logger) {
-	scan := func() {
-		if err := sc.Run(ctx, false); err != nil {
-			if !errors.Is(err, scanner.ErrRunning) {
-				log.Error("library scan failed", "err", err)
-			}
-			return
-		}
-		if err := mt.Start(ctx, metadata.Options{}); err != nil &&
-			!errors.Is(err, metadata.ErrRunning) && !errors.Is(err, metadata.ErrOffline) {
-			log.Error("metadata matching failed to start", "err", err)
-		}
-		after(ctx)
-	}
-	if cfg.ScanOnStart {
-		scan()
-	}
-	if cfg.ScanInterval <= 0 {
-		return
-	}
-	t := time.NewTicker(cfg.ScanInterval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			scan()
-		}
-	}
-}
-
-// similarityLoop updates the similarity graph a few minutes after start, so
-// the first scan can settle, and then every few hours. Only artists that
-// are due are looked up, so most runs only rebuild the local source.
-func similarityLoop(ctx context.Context, sim *similarity.Service, log *slog.Logger) {
-	wait := 3 * time.Minute
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-		if err := sim.Start(ctx); err != nil && !errors.Is(err, similarity.ErrRunning) {
-			log.Error("similarity job failed to start", "err", err)
-		}
-		wait = 6 * time.Hour
-	}
-}
-
-// mixLoop prepares the daily mixes and the theme playlists (the ready-made
-// "For you" ones and the stale themes of the person) of everybody who
-// listened lately at about 04:00 local time, so the first visit of the day
-// finds them ready. They are also made on demand, so a missed night costs
-// nothing.
-func mixLoop(ctx context.Context, disc *discovery.Engine, log *slog.Logger) {
-	for {
-		now := time.Now()
-		next := time.Date(now.Year(), now.Month(), now.Day(), 4, 0, 0, 0, now.Location())
-		if !next.After(now) {
-			next = next.AddDate(0, 0, 1)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Until(next)):
-		}
-		start := time.Now()
-		n, err := disc.PregenerateMixes(ctx)
-		if err != nil && ctx.Err() == nil {
-			log.Warn("generate daily mixes", "err", err)
-		} else if err == nil {
-			log.Info("daily mixes ready", "people", n, "took", time.Since(start).Round(time.Millisecond))
-		}
-		start = time.Now()
-		n, err = disc.PregenerateThemes(ctx)
-		if err != nil && ctx.Err() == nil {
-			log.Warn("generate theme playlists", "err", err)
-		} else if err == nil {
-			log.Info("theme playlists ready", "people", n, "took", time.Since(start).Round(time.Millisecond))
-		}
-	}
-}
-
 func sessionCleanup(ctx context.Context, accounts *auth.Service, log *slog.Logger) {
 	t := time.NewTicker(6 * time.Hour)
 	defer t.Stop()
@@ -455,6 +305,19 @@ func sessionCleanup(ctx context.Context, accounts *auth.Service, log *slog.Logge
 		case <-t.C:
 		}
 	}
+}
+
+// importTemplate returns the import settings and the naming template they describe.
+func importTemplate(ctx context.Context, acq *acquisition.Service) (acquisition.ImportSettings, *importer.Template, error) {
+	c, err := acq.ImportSettings(ctx)
+	if err != nil {
+		return c, nil, err
+	}
+	tpl, err := importer.ParseTemplate(c.Template)
+	if err != nil {
+		return c, nil, err
+	}
+	return c, tpl.With(c.Replacements), nil
 }
 
 // subdir returns a folder inside the cache dir, or "" if there is none.
