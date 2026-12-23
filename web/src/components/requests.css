@@ -107,20 +107,6 @@
 .req .btn-quiet:hover {
   background: var(--fj-bg);
 }
-.req .btn-toggle {
-  background: transparent;
-  color: var(--fj-muted);
-  box-shadow: inset 0 0 0 1px var(--fj-line);
-  height: 36px;
-  padding: 0 14px;
-  font-size: 14px;
-  border: 0;
-}
-.req .btn-toggle[aria-pressed="true"] {
-  background: var(--fj-tint);
-  color: var(--fj-text);
-  box-shadow: inset 0 0 0 2px var(--fj-text);
-}
 .req .hint {
   font-size: 13px;
 }
@@ -227,6 +213,10 @@
   /* Status left, action right, so the buttons line up whatever the status. */
   .req .side > .chip:first-child ~ :last-child {
     margin-left: auto;
+  }
+  /* Two chips that only tell what is on stay together. */
+  .req .side.flags > .chip:first-child ~ :last-child {
+    margin-left: 0;
   }
   .req .row.act {
     grid-template-columns: minmax(0, 1fr);

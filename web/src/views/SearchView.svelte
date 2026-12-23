@@ -3,6 +3,7 @@
   import { m } from "../lib/paraglide/messages.js";
   import { api, type SearchResult, type Album, type Artist, type Track } from "../lib/api";
   import { duration } from "../lib/format";
+  import { matchesTitle } from "../lib/match";
   import { player } from "../lib/player.svelte";
   import { PagedItems } from "../lib/paged.svelte";
   import { searchPath, type SearchType } from "../lib/router.svelte";
@@ -68,6 +69,10 @@
   const pagedItems = $derived(paged?.items ?? null);
   const localEmpty = $derived(type === "all" ? !!result && !result.artists.length && !result.albums.length && !result.tracks.length : pagedItems !== null && !pagedItems.length);
   const beyondDone = $derived(!beyondBusy && !beyondCount);
+
+  // The albums and songs chips only match titles, so "Show all" needs more
+  // title matches than the overview shows.
+  const titleMatches = (list: { title: string }[]) => list.filter((x) => matchesTitle(q, x.title)).length;
 </script>
 
 {#snippet artistTile(a: Artist)}
@@ -131,7 +136,7 @@
       {/if}
       {#if result.albums.length}
         <section>
-          {@render heading("albums", m.search_albums(), result.albums.length > ROW_SHOWN)}
+          {@render heading("albums", m.search_albums(), titleMatches(result.albums) > ROW_SHOWN)}
           <div class="tile-row" bind:clientWidth={rowWidth} style:--cols={cols}>
             {#each result.albums.slice(0, shown) as album (album.id)}
               <AlbumCard {album} />
@@ -141,7 +146,7 @@
       {/if}
       {#if result.tracks.length}
         <section>
-          {@render heading("songs", m.search_tracks(), result.tracks.length > SONGS_SHOWN)}
+          {@render heading("songs", m.search_tracks(), titleMatches(result.tracks) > SONGS_SHOWN)}
           {@render trackList(result.tracks.slice(0, SONGS_SHOWN))}
         </section>
       {/if}
