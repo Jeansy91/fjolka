@@ -122,5 +122,4 @@ export class OffsetItems<T> {
       if (gen === this.generation) this.loading = false;
     }
   }
-
 }
