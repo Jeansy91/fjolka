@@ -28,6 +28,22 @@
   }
   const remove = (a: MonitoredArtist) => guarded(() => api.removeMonitored(a.mbid));
   const toggleNew = (a: MonitoredArtist) => guarded(() => api.setMonitorNew(a.mbid, !a.monitorNew));
+  const togglePast = (a: MonitoredArtist) =>
+    guarded(async () => {
+      const on = !a.monitorPast;
+      await api.setMonitorPast(a.mbid, on);
+      toast.show(on ? m.req_past_on({ name: a.name }) : m.req_past_off({ name: a.name }));
+    });
+
+  // While older albums are still being looked up, look again every few seconds.
+  const pending = $derived(!!list.items?.some((a) => a.pastPending));
+  $effect(() => {
+    if (!pending) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) list.refresh();
+    }, 5000);
+    return () => clearInterval(timer);
+  });
 </script>
 
 <div class="panel">
@@ -41,13 +57,16 @@
             <div class="main">
               <a class="title" href={a.libraryId !== null ? `/artists/${a.libraryId}` : `/requests/artist/${a.mbid}`}>{a.name}</a>
               {#if a.addedBy}<span class="meta">{m.req_by({ name: a.addedBy.name })}</span>{/if}
+              {#if a.pastPending}<span class="meta small wrap">{m.req_past_pending()}</span>{/if}
             </div>
-            <div class="side">
+            <div class="side" class:flags={!admin}>
               {#if admin}
                 <button type="button" class="btn btn-toggle" aria-pressed={a.monitorNew} aria-label={m.req_monitored_new_aria({ name: a.name })} onclick={() => toggleNew(a)}>{m.req_monitored_new()}</button>
+                <button type="button" class="btn btn-toggle" aria-pressed={a.monitorPast} aria-label={m.req_past_aria({ name: a.name })} onclick={() => togglePast(a)}>{m.req_past()}</button>
                 <button type="button" class="btn btn-quiet" aria-label={m.req_remove_aria({ name: a.name })} onclick={() => remove(a)}>{m.req_remove()}</button>
-              {:else if a.monitorNew}
-                <StatusChip tone="info" label={m.req_monitored_new()} />
+              {:else}
+                {#if a.monitorNew}<StatusChip tone="info" label={m.req_monitored_new()} />{/if}
+                {#if a.monitorPast}<StatusChip tone="info" label={m.req_past()} />{/if}
               {/if}
             </div>
           </li>

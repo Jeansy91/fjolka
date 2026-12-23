@@ -15,10 +15,14 @@ const (
 	SettingReleaseHours   = "releases.check_hours"
 	SettingReleaseEPs     = "releases.auto_eps"
 	SettingUpgradeLibrary = "upgrades.library"
+	SettingParallel       = "search.parallel"
 
 	DefaultReleaseHours = 24
 	MinReleaseHours     = 6
 	MaxReleaseHours     = 168
+
+	DefaultParallelSearches = 3
+	MaxParallelSearches     = 10
 )
 
 // ReleaseSettings are the admin's settings for new releases and upgrades.
@@ -30,11 +34,14 @@ type ReleaseSettings struct {
 	// UpgradeLibrary also looks for better copies of albums that were in the
 	// library before Fjolka imported anything (needs a profile with upgrades on).
 	UpgradeLibrary bool `json:"upgradeLibrary"`
+	// ParallelSearches is how many wanted albums are searched at Prowlarr at
+	// the same time (1 to MaxParallelSearches).
+	ParallelSearches int `json:"parallelSearches"`
 }
 
 // ReleaseSettings reads the settings; missing ones have their defaults.
 func (s *Service) ReleaseSettings(ctx context.Context) (ReleaseSettings, error) {
-	out := ReleaseSettings{CheckHours: DefaultReleaseHours}
+	out := ReleaseSettings{CheckHours: DefaultReleaseHours, ParallelSearches: DefaultParallelSearches}
 	h, err := s.settings.Get(ctx, SettingReleaseHours, strconv.Itoa(DefaultReleaseHours))
 	if err != nil {
 		return out, err
@@ -51,14 +58,22 @@ func (s *Service) ReleaseSettings(ctx context.Context) (ReleaseSettings, error) 
 		return out, err
 	}
 	out.AutoEPs, out.UpgradeLibrary = eps == "1", lib == "1"
+	par, err := s.settings.Get(ctx, SettingParallel, strconv.Itoa(DefaultParallelSearches))
+	if err != nil {
+		return out, err
+	}
+	if n, err := strconv.Atoi(par); err == nil && n >= 1 && n <= MaxParallelSearches {
+		out.ParallelSearches = n
+	}
 	return out, nil
 }
 
 // ReleaseInput changes the settings; nil fields stay as they are.
 type ReleaseInput struct {
-	CheckHours     *int  `json:"checkHours"`
-	AutoEPs        *bool `json:"autoEps"`
-	UpgradeLibrary *bool `json:"upgradeLibrary"`
+	CheckHours       *int  `json:"checkHours"`
+	AutoEPs          *bool `json:"autoEps"`
+	UpgradeLibrary   *bool `json:"upgradeLibrary"`
+	ParallelSearches *int  `json:"parallelSearches"`
 }
 
 func flag(b bool) string {
@@ -73,6 +88,9 @@ func (s *Service) SetReleaseSettings(ctx context.Context, in ReleaseInput) (Rele
 	if in.CheckHours != nil && (*in.CheckHours < MinReleaseHours || *in.CheckHours > MaxReleaseHours) {
 		return ReleaseSettings{}, ErrBadSettings
 	}
+	if in.ParallelSearches != nil && (*in.ParallelSearches < 1 || *in.ParallelSearches > MaxParallelSearches) {
+		return ReleaseSettings{}, ErrBadSettings
+	}
 	var err error
 	if in.CheckHours != nil {
 		err = errors.Join(err, s.settings.Set(ctx, SettingReleaseHours, strconv.Itoa(*in.CheckHours)))
@@ -83,9 +101,13 @@ func (s *Service) SetReleaseSettings(ctx context.Context, in ReleaseInput) (Rele
 	if in.UpgradeLibrary != nil {
 		err = errors.Join(err, s.settings.Set(ctx, SettingUpgradeLibrary, flag(*in.UpgradeLibrary)))
 	}
+	if in.ParallelSearches != nil {
+		err = errors.Join(err, s.settings.Set(ctx, SettingParallel, strconv.Itoa(*in.ParallelSearches)))
+	}
 	if err != nil {
 		return ReleaseSettings{}, err
 	}
+	s.wakeSearch()
 	s.KickReleases()
 	return s.ReleaseSettings(ctx)
 }
@@ -198,8 +220,9 @@ func (s *Service) groupsOf(ctx context.Context, mbid string) ([]groupRef, error)
 }
 
 // CheckReleases asks MusicBrainz for the discography of a monitored artist,
-// records new and upcoming releases and makes due ones wanted. The artist
-// must be monitored (ErrNotFound otherwise).
+// records new and upcoming releases and makes due ones wanted, and with
+// monitor_past the older albums too. The artist must be monitored (ErrNotFound
+// otherwise).
 func (s *Service) CheckReleases(ctx context.Context, mbid string) error {
 	mbid, err := NormalizeID(mbid)
 	if err != nil {
@@ -217,6 +240,18 @@ func (s *Service) CheckReleases(ctx context.Context, mbid string) error {
 		return err
 	}
 	det := detectReleases(groups, m.Known, m.LastCheck == nil && len(m.Known) == 0, m.Added, s.now())
+	cfg, err := s.ReleaseSettings(ctx)
+	if err != nil {
+		return err
+	}
+	titles, err := s.libraryTitles(ctx, mbid)
+	if err != nil {
+		return err
+	}
+	inLibrary := make(map[string]bool, len(titles))
+	for _, t := range titles {
+		inLibrary[t.key] = true
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -242,8 +277,16 @@ func (s *Service) CheckReleases(ctx context.Context, mbid string) error {
 		mbid, nonNil(det.Known), s.now()); err != nil {
 		return err
 	}
+	older, err := s.queuePast(ctx, tx, mbid, pastCheck{groups: groups, known: m.Known, events: det.Events, inLibrary: inLibrary, eps: cfg.AutoEPs})
+	if err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
+	}
+	if older > 0 {
+		s.log.Info("older albums of a monitored artist are wanted", "artist", m.Name, "count", older)
+		s.Kick()
 	}
 	if len(det.Events) > 0 {
 		s.log.Info("new releases of a monitored artist", "artist", m.Name, "count", len(det.Events))
@@ -443,7 +486,8 @@ func (s *Service) KickReleases() {
 }
 
 // RunReleases is the job that watches monitored artists: each is checked once
-// per interval (a new artist right away), one at a time. Between checks it
+// per interval (a new artist, or one whose older albums are to be loaded,
+// right away), one at a time. Between checks it
 // refreshes the discographies of artists people listen to (once a week each),
 // which feeds the release radar. It returns when ctx ends.
 func (s *Service) RunReleases(ctx context.Context) {
@@ -506,8 +550,9 @@ func (s *Service) releasePass(ctx context.Context) time.Duration {
 	var mbid string
 	err = s.pool.QueryRow(ctx, `
 		SELECT artist_mbid::text FROM monitored_artists
-		 WHERE (last_checked_at IS NULL OR last_checked_at < $1) AND artist_mbid <> ALL($2::uuid[])
-		 ORDER BY last_checked_at NULLS FIRST, added_at LIMIT 1`, s.now().Add(-interval), skip).Scan(&mbid)
+		 WHERE (last_checked_at IS NULL OR last_checked_at < $1 OR (monitor_past AND past_loaded_at IS NULL))
+		   AND artist_mbid <> ALL($2::uuid[])
+		 ORDER BY (last_checked_at IS NULL) DESC, (monitor_past AND past_loaded_at IS NULL) DESC, last_checked_at, added_at LIMIT 1`, s.now().Add(-interval), skip).Scan(&mbid)
 	switch {
 	case err == nil:
 		cerr := s.CheckReleases(ctx, mbid)

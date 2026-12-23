@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -46,10 +47,14 @@ type wantedRow struct {
 	Status      string
 	// Upgrade: the album is in the library, the search is for a better copy.
 	Upgrade bool
+	// Minutes and Editions describe the album in the library an upgrade
+	// replaces: its playing time and the edition words of its title.
+	Minutes  int
+	Editions []string
 }
 
 func (w wantedRow) release() release.Wanted {
-	return release.Wanted{Artist: w.Artist, Title: w.Title, Year: w.Year, Kind: w.Kind, Compilation: w.Compilation, Live: w.Live}
+	return release.Wanted{Artist: w.Artist, Title: w.Title, Year: w.Year, Kind: w.Kind, Compilation: w.Compilation, Live: w.Live, Minutes: w.Minutes, AtLeast: w.Upgrade, Editions: w.Editions}
 }
 
 func (s *Service) wantedRow(ctx context.Context, mbid string) (wantedRow, error) {
@@ -141,27 +146,8 @@ func (c scored) seeders() int {
 
 func releaseKey(indexerID int, guid string) string { return fmt.Sprintf("%d\x00%s", indexerID, guid) }
 
-// blocklist returns the releases that failed for the album.
-func (s *Service) blocklist(ctx context.Context, mbid string) (map[string]bool, error) {
-	rows, err := s.pool.Query(ctx, `SELECT indexer_id, guid FROM downloads WHERE release_group_mbid = $1 AND status = 'failed'`, mbid)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var id int
-		var guid string
-		if err := rows.Scan(&id, &guid); err != nil {
-			return nil, err
-		}
-		out[releaseKey(id, guid)] = true
-	}
-	return out, rows.Err()
-}
-
 // evaluate scores releases and orders them best first.
-func evaluate(w wantedRow, p Profile, rels []prowlarr.Release, blocked map[string]bool) []scored {
+func evaluate(w wantedRow, p Profile, rels []prowlarr.Release, blocked blocklist) []scored {
 	out := make([]scored, 0, len(rels))
 	seen := map[string]bool{}
 	for _, r := range rels {
@@ -173,7 +159,7 @@ func evaluate(w wantedRow, p Profile, rels []prowlarr.Release, blocked map[strin
 		res := release.Evaluate(w.release(), release.Candidate{
 			Title: r.Title, Size: r.Size, Torrent: r.Torrent(), Seeders: r.Seeders, Categories: r.CategoryIDs(),
 		}, p.release())
-		sc := scored{Rel: r, Res: res, Blocked: blocked[key]}
+		sc := scored{Rel: r, Res: res, Blocked: blocked.has(r)}
 		if sc.Blocked {
 			sc.Res.Rejections = append(sc.Res.Rejections, release.Rejection{Code: release.Blocklisted})
 		}
@@ -194,32 +180,47 @@ func accepted(list []scored) int {
 }
 
 // find asks Prowlarr for an album. Without all=true the second query (the
-// title alone) is only used when the first finds nothing usable.
-func (s *Service) find(ctx context.Context, pc *prowlarr.Client, w wantedRow, p Profile, blocked map[string]bool, all bool) ([]scored, error) {
-	var rels []prowlarr.Release
-	var list []scored
-	var firstErr error
-	for i, q := range queries(w) {
-		if i > 0 && !all && accepted(list) > 0 {
-			break
+// title alone) is only used when the first finds nothing usable; with it the
+// queries run at the same time. partial is true when a query failed and the
+// list therefore may lack releases; err is set when that left nothing at all.
+func (s *Service) find(ctx context.Context, pc *prowlarr.Client, w wantedRow, p Profile, blocked blocklist, all bool) (list []scored, partial bool, err error) {
+	qs := queries(w)
+	got := make([][]prowlarr.Release, len(qs))
+	errs := make([]error, len(qs))
+	if all {
+		var wg sync.WaitGroup
+		for i, q := range qs {
+			wg.Go(func() { got[i], errs[i] = pc.Search(ctx, q, prowlarr.CategoryAudio) })
 		}
-		got, err := pc.Search(ctx, q, prowlarr.CategoryAudio)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
+		wg.Wait()
+	}
+	var rels []prowlarr.Release
+	var firstErr error
+	for i, q := range qs {
+		if !all {
+			if i > 0 && accepted(list) > 0 {
+				break
 			}
-			if ctx.Err() != nil {
+			got[i], errs[i] = pc.Search(ctx, q, prowlarr.CategoryAudio)
+		}
+		if errs[i] != nil {
+			partial = true
+			if firstErr == nil {
+				firstErr = errs[i]
+			}
+			if ctx.Err() != nil && !all {
 				break
 			}
 			continue
 		}
-		rels = append(rels, got...)
+		// In the order of the queries, so the result doesn't depend on timing.
+		rels = append(rels, got[i]...)
 		list = evaluate(w, p, rels, blocked)
 	}
 	if len(list) == 0 && firstErr != nil {
-		return nil, firstErr
+		return nil, true, firstErr
 	}
-	return list, nil
+	return list, partial, nil
 }
 
 // Candidate is a search result as shown to admins. It has no download
@@ -303,7 +304,12 @@ func (s *Service) SearchAlbum(ctx context.Context, mbid string) (ReleaseSearch, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	list, err := s.find(ctx, pc, w, p, blocked, true)
+	if w.Upgrade {
+		if err := s.describeUpgrade(ctx, &w); err != nil {
+			return ReleaseSearch{}, err
+		}
+	}
+	list, _, err := s.find(ctx, pc, w, p, blocked, true)
 	if err != nil {
 		return ReleaseSearch{}, &UpstreamError{err}
 	}
@@ -344,11 +350,64 @@ func (s *Service) Grab(ctx context.Context, mbid string, indexerID int, guid str
 	if !ok || !fresh {
 		return Download{}, ErrExpired
 	}
-	d, err := s.grab(ctx, w, c, true)
+	d, err := s.grabInstead(ctx, w, c)
 	if err != nil {
 		return Download{}, err
 	}
 	s.Kick()
+	return d, nil
+}
+
+// grabInstead grabs a release an admin chose. A download of the album that
+// waits for a decision about its import (the only live one) gives way: it is
+// discarded, and removed from its client once the new release was sent. When
+// sending fails it waits for the decision again.
+func (s *Service) grabInstead(ctx context.Context, w wantedRow, c scored) (Download, error) {
+	var id int64
+	var indexerID int
+	var guid, ref string
+	var clientID *int64
+	err := s.pool.QueryRow(ctx, `SELECT id, indexer_id, guid, client_id, client_ref FROM downloads WHERE release_group_mbid = $1 AND status = 'import_blocked'`, w.MBID).
+		Scan(&id, &indexerID, &guid, &clientID, &ref)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.grab(ctx, w, c, true)
+	}
+	if err != nil {
+		return Download{}, err
+	}
+	// Don't discard anything when the release can't be sent anywhere.
+	if clients, err := s.enabledClients(ctx, c.Rel.Protocol); err != nil {
+		return Download{}, err
+	} else if len(clients) == 0 {
+		return Download{}, ErrNoClient
+	}
+	if _, err := s.prowlarrClient(ctx); err != nil {
+		return Download{}, err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = $2, updated_at = $3 WHERE id = $1 AND status = 'import_blocked'`, id, errDiscarded, s.now())
+	if err != nil {
+		return Download{}, err
+	}
+	if tag.RowsAffected() == 0 { // the import was decided meanwhile
+		return Download{}, ErrActiveDownload
+	}
+	old := []clientItem{{clientID, ref}}
+	again := indexerID == c.Rel.IndexerID && guid == c.Rel.GUID
+	if again { // the client must forget the release before it takes it again
+		s.removeDropped(ctx, old)
+	}
+	d, err := s.grab(ctx, w, c, true)
+	if err != nil {
+		if !again {
+			if _, rerr := s.pool.Exec(context.WithoutCancel(ctx), `UPDATE downloads SET status = 'import_blocked', error = '' WHERE id = $1 AND status = 'failed'`, id); rerr != nil {
+				s.log.Warn("could not restore the download that waited for a decision", "id", id, "err", rerr)
+			}
+		}
+		return Download{}, err
+	}
+	if !again {
+		s.removeDropped(ctx, old)
+	}
 	return d, nil
 }
 

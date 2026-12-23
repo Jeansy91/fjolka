@@ -3,6 +3,7 @@ package importer
 import (
 	"cmp"
 	"math"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -178,12 +179,58 @@ func dice(a, b string) float64 {
 	return 2 * float64(shared) / float64(len(ra)-1+len(rb)-1)
 }
 
+// titles are the ways the title of a file may read: its tag, its name, and both
+// without what scene names put around a title (see cleanTitles). rel and its
+// tracks tell which artists and album that may be.
+func titles(f File, rel *musicbrainz.Release, tracks []Track) []string {
+	var artists []string
+	add := func(name string) {
+		if k := nameKey(name); k != "" && !slices.Contains(artists, k) {
+			artists = append(artists, k)
+		}
+	}
+	credit := func(cs []musicbrainz.Credit) {
+		add(musicbrainz.CreditName(cs))
+		for _, c := range cs {
+			add(c.Name)
+			add(c.Artist.Name)
+		}
+	}
+	credit(rel.ArtistCredit)
+	for _, t := range tracks {
+		credit(t.Credit)
+	}
+	add(f.Artist)
+	add(f.AlbumArtist)
+	album := nameKey(rel.Title)
+	known := map[string]bool{}
+	for _, t := range tracks {
+		known[nameKey(t.Title)] = true
+	}
+
+	name := f.NameTitle()
+	out := []string{f.Title, name}
+	// The whole name, so that a number that is the artist or title isn't lost.
+	base := strings.TrimSuffix(filepath.Base(f.Rel), filepath.Ext(f.Rel))
+	out = append(out, cleanTitles(f.Title, artists, album, known, false)...)
+	return append(out, cleanTitles(base, artists, album, known, true)...)
+}
+
 // pairScore rates a file against a track: title 50 %, length 30 %, track
-// number 20 %. A part that is unknown on either side is left out.
-func pairScore(f File, t Track) float64 {
+// number 20 %. A part that is unknown on either side is left out. names are
+// the titles the file may have. exact is the length of the longest of them
+// that is the track's title as written, to tell "Song" from "Song (Remix)"
+// when both score the same.
+func pairScore(f File, names []string, t Track) (score float64, exact int) {
 	var sum, weight float64
 	// The tag wins, but a good file name saves a file with a wrong or missing tag.
-	title := max(titleScore(f.Title, t.Title), titleScore(f.NameTitle(), t.Title))
+	title, want := 0.0, fold(t.Title)
+	for _, n := range names {
+		title = max(title, titleScore(n, t.Title))
+		if want != "" && fold(n) == want {
+			exact = len(want)
+		}
+	}
 	sum += 0.5 * title
 	weight += 0.5
 	if d := durationScore(f.DurationMS, t.LengthMS); d >= 0 {
@@ -198,7 +245,7 @@ func pairScore(f File, t Track) float64 {
 		sum += 0.2 * same
 		weight += 0.2
 	}
-	return sum / weight
+	return sum / weight, exact
 }
 
 // Evaluate matches files to the tracks of a release. Every track gets at
@@ -212,19 +259,24 @@ func Evaluate(files []File, rel *musicbrainz.Release) Match {
 		return m
 	}
 	type cand struct {
-		f, t int
-		s    float64
+		f, t  int
+		s     float64
+		exact int
 	}
 	var cands []cand
 	for i, f := range files {
+		names := titles(f, rel, m.Tracks)
 		for j, t := range m.Tracks {
-			if s := pairScore(f, t); s >= pairMin {
-				cands = append(cands, cand{i, j, s})
+			if s, exact := pairScore(f, names, t); s >= pairMin {
+				cands = append(cands, cand{i, j, s, exact})
 			}
 		}
 	}
 	slices.SortStableFunc(cands, func(a, b cand) int {
 		if c := cmp.Compare(b.s, a.s); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.exact, a.exact); c != 0 {
 			return c
 		}
 		if c := cmp.Compare(a.t, b.t); c != 0 {

@@ -124,8 +124,8 @@
               {@render thumb(r)}
               <div class="main">
                 <span class="title">{r.title}</span>
-                <span class="meta">
-                  {r.kind === "album" ? `${r.artist} · ` : ""}{m.req_by({ name: r.user.name })} · {ago(r.createdAt, prefs.locale)}
+                <span class="meta" class:wrap={r.past}>
+                  {r.kind === "album" ? `${r.artist} · ` : ""}{m.req_by({ name: r.user.name })} · {ago(r.createdAt, prefs.locale)}{r.past ? ` · ${m.req_with_past()}` : ""}
                 </span>
                 {#if rejecting === r.id}
                   <form
@@ -176,8 +176,8 @@
             {@render thumb(r)}
             <div class="main">
               <span class="title">{r.title}</span>
-              <span class="meta">
-                {r.kind === "album" ? `${r.artist} · ` : `${m.req_kind_artist()} · `}{dateFmt.format(new Date(r.createdAt))}{r.decidedBy && r.status !== "pending" ? ` · ${m.req_by({ name: r.decidedBy.name })}` : ""}
+              <span class="meta" class:wrap={r.past}>
+                {r.kind === "album" ? `${r.artist} · ` : `${m.req_kind_artist()} · `}{dateFmt.format(new Date(r.createdAt))}{r.decidedBy && r.status !== "pending" ? ` · ${m.req_by({ name: r.decidedBy.name })}` : ""}{r.past ? ` · ${m.req_with_past()}` : ""}
               </span>
               {#if r.note}<span class="meta quote">{m.req_note({ note: r.note })}</span>{/if}
               {#if confirmRemove === r.id}

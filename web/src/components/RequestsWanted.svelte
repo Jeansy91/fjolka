@@ -30,7 +30,7 @@
   ]);
 
   // While something is being searched or downloaded, look again every few seconds.
-  const busy = $derived(!!list.items?.some((w) => w.status === "searching" || (w.download && (isLive(w.download) || isImporting(w.download)))));
+  const busy = $derived(!!list.items?.some((w) => w.status === "searching" || (w.status === "wanted" && w.detail === "trying_next") || (w.download && (isLive(w.download) || isImporting(w.download)))));
   $effect(() => {
     if (!busy) return;
     const timer = setInterval(() => {
@@ -89,7 +89,7 @@
             <Cover albumId={w.mbid.charCodeAt(0) + w.mbid.charCodeAt(1)} hasCover={online} src={releaseCoverUrl(w.mbid)} size="48px" radius="12px" />
             <div class="main">
               <span class="title">{w.title}</span>
-              <span class="meta">{[w.artist, w.year, w.upgrade ? m.req_upgrade_tag() : "", w.source === "discovery" ? m.req_source_discovery() : "", w.requestedBy ? m.req_by({ name: w.requestedBy.name }) : ""].filter(Boolean).join(" · ")}</span>
+              <span class="meta">{[w.artist, w.year, w.upgrade ? m.req_upgrade_tag() : "", w.source === "discovery" ? m.req_source_discovery() : "", w.source === "catalog" ? m.req_source_catalog() : "", w.requestedBy ? m.req_by({ name: w.requestedBy.name }) : ""].filter(Boolean).join(" · ")}</span>
               {#if d && (d.status === "downloading" || d.status === "queued")}
                 {#if progressKnown(d)}
                   <div class="bar" role="progressbar" aria-label={m.dl_progress_aria({ title: w.title })} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent(d.progress)}>
@@ -126,7 +126,7 @@
                 {:else if w.status === "failed"}
                   <button type="button" class="btn btn-secondary" aria-label={m.dl_retry_aria({ title: w.title })} onclick={() => retry(w)}>{m.dl_retry()}</button>
                 {/if}
-                {#if !d || d.status === "failed"}
+                {#if !d || d.status === "failed" || d.status === "set_aside"}
                   <button type="button" class="btn btn-secondary" aria-label={m.dl_manual_search_aria({ title: w.title })} onclick={() => (searchFor = w)}>{m.dl_manual_search()}</button>
                 {/if}
                 <button type="button" class="btn btn-quiet" aria-label={m.req_remove_aria({ name: w.title })} onclick={() => removeWanted(w)}>{m.req_remove()}</button>

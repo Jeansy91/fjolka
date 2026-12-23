@@ -26,7 +26,12 @@ confirmation.
   sharp it never shrinks the cover: it cuts a context window around the logo at native
   resolution (scaled to 512 px if it is smaller or larger; small windows are scaled up, never padded, so no mirrored copy of the logo appears), fills it, and pastes
   back only the masked pixels with a 3 px feather. Every pixel outside the mask is
-  byte-identical to the original.
+  byte-identical to the original. Afterwards the fill is made to look like its surroundings:
+  a straight edge that runs through the logo box (cover frame, horizon) is found in the ring
+  around the mask and rebuilt as a clean, straight edge with the same softness; edge-aware
+  sharpening lifts the fill to about half the detail measured next to the mask (capped, so no
+  new specks appear); and where the cover is grainy the fill gets matching grain. Optional
+  `&method=patch` fills from real pixels around the box instead of LaMa (see below).
 - `GET /health`: `ready` is false while the model is downloading.
 
 ## Enable
@@ -88,6 +93,16 @@ there, Settings shows the service as still loading. Override with
 | `FJOLKA_RETOUCH_DETECT_THRESHOLD` | `0.6` | minimum detection score |
 
 The service has no authentication and is not published to the host. Do not expose it.
+
+### Fill methods
+
+`method=lama` (default) is the neural fill and the right choice for most covers. `method=patch`
+is an exemplar-based fill (Criminisi priority order, numpy / OpenCV, no model): it copies real
+pixels from a window around the logo, so flat colours, stripes, patterns and dark grainy
+backgrounds stay exactly as crisp as the original and edges are not softened. It cannot invent
+structure and copies whatever is nearby, so on busy covers (faces, hands, objects) it can paste
+pieces of them into the hole. It is meant as a manual alternative, not as an automatic choice,
+and takes 0.1-0.5 s at 300 px covers and about 3 s at 1000 px, with no model needed.
 
 ## Cost
 
