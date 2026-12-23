@@ -984,6 +984,7 @@
   "album_upgrade_button": "Look for upgrade",
   "album_upgrade_state": "Now {format}, target {cutoff}",
   "album_upgrade_searching": "A better release is being searched",
+  "album_upgrade_active": "Finding upgrade",
   "album_upgrade_started": "Fjolka is looking for a better release.",
   "album_upgrade_not_below": "The album already meets the cutoff of its quality profile.",
   "album_upgrade_unknown": "The quality of the files is unknown.",

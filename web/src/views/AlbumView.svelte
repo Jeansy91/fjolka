@@ -43,17 +43,28 @@
       .catch(() => {});
     return () => ctrl.abort();
   });
+  const upgradeSearching = $derived(!upgrade?.possible && !!upgrade?.searching);
+  // Album with a request in flight, against double clicks.
+  let asking: number | null = null;
   async function askUpgrade() {
-    if (!album) return;
+    if (!album || !upgrade?.possible || asking === album.id) return;
+    const albumId = album.id;
+    asking = albumId;
     try {
-      await api.requestUpgrade(album.id);
+      await api.requestUpgrade(albumId);
       toast.show(m.album_upgrade_started());
-      upgrade = await api.albumUpgrade(album.id);
+      // Another album may be on screen by now; leave its state alone.
+      if (album?.id === albumId && upgrade) upgrade = { ...upgrade, possible: false, searching: true };
+      // The request went through, so a failed refresh is not an error.
+      const fresh = await api.albumUpgrade(albumId).catch(() => null);
+      if (fresh && album?.id === albumId) upgrade = fresh;
     } catch (e) {
       const code = e instanceof ApiError ? e.code : "";
       toast.show(
         code === "not_below_cutoff" ? m.album_upgrade_not_below() : code === "unknown_quality" ? m.album_upgrade_unknown() : code === "no_mbid" ? m.album_upgrade_no_mbid() : m.error_generic(),
       );
+    } finally {
+      if (asking === albumId) asking = null;
     }
   }
 
@@ -225,10 +236,19 @@
             <Icon name="play" size={16} />
             {m.play_all()}
           </button>
-          {#if upgrade?.possible}
-            <button type="button" class="btn btn-secondary" title={m.album_upgrade_state({ format: upgrade.formatLabel, cutoff: upgrade.cutoff })} onclick={askUpgrade}>{m.album_upgrade_button()}</button>
-          {:else if upgrade?.searching}
-            <span class="muted small" role="status">{m.album_upgrade_searching()}</span>
+          {#if upgrade?.possible || upgrade?.searching}
+            <!-- One element for both states, so size and keyboard focus stay. Both labels share a cell; the wider one sets the width. -->
+            <button
+              type="button"
+              class="btn btn-secondary upgrade"
+              class:searching={upgradeSearching}
+              aria-disabled={upgradeSearching ? "true" : undefined}
+              title={upgradeSearching ? m.album_upgrade_searching() : m.album_upgrade_state({ format: upgrade.formatLabel, cutoff: upgrade.cutoff })}
+              onclick={askUpgrade}
+            >
+              <span class="up-label" class:off={upgradeSearching} aria-hidden={upgradeSearching ? "true" : undefined}>{m.album_upgrade_button()}</span>
+              <span class="up-label" class:off={!upgradeSearching} aria-hidden={upgradeSearching ? undefined : "true"}><span class="pulse" aria-hidden="true"></span>{m.album_upgrade_active()}</span>
+            </button>
           {/if}
           <TrackMenu tracks={album.tracks} label={album.title} />
         </div>
@@ -451,6 +471,66 @@
     display: flex;
     align-items: center;
     gap: 8px;
+  }
+  .upgrade {
+    display: inline-grid;
+    place-items: center;
+  }
+  .up-label {
+    grid-area: 1 / 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .up-label.off {
+    visibility: hidden;
+  }
+  /* The border stays, only transparent: same size, and the fill covers the whole pill. */
+  .upgrade.searching {
+    background: var(--fj-tint);
+    background-clip: border-box;
+    border-color: transparent;
+    cursor: default;
+  }
+  .pulse {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .searching .pulse {
+    animation: pulse 1.8s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    50% {
+      opacity: 0.25;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .searching .pulse {
+      animation: none;
+    }
+  }
+  /* Phones: play, upgrade and the menu fit in one line. */
+  @media (max-width: 440px) {
+    .album-head .actions .btn {
+      padding: 0 12px;
+    }
+  }
+  @media (max-width: 385px) {
+    .album-head .actions .btn {
+      font-size: 14px;
+    }
+    .actions {
+      gap: 6px;
+    }
+    .up-label {
+      gap: 4px;
+    }
+    .pulse {
+      width: 6px;
+      height: 6px;
+    }
   }
   .tracks {
     list-style: none;
