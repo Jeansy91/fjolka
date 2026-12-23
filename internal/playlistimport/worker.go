@@ -295,13 +295,13 @@ func (s *Service) syncWanted(ctx context.Context) error {
 	if _, err := s.pool.Exec(ctx, `
 		UPDATE playlist_import_tracks r SET status = 'queued'
 		 WHERE r.status = 'missing' AND r.release_group_mbid IS NOT NULL
-		   AND EXISTS (SELECT 1 FROM wanted_albums w WHERE w.release_group_mbid = r.release_group_mbid AND w.status IN ('wanted', 'searching', 'downloading'))`); err != nil {
+		   AND EXISTS (SELECT 1 FROM wanted_albums w WHERE w.release_group_mbid = r.release_group_mbid AND w.status IN `+acquisition.ActiveWantedSQL+`)`); err != nil {
 		return err
 	}
 	_, err := s.pool.Exec(ctx, `
 		UPDATE playlist_import_tracks r SET status = 'missing'
 		 WHERE r.status = 'queued'
-		   AND NOT EXISTS (SELECT 1 FROM wanted_albums w WHERE w.release_group_mbid = r.release_group_mbid AND w.status IN ('wanted', 'searching', 'downloading'))
+		   AND NOT EXISTS (SELECT 1 FROM wanted_albums w WHERE w.release_group_mbid = r.release_group_mbid AND w.status IN `+acquisition.ActiveWantedSQL+`)
 		   AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.release_group_mbid = r.release_group_mbid)`)
 	return err
 }

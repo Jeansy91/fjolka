@@ -55,7 +55,7 @@ func (s *Service) setAside(ctx context.Context, j importJob, rep *ImportReport) 
 	}
 	tag, err = tx.Exec(ctx, `
 		UPDATE wanted_albums SET status = 'wanted', status_detail = 'trying_next', next_search_at = NULL, status_changed_at = $2
-		 WHERE release_group_mbid = $1 AND status IN ('downloading', 'wanted', 'searching')`, j.MBID, now)
+		 WHERE release_group_mbid = $1 AND status IN `+ActiveWantedSQL, j.MBID, now)
 	if err != nil || tag.RowsAffected() == 0 {
 		return false, err
 	}
@@ -169,7 +169,7 @@ func (s *Service) promoteSetAside(ctx context.Context, tx pgx.Tx, mbid string) (
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE wanted_albums SET status = 'downloading', status_detail = '', next_search_at = NULL, status_changed_at = $2
-		 WHERE release_group_mbid = $1 AND status IN ('downloading', 'wanted', 'searching')`, mbid, now); err != nil {
+		 WHERE release_group_mbid = $1 AND status IN `+ActiveWantedSQL, mbid, now); err != nil {
 		return false, nil, err
 	}
 	dropped, err := s.dropSetAside(ctx, tx, mbid)

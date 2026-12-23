@@ -173,7 +173,7 @@ func (s *Service) queueUpgrades(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	var active int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM wanted_albums WHERE upgrade AND status IN ('wanted', 'searching', 'downloading')`).Scan(&active); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM wanted_albums WHERE upgrade AND status IN `+ActiveWantedSQL).Scan(&active); err != nil {
 		return 0, err
 	}
 	budget := min(upgradesPerScan, maxActiveUpgrades-active)

@@ -3,6 +3,7 @@ package playlistimport
 import (
 	"context"
 
+	"github.com/jeansy91/fjolka/internal/acquisition"
 	"github.com/jeansy91/fjolka/internal/library"
 )
 
@@ -78,27 +79,27 @@ func gapState(status, wanted, download string, request bool) string {
 		return GapNotFound
 	}
 	switch download {
-	case "queued", "downloading":
+	case acquisition.DownloadQueued, acquisition.DownloadDownloading:
 		return GapDownloading
-	case "completed", "importing":
+	case acquisition.DownloadCompleted, acquisition.DownloadImporting:
 		return GapImporting
-	case "import_blocked":
+	case acquisition.DownloadImportBlocked:
 		return GapFailed
 	}
 	switch wanted {
-	case "downloading":
+	case acquisition.WantedStatusDownloading:
 		return GapDownloading
-	case "imported":
+	case acquisition.WantedStatusImported:
 		return GapImporting
-	case "searching":
+	case acquisition.WantedStatusSearching:
 		return GapSearching
-	case "wanted":
+	case acquisition.WantedStatusWanted:
 		return GapWanted
 	}
 	if request {
 		return GapRequested
 	}
-	if wanted == "failed" || download == "failed" {
+	if wanted == acquisition.WantedStatusFailed || download == acquisition.DownloadFailed {
 		return GapFailed
 	}
 	return GapMissing
@@ -131,7 +132,7 @@ func (s *Service) Gaps(ctx context.Context, userID, id int64) (GapPage, error) {
 		SELECT g.position, g.title, g.artists, g.album, g.duration_ms, g.explicit, g.status,
 		       coalesce(g.release_group_mbid::text, ''), g.rg_title, g.rg_artist, g.rg_type,
 		       coalesce(w.status, ''), coalesce(d.status, ''), coalesce(round(d.progress::numeric, 3)::float8, 0),
-		       EXISTS (SELECT 1 FROM requests r WHERE r.user_id = $2 AND r.kind = 'album' AND r.status = 'pending'
+		       EXISTS (SELECT 1 FROM requests r WHERE r.user_id = $2 AND r.kind = 'album' AND r.status = '`+acquisition.RequestPending+`'
 		                  AND g.release_group_mbid IS NOT NULL AND r.release_group_mbid = g.release_group_mbid),
 		       a.song_id, b.song_id, count(*) OVER()::int
 		  FROM gaps g
@@ -139,7 +140,7 @@ func (s *Service) Gaps(ctx context.Context, userID, id int64) (GapPage, error) {
 		  LEFT JOIN LATERAL (
 		        SELECT dl.status, dl.progress FROM downloads dl
 		         WHERE dl.release_group_mbid = g.release_group_mbid
-		         ORDER BY (dl.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked')) DESC, dl.created_at DESC, dl.id DESC
+		         ORDER BY (dl.status IN `+acquisition.ActiveDownloadSQL+`) DESC, dl.created_at DESC, dl.id DESC
 		         LIMIT 1) d ON true
 		  LEFT JOIN playlist_import_tracks a ON a.import_id = $1 AND a.position = g.prev_pos
 		  LEFT JOIN playlist_import_tracks b ON b.import_id = $1 AND b.position = g.next_pos
