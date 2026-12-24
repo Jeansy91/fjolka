@@ -58,7 +58,7 @@ class UpdateTest {
     private fun updater(enabled: Boolean = true) = AppUpdater(
         app.prefs, Fjolka.api(app.context), UpdateStore(dir), phone,
         AppUpdater.Config(enabled, 1, "1.0") { now }, { it.run() }, { it() },
-    ) {}
+    ) { println(it) }
 
     private fun sha(text: String) =
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -134,6 +134,18 @@ class UpdateTest {
         updater.check(AppUpdater.Why.OPENED)
         assertEquals("off", updater.status)
         assertEquals("off", updater().status)
+    }
+
+    @Test
+    fun beforeTheSignInNothingFailsAndItIsTriedAgain() {
+        offer()
+        app.status = 401
+        val updater = updater()
+        updater.check(AppUpdater.Why.OPENED)
+        assertEquals("current", updater.status)
+        app.status = 200
+        updater.check(AppUpdater.Why.OPENED)
+        assertEquals("ready", updater.status)
     }
 
     @Test

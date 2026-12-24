@@ -123,6 +123,11 @@ class AppUpdater(
         val release = try {
             Release.from(api.get(PATH)) ?: return failed("the server's answer is unusable")
         } catch (e: ApiException) {
+            if (e.status == 401) {
+                // Not signed in (yet): the page says hello after that.
+                log("not signed in")
+                return if (known != null && known.versionCode > config.versionCode) publish("ready", known.versionName) else publish("current", null)
+            }
             if (e.status != 404) return failed("HTTP ${e.status}")
             log("the server has no app")
             store.clear()

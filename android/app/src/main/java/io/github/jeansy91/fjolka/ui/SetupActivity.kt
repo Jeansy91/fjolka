@@ -40,7 +40,8 @@ class SetupActivity : ComponentActivity() {
         if (savedInstanceState == null) address.setText(Prefs(this).origin.orEmpty())
         connect.setOnClickListener { test() }
         address.setOnEditorActionListener { _, action, _ ->
-            (action == EditorInfo.IME_ACTION_GO).also { if (it) test() }
+            // IME_NULL: the Enter key of a real keyboard.
+            (action == EditorInfo.IME_ACTION_GO || action == EditorInfo.IME_NULL).also { if (it) test() }
         }
     }
 

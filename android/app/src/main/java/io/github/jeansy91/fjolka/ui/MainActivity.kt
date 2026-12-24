@@ -128,7 +128,11 @@ class MainActivity : ComponentActivity() {
                 PageMessage.Update.Action.CHECK -> updater.check(AppUpdater.Why.ASKED)
                 PageMessage.Update.Action.INSTALL -> updater.install()
             }
-            else -> sendApp()
+            else -> {
+                sendApp()
+                // Someone is signed in now, which asking the server needs.
+                updater.check(AppUpdater.Why.OPENED)
+            }
         }
     }
 
