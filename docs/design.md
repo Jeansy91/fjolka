@@ -107,7 +107,10 @@ Three themes, each with a light and a dark mode. Token names should become CSS c
 ## Components
 
 - **Discovery range.** Five stops: Favourites · Familiar · Close by · New to you · Uncharted.
-  8 px track, 32 px marker in `block` with a `text` ring, the active label on a `tint` background.
+  A 132 px map with 18 px radius on `track`: "you" (`onBlock` dot) at the left, rings in `surface`
+  around it, songs as dots that get rarer further out. A `block` disc reaches the chosen stop; dots
+  inside it are `onBlock`, outside `muted`. Below: the first and last stop, then the chosen stop's
+  name and one line about it. Tap a zone or drag the edge.
 - **Fresh find.** A `block`-coloured card with cover, title, a one-line "Why this?" and
   actions (Play, Artist radio, next).
 - **Covers.** 1:1, 18 px radius. Until real artwork loads, a geometric placeholder in theme colours.

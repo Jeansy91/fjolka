@@ -1,174 +1,200 @@
 <script lang="ts">
   import { m } from "../../lib/paraglide/messages.js";
+  import { CENTER, MAP_HEIGHT, dots, positionAt, radiusAt, stopAt } from "../../lib/rangeMap";
 
-  // Five stops from "only what you love" to "never heard of it".
+  // Five stops from "only what you love" to "never heard of it", drawn as a map
+  // with "you" at the left: the disc reaches as far as the chosen stop.
   // The value is stored per device (see lib/discoveryRange.svelte.ts).
   let { value = 2, onchange }: { value?: number; onchange: (value: number) => void } = $props();
 
   const labels = $derived([m.range_favourites(), m.range_familiar(), m.range_close(), m.range_new(), m.range_uncharted()]);
+  const lines = $derived([
+    m.range_why_favourites(),
+    m.range_why_familiar(),
+    m.range_why_close(),
+    m.range_why_new(),
+    m.range_why_uncharted(),
+  ]);
 
-  // Dragging: local float position (0..4) while a pointer is down on the rail.
+  // A press becomes a drag once it has moved this far; below that it is a tap.
+  const TAP_SLOP = 6;
+
+  let press: { id: number; x: number; y: number } | null = null;
+  // Dragging: local float position (0..4) that the edge of the disc follows.
   let drag: number | null = $state(null);
-  let rail: HTMLDivElement | undefined = $state();
   const shown = $derived(drag ?? value);
-  const target = $derived(drag === null ? value : Math.round(drag));
+  const target = $derived(Math.round(shown));
 
-  function posFromEvent(e: PointerEvent): number {
-    if (!rail) return value;
-    const r = rail.getBoundingClientRect();
-    if (r.width === 0) return value;
-    const frac = (e.clientX - r.left) / r.width;
-    return Math.min(4, Math.max(0, ((frac - 0.1) / 0.8) * 4));
+  // Drawn at 1:1 in the measured width, so nothing scales or gets cropped.
+  let width = $state(0);
+  const songs = $derived(dots(width));
+  const radius = $derived(radiusAt(shown, width));
+
+  function point(e: PointerEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  function moved(e: PointerEvent): boolean {
+    return press !== null && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= TAP_SLOP;
   }
 
   function onpointerdown(e: PointerEvent) {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag = posFromEvent(e);
-    e.preventDefault();
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    drag = null;
   }
 
   function onpointermove(e: PointerEvent) {
-    if (drag === null) return;
-    drag = posFromEvent(e);
+    if (press?.id !== e.pointerId) return;
+    if (drag === null && !moved(e)) return;
+    drag = positionAt(point(e).x, width);
   }
 
   function onpointerup(e: PointerEvent) {
-    if (drag === null) return;
-    const next = Math.round(posFromEvent(e));
-    drag = null;
-    if (next !== value) onchange(next);
+    if (press?.id !== e.pointerId) return;
+    const { x, y } = point(e);
+    const next = drag !== null || moved(e) ? Math.round(positionAt(x, width)) : stopAt(x, y, width);
+    oncancel();
+    choose(next);
   }
 
   function oncancel() {
+    press = null;
     drag = null;
+  }
+
+  function choose(next: number) {
+    if (next !== value) onchange(next);
+  }
+
+  function onkeydown(e: KeyboardEvent) {
+    let next: number;
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") next = Math.min(4, value + 1);
+    else if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = Math.max(0, value - 1);
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = 4;
+    else return;
+    e.preventDefault();
+    choose(next);
   }
 </script>
 
-<div class="range" role="radiogroup" aria-label={m.discover_range()}>
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="range">
   <div
-    class="rail"
+    class="map"
     class:dragging={drag !== null}
-    aria-hidden="true"
-    bind:this={rail}
+    role="slider"
+    tabindex="0"
+    aria-label={m.discover_range()}
+    aria-valuemin="0"
+    aria-valuemax="4"
+    aria-valuenow={target}
+    aria-valuetext={labels[target]}
+    bind:clientWidth={width}
+    style:height={`${MAP_HEIGHT}px`}
     {onpointerdown}
     {onpointermove}
     {onpointerup}
     onpointercancel={oncancel}
     onlostpointercapture={oncancel}
+    {onkeydown}
   >
-    <div class="track"></div>
-    <div class="fill" style:width={`${shown * 20}%`}></div>
-    <div class="marker" style:left={`${10 + shown * 20}%`}></div>
+    {#if width > 0}
+      <svg {width} height={MAP_HEIGHT} viewBox={`0 0 ${width} ${MAP_HEIGHT}`} aria-hidden="true">
+        <circle class="disc" cx={CENTER.x} cy={CENTER.y} r={radius} />
+        {#each [0, 1, 2, 3] as i (i)}
+          <circle class="ring" cx={CENTER.x} cy={CENTER.y} r={radiusAt(i, width)} />
+        {/each}
+        {#each songs as song, i (i)}
+          <circle class="song" class:in={song.d < radius} cx={song.x} cy={song.y} r={song.r} />
+        {/each}
+        <circle class="you" cx={CENTER.x} cy={CENTER.y} r="13" />
+        <text x={CENTER.x} y={CENTER.y + 4.5}>{m.range_you()}</text>
+      </svg>
+    {/if}
   </div>
-  <div class="stops">
-    {#each labels as label, i (i)}
-      <button
-        type="button"
-        role="radio"
-        aria-checked={i === value}
-        class:on={i === target}
-        onclick={() => onchange(i)}
-        onkeydown={(e) => {
-          let next = value;
-          if (e.key === "ArrowRight" || e.key === "ArrowUp") next = Math.min(4, value + 1);
-          else if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = Math.max(0, value - 1);
-          else return;
-          e.preventDefault();
-          onchange(next);
-          (e.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
-        }}
-        tabindex={i === value ? 0 : -1}>{label}</button
-      >
-    {/each}
+  <div class="ends muted">
+    <span>{labels[0]}</span>
+    <span>{labels[4]}</span>
   </div>
+  <div class="now">{labels[target]}</div>
+  <div class="why muted">{lines[target]}</div>
 </div>
 
 <style>
   .range {
     display: flex;
     flex-direction: column;
-    gap: 6px;
   }
-  .rail {
-    position: relative;
-    height: 40px;
+  .map {
+    overflow: hidden;
+    border-radius: 18px;
+    background: var(--fj-track);
     cursor: grab;
-    touch-action: none;
+    /* A finger on the map can still scroll the page up and down. */
+    touch-action: pan-y;
     user-select: none;
+    -webkit-user-select: none;
   }
-  .rail.dragging {
+  .map.dragging {
     cursor: grabbing;
   }
-  .track,
-  .fill {
-    position: absolute;
-    top: 17px;
-    height: 6px;
-    border-radius: 3px;
-    left: 10%;
+  svg {
+    display: block;
+    pointer-events: none;
   }
-  .track {
-    right: 10%;
-    background: var(--fj-track);
+  .disc {
+    fill: var(--fj-block);
+    transition: r 0.2s;
   }
-  .fill {
-    background: var(--fj-text);
-    transition: width 0.2s;
+  .ring {
+    fill: none;
+    stroke: var(--fj-surface);
+    stroke-width: 2px;
   }
-  .marker {
-    position: absolute;
-    top: 9px;
-    width: 22px;
-    height: 22px;
-    margin-left: -11px;
-    border-radius: 11px;
-    background: var(--fj-block);
-    box-shadow: 0 0 0 3px var(--fj-text);
-    transition: left 0.2s;
+  .song {
+    fill: var(--fj-muted);
+    opacity: 0.35;
+    transition:
+      fill 0.2s,
+      opacity 0.2s;
   }
-  .dragging .marker {
-    transform: scale(1.15);
+  .song.in {
+    fill: var(--fj-on-block);
+    opacity: 1;
   }
-  .dragging .fill,
-  .dragging .marker {
+  .you {
+    fill: var(--fj-on-block);
+  }
+  text {
+    fill: var(--fj-block);
+    font-size: 13px;
+    font-weight: 700;
+    text-anchor: middle;
+  }
+  .dragging .disc,
+  .dragging .song {
     transition: none;
   }
-  .stops {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-  button {
-    height: 36px;
-    border: 0;
-    border-radius: 18px;
-    background: transparent;
-    color: var(--fj-muted);
-    font-size: 14px;
-    font-weight: 500;
-    padding: 0 4px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  button.on {
-    background-color: var(--fj-tint);
-    color: var(--fj-text);
-    font-weight: 700;
-  }
-  @media (max-width: 720px) {
-    button {
-      padding: 0;
-      font-size: 12px;
-      line-height: 1.15;
-      white-space: normal;
-      height: auto;
-      /* tap target of 40px, the visible pill is 36px */
-      min-height: 40px;
-      border: 2px solid transparent;
-      background-clip: padding-box;
-      border-radius: 20px;
+  @media (prefers-reduced-motion: reduce) {
+    .disc,
+    .song {
+      transition: none;
     }
+  }
+  .ends {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 8px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .now {
+    margin-top: 16px;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
   }
 </style>

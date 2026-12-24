@@ -130,7 +130,6 @@
             <h1 class="page-title">{m.discover_title()}</h1>
           </div>
           <DiscoveryRange value={discoveryRange.value} onchange={(v) => discoveryRange.set(v)} />
-          <p class="hint muted">{m.range_hint()}</p>
         </section>
 
         <PicksCard />
