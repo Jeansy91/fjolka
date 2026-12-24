@@ -4,6 +4,8 @@ import { api, type Track } from "./api";
 
 class Likes {
   private overrides = $state<Record<number, boolean>>({});
+  /** Counts the changes the server accepted; watch it to refresh counts. */
+  version = $state(0);
 
   isLiked(t: Track): boolean {
     return this.overrides[t.id] ?? t.liked;
@@ -14,6 +16,7 @@ class Likes {
     this.overrides[t.id] = next;
     try {
       await api.setLike(t.id, next);
+      this.version++;
     } catch {
       this.overrides[t.id] = !next;
     }

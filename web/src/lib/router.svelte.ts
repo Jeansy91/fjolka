@@ -21,7 +21,7 @@ export const searchPath = (q: string, type: SearchType = "all") =>
 
 export type Route =
   | { name: "discover" }
-  | { name: "library"; tab: LibraryTab; sort: "title" | "recent" }
+  | { name: "library"; tab: LibraryTab; sort: "title" | "recent"; unlisted: boolean }
   | { name: "album"; id: number }
   | { name: "artist"; id: number }
   | { name: "artistAlbums"; id: number }
@@ -50,6 +50,8 @@ function parse(url: URL): Route {
         name: "library",
         tab: libraryTabs.includes(parts[1] as LibraryTab) ? (parts[1] as LibraryTab) : "albums",
         sort: url.searchParams.get("sort") === "recent" ? "recent" : "title",
+        // /library/liked?playlist=none: only songs that are in no playlist.
+        unlisted: parts[1] === "liked" && url.searchParams.get("playlist") === "none",
       };
     case "albums":
       return Number.isInteger(id) && id > 0 ? { name: "album", id } : { name: "notfound" };

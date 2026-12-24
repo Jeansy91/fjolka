@@ -150,6 +150,7 @@ var routeTable = []struct {
 	{"GET /api/plays", session, ""},
 	{"GET /api/plays/albums", session, ""},
 	{"GET /api/likes", session, ""},
+	{"GET /api/likes/summary", session, notFound},
 	{"PUT /api/likes/{id}", session, ""},
 	{"DELETE /api/likes/{id}", session, ""},
 	{"GET /api/playback/devices", session, notFound},

@@ -2,6 +2,7 @@
   // Asks for a playlist name: for a new playlist (optionally with songs to start with) or to rename one.
   import { m } from "../../lib/paraglide/messages.js";
   import { api, type Playlist } from "../../lib/api";
+  import { playlistChanges } from "../../lib/playlistChanges.svelte";
   import Modal from "../ui/Modal.svelte";
 
   let {
@@ -30,7 +31,9 @@
     busy = true;
     error = "";
     try {
-      ondone(playlist ? await api.updatePlaylist(playlist.id, { name: n }) : await api.createPlaylist(n, trackIds));
+      const songs = playlist ? undefined : trackIds;
+      ondone(playlist ? await api.updatePlaylist(playlist.id, { name: n }) : await api.createPlaylist(n, songs));
+      if (songs?.length) playlistChanges.added(songs);
     } catch {
       error = m.playlists_create_failed();
       busy = false;

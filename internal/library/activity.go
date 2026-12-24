@@ -172,8 +172,9 @@ func (l *Library) SetLike(ctx context.Context, userID, trackID int64, liked bool
 	return nil
 }
 
-// LikedTracks lists a user's liked tracks, most recently liked first.
-func (l *Library) LikedTracks(ctx context.Context, userID int64, after string, limit int) (Page[Track], error) {
+// LikedTracks lists a user's liked tracks, most recently liked first. A non-nil
+// only restricts them to these track ids (an empty one leaves none).
+func (l *Library) LikedTracks(ctx context.Context, userID int64, after string, limit int, only []int64) (Page[Track], error) {
 	c, err := decodeCursor(after)
 	if err != nil {
 		return Page[Track]{}, err
@@ -194,8 +195,9 @@ func (l *Library) LikedTracks(ctx context.Context, userID int64, after string, l
 		  JOIN tracks t ON t.id = lk.track_id`+trackJoins+`
 		 WHERE lk.user_id = $1
 		   AND ($2::timestamptz IS NULL OR (lk.created_at, lk.track_id) < ($2::timestamptz, $3))
+		   AND ($5::bigint[] IS NULL OR lk.track_id = ANY($5::bigint[]))
 		 ORDER BY lk.created_at DESC, lk.track_id DESC
-		 LIMIT $4`, userID, at, id, limit+1)
+		 LIMIT $4`, userID, at, id, limit+1, only)
 	if err != nil {
 		return Page[Track]{}, err
 	}

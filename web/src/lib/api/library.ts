@@ -140,6 +140,12 @@ export interface SearchResult {
   total?: number;
 }
 
+export interface LikesSummary {
+  total: number;
+  /** Liked songs that are in none of your playlists. */
+  withoutPlaylist: number;
+}
+
 export interface Stats {
   artists: number;
   albums: number;
@@ -166,8 +172,10 @@ export default {
   /** One kind of the search ("artists", "albums", "tracks"), `offset` matches skipped. */
   searchPage: (q: string, type: "artists" | "albums" | "tracks", limit: number, offset: number, signal?: AbortSignal) =>
     get<SearchResult>(`/api/search${qs({ q, type, limit, offset: offset || undefined })}`, signal),
-  likes: (cursor?: string, limit = 100, signal?: AbortSignal) =>
-    get<Page<Track>>(`/api/likes${qs({ cursor, limit })}`, signal),
+  /** `unlisted` keeps the songs that are in none of your playlists. */
+  likes: (cursor?: string, limit = 100, signal?: AbortSignal, unlisted = false) =>
+    get<Page<Track>>(`/api/likes${qs({ cursor, limit, playlist: unlisted ? "none" : undefined })}`, signal),
+  likesSummary: (signal?: AbortSignal) => get<LikesSummary>("/api/likes/summary", signal),
   setLike: (trackId: number, liked: boolean) => request<void>(liked ? "PUT" : "DELETE", `/api/likes/${trackId}`),
   history: (cursor?: string, limit = 60, signal?: AbortSignal) =>
     get<Page<HistoryItem>>(`/api/plays${qs({ cursor, limit })}`, signal),
