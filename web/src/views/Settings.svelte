@@ -232,14 +232,14 @@
           <fieldset>
             <legend>{m.mode_label()}</legend>
             <div class="choices">
+              <button type="button" class="choice" aria-pressed={prefs.modeChoice === "system"} onclick={() => prefs.setMode("system")}>
+                <Icon name="tv" />{m.mode_system()}
+              </button>
               <button type="button" class="choice" aria-pressed={prefs.modeChoice === "light"} onclick={() => prefs.setMode("light")}>
                 <Icon name="sun" />{m.mode_light()}
               </button>
               <button type="button" class="choice" aria-pressed={prefs.modeChoice === "dark"} onclick={() => prefs.setMode("dark")}>
                 <Icon name="moon" />{m.mode_dark()}
-              </button>
-              <button type="button" class="choice" aria-pressed={prefs.modeChoice === "system"} onclick={() => prefs.setMode("system")}>
-                <Icon name="tv" />{m.mode_system()}
               </button>
             </div>
           </fieldset>

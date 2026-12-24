@@ -11,8 +11,8 @@ core components. It is the source of truth for the frontend.
   generous spacing, no visual noise (no gradients, glows or glass).
 - **Discovery is visible.** Every recommendation can say *why* it is there, and the
   discovery range control is a first-class element, not a hidden setting.
-- **Light and dark.** Light mode is the default; every theme has both modes, and
-  the mode can follow the system.
+- **Light and dark.** The mode follows the system by default; every theme has both
+  modes, and either one can be chosen instead.
 - **Accessible.** Text contrast at least 4.5:1, touch targets at least 44 px, real buttons
   and links, visible focus.
 

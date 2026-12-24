@@ -22,12 +22,22 @@ async function open(stored: string | null, systemDark: boolean) {
   return { prefs, local, root, switchSystem };
 }
 
-test("light is the default, whatever the system says", async () => {
-  const { prefs, switchSystem } = await open(null, true);
-  assert.equal(prefs.modeChoice, "light");
-  assert.equal(prefs.mode, "light");
-  switchSystem(true);
-  assert.equal(prefs.mode, "light");
+test("without a stored choice the system is followed, and nothing is stored", async () => {
+  for (const dark of [true, false]) {
+    const { prefs, local, root, switchSystem } = await open(null, dark);
+    assert.equal(prefs.modeChoice, "system");
+    assert.equal(prefs.mode, dark ? "dark" : "light");
+    switchSystem(!dark);
+    assert.equal(prefs.mode, dark ? "light" : "dark");
+    assert.equal(root.dataset.mode, dark ? "light" : "dark");
+    assert.equal(local.getItem("fjolka.mode"), null);
+  }
+});
+
+test("an invalid stored value counts as system", async () => {
+  const { prefs } = await open("sepia", true);
+  assert.equal(prefs.modeChoice, "system");
+  assert.equal(prefs.mode, "dark");
 });
 
 test("a stored system choice shows the system's mode", async () => {

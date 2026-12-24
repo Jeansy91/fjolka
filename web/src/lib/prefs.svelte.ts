@@ -34,7 +34,7 @@ function write(key: string, value: string) {
 
 class Prefs {
   theme = $state<Theme>(read("fjolka.theme", themes, "nordlicht"));
-  modeChoice = $state<ModeChoice>(read("fjolka.mode", ["light", "dark", "system"] as const, "light"));
+  modeChoice = $state<ModeChoice>(read("fjolka.mode", ["light", "dark", "system"] as const, "system"));
   /** The mode shown. */
   mode = $state<Mode>(effective(this.modeChoice));
   locale = $state<Locale>(getLocale());
