@@ -24,6 +24,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/job"
 	"github.com/jeansy91/fjolka/internal/lastfm"
 	"github.com/jeansy91/fjolka/internal/listenbrainz"
+	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/settings"
 )
@@ -185,7 +186,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 func (s *Service) Start(ctx context.Context) error {
 	return s.runner.Start(ErrRunning, func() func() {
 		if err := s.run(ctx); err != nil && ctx.Err() == nil {
-			s.log.Error("similarity job failed", "err", err)
+			s.log.Error("similarity job failed", "err", logsafe.Err(err))
 		}
 		return nil
 	})
@@ -311,7 +312,7 @@ func (s *Service) runOnline(ctx context.Context, lfKey string) error {
 		}
 		s.failed.Add(1)
 		fails++
-		s.log.Warn("similar artists lookup failed", "artist", a.name, "err", err)
+		s.log.Warn("similar artists lookup failed", "artist", logsafe.Clean(a.name), "err", logsafe.Err(err))
 		if fails >= maxFailures {
 			return fmt.Errorf("giving up after %d failed artists in a row: %w", maxFailures, err)
 		}
@@ -338,7 +339,7 @@ func (s *Service) runOnline(ctx context.Context, lfKey string) error {
 		}
 		s.failed.Add(1)
 		fails++
-		s.log.Warn("similar tracks lookup failed", "track", t.title, "artist", t.artist, "err", err)
+		s.log.Warn("similar tracks lookup failed", "track", logsafe.Clean(t.title), "artist", logsafe.Clean(t.artist), "err", logsafe.Err(err))
 		if fails >= maxFailures {
 			return fmt.Errorf("giving up after %d failed tracks in a row: %w", maxFailures, err)
 		}

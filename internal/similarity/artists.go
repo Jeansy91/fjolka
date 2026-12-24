@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/jeansy91/fjolka/internal/listenbrainz"
+	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
 
@@ -141,7 +142,7 @@ func (s *Service) processArtist(ctx context.Context, a artistRow, lfKey string, 
 			switch {
 			case errors.Is(err, listenbrainz.ErrUnauthorized):
 				*noPop = true
-				s.log.Warn("ListenBrainz refused the play counts, skipping them for this run", "err", err)
+				s.log.Warn("ListenBrainz refused the play counts, skipping them for this run", "err", logsafe.Err(err))
 			case err != nil:
 				return err
 			}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jeansy91/fjolka/internal/lastfm"
+	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
 
@@ -150,7 +151,7 @@ func (s *Service) runGenres(ctx context.Context, lfKey string) error {
 		}
 		s.failed.Add(1)
 		fails++
-		s.log.Warn("artist genres lookup failed", "artist", a.name, "err", err)
+		s.log.Warn("artist genres lookup failed", "artist", logsafe.Clean(a.name), "err", logsafe.Err(err))
 		if fails >= maxFailures {
 			return fmt.Errorf("giving up after %d failed genre lookups in a row: %w", maxFailures, err)
 		}
