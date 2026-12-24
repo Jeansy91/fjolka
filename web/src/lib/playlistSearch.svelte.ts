@@ -4,9 +4,18 @@
 import { untrack } from "svelte";
 import { m } from "./paraglide/messages.js";
 import { api, ApiError, type ExternalPlaylist, type Playlist } from "./api";
+import { downloads } from "./downloads.svelte";
 import { playPlaylist } from "./playlists";
 import { createSearchCache } from "./searchCache.svelte";
 import { toast } from "./toast.svelte";
+
+/** Offline the app has the lists but no search over them. */
+async function searchLists(q: string, limit: number, signal: AbortSignal) {
+  const lists = await Promise.all([api.playlists(signal), api.sharedPlaylists(signal)]);
+  const text = q.toLocaleLowerCase();
+  const items = lists.flat().filter((p) => p.name.toLocaleLowerCase().includes(text));
+  return { items: items.slice(0, limit), total: items.length };
+}
 
 interface LocalAnswer {
   items: Playlist[];
@@ -29,8 +38,10 @@ class LocalSearch {
   load() {
     if (this.ctrl) return;
     const ctrl = (this.ctrl = new AbortController());
-    api
-      .searchPlaylists(this.q, this.limit, ctrl.signal)
+    const found = downloads.offline
+      ? searchLists(this.q, this.limit, ctrl.signal)
+      : api.searchPlaylists(this.q, this.limit, ctrl.signal);
+    found
       .then((r) => {
         if (!ctrl.signal.aborted) this.answer = { items: r.items, total: r.total, failed: false };
       })
@@ -164,6 +175,8 @@ export function localPlaylistSearch(query: () => string, limit: number, delay = 
 
   $effect(() => {
     const q = query().trim();
+    // Searched anew when the connection comes or goes.
+    const { offline } = downloads;
     search = null;
     if (!q) return;
     if (delay) {
@@ -176,7 +189,7 @@ export function localPlaylistSearch(query: () => string, limit: number, delay = 
       };
     }
     untrack(() => {
-      const cached = localSearches.get(JSON.stringify([q, limit]), () => new LocalSearch(q, limit));
+      const cached = localSearches.get(JSON.stringify([q, limit, offline]), () => new LocalSearch(q, limit));
       abortOthers(q);
       cached.load();
       search = cached;
@@ -207,8 +220,9 @@ export function servicePlaylistSearch(query: () => string) {
 
   $effect(() => {
     const q = query().trim();
+    const { offline } = downloads;
     untrack(() => {
-      if (!q) {
+      if (!q || offline) {
         search = null;
         return;
       }
@@ -225,7 +239,7 @@ export function servicePlaylistSearch(query: () => string) {
       return current?.groups ?? [];
     },
     get busy() {
-      return !!query().trim() && (!current?.groups || current.groups.some((g) => g.status === "loading"));
+      return !!query().trim() && !downloads.offline && (!current?.groups || current.groups.some((g) => g.status === "loading"));
     },
     retry: (group: ServiceGroup) => current?.retry(group),
   };

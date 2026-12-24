@@ -5,6 +5,8 @@
   import AlbumCard from "../components/library/AlbumCard.svelte";
   import VirtualList from "../components/ui/VirtualList.svelte";
   import NotFound from "./NotFound.svelte";
+  import { downloads } from "../lib/downloads.svelte";
+  import OfflineNotice from "../components/ui/OfflineNotice.svelte";
 
   let { id }: { id: number } = $props();
 
@@ -39,7 +41,9 @@
   {#if artist}<title>{artist.name} · {appears ? m.appears_on() : m.discography()}</title>{/if}
 </svelte:head>
 
-{#if status === "missing"}
+{#if downloads.offline && (status === "missing" || status === "error")}
+  <OfflineNotice />
+{:else if status === "missing"}
   <NotFound />
 {:else if status === "error"}
   <div class="page"><p class="muted">{m.load_error()}</p></div>

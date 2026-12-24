@@ -1,6 +1,8 @@
 // The results of the library search of the search page, cached so that going
-// back shows them at once, with the pages that were loaded.
+// back shows them at once, with the pages that were loaded. Offline the app
+// answers from the downloads, so those results are kept apart.
 import { api, type Album, type Artist, type SearchResult, type Track } from "./api";
+import { downloads } from "./downloads.svelte";
 import { PagedItems, PAGE_SIZE } from "./paged.svelte";
 import { createSearchCache } from "./searchCache.svelte";
 
@@ -28,13 +30,13 @@ const overviews = createSearchCache<Overview>();
 const lists = createSearchCache<PagedItems<Artist | Album | Track>>();
 
 export function openLocalSearch(text: string, limit: number) {
-  const overview = overviews.get(JSON.stringify([text, limit]), () => new Overview(() => api.search(text, limit)));
+  const overview = overviews.get(JSON.stringify([text, limit, downloads.offline]), () => new Overview(() => api.search(text, limit)));
   overview.load();
   return overview;
 }
 
 export function openLocalPages(text: string, kind: "artists" | "albums" | "tracks") {
-  const list = lists.get(JSON.stringify([text, kind]), () => {
+  const list = lists.get(JSON.stringify([text, kind, downloads.offline]), () => {
     return new PagedItems<Artist | Album | Track>(async (limit, cursor) => {
       const offset = Number(cursor) || 0;
       const r = await api.searchPage(text, kind, limit, offset);

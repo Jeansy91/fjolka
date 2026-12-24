@@ -9,9 +9,38 @@ import java.net.URLEncoder
 /** The server answered with an error. */
 class ApiException(val status: Int) : IOException("HTTP $status")
 
+/** Answers instead of the server while that can't be reached. */
+interface Fallback {
+    /** Not worth a request. */
+    val unreachable: Boolean
+    fun failed()
+    fun get(path: String): JSONObject?
+    /** The collection downloaded last, with the context of its plays. */
+    fun newest(): Pair<List<Track>, String>?
+}
+
 /** The parts of the server's API the app uses itself. Blocking: not for the main thread. */
-class Api(private val origin: () -> String?, val http: ServerHttp) {
-    fun get(path: String): JSONObject = call("GET", path, null)
+class Api(private val origin: () -> String?, val http: ServerHttp, private val fallback: Fallback? = null) {
+    val unreachable: Boolean get() = fallback?.unreachable == true
+
+    fun newestDownload() = fallback?.newest()
+
+    fun get(path: String): JSONObject {
+        val instead = fallback ?: return call("GET", path, null)
+        if (instead.unreachable) return instead.get(path) ?: throw IOException("offline")
+        return try {
+            call("GET", path, null)
+        } catch (e: ApiException) {
+            // A proxy in front of a server that is away.
+            if (e.status !in 502..504) throw e
+            instead.failed()
+            instead.get(path) ?: throw e
+        } catch (e: IOException) {
+            // Without this the car would wait for the same timeout again and again.
+            instead.failed()
+            instead.get(path) ?: throw e
+        }
+    }
 
     fun send(method: String, path: String, body: JSONObject? = null) {
         call(method, path, body)

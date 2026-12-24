@@ -1,6 +1,6 @@
 // The line to the Android app (docs/android.md): JSON messages through
 // `window.fjolkaNative`, which the app only adds to pages of its server.
-import type { RadioKind, Track } from "../api";
+import type { PlayReport, RadioKind, Track } from "../api";
 import type { Quality } from "../stream.svelte";
 
 export interface NativeApp {
@@ -52,7 +52,12 @@ export type Notice =
   | { type: "update"; action: UpdateAction }
   | { type: "sync" }
   | { type: "rated"; id: number; liked: boolean; disliked: boolean }
-  | { type: "theme"; background: string; dark: boolean };
+  | { type: "theme"; background: string; dark: boolean }
+  | { type: "download"; kind: DownloadKind; id: number; on: boolean }
+  | { type: "downloads"; action: DownloadsAction }
+  | { type: "downloadSettings"; quality?: Quality; wifiOnly?: boolean; offline?: boolean }
+  | { type: "report"; body: PlayReport }
+  | { type: "check" };
 
 export interface NativeQueue {
   tracks: Track[];
@@ -97,7 +102,58 @@ export interface NativeAppInfo {
   newVersion?: string;
 }
 
-export type FromApp = NativeState | NativeError | NativeAppInfo;
+export const downloadKinds = ["album", "playlist", "liked", "mix", "theme"] as const;
+export type DownloadKind = (typeof downloadKinds)[number];
+export type DownloadsAction = "refresh" | "retry" | "clear" | "clearOthers";
+
+const downloadStatuses = ["idle", "running", "waiting"] as const;
+// Those of stream.svelte.ts, which this module only takes the type of: it stays free of runes.
+const qualities: readonly Quality[] = ["original", "max", "high", "normal", "low"];
+const waitReasons = ["wifi", "network", "space", "unauthorized"] as const;
+
+/** A collection that is kept on the phone. */
+export interface DownloadItem {
+  kind: DownloadKind;
+  /** 0 for the liked songs. */
+  id: number;
+  title: string;
+  subtitle: string;
+  /** For the cover. */
+  albums: { id: number; hasCover: boolean; coverRev: number }[];
+  /** How many songs it should have, how many are there, how many failed. */
+  songs: number;
+  done: number;
+  failed: number;
+  bytes: number;
+  /** No longer on the server. */
+  gone: boolean;
+}
+
+export interface NativeDownloads {
+  type: "downloads";
+  items: DownloadItem[];
+  quality: Quality;
+  wifiOnly: boolean;
+  /** "Offline mode" is on. */
+  forced: boolean;
+  /** The app answers instead of the server. */
+  offline: boolean;
+  status: (typeof downloadStatuses)[number];
+  reason: (typeof waitReasons)[number] | null;
+  bytes: number;
+  free: number;
+  others: number;
+}
+
+/** Track IDs on the phone: `all` of them, or what changed. */
+export interface NativeDownloadedSongs {
+  type: "downloadedSongs";
+  all?: number[];
+  added: number[];
+  removed: number[];
+}
+
+export type FromApp = NativeState | NativeError | NativeAppInfo | NativeDownloads | NativeDownloadedSongs;
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -132,6 +188,47 @@ function parseQueue(v: unknown): NativeQueue | undefined {
   };
 }
 
+const ids = (v: unknown): number[] => (Array.isArray(v) ? v.filter(isId) : []);
+
+function parseDownloadItem(v: unknown): DownloadItem | null {
+  if (!isObject(v)) return null;
+  const kind = downloadKinds.find((k) => k === v.kind);
+  if (!kind || typeof v.title !== "string" || !(kind === "liked" ? v.id === 0 : isId(v.id))) return null;
+  return {
+    kind,
+    id: v.id as number,
+    title: v.title,
+    subtitle: typeof v.subtitle === "string" ? v.subtitle : "",
+    albums: Array.isArray(v.albums)
+      ? v.albums.flatMap((a) => (isObject(a) && isId(a.id) ? [{ id: a.id, hasCover: a.hasCover === true, coverRev: amount(a.coverRev) }] : []))
+      : [],
+    songs: amount(v.songs),
+    done: amount(v.done),
+    failed: amount(v.failed),
+    bytes: amount(v.bytes),
+    gone: v.gone === true,
+  };
+}
+
+function parseDownloads(v: Json): NativeDownloads | null {
+  const status = downloadStatuses.find((s) => s === v.status);
+  const quality = qualities.find((q) => q === v.quality);
+  if (!status || !quality || !Array.isArray(v.items)) return null;
+  return {
+    type: "downloads",
+    items: v.items.flatMap((i) => parseDownloadItem(i) ?? []),
+    quality,
+    wifiOnly: v.wifiOnly === true,
+    forced: v.forced === true,
+    offline: v.offline === true,
+    status,
+    reason: waitReasons.find((r) => r === v.reason) ?? null,
+    bytes: amount(v.bytes),
+    free: amount(v.free),
+    others: amount(v.others),
+  };
+}
+
 /** What the app said; null for anything this page doesn't understand. */
 export function parseMessage(data: unknown): FromApp | null {
   let v: unknown;
@@ -145,6 +242,12 @@ export function parseMessage(data: unknown): FromApp | null {
     const code = v.code;
     if (code !== "skipped" && code !== "unplayable" && code !== "offline" && code !== "unauthorized") return null;
     return { type: "error", code, title: typeof v.title === "string" ? v.title : undefined };
+  }
+  if (v.type === "downloads") return parseDownloads(v);
+  if (v.type === "downloadedSongs") {
+    if (v.all !== undefined) return Array.isArray(v.all) ? { type: "downloadedSongs", all: ids(v.all), added: [], removed: [] } : null;
+    if (!Array.isArray(v.added) && !Array.isArray(v.removed)) return null;
+    return { type: "downloadedSongs", added: ids(v.added), removed: ids(v.removed) };
   }
   if (v.type === "app") {
     const status = updateStatuses.find((s) => s === v.status);

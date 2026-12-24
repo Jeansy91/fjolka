@@ -1,5 +1,6 @@
 package io.github.jeansy91.fjolka
 
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.net.ConnectivityManager
@@ -9,9 +10,24 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.media3.exoplayer.ExoPlayer
+import io.github.jeansy91.fjolka.covers.CoverCache
 import io.github.jeansy91.fjolka.data.Prefs
+import io.github.jeansy91.fjolka.downloads.AudioCheck
+import io.github.jeansy91.fjolka.downloads.DownloadJob
+import io.github.jeansy91.fjolka.downloads.DownloadStore
+import io.github.jeansy91.fjolka.downloads.Downloader
+import io.github.jeansy91.fjolka.downloads.Downloads
+import io.github.jeansy91.fjolka.downloads.Jobs
+import io.github.jeansy91.fjolka.downloads.Sync
 import io.github.jeansy91.fjolka.net.Api
 import io.github.jeansy91.fjolka.net.ApiException
+import io.github.jeansy91.fjolka.net.HealthCheck
+import io.github.jeansy91.fjolka.offline.CarFallback
+import io.github.jeansy91.fjolka.offline.OfflineServer
+import io.github.jeansy91.fjolka.offline.OfflineWeb
+import io.github.jeansy91.fjolka.offline.Reach
+import io.github.jeansy91.fjolka.offline.StatusStore
+import io.github.jeansy91.fjolka.offline.WebShell
 import io.github.jeansy91.fjolka.net.ServerHttp
 import io.github.jeansy91.fjolka.player.PlaybackStore
 import io.github.jeansy91.fjolka.player.PlayerController
@@ -34,6 +50,8 @@ import java.util.concurrent.Executors
  * be the first to run, so everything is made on first use.
  */
 object Fjolka {
+    private const val HEALTH_MS = 4000
+
     val io: ExecutorService = Executors.newFixedThreadPool(3)
 
     /** Replaced by tests. */
@@ -50,6 +68,23 @@ object Fjolka {
     /** Debug builds never update themselves. Replaced by tests. */
     var updates = !BuildConfig.DEBUG
 
+    /** Replaced by tests. */
+    var jobs: (Context) -> Jobs = DownloadJob::Scheduler
+    var audioCheck: AudioCheck = AudioCheck.EXTRACTOR
+    var freeSpace: (File) -> Long = ::usableSpace
+    var retryPause: (Long) -> Unit = Thread::sleep
+
+    // What clearing other apps' caches would free isn't counted on: there is a reserve.
+    @SuppressLint("UsableSpace")
+    private fun usableSpace(dir: File): Long = dir.apply { mkdirs() }.usableSpace
+
+    private var store: DownloadStore? = null
+    private var reach: Reach? = null
+    private var reachWorker: ExecutorService? = null
+    private var status: StatusStore? = null
+    private var shell: WebShell? = null
+    private var offlineServer: OfflineServer? = null
+    private var downloads: Downloads? = null
     private var updater: AppUpdater? = null
     private var http: ServerHttp? = null
     private var autoplay: CarAutoplay? = null
@@ -69,6 +104,104 @@ object Fjolka {
         return Api({ prefs.origin }, http(context))
     }
 
+    @Synchronized
+    fun store(context: Context): DownloadStore = store ?: run {
+        val app = context.applicationContext
+        val prefs = Prefs(app)
+        DownloadStore(app, File(app.filesDir, "downloads")).also {
+            it.select(prefs.serverKey, prefs.userId)
+            store = it
+        }
+    }
+
+    @Synchronized
+    fun reach(context: Context): Reach = reach ?: run {
+        val app = context.applicationContext
+        val prefs = Prefs(app)
+        val connectivity = app.getSystemService(ConnectivityManager::class.java)
+        val worker = Executors.newSingleThreadExecutor().also { reachWorker = it }
+        Reach(
+            network = { connectivity?.activeNetwork != null },
+            probe = { prefs.origin?.let { HealthCheck.answers(it, HEALTH_MS) } ?: true },
+            forced = { prefs.offlineMode },
+            worker, main,
+        ).also { reach = it }
+    }
+
+    @Synchronized
+    private fun status(context: Context): StatusStore = status ?: run {
+        val app = context.applicationContext
+        StatusStore(File(app.filesDir, "offline/status.json"), Prefs(app)).also { status = it }
+    }
+
+    @Synchronized
+    private fun shell(context: Context): WebShell = shell ?: run {
+        val app = context.applicationContext
+        WebShell(File(app.filesDir, "offline/web"), api(app), http(app), Prefs(app)).also { shell = it }
+    }
+
+    @Synchronized
+    fun offlineServer(context: Context): OfflineServer = offlineServer ?: run {
+        val app = context.applicationContext
+        val prefs = Prefs(app)
+        val downloads = store(app)
+        val covers = CoverCache(File(app.cacheDir, "covers"), http(app), permanent = downloads::cover) { prefs.origin }
+        val outbox = ReportOutbox(File(app.filesDir, "reports.json"), prefs, api(app))
+        OfflineServer(downloads, status(app), outbox::pending, covers::cached, shell(app)::csp)
+            .also { offlineServer = it }
+    }
+
+    fun offlineWeb(context: Context): OfflineWeb {
+        val app = context.applicationContext
+        return OfflineWeb(reach(app), shell(app), offlineServer(app), status(app), Prefs(app))
+    }
+
+    /** For what the car shows and plays: from the downloads when the server is away. */
+    fun carApi(context: Context): Api {
+        val prefs = Prefs(context.applicationContext)
+        return Api({ prefs.origin }, http(context), CarFallback(reach(context), offlineServer(context)))
+    }
+
+    /** Main thread only. */
+    fun downloads(context: Context): Downloads = downloads ?: run {
+        val app = context.applicationContext
+        val controller = controller(app)
+        downloads ?: createDownloads(app, controller)
+    }
+
+    private fun createDownloads(app: Context, controller: PlayerController): Downloads {
+        val prefs = Prefs(app)
+        val api = api(app)
+        val library = store(app)
+        val reach = reach(app)
+        val connectivity = app.getSystemService(ConnectivityManager::class.java)
+        val dir = File(app.filesDir, "downloads")
+        val free = { freeSpace(dir) }
+        val downloader = Downloader(
+            library, http(app), prefs, audioCheck, free,
+            reachable = { prefs.origin?.let { HealthCheck.answers(it, HEALTH_MS) } == true },
+            pause = retryPause,
+        )
+        val created = Downloads(
+            library, Sync(app, api, library, prefs), downloader, reach, prefs, status(app), shell(app), api,
+            jobs(app), main, free,
+            metered = { connectivity?.isActiveNetworkMetered != false },
+            visible = { controller.visible },
+            playing = { controller.playingFile },
+            onSongs = controller::localChanged,
+            onBack = { controller.outbox.flush() },
+        )
+        downloads = created
+        controller.onPage = created::onPage
+        controller.onDetached = created::detach
+        controller.onReset = {
+            status(app).delete()
+            prefs.offlineMode = false
+            created.signedOut()
+        }
+        return created
+    }
+
     /** Main thread only. */
     fun controller(context: Context): PlayerController = controller ?: run {
         val app = context.applicationContext
@@ -77,15 +210,25 @@ object Fjolka {
         val outbox = ReportOutbox(File(app.filesDir, "reports.json"), prefs, api)
         val created = PlayerController(
             playerFactory(app, http(app)), prefs, api, io,
-            PlaybackStore(File(app.filesDir, "playback.json")), outbox, clock,
+            PlaybackStore(File(app.filesDir, "playback.json")), outbox, clock, store(app),
         )
         controller = created
+        val reach = reach(app)
+        created.offline = { reach.offline }
+        created.onStreamFailed = reach::failed
+        created.onActivity = {
+            reach.watch { created.visible || created.current != null && created.player.playWhenReady }
+        }
+        createDownloads(app, created)
         // Reports made offline go out when the network is back.
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 outbox.flush()
+                reach.check()
                 main.post { autoplay?.online() }
             }
+
+            override fun onLost(network: Network) = reach.check()
         }
         app.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(callback)
         network = callback
@@ -103,7 +246,7 @@ object Fjolka {
 
     private fun createCarAutoplay(app: Context, controller: PlayerController): CarAutoplay {
         val prefs = Prefs(app)
-        val api = api(app)
+        val api = carApi(app)
         lateinit var autoplay: CarAutoplay
         val car = object : CarAutoplay.Car {
             override fun connection() = carConnection(app)
@@ -185,6 +328,20 @@ object Fjolka {
         autoAttached = { false }
         controller?.player?.release()
         controller = null
+        downloads?.close()
+        downloads = null
+        reachWorker?.shutdownNow()
+        reachWorker = null
+        reach = null
+        offlineServer = null
+        shell = null
+        status = null
+        store?.close()
+        store = null
+        jobs = DownloadJob::Scheduler
+        audioCheck = AudioCheck.EXTRACTOR
+        freeSpace = ::usableSpace
+        retryPause = Thread::sleep
         http = null
         playerFactory = PlayerFactory::create
         clock = SystemClock::elapsedRealtime

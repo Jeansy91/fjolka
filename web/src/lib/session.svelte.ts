@@ -1,6 +1,7 @@
 // Who is signed in, and whether the app should show setup or login first.
 import { api, setUnauthorizedHandler, type User } from "./api";
 import { discoveryRange } from "./discoveryRange.svelte";
+import { downloads } from "./downloads.svelte";
 import { streaming } from "./stream.svelte";
 
 type State = "loading" | "setup" | "login" | "ready" | "offline";
@@ -26,6 +27,7 @@ class Session {
       this.user = st.user;
       if (st.user) discoveryRange.adopt(st.user.discoveryRange);
       streaming.available = st.transcode;
+      downloads.offline = st.offline === true;
       this.state = st.user ? "ready" : st.setupRequired ? "setup" : "login";
     } catch {
       this.state = "offline";

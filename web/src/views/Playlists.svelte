@@ -2,6 +2,7 @@
   // The person's playlists as cards, and the button for a new one.
   import { m } from "../lib/paraglide/messages.js";
   import { api, type Playlist } from "../lib/api";
+  import { downloads } from "../lib/downloads.svelte";
   import { playPlaylist } from "../lib/playlists";
   import { router } from "../lib/router.svelte";
   import { toast } from "../lib/toast.svelte";
@@ -69,7 +70,8 @@
 <div class="page">
   <header class="head">
     <h1 class="page-title">{m.playlists_title()}</h1>
-    <div class="head-actions">
+    <!-- Making and importing playlists needs the server. -->
+    <div class="head-actions" hidden={downloads.offline}>
       <a class="btn btn-secondary" href="/playlists/imports">
         <Icon name="restore" size={16} />
         {m.ovw_title()}
@@ -99,7 +101,7 @@
       <span class="spark" aria-hidden="true"><Icon name="sparkle" size={22} /></span>
       <h2>{m.playlists_empty_title()}</h2>
       <p class="muted">{m.playlists_empty_body()}</p>
-      <div class="head-actions">
+      <div class="head-actions" hidden={downloads.offline}>
         <button type="button" class="btn btn-secondary" onclick={() => (creating = true)}>{m.playlists_new()}</button>
         <button type="button" class="btn btn-secondary" onclick={() => (importing = true)}>
           <Icon name="download" size={16} />
@@ -136,6 +138,9 @@
 {/if}
 
 <style>
+  .head-actions[hidden] {
+    display: none;
+  }
   .head-actions {
     display: flex;
     flex-wrap: wrap;

@@ -7,6 +7,7 @@
   import type { Playlist, Track } from "../../lib/api";
   import { anchorSpot } from "../../lib/anchor";
   import { likes } from "../../lib/likes.svelte";
+  import { downloads } from "../../lib/downloads.svelte";
   import { player } from "../../lib/player.svelte";
   import { toggleDislike } from "../../lib/ratings";
   import { toast } from "../../lib/toast.svelte";
@@ -220,21 +221,22 @@
           {#if item.hint}<span class="hint">{item.hint}</span>{/if}
         </button>
       {/each}
-      {#if extra.length && shot.tracks.length}
+      {#if extra.length && shot.tracks.length && !downloads.offline}
         <div class="sep" role="separator"></div>
       {/if}
       {#if !current}
         <button role="menuitem" type="button" onclick={() => act(true)}><Icon name="playnext" />{m.play_next()}</button>
         <button role="menuitem" type="button" onclick={() => act(false)}><Icon name="queue" />{m.add_to_queue()}</button>
-      {:else if shot.tracks.length === 1}
-        {@render thumb()}
       {/if}
-      {#if !current || shot.tracks.length}
-        <button role="menuitem" type="button" onclick={addToPlaylist}><Icon name="plus" />{m.add_to_playlist()}</button>
-      {/if}
-      {#if shot.tracks.length === 1}
-        <button role="menuitem" type="button" onclick={startRadio}><Icon name="radio" />{m.radio_song_start()}</button>
-        {#if !current}{@render thumb()}{/if}
+      {#if !downloads.offline}
+        {#if current && shot.tracks.length === 1}{@render thumb()}{/if}
+        {#if !current || shot.tracks.length}
+          <button role="menuitem" type="button" onclick={addToPlaylist}><Icon name="plus" />{m.add_to_playlist()}</button>
+        {/if}
+        {#if shot.tracks.length === 1}
+          <button role="menuitem" type="button" onclick={startRadio}><Icon name="radio" />{m.radio_song_start()}</button>
+          {#if !current}{@render thumb()}{/if}
+        {/if}
       {/if}
       {#if onremove}
         <button role="menuitem" type="button" onclick={remove}><Icon name="close" />{m.playlist_remove()}</button>

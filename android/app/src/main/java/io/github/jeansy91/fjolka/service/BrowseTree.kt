@@ -172,7 +172,7 @@ class BrowseTree(private val context: Context, private val api: Api, private val
         val title = if (mix.optString("kind") == "discovery") {
             context.getString(R.string.discovery_mix)
         } else {
-            context.getString(R.string.daily_mix, mix.optInt("position") + 1)
+            context.getString(R.string.daily_mix, mix.optInt("position"))
         }
         val artists = objects(mix.optJSONArray("artists")).joinToString(", ") { it.optString("name") }
         return row("mix/${mix.optLong("id")}", title, artists, collage(mix))
@@ -212,7 +212,7 @@ class BrowseTree(private val context: Context, private val api: Api, private val
                     ?.let { row("album/$number/play", it.albumTitle, it.artist, cover(it)) }
                 "artist" -> tracks.firstOrNull { it.artistId == number }
                     ?.let { row("artist/$number", it.artist, null, cover(it)) }
-                "radio" -> radioRow(parts.getOrNull(1), number, tracks)
+                "radio" -> if (api.unreachable) null else radioRow(parts.getOrNull(1), number, tracks)
                 else -> null
             }
         }.distinctBy { it.mediaId }.take(MAX_RECENT).toList()
@@ -254,6 +254,8 @@ class BrowseTree(private val context: Context, private val api: Api, private val
     }
 
     private fun radios(): List<MediaItem> {
+        // A radio needs the server.
+        if (api.unreachable) return emptyList()
         val stations = api.get("/api/radio/stations")
         fun group(key: String, title: Int) = objects(stations.optJSONArray(key)).mapNotNull { station ->
             val artist = station.optJSONObject("artist") ?: return@mapNotNull null
@@ -315,8 +317,12 @@ class BrowseTree(private val context: Context, private val api: Api, private val
     /** What "play music" starts when nothing is queued. */
     fun discoveryMix(): Selection? {
         val mixes = objects(api.get("/api/mixes").optJSONArray("items"))
-        val mix = mixes.firstOrNull { it.optString("kind") == "discovery" } ?: mixes.firstOrNull() ?: return null
-        return select("mix/${mix.optLong("id")}")
+        val mix = mixes.firstOrNull { it.optString("kind") == "discovery" } ?: mixes.firstOrNull()
+        if (mix != null) return select("mix/${mix.optLong("id")}")
+        // Offline without a downloaded mix: what was downloaded last.
+        if (!api.unreachable) return null
+        val (tracks, context) = api.newestDownload() ?: return null
+        return selection(Shuffle.of(tracks) { it }, context)
     }
 
     // Items.

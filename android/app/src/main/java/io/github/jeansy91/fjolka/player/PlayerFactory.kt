@@ -55,7 +55,7 @@ object PlayerFactory {
     }
 
     fun mediaSources(http: ServerHttp): DefaultMediaSourceFactory =
-        DefaultMediaSourceFactory(OriginDataSource.Factory(http)).setLoadErrorHandlingPolicy(NoRestartPolicy())
+        DefaultMediaSourceFactory(LocalOrOriginDataSource.Factory(OriginDataSource.Factory(http))).setLoadErrorHandlingPolicy(NoRestartPolicy())
 
     /**
      * A live transcode can't be continued where it broke off: ExoPlayer's retry

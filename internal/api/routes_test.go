@@ -269,6 +269,7 @@ var routeTable = []struct {
 	{"GET /api/artistfiles", admin, notFound},
 	{"PUT /api/artistfiles/settings", admin, notFound},
 	{"POST /api/artistfiles/run", admin, notFound},
+	{"GET /api/app/web", session, ""},
 	{"GET /api/app/android", session, notFound},
 	{"GET /api/app/android/apk", session, notFound},
 	{"POST /api/discovery/sync", admin, notFound},

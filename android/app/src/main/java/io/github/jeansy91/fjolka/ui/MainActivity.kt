@@ -45,9 +45,12 @@ import io.github.jeansy91.fjolka.bridge.PageMessage
 import io.github.jeansy91.fjolka.bridge.WebBridge
 import io.github.jeansy91.fjolka.data.Prefs
 import io.github.jeansy91.fjolka.net.ServerAddress
+import io.github.jeansy91.fjolka.offline.OfflineWeb
+import io.github.jeansy91.fjolka.offline.Reach
 import io.github.jeansy91.fjolka.service.PlaybackService
 import io.github.jeansy91.fjolka.update.AppUpdater
 import io.github.jeansy91.fjolka.update.UpdateJob
+import java.io.ByteArrayInputStream
 
 /** The web app of the server in a WebView, with the native player behind it. */
 class MainActivity : ComponentActivity() {
@@ -59,6 +62,14 @@ class MainActivity : ComponentActivity() {
     private var browser: ListenableFuture<MediaController>? = null
     private var origin = ""
     private var failed = false
+    private lateinit var offlineWeb: OfflineWeb
+    private lateinit var reach: Reach
+    /** The page on screen came from the phone's copy, not from the server. */
+    @Volatile
+    private var fromShell = false
+    /** A page has loaded in this WebView. */
+    private var shown = false
+    private val reachChanged: (Boolean) -> Unit = ::onReach
     private var files: ValueCallback<Array<android.net.Uri>>? = null
 
     private val chooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -92,6 +103,9 @@ class MainActivity : ComponentActivity() {
         applyTheme()
 
         Fjolka.controller(this)
+        reach = Fjolka.reach(this)
+        offlineWeb = Fjolka.offlineWeb(this)
+        reach.listen(reachChanged)
         Fjolka.updater(this).onChanged = ::sendApp
         // Binding the service lets Media3 bring it to the foreground once something plays.
         browser = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
@@ -110,12 +124,35 @@ class MainActivity : ComponentActivity() {
     // A WebView with its bridge, showing the server's web app.
     private fun startPage() {
         val bridge = WebBridge(origin, Fjolka.controller(this), ::applyTheme, ::onApp).also { this.bridge = it }
+        shown = false
         web = createWebView().also {
             // Below the error view, if that is up.
             root.addView(it, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             bridge.attach(it)
             it.loadUrl("$origin/")
         }
+        // Loaded normally; the check runs beside it.
+        reach.check()
+    }
+
+    private fun onReach(offline: Boolean) {
+        val view = web ?: return
+        if (offline) {
+            // The server's page isn't there yet or failed: now there is another way to show it.
+            if ((!shown || failed) && offlineWeb.ready()) view.loadUrl(view.url ?: "$origin/")
+        } else if (fromShell || failed) {
+            // Playing is native and goes on.
+            view.reload()
+        }
+    }
+
+    // The page itself didn't come: from the phone if that can be, else the error.
+    private fun unreachable(view: WebView) {
+        failed = true
+        // Already from the phone, or nothing there to show: nothing left to try.
+        if (fromShell || !offlineWeb.ready()) return showError()
+        // A change of the state loads again, see onReach.
+        if (reach.offline) view.post { view.reload() } else reach.lost()
     }
 
     // The page's messages about the app itself.
@@ -216,20 +253,38 @@ class MainActivity : ComponentActivity() {
             return true
         }
 
+        // A background thread. Online nothing is touched.
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val answer = offlineWeb.intercept(request.method, request.url.toString())
+            if (request.isForMainFrame && ServerAddress.sameOrigin(request.url.toString(), origin)) {
+                fromShell = answer != null
+            }
+            if (answer == null) return null
+            val type = answer.type.substringBefore(';')
+            val charset = if (answer.type.contains("charset=")) answer.type.substringAfter("charset=") else null
+            return WebResourceResponse(
+                type, charset, answer.status, if (answer.status == 200) "OK" else "Service Unavailable",
+                answer.headers, ByteArrayInputStream(answer.body),
+            )
+        }
+
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             failed = false
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            if (!failed) hideError()
+            if (!failed) {
+                shown = true
+                hideError()
+            }
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (request.isForMainFrame) showError()
+            if (request.isForMainFrame) unreachable(view)
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-            if (request.isForMainFrame && response.statusCode >= 500) showError()
+            if (request.isForMainFrame && response.statusCode >= 500) unreachable(view)
         }
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
@@ -295,6 +350,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         if (origin.isEmpty()) return
         Fjolka.controller(this).setVisible(true)
+        Fjolka.downloads(this).shown()
         Fjolka.updater(this).shown()
     }
 
@@ -319,7 +375,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (web != null) destroyWebView()
-        if (origin.isNotEmpty()) Fjolka.updater(this).onChanged = null
+        if (origin.isNotEmpty()) {
+            reach.unlisten(reachChanged)
+            Fjolka.updater(this).onChanged = null
+        }
         browser?.let(MediaController::releaseFuture)
         browser = null
         super.onDestroy()

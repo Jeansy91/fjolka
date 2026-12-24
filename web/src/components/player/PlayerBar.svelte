@@ -2,6 +2,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { m } from "../../lib/paraglide/messages.js";
   import { devices } from "../../lib/devices.svelte";
+  import { downloads } from "../../lib/downloads.svelte";
   import { player } from "../../lib/player.svelte";
   import { duration } from "../../lib/format";
   import Cover from "../library/Cover.svelte";
@@ -124,8 +125,9 @@
       >
         <Icon name="queue" />
       </button>
-      <!-- One menu for both layouts, so it and its dialogs survive turning a tablet. -->
-      {#if track || small.current}
+      <!-- One menu for both layouts, so it and its dialogs survive turning a tablet.
+           Offline a wide bar would have nothing to put in it. -->
+      {#if small.current || (track && !downloads.offline)}
         <TrackMenu current tracks={track ? [track] : []} label={track?.title ?? m.player()} {extra} />
       {/if}
     </div>
