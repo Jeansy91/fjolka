@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { m } from "../../lib/paraglide/messages.js";
   import { api, type Playlist, type PlaylistDuplicate, type Track } from "../../lib/api";
+  import { playlistChanges } from "../../lib/playlistChanges.svelte";
   import { duplicatesOf } from "../../lib/playlistDuplicates";
   import { toast } from "../../lib/toast.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -51,12 +52,14 @@
     onclose();
   }
 
-  const added = (p: Playlist, songs: Track[]) =>
+  function added(p: Playlist, songs: Track[]) {
     toast.show(
       songs.length === 1
         ? m.playlist_added_one({ name: p.name, title: songs[0].title })
         : m.playlist_added_many({ name: p.name, count: String(songs.length) }),
     );
+    playlistChanges.added(songs.map((t) => t.id));
+  }
 
   async function addTo(p: Playlist) {
     if (busy) return;

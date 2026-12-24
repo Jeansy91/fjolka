@@ -14,6 +14,7 @@ func (s *Server) activityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/plays", s.authed(s.history))
 	mux.HandleFunc("GET /api/plays/albums", s.authed(s.recentAlbums))
 	mux.HandleFunc("GET /api/likes", s.authed(s.likedTracks))
+	mux.HandleFunc("GET /api/likes/summary", s.authed(s.playlistRoute(s.likesSummary)))
 	mux.HandleFunc("PUT /api/likes/{id}", s.authed(s.like))
 	mux.HandleFunc("DELETE /api/likes/{id}", s.authed(s.unlike))
 	mux.HandleFunc("GET /api/dislikes", s.authed(s.dislikedTracks))
@@ -80,13 +81,48 @@ func (s *Server) recentAlbums(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, map[string]any{"items": albums})
 }
 
+// likedTracks lists the liked songs; playlist=none keeps those that are in
+// none of the person's playlists.
 func (s *Server) likedTracks(w http.ResponseWriter, r *http.Request) {
-	page, err := s.lib.LikedTracks(r.Context(), currentUser(r).ID, r.URL.Query().Get("cursor"), queryInt(r, "limit"))
+	var only []int64 // nil: all
+	switch r.URL.Query().Get("playlist") {
+	case "":
+	case "none":
+		if s.playlists == nil {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		ids, err := s.playlists.LikedWithoutPlaylist(r.Context(), currentUser(r).ID)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		only = ids
+	default:
+		writeError(w, http.StatusBadRequest, "invalid playlist filter")
+		return
+	}
+	page, err := s.lib.LikedTracks(r.Context(), currentUser(r).ID, r.URL.Query().Get("cursor"), queryInt(r, "limit"), only)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	writeJSON(w, r, page)
+}
+
+// likesSummary counts the liked songs and those in none of the playlists.
+func (s *Server) likesSummary(w http.ResponseWriter, r *http.Request) {
+	total, err := s.lib.LikeCount(r.Context(), currentUser(r).ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	without, err := s.playlists.LikedWithoutPlaylist(r.Context(), currentUser(r).ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, r, map[string]any{"total": total, "withoutPlaylist": len(without)})
 }
 
 func (s *Server) dislikedTracks(w http.ResponseWriter, r *http.Request) {

@@ -1,15 +1,17 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
-  import { api, type Album, type Artist, type HistoryItem, type Stats, type Track } from "../lib/api";
+  import { api, type Album, type Artist, type HistoryItem, type LikesSummary, type Stats, type Track } from "../lib/api";
   import { downloads } from "../lib/downloads.svelte";
   import { findNativeApp } from "../lib/player/nativeBridge";
   import DownloadButton from "../components/library/DownloadButton.svelte";
   import DownloadsView from "./DownloadsView.svelte";
   import { number } from "../lib/format";
+  import { likes } from "../lib/likes.svelte";
   import { player } from "../lib/player.svelte";
+  import { playlistChanges } from "../lib/playlistChanges.svelte";
   import { prefs } from "../lib/prefs.svelte";
-  import type { LibraryTab } from "../lib/router.svelte";
+  import { router, type LibraryTab } from "../lib/router.svelte";
   import AlbumCard from "../components/library/AlbumCard.svelte";
   import ArtistAvatar from "../components/library/ArtistAvatar.svelte";
   import Icon from "../components/ui/Icon.svelte";
@@ -32,6 +34,13 @@
   let stats = $state<Stats | null>(null);
   // Incremented on every reset so late responses for an old list are dropped.
   let generation = 0;
+  /** Liked songs: only those in none of the person's playlists. */
+  const unlisted = $derived(router.route.name === "library" && router.route.unlisted);
+  let summary = $state<LikesSummary | null>(null);
+  let summaryRun = 0;
+  // The last request for liked songs, so that dropSorted can wait for it.
+  let likedRequest: Promise<unknown> = Promise.resolve();
+  let seenChange = playlistChanges.version;
 
   $effect(() => {
     api.stats().then((s) => (stats = s)).catch(() => {});
@@ -40,6 +49,7 @@
   $effect(() => {
     tab;
     sort;
+    unlisted;
     generation++;
     albums = [];
     artists = [];
@@ -67,7 +77,9 @@
         if (gen === generation) artists.push(...p.items);
         page = p;
       } else if (tab === "liked") {
-        const p = await api.likes(next);
+        const request = api.likes(next, undefined, undefined, unlisted);
+        likedRequest = request;
+        const p = await request;
         if (gen === generation) liked.push(...p.items);
         page = p;
       } else {
@@ -82,6 +94,61 @@
       if (gen === generation) failed = true;
     } finally {
       if (gen === generation) loading = false;
+    }
+  }
+
+  // The counts of the filter; they change with likes and playlists.
+  $effect(() => {
+    if (tab !== "liked") return;
+    unlisted;
+    likes.version;
+    playlistChanges.version;
+    untrack(loadSummary);
+  });
+
+  function loadSummary() {
+    const run = ++summaryRun;
+    api
+      .likesSummary()
+      .then((s) => {
+        if (run === summaryRun) summary = s;
+      })
+      .catch(() => {});
+  }
+
+  $effect(() => {
+    if (playlistChanges.version === seenChange) return;
+    seenChange = playlistChanges.version;
+    untrack(() => {
+      if (tab === "liked" && unlisted) dropSorted();
+    });
+  });
+
+  /**
+   * Removes songs that got into a playlist from the filtered list, keeping the
+   * scroll position. The added songs go at once; other likes of the same song
+   * (from another album) are only known to the server, so the loaded part of
+   * the list is compared with it. Unliked songs stay, so that it can be undone.
+   */
+  async function dropSorted() {
+    const gen = generation;
+    const added = new Set(playlistChanges.ids);
+    liked = liked.filter((t) => !added.has(t.id));
+    try {
+      await likedRequest;
+      const listed = new Set<number>();
+      let cursor: string | undefined;
+      do {
+        const p = await api.likes(cursor, 500, undefined, true);
+        if (gen !== generation) return;
+        for (const t of p.items) listed.add(t.id);
+        cursor = p.next;
+      } while (cursor && liked.some((t) => !listed.has(t.id) && likes.isLiked(t)));
+      liked = liked.filter((t) => listed.has(t.id) || !likes.isLiked(t));
+      // Little left of what was loaded: the next page may be needed now.
+      if (!done && liked.length < 20) loadMore();
+    } catch {
+      /* the list stays as it is until it is loaded again */
     }
   }
 
@@ -137,7 +204,8 @@
             <Icon name="play" size={16} />{m.play_all()}
           </button>
         {/if}
-        <DownloadButton kind="liked" id={0} name={m.liked_songs()} disabled={!liked.length} />
+        <!-- It loads all liked songs, so it is not offered for the filtered list. -->
+        {#if !unlisted}<DownloadButton kind="liked" id={0} name={m.liked_songs()} disabled={!liked.length} />{/if}
       </div>
     {/if}
   </div>
@@ -161,8 +229,21 @@
       {/snippet}
     </VirtualList>
   {:else if tab === "liked"}
+    {@const noLikes = done && !liked.length && (!unlisted || summary?.total === 0)}
+    {#if !noLikes}
+      <nav class="sort filter" aria-label={m.liked_filter_label()}>
+        <a href="/library/liked" class:on={!unlisted} aria-current={!unlisted ? "true" : undefined}>
+          {m.liked_filter_all()}
+          <span class="num count">{summary ? number(summary.total, prefs.locale) : ""}</span>
+        </a>
+        <a href="/library/liked?playlist=none" class:on={unlisted} aria-current={unlisted ? "true" : undefined}>
+          {m.liked_filter_unlisted()}
+          <span class="num count">{summary ? number(summary.withoutPlaylist, prefs.locale) : ""}</span>
+        </a>
+      </nav>
+    {/if}
     {#if done && !liked.length}
-      <p class="muted empty">{m.liked_empty()}</p>
+      <p class="muted empty">{noLikes ? m.liked_empty() : m.liked_all_sorted()}</p>
     {:else}
       <VirtualList items={liked} key={(t) => t.id} tag="ol" frame="card" class="library-list">
         {#snippet item(t, i)}
@@ -260,6 +341,19 @@
     background: var(--fj-tint);
     color: var(--fj-text);
     font-weight: 600;
+  }
+  .filter {
+    flex-wrap: wrap;
+    padding-bottom: 0;
+    margin-bottom: 12px;
+  }
+  .filter a {
+    gap: 6px;
+    white-space: nowrap;
+  }
+  /* Holds the place of the number while it loads. */
+  .count:empty {
+    min-width: 3ch;
   }
   .liked-actions {
     display: flex;

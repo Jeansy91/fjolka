@@ -196,18 +196,20 @@ func NotDisliked(userParam, trackID string) string {
 		WHERE nd.user_id = ` + userParam + ` AND (ndt.id = nt.id OR ndt.artist_id = nt.artist_id AND ndt.title_key <> '' AND ndt.title_key = nt.title_key))`
 }
 
-// LikedTracks lists a user's liked tracks, most recently liked first.
-func (l *Library) LikedTracks(ctx context.Context, userID int64, after string, limit int) (Page[Track], error) {
-	return l.ratedTracks(ctx, "likes", userID, after, limit)
+// LikedTracks lists a user's liked tracks, most recently liked first. A non-nil
+// only restricts them to these track ids (an empty one leaves none).
+func (l *Library) LikedTracks(ctx context.Context, userID int64, after string, limit int, only []int64) (Page[Track], error) {
+	return l.ratedTracks(ctx, "likes", userID, after, limit, only)
 }
 
 // DislikedTracks lists a user's disliked tracks, most recently disliked first.
 func (l *Library) DislikedTracks(ctx context.Context, userID int64, after string, limit int) (Page[Track], error) {
-	return l.ratedTracks(ctx, "dislikes", userID, after, limit)
+	return l.ratedTracks(ctx, "dislikes", userID, after, limit, nil)
 }
 
-// ratedTracks lists the tracks in table (likes or dislikes), newest first.
-func (l *Library) ratedTracks(ctx context.Context, table string, userID int64, after string, limit int) (Page[Track], error) {
+// ratedTracks lists the tracks in table (likes or dislikes), newest first;
+// a non-nil only restricts them to these ids.
+func (l *Library) ratedTracks(ctx context.Context, table string, userID int64, after string, limit int, only []int64) (Page[Track], error) {
 	c, err := decodeCursor(after)
 	if err != nil {
 		return Page[Track]{}, err
@@ -228,8 +230,9 @@ func (l *Library) ratedTracks(ctx context.Context, table string, userID int64, a
 		  JOIN tracks t ON t.id = lk.track_id`+trackJoins+`
 		 WHERE lk.user_id = $1
 		   AND ($2::timestamptz IS NULL OR (lk.created_at, lk.track_id) < ($2::timestamptz, $3))
+		   AND ($5::bigint[] IS NULL OR lk.track_id = ANY($5::bigint[]))
 		 ORDER BY lk.created_at DESC, lk.track_id DESC
-		 LIMIT $4`, userID, at, id, limit+1)
+		 LIMIT $4`, userID, at, id, limit+1, only)
 	if err != nil {
 		return Page[Track]{}, err
 	}

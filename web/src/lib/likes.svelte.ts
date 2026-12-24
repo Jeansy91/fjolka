@@ -10,6 +10,8 @@ export interface Rating {
 
 class Likes {
   private overrides = $state<Record<number, Rating>>({});
+  /** Counts the changes the server accepted; watch it to refresh counts. */
+  version = $state(0);
   // The number of the last change per song: only that one may be rolled back.
   private changes = new Map<number, number>();
 
@@ -71,6 +73,7 @@ class Likes {
       if (this.changes.get(t.id) === change) this.overrides[t.id] = before;
       return false;
     }
+    this.version++;
     this.onRated?.(t.id, rating);
     return true;
   }
