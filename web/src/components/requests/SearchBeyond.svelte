@@ -112,11 +112,9 @@
 {#if available && (pending || total > 0)}
   <div class="req beyond" aria-busy={pending}>
     <header>
-      <div class="titles">
-        <h2 class="beyond-title">{m.search_beyond_title()}</h2>
-        <p class="muted still" aria-live="polite">{missing}</p>
-      </div>
-      <p class="muted lead">{m.search_beyond_hint()}</p>
+      <h2 class="beyond-title">{m.search_beyond_title()}</h2>
+      <!-- One line for both, so nothing moves when the last source has answered. -->
+      <p class="muted lead" aria-live="polite">{missing || m.search_beyond_hint()}</p>
     </header>
 
     {#if pending && !total}
@@ -207,16 +205,6 @@
     font-size: 26px;
     font-weight: 600;
     letter-spacing: -0.01em;
-  }
-  .titles {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0 16px;
-  }
-  .still {
-    margin: 0;
-    font-size: 14px;
   }
   .lead {
     margin: 0;
