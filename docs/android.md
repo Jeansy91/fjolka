@@ -68,6 +68,8 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 | `volume` | `volume` | 0 to 1, on top of the device's volume. |
 | `stop` | `seq`, `forget` | Stop and drop the queue without a report (the page has reported or handed the play on). `forget`: signed out, also delete what is stored. |
 | `car` | `autoplay` | Whether music starts by itself when the phone connects to Android Auto. The app stores it. |
+| `app` | `autoUpdate` | Whether the app keeps itself up to date. The app stores it. |
+| `update` | `action` | `allow`: open Android's setting that lets Fjolka install apps. `check`: look for a new version now. `install`: install the one that is there, now; Android may ask. Playback stops with it. |
 | `sync` | | Send a `state` with `queue`. |
 | `theme` | `background`, `dark` | Colour (`#rrggbb`) behind the system bars, and whether it is dark. |
 
@@ -76,6 +78,7 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 | `type` | Fields | Meaning |
 |---|---|---|
 | `state` | `ack`, `key`, `index`, `position`, `duration`, `playing`, `buffering`, `startedAt`, `listenedMs`, `queue?`, `carAutoplay?` | Sent on every change, as the answer to `hello` and `sync`, and twice a second while the app is visible and plays. `ack` is the last `seq` handled. `key` is null without a queue. `playing` is the intent (true while buffering). `carAutoplay` is only in the answer to `hello`. `queue` is `{tracks, keys, context, radio, original}`; it is only there in answers to `hello` and `sync` and when something other than the page changed the queue (the car, a radio refill, the shuffle button). |
+| `app` | `version`, `autoUpdate`, `allowed`, `status`, `newVersion?` | About the app itself: after `hello` and on every change. `allowed`: Android lets Fjolka install apps. `status`: `off` (a debug build, or the server has no app), `current`, `checking`, `downloading`, `ready` (`newVersion` is there to be installed; `install` downloads it first if need be), `failed`. |
 | `error` | `code`, `title?` | `skipped`: the song `title` can't be played, the next one follows. `unplayable`: it can't be played and playback stopped. `offline`: the server can't be reached, playback is paused; play tries again. `unauthorized`: the sign-in is gone. |
 
 The page ignores a `state` whose `ack` is older than its last `seq`: it was sent before the app knew what the listener wants. If a state names a `key` the page does not have, the page sends `sync`.
@@ -103,6 +106,21 @@ When the phone connects to Android Auto, Fjolka goes on where it stopped, or pla
 
 Settings, "In the car" switches the second one off. The first belongs to Android Auto.
 
+## Updates
+
+The Fjolka server brings the app that fits to it: the published container image contains the signed APK built from the same commit. Nothing else is asked, neither GitHub nor a store.
+
+- `GET /api/app/android` (signed in) answers `{versionCode, versionName, size, sha256}`, or 404 when the server has no app, such as one built by hand. `GET /api/app/android/apk` is the file.
+- The first installation: open Fjolka in the phone's browser, Settings, Apps, "Download".
+- Once a day and when it is opened, the app asks its server. A higher `versionCode` is downloaded (in the background only on a network without a data limit), checked against `sha256` and installed when nothing plays, the app is not on the screen and the phone is not connected to a car.
+- Android has to allow Fjolka once to install apps; Settings, Apps has the button. From Android 12 on an update then needs no question. Before that, or when Android insists, the question comes the next time the app is opened.
+- Android only accepts an update signed with the key of the installed app. A server can therefore withhold an update, but not slip in a foreign app.
+- `versionCode` is the number of commits, so it grows along `main` and its tags.
+
+### The signing key
+
+CI signs with the repository secrets `ANDROID_KEYSTORE` (the PKCS #12 file in base64, alias `fjolka`) and `ANDROID_KEYSTORE_PASSWORD`, only for pushes to `main` and version tags. Without the secrets the image is built without an app. `android/create-signing-key.sh` creates the key and sets both secrets. **Keep a copy of the file and the password:** without them nobody can publish an update for the installed apps, and everyone would have to remove and install the app again.
+
 ## Building
 
 JDK 21 and the Android SDK (`ANDROID_HOME`; Gradle fetches the platform it needs once the licences are accepted). No Android Studio needed.
@@ -114,7 +132,9 @@ cd android
 ./gradlew connectedDebugAndroidTest          # on a device where the app is set up and signed in
 ```
 
-Debug builds are signed with the key of the machine that built them. An APK from another machine only installs after the old one was removed.
+A release build is signed when `FJOLKA_KEYSTORE` (path) and `FJOLKA_KEYSTORE_PASSWORD` are set, and takes `FJOLKA_VERSION_CODE` and `FJOLKA_VERSION_NAME` from the environment.
+
+Debug builds never update themselves. They are signed with the key of the machine that built them. An APK from another machine only installs after the old one was removed.
 
 ## Security
 
@@ -125,7 +145,7 @@ Debug builds are signed with the key of the machine that built them. An APK from
 
 ## Not there yet
 
-- A signed release build, updates, F-Droid or Play Store.
+- F-Droid or Play Store.
 - Downloads for listening offline.
 - While the page is closed the app is not visible as a device to the person's other devices.
 - Connecting a Spotify account leaves the app for the browser; do that step on a computer.
