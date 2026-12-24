@@ -72,7 +72,7 @@ class Harness : ExternalResource() {
                         if (live) it.chunkedBody(audio, 4096) else it.body(audio)
                     }.build()
                 }
-                if (path == "/api/plays" || path.startsWith("/api/likes/")) return MockResponse.Builder().code(204).build()
+                if (path == "/api/plays" && request.method == "POST" || path.startsWith("/api/likes/")) return MockResponse.Builder().code(204).build()
                 val answer = answers[path] ?: return MockResponse.Builder().code(404).build()
                 return MockResponse.Builder().body(answer).build()
             }

@@ -10,10 +10,14 @@
     <string name="error_title">Der Server ist nicht erreichbar</string>
     <string name="retry">Erneut versuchen</string>
     <string name="change_server">Server wechseln</string>
-    <string name="tab_mixes">Mixe</string>
+    <string name="tab_home">Start</string>
     <string name="tab_playlists">Playlists</string>
     <string name="tab_radios">Radios</string>
     <string name="tab_albums">Alben</string>
+    <string name="play">Abspielen</string>
+    <string name="recently_played">Zuletzt gehört</string>
+    <string name="your_mixes">Deine Mixe</string>
+    <string name="radio">Radio</string>
     <string name="shuffle">Zufällig</string>
     <string name="liked_songs">Lieblingssongs</string>
     <string name="daily_mix">Tagesmix %1$d</string>

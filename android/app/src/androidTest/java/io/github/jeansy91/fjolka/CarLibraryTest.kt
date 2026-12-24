@@ -67,7 +67,7 @@ class CarLibraryTest {
     private fun browse(): Map<String, List<MediaItem>> {
         val root = value(onMain { browser.getLibraryRoot(null) })
         val tabs = children(root.mediaId)
-        assertEquals(listOf("mixes", "playlists", "radios", "albums"), tabs.map { it.mediaId })
+        assertEquals(listOf("home", "playlists", "radios", "albums"), tabs.map { it.mediaId })
         return tabs.associate { tab ->
             log("", tab)
             val rows = children(tab.mediaId)
@@ -100,7 +100,9 @@ class CarLibraryTest {
         // Shared playlists name their owner.
         val list = playlists.firstOrNull { it.mediaId.startsWith("playlist/") && it.mediaMetadata.subtitle == null }
         assertNotNull("no own playlist", list)
-        val songs = children(list!!.mediaId).filter { "/track/" in it.mediaId }
+        val rows = children(list!!.mediaId)
+        assertEquals("${list.mediaId}/play", rows.firstOrNull()?.mediaId)
+        val songs = rows.filter { "/track/" in it.mediaId }
         assertTrue("the playlist ${list.mediaId} is empty", songs.isNotEmpty())
         val song = songs.first()
         play(song)

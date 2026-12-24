@@ -11,10 +11,14 @@
     <string name="error_title">The server can\'t be reached</string>
     <string name="retry">Try again</string>
     <string name="change_server">Change server</string>
-    <string name="tab_mixes">Mixes</string>
+    <string name="tab_home">Home</string>
     <string name="tab_playlists">Playlists</string>
     <string name="tab_radios">Radios</string>
     <string name="tab_albums">Albums</string>
+    <string name="play">Play</string>
+    <string name="recently_played">Recently played</string>
+    <string name="your_mixes">Your mixes</string>
+    <string name="radio">Radio</string>
     <string name="shuffle">Shuffle</string>
     <string name="liked_songs">Liked songs</string>
     <string name="daily_mix">Daily mix %1$d</string>

@@ -21,42 +21,55 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /** A queue to play: what a tapped row or a spoken request stands for. */
 data class Selection(val tracks: List<Track>, val index: Int, val source: QueueSource)
 
 /**
- * The browse tree for Android Auto and other media browsers. IDs:
- * `mix/{id}`, `theme/{id}`, `radio/artist/{id}`, `artist/{id}` play at once;
- * `playlist/{id}`, `album/{id}` and `liked` open and hold `…/shuffle` and
- * `…/track/{trackId}/{position}`. Contexts are those of the web app.
+ * The browse tree for Android Auto and other media browsers. It is used while
+ * driving: few taps, little to read. IDs: `mix/{id}`, `theme/{id}`,
+ * `radio/{artist|track}/{id}`, `artist/{id}` and `…/play` play at once;
+ * `playlist/{id}`, `album/{id}` and `liked` open and hold `…/play`, `…/shuffle`
+ * and `…/track/{trackId}/{position}`. Contexts are those of the web app.
  * Blocking: not for the main thread.
  */
 class BrowseTree(private val context: Context, private val api: Api, private val range: () -> Int) {
     fun root(): MediaItem = folder(ROOT, context.getString(R.string.app_name))
 
     fun tabs(): List<MediaItem> = listOf(
-        tab(MIXES, R.string.tab_mixes, R.drawable.ic_tab_mixes, playableStyle = GRID),
-        tab(PLAYLISTS, R.string.tab_playlists, R.drawable.ic_tab_playlists, playableStyle = LIST),
-        tab(RADIOS, R.string.tab_radios, R.drawable.ic_tab_radios, playableStyle = GRID),
-        tab(ALBUMS, R.string.tab_albums, R.drawable.ic_tab_albums, playableStyle = LIST),
+        tab(HOME, R.string.tab_home, R.drawable.ic_tab_home, playable = GRID, browsable = GRID),
+        tab(PLAYLISTS, R.string.tab_playlists, R.drawable.ic_tab_playlists, playable = LIST, browsable = GRID),
+        tab(RADIOS, R.string.tab_radios, R.drawable.ic_tab_radios, playable = GRID, browsable = LIST),
+        tab(ALBUMS, R.string.tab_albums, R.drawable.ic_tab_albums, playable = LIST, browsable = GRID),
     )
 
     fun children(id: String): List<MediaItem> = when {
         id == ROOT -> tabs()
-        id == MIXES -> mixes()
+        id == HOME -> home()
         id == PLAYLISTS -> playlists()
         id == RADIOS -> radios()
         id == ALBUMS -> objects(api.get("/api/albums?sort=recent&limit=100").optJSONArray("items")).map(::album)
         else -> {
             val list = list(id) ?: throw ApiException(404)
-            val rows = list.first.mapIndexed { i, track ->
+            // Hosts cut long lists anyway; playing one still plays all of it.
+            val rows = list.first.take(MAX_SONGS).mapIndexed { i, track ->
                 MediaItem.Builder()
                     .setMediaId("$id/track/${track.id}/$i")
                     .setMediaMetadata(MediaItems.metadata(track).build())
                     .build()
             }
-            if (rows.isEmpty()) rows else listOf(row("$id/shuffle", context.getString(R.string.shuffle), null, null)) + rows
+            if (rows.isEmpty()) {
+                rows
+            } else {
+                listOf(
+                    row("$id/play", context.getString(R.string.play), null, drawable(R.drawable.ic_play)),
+                    row("$id/shuffle", context.getString(R.string.shuffle), null, drawable(R.drawable.ic_shuffle)),
+                ) + rows
+            }
         }
     }
 
@@ -70,16 +83,17 @@ class BrowseTree(private val context: Context, private val api: Api, private val
             parts.size == 2 && parts[0] == "theme" && number != null ->
                 selection(Api.tracksOf(api.get("/api/themes/$number?lang=$lang").optJSONArray("tracks"), "track"), "theme:$number")
             parts.size == 2 && parts[0] == "artist" && number != null -> artist(number)
-            parts.size == 3 && parts[0] == "radio" && parts[1] == "artist" -> {
-                val artist = parts[2].toLongOrNull() ?: return null
-                val batch = api.radio("artist", artist, range())
-                selection(batch.tracks, batch.context)?.copy(source = QueueSource(batch.context, Radio("artist", artist, batch.label)))
+            parts.size == 3 && parts[0] == "radio" && (parts[1] == "artist" || parts[1] == "track") -> {
+                val seed = parts[2].toLongOrNull() ?: return null
+                val batch = api.radio(parts[1], seed, range())
+                selection(batch.tracks, batch.context)?.copy(source = QueueSource(batch.context, Radio(parts[1], seed, batch.label)))
             }
             // A search result: the found songs, from that one.
             parts.size == 4 && parts[0] == "search" -> {
                 val tracks = search(Uri.decode(parts[1])).let { Api.tracksOf(it.optJSONArray("tracks")) }
                 at(tracks, parts[2], parts[3], "search")
             }
+            parts.last() == "play" -> list(id.removeSuffix("/play"))?.let { (tracks, context) -> selection(tracks, context) }
             parts.last() == "shuffle" -> list(id.removeSuffix("/shuffle"))?.let { (tracks, context) ->
                 selection(tracks.shuffled(), context)
             }
@@ -128,26 +142,105 @@ class BrowseTree(private val context: Context, private val api: Api, private val
         return all
     }
 
-    private fun mixes(): List<MediaItem> {
-        val daily = optional { objects(api.get("/api/mixes").optJSONArray("items")) }.orEmpty().map { mix ->
-            val title = if (mix.optString("kind") == "discovery") {
-                context.getString(R.string.discovery_mix)
-            } else {
-                context.getString(R.string.daily_mix, mix.optInt("position") + 1)
+    // The start page: what was heard lately, then what was made for the person.
+    private fun home(): List<MediaItem> {
+        // Side by side: the car waits for all of them.
+        val history = load { objects(api.get("/api/plays?limit=$HISTORY").optJSONArray("items")) }
+        val mixList = load { objects(api.get("/api/mixes").optJSONArray("items")) }
+        val themeList = load { api.get("/api/themes?lang=$lang") }
+        val plays = history.value().orEmpty()
+        val mixes = mixList.value().orEmpty().map(::mix)
+        val themes = themeList.value()
+        fun group(key: String) = objects(themes?.optJSONArray(key)).map(::theme)
+        val forYou = group("forYou")
+        val mine = group("mine")
+        val made = (mixes + forYou + mine).associateBy { it.mediaId }
+        fun List<MediaItem>.titled(title: Int) = map { it.grouped(context.getString(title)) }
+        val recent = recent(plays, made)
+        // Nothing twice on one page.
+        val shown = recent.mapTo(HashSet()) { it.mediaId }
+        fun List<MediaItem>.below(title: Int) = filterNot { it.mediaId in shown }.titled(title)
+        return recent.titled(R.string.recently_played) + mixes.below(R.string.your_mixes) +
+            forYou.below(R.string.themes_for_you) + mine.below(R.string.themes_mine)
+    }
+
+    private fun mix(mix: JSONObject): MediaItem {
+        val title = if (mix.optString("kind") == "discovery") {
+            context.getString(R.string.discovery_mix)
+        } else {
+            context.getString(R.string.daily_mix, mix.optInt("position") + 1)
+        }
+        val artists = objects(mix.optJSONArray("artists")).joinToString(", ") { it.optString("name") }
+        return row("mix/${mix.optLong("id")}", title, artists, collage(mix))
+    }
+
+    private fun theme(theme: JSONObject): MediaItem =
+        row("theme/${theme.optLong("id")}", theme.optString("name"), null, collage(theme))
+
+    /**
+     * The last things played, newest first, from the history. A play that
+     * doesn't say what it was started from (an older server doesn't either)
+     * stands for its album. What is gone is left out.
+     */
+    private fun recent(plays: List<JSONObject>, made: Map<String, MediaItem>): List<MediaItem> {
+        val heard = plays.mapNotNull { play ->
+            val track = Track.from(play.optJSONObject("track")) ?: return@mapNotNull null
+            val from = play.optString("context")
+            val kind = from.substringBefore(':')
+            val known = from == LIKED || kind in listOf("playlist", "album", "mix", "theme", "artist", "radio")
+            (if (known) from else "album:${track.albumId}") to track
+        }
+        // All songs of a context: any of them may be the one that names it.
+        val songs = heard.groupBy({ it.first }, { it.second })
+        val playlists by lazy {
+            val own = optional { objects(api.get("/api/playlists").optJSONArray("items")) }.orEmpty()
+            val shared = optional { objects(api.get("/api/playlists/shared").optJSONArray("items")) }.orEmpty()
+            (own + shared).associateBy { it.optLong("id") }
+        }
+        return songs.entries.asSequence().mapNotNull { (from, tracks) ->
+            val parts = from.split(':')
+            val number = parts.last().toLongOrNull() ?: 0
+            when (parts[0]) {
+                LIKED -> row("$LIKED/play", context.getString(R.string.liked_songs), null, drawable(R.drawable.ic_liked))
+                "mix", "theme" -> made["${parts[0]}/$number"]
+                "playlist" -> playlists[number]?.let { row("playlist/$number/play", it.optString("name"), null, collage(it)) }
+                "album" -> tracks.firstOrNull { it.albumId == number }
+                    ?.let { row("album/$number/play", it.albumTitle, it.artist, cover(it)) }
+                "artist" -> tracks.firstOrNull { it.artistId == number }
+                    ?.let { row("artist/$number", it.artist, null, cover(it)) }
+                "radio" -> radioRow(parts.getOrNull(1), number, tracks)
+                else -> null
             }
-            val artists = objects(mix.optJSONArray("artists")).joinToString(", ") { it.optString("name") }
-            row("mix/${mix.optLong("id")}", title, artists, collage(mix))
+        }.distinctBy { it.mediaId }.take(MAX_RECENT).toList()
+    }
+
+    private fun radioRow(kind: String?, seed: Long, tracks: List<Track>): MediaItem? {
+        val radio = context.getString(R.string.radio)
+        if (kind == "track") {
+            val song = tracks.firstOrNull { it.id == seed } ?: return null
+            return row("radio/track/$seed", song.title, radio, cover(song))
         }
-        val themes = optional { api.get("/api/themes?lang=$lang") }
-        fun group(key: String, title: Int) = objects(themes?.optJSONArray(key)).map { theme ->
-            row("theme/${theme.optLong("id")}", theme.optString("name"), null, collage(theme), group = context.getString(title))
-        }
-        return daily.map { it.grouped(context.getString(R.string.tab_mixes)) } +
-            group("forYou", R.string.themes_for_you) + group("mine", R.string.themes_mine)
+        if (kind != "artist") return null
+        tracks.firstOrNull { it.artistId == seed }?.let { return row("radio/artist/$seed", it.artist, radio, cover(it)) }
+        // A radio of one artist that so far only played others.
+        val artist = optional { api.get("/api/artists/$seed") } ?: return null
+        val art = artist.optLong("coverAlbumId").takeIf { it > 0 }?.let { CoverProvider.uri(it, artist.optLong("coverRev")) }
+        return row("radio/artist/$seed", artist.optString("name"), radio, art)
+    }
+
+    private fun cover(track: Track): Uri? = if (track.hasCover) CoverProvider.uri(track.albumId, track.coverRev) else null
+
+    private fun <T : Any> load(request: () -> T): Future<T?> = loaders.submit(Callable { optional(request) })
+
+    // Offline and signed out fail the whole page, as for every other one.
+    private fun <T> Future<T>.value(): T = try {
+        get()
+    } catch (e: ExecutionException) {
+        throw e.cause ?: e
     }
 
     private fun playlists(): List<MediaItem> {
-        val liked = folder(LIKED, context.getString(R.string.liked_songs))
+        val liked = folder(LIKED, context.getString(R.string.liked_songs), art = drawable(R.drawable.ic_liked))
         val own = objects(api.get("/api/playlists").optJSONArray("items"))
         val shared = optional { objects(api.get("/api/playlists/shared").optJSONArray("items")) }.orEmpty()
         return listOf(liked) + (own + shared).map { list ->
@@ -242,16 +335,15 @@ class BrowseTree(private val context: Context, private val api: Api, private val
         objects(json.optJSONArray("albums")).firstOrNull { it.optBoolean("hasCover") }
             ?.let { CoverProvider.uri(it.optLong("id"), it.optLong("coverRev")) }
 
-    private fun tab(id: String, title: Int, icon: Int, playableStyle: Int): MediaItem {
+    private fun tab(id: String, title: Int, icon: Int, playable: Int, browsable: Int): MediaItem {
         val extras = Bundle()
-        extras.putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, playableStyle)
-        extras.putInt(
-            MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE,
-            if (id == ALBUMS) GRID else LIST,
-        )
-        val uri = "android.resource://${context.packageName}/drawable/${context.resources.getResourceEntryName(icon)}".toUri()
-        return item(id, context.getString(title), null, uri, browsable = true, extras = extras)
+        extras.putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, playable)
+        extras.putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, browsable)
+        return item(id, context.getString(title), null, drawable(icon), browsable = true, extras = extras)
     }
+
+    private fun drawable(id: Int): Uri =
+        "android.resource://${context.packageName}/drawable/${context.resources.getResourceEntryName(id)}".toUri()
 
     // A folder holds songs, shown as a list.
     private fun folder(
@@ -304,12 +396,16 @@ class BrowseTree(private val context: Context, private val api: Api, private val
 
     companion object {
         const val ROOT = "root"
-        const val MIXES = "mixes"
+        const val HOME = "home"
         const val PLAYLISTS = "playlists"
         const val RADIOS = "radios"
         const val ALBUMS = "albums"
         const val LIKED = "liked"
         private const val MAX_LIKED = 5000
+        private const val MAX_SONGS = 100
+        private const val MAX_RECENT = 6
+        private const val HISTORY = 100
+        private val loaders = Executors.newCachedThreadPool()
         private const val LIST = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
         private const val GRID = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
     }

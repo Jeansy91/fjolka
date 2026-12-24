@@ -79,6 +79,16 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 
 The page ignores a `state` whose `ack` is older than its last `seq`: it was sent before the app knew what the listener wants. If a state names a `key` the page does not have, the page sends `sync`.
 
+## In the car
+
+The tree is made for few taps and little reading:
+
+- **Start:** everything plays with one tap. What was heard lately (up to six, on any device), then your mixes and themes that aren't among them.
+- **Playlists:** liked songs, your own and the shared ones, as covers.
+- **Radios** and **Albums** (the latest hundred).
+
+Inside a playlist, an album or the liked songs come "Play", "Shuffle" and the first hundred songs; playing takes all of them. Search and "play ..." by voice find the rest.
+
 ## Building
 
 JDK 21 and the Android SDK (`ANDROID_HOME`; Gradle fetches the platform it needs once the licences are accepted). No Android Studio needed.
