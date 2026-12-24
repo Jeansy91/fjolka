@@ -2,15 +2,31 @@
 
 package io.github.jeansy91.fjolka.service
 
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaStyleNotificationHelper
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import io.github.jeansy91.fjolka.Fjolka
 import io.github.jeansy91.fjolka.R
 import io.github.jeansy91.fjolka.data.Prefs
+import io.github.jeansy91.fjolka.player.SessionPlayer
 import io.github.jeansy91.fjolka.ui.MainActivity
 
 /**
@@ -20,6 +36,17 @@ import io.github.jeansy91.fjolka.ui.MainActivity
  */
 class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
+
+    // In the foreground for a play that Media3 hasn't seen yet.
+    private var starting = false
+    private val whenRefused = object : Player.Listener {
+        // Focus refused, the song failed or paused right away: let Media3 decide again.
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady || !starting) return
+            starting = false
+            Handler(Looper.getMainLooper()).post { if (session != null) triggerNotificationUpdate() }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -34,7 +61,7 @@ class PlaybackService : MediaLibraryService() {
             DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_notification) },
         )
         val created = MediaLibrarySession.Builder(
-            this, io.github.jeansy91.fjolka.player.SessionPlayer(controller), LibraryCallback(this, tree, controller),
+            this, SessionPlayer(controller), LibraryCallback(this, tree, controller),
         )
             .setSessionActivity(open)
             .setMediaButtonPreferences(buttons(liked = false))
@@ -49,6 +76,63 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         controller.onCurrentChanged?.invoke()
+        controller.beforePlay = ::enterForeground
+        controller.player.addListener(whenRefused)
+    }
+
+    /**
+     * Android 15 gives audio focus to a background app only if it runs a
+     * foreground service already, and Media3 starts one only once the player
+     * plays: too late for the car, a headset button or a notification. So start
+     * it here, with the notification Media3 then takes over (same ID).
+     */
+    @SuppressLint("InlinedApi") // ServiceCompat drops the type where there is none.
+    private fun enterForeground() {
+        val open = session ?: return
+        val id = DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID
+        val shown = getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == id }
+        try {
+            ContextCompat.startForegroundService(this, Intent(this, PlaybackService::class.java))
+            ServiceCompat.startForeground(
+                this, id, shown?.notification ?: placeholder(open), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            )
+            starting = true
+        } catch (e: IllegalStateException) {
+            // ForegroundServiceStartNotAllowedException: try to play all the same.
+            Log.w("PlaybackService", "could not enter the foreground", e)
+        }
+    }
+
+    private fun placeholder(open: MediaLibrarySession): Notification {
+        val channel = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(
+                channel, getString(DefaultMediaNotificationProvider.DEFAULT_CHANNEL_NAME_RESOURCE_ID),
+                NotificationManager.IMPORTANCE_LOW,
+            ),
+        )
+        val track = Fjolka.controller(this).current?.track
+        return NotificationCompat.Builder(this, channel)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(track?.title)
+            .setContentText(track?.artist)
+            .setContentIntent(open.sessionActivity)
+            .setStyle(MediaStyleNotificationHelper.MediaStyle(open))
+            .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
+    }
+
+    // Until Media3 has seen the play it would take the service out of the foreground again.
+    override fun onUpdateNotificationAsync(
+        session: MediaSession,
+        startInForegroundRequired: Boolean,
+    ): ListenableFuture<Void?> {
+        if (starting) {
+            if (!startInForegroundRequired) return Futures.immediateVoidFuture()
+            starting = false
+        }
+        return super.onUpdateNotificationAsync(session, startInForegroundRequired)
     }
 
     private fun buttons(liked: Boolean): List<CommandButton> = listOf(
@@ -68,6 +152,9 @@ class PlaybackService : MediaLibraryService() {
         val controller = Fjolka.controller(this)
         controller.closing()
         controller.onCurrentChanged = null
+        controller.beforePlay = null
+        controller.player.removeListener(whenRefused)
+        starting = false
         session?.run {
             player.release()
             release()

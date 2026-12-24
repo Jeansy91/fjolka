@@ -78,6 +78,9 @@ class PlayerController(
     /** Told when the current song or its data changed; the service updates its buttons. */
     var onCurrentChanged: (() -> Unit)? = null
 
+    /** Told before playback starts, i.e. before the player asks for audio focus. */
+    var beforePlay: (() -> Unit)? = null
+
     private val sendState = Runnable { postState(queueNews) }
     private val saveLater = Runnable { save() }
     private val tick = object : Runnable {
@@ -267,6 +270,7 @@ class PlayerController(
         }
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(currentIndex, 0)
+        if (!player.playWhenReady) beforePlay?.invoke()
         player.playWhenReady = true
         outbox.flush()
     }
