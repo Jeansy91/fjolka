@@ -3,7 +3,7 @@
 // while shuffled. It knows nothing about audio, the network or storage.
 import type { RadioReason, Track } from "../api";
 import type { ProgressState, QueueState } from "../playbackState";
-import { shuffleTracks, spread } from "../shuffle";
+import { shuffleTracks, spaceExtras, spread } from "../shuffle";
 
 /** What a stored state says about the queue besides its songs; positions are indices. */
 export type StoredOrder = Pick<QueueState, "reasons" | "suggestions" | "shuffled" | "original" | "next"> & Pick<ProgressState, "played">;
@@ -166,7 +166,6 @@ export class PlayQueue {
    * says what was heard lately (track id -> when).
    */
   toggleShuffle(recent: ReadonlyMap<number, number>) {
-    const current = this.current!;
     const key = this.keys[this.index];
     const byKey = new Map(this.keys.map((k, i) => [k, this.tracks[i]]));
     let keys: number[];
@@ -186,14 +185,14 @@ export class PlayQueue {
           const t = byKey.get(k)!;
           return { key: k, id: t.id, artist: t.artist, album: t.album };
         });
-      const mix = (list: typeof rest) => shuffleTracks(list, { recent, after: current }).map((t) => t.key);
+      // The artists just heard or coming keep their distance from the mix.
+      const head = [...before, key, ...next];
+      const ahead = head.map((k) => byKey.get(k)!);
+      const mix = (list: typeof rest) => shuffleTracks(list, { recent, after: ahead });
       // Suggestions stay spread between the songs.
-      keys = [
-        ...before,
-        key,
-        ...next,
-        ...spread(mix(rest.filter((t) => !this.suggested[t.key])), mix(rest.filter((t) => this.suggested[t.key]))),
-      ];
+      const blended = spread(mix(rest.filter((t) => !this.suggested[t.key])), mix(rest.filter((t) => this.suggested[t.key])));
+      const spaced = spaceExtras(blended, (t) => !!this.suggested[t.key], (t) => t.artist.id, ahead);
+      keys = [...head, ...spaced.map((t) => t.key)];
     }
     this.tracks = keys.map((k) => byKey.get(k)!);
     this.keys = keys;
