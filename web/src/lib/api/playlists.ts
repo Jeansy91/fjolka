@@ -35,6 +35,14 @@ export interface Suggestion {
   reason: RadioReason;
 }
 
+/** A song that is already in the playlist, possibly from another album. */
+export interface PlaylistDuplicate {
+  /** The id that was asked to be added. */
+  trackId: number;
+  /** The entry of the playlist it matches. */
+  existing: Track;
+}
+
 export default {
   playlists: (signal?: AbortSignal) => get<{ items: Playlist[] }>("/api/playlists", signal).then((r) => r.items),
   /** Public playlists of the other people on this server. */
@@ -44,9 +52,12 @@ export default {
   updatePlaylist: (id: number, changes: { name?: string; comment?: string; public?: boolean; blend?: boolean }) =>
     request<Playlist>("PATCH", `/api/playlists/${id}`, changes),
   deletePlaylist: (id: number) => request<void>("DELETE", `/api/playlists/${id}`),
-  /** Adds songs at the end, or in front of the song at `position` (0-based). */
-  addToPlaylist: (id: number, trackIds: number[], position?: number) =>
-    request<Playlist>("POST", `/api/playlists/${id}/tracks`, { trackIds, position }),
+  /**
+   * Adds songs at the end, or in front of the song at `position` (0-based). With `checkDuplicates`
+   * nothing is added if one is already there; the error then has the code `duplicates`.
+   */
+  addToPlaylist: (id: number, trackIds: number[], position?: number, checkDuplicates?: boolean) =>
+    request<Playlist>("POST", `/api/playlists/${id}/tracks`, { trackIds, position, checkDuplicates }),
   /** Removes the entry at `position`; `trackId` guards against a list that changed meanwhile. */
   removeFromPlaylist: (id: number, position: number, trackId: number) =>
     request<void>("DELETE", `/api/playlists/${id}/tracks/${position}${qs({ trackId })}`),

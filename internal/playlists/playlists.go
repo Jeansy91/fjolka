@@ -461,8 +461,9 @@ func currentSongs(ctx context.Context, tx pgx.Tx, id int64) ([]int64, error) {
 
 // AddSongs adds songs at the end or, with position (0-based, counted in the
 // list as read), in front of the song at that position. Positions stay
-// gap-free.
-func (s *Store) AddSongs(ctx context.Context, userID, id int64, songs []int64, position *int) error {
+// gap-free. With unique nothing is added and a *DuplicatesError returned if a
+// song is in the playlist already, also from another album.
+func (s *Store) AddSongs(ctx context.Context, userID, id int64, songs []int64, position *int, unique bool) error {
 	if len(songs) > MaxSongs {
 		return ErrTooLong
 	}
@@ -479,6 +480,12 @@ func (s *Store) AddSongs(ctx context.Context, userID, id int64, songs []int64, p
 	}
 	if err := CheckSongs(ctx, tx, songs); err != nil {
 		return err
+	}
+	// Under the lock, so two adds can't both find the song missing.
+	if unique {
+		if err := checkDuplicates(ctx, tx, id, songs); err != nil {
+			return err
+		}
 	}
 	cur, err := currentSongs(ctx, tx, id)
 	if err != nil {

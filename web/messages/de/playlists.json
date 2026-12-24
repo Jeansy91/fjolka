@@ -55,5 +55,17 @@
   "add_to_playlist_none": "Noch keine Playlists",
   "add_to_playlist_loading": "Lädt …",
   "add_to_playlist_filter": "Playlists filtern",
-  "add_to_playlist_no_match": "Keine passende Playlist"
+  "add_to_playlist_no_match": "Keine passende Playlist",
+  "playlist_dup_title": "Schon in der Playlist",
+  "playlist_dup_same": "„{title}“ ist schon in „{name}“.",
+  "playlist_dup_other_album": "„{title}“ ist schon in „{name}“, aber vom Album „{album}“.",
+  "playlist_dup_some_one": "1 von {total} Songs ist schon in „{name}“.",
+  "playlist_dup_some_many": "{count} von {total} Songs sind schon in „{name}“.",
+  "playlist_dup_from_album": "In der Playlist vom Album „{album}“",
+  "playlist_dup_existing": "In der Playlist",
+  "playlist_dup_new": "Neu",
+  "playlist_dup_skip": "Nicht hinzufügen",
+  "playlist_dup_add_anyway": "Trotzdem hinzufügen",
+  "playlist_dup_add_all": "Alle hinzufügen",
+  "playlist_dup_add_new": "Nur neue hinzufügen ({count})"
 }
