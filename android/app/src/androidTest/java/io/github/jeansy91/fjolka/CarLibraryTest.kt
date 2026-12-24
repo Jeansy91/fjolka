@@ -10,7 +10,6 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
-import androidx.media3.common.HeartRating
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
@@ -168,9 +167,6 @@ class CarLibraryTest {
         // Liking toggles: start from a song that isn't liked.
         if (onMain { liked() }) toggleLike(expect = false)
         toggleLike(expect = true)
-        waitFor("the filled heart button") {
-            browser.mediaButtonPreferences.any { it.icon == CommandButton.ICON_HEART_FILLED }
-        }
     }
 
     private fun toggleLike(expect: Boolean) {
@@ -180,7 +176,7 @@ class CarLibraryTest {
         waitFor("the song to be ${if (expect) "liked" else "not liked"}") { liked() == expect }
     }
 
-    private fun liked() = (browser.mediaMetadata.userRating as? HeartRating)?.isHeart == true
+    private fun liked() = browser.mediaButtonPreferences.any { it.icon == CommandButton.ICON_HEART_FILLED }
 
     private fun currentTitle() = browser.currentMediaItem?.mediaMetadata?.title?.toString()
 

@@ -1,7 +1,6 @@
 package io.github.jeansy91.fjolka.player
 
 import androidx.core.net.toUri
-import androidx.media3.common.HeartRating
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import io.github.jeansy91.fjolka.covers.CoverProvider
@@ -16,7 +15,6 @@ object MediaItems {
         .setAlbumTitle(track.albumTitle)
         .setDurationMs(track.durationMs.takeIf { it > 0 })
         .setArtworkUri(if (track.hasCover) CoverProvider.uri(track.albumId, track.coverRev) else null)
-        .setUserRating(HeartRating(track.liked))
         .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
         .setIsBrowsable(false)
         .setIsPlayable(true)
