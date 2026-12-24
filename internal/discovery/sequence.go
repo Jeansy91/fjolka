@@ -1,123 +1,282 @@
 package discovery
 
 import (
+	"slices"
 	"sort"
 )
 
 // Diversity rules of the sequencer.
 const (
-	// window: in any run of this many tracks one artist appears at most
-	// perArtist times, the seed artist of an artist radio seedArtistMax times.
-	window        = 8
-	perArtist     = 2
-	seedArtistMax = 3
+	// artistGap: tracks of one artist are at least this many positions apart,
+	// or as far as the candidates allow.
+	artistGap = 8
+	// seedArtistGap is the gap of the seed artist of an artist radio, which is
+	// asked for and so may come three times in 8 tracks.
+	seedArtistGap = 3
 	// startPool: the first track of an artist radio is one of this many best known ones.
 	startPool = 3
+	// anyGap: up to this gap all candidates take part; wider ones are only
+	// kept with candidates that fit well (see pool.raw).
+	anyGap = 4
+	// weakMargin: less than the penalties for a skip or a song just heard.
+	weakMargin = 0.5
 )
 
-// sequence orders the scored candidates: best first, but never the same
-// artist twice in a row and at most perArtist tracks per artist in any
-// window of tracks. Song radios start with the seed track, artist radios
-// with one of the artist's best known tracks. prev is the artist of the
-// track the batch continues after (0 if none).
-func (e *Engine) sequence(sc *seedCtx, o Options, cands map[int64]*cand, prev int64) []*cand {
-	list := make([]*cand, 0, len(cands))
-	for _, c := range cands {
-		list = append(list, c)
-	}
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].score != list[j].score {
-			return list[i].score > list[j].score
+// pool is a group of candidates of which the sequencer places quota tracks
+// (all of them if there are fewer).
+type pool struct {
+	cands []*cand
+	quota int
+	// raw: the scores are those of the scoring, so a low one means a song that
+	// doesn't fit (just skipped or heard). A gap above anyGap isn't worth such
+	// a song, nor filler (see fitting). Mixes and themes rank songs they have chosen already.
+	raw bool
+	// fit are the sorted cands that take part in gaps above anyGap.
+	fit []*cand
+}
+
+// sequencing is the input of the attempts to order one batch.
+type sequencing struct {
+	sc *seedCtx
+	// hist are the artists of the tracks before the batch, oldest first.
+	hist  []int64
+	pools []pool // candidates best first
+	// lead is the fixed first track, of pool leadPool (-1: of none).
+	lead     *cand
+	leadPool int
+	slots    int
+}
+
+// sequence orders the scored candidates: best first, but the tracks of one
+// artist artistGap apart. Where the candidates can't fill the batch like that,
+// the largest gap that does is used (see pool.raw for which take part). With several pools each gets exactly its
+// quota, spread over the batch; o.Limit is the sum of the quotas. Song radios
+// start with the seed track, artist radios with one of the artist's best known
+// tracks. hist are the artists of the tracks the batch continues after.
+func (e *Engine) sequence(sc *seedCtx, o Options, hist []int64, pools ...pool) []*cand {
+	s := &sequencing{sc: sc, hist: hist, leadPool: -1}
+	for _, p := range pools {
+		l := slices.Clone(p.cands)
+		sort.Slice(l, func(i, j int) bool {
+			if l[i].score != l[j].score {
+				return l[i].score > l[j].score
+			}
+			return l[i].id < l[j].id
+		})
+		p.cands, p.quota, p.fit = l, min(p.quota, len(l)), l
+		if p.raw {
+			p.fit = fitting(l, p.quota)
 		}
-		return list[i].id < list[j].id
-	})
-
-	var out []*cand
-	var hist []int64 // artists of the tracks so far, oldest first
-	if prev != 0 {
-		hist = append(hist, prev)
+		s.pools = append(s.pools, p)
+		s.slots += p.quota
 	}
-	placed := map[int64]bool{}
-	push := func(c *cand) {
-		out = append(out, c)
-		hist = append(hist, c.artistID)
-		placed[c.id] = true
-	}
-
 	if sc.kind == KindTrack && !contains(o.Exclude, sc.trackID) {
-		seed := &cand{id: sc.trackID, artistID: sc.artistID, isSeed: true}
-		push(seed)
+		s.lead = &cand{id: sc.trackID, artistID: sc.artistID, isSeed: true}
+		s.slots++
 	}
-	if sc.kind == KindArtist {
-		if c := e.startTrack(sc, list, prev); c != nil {
-			push(c)
+	if sc.kind == KindArtist && len(s.pools) > 0 {
+		if s.lead = e.startTrack(sc, s.pools[0].cands, hist); s.lead != nil {
+			s.leadPool = 0
 		}
+	}
+	s.slots = min(s.slots, o.Limit)
+
+	for gap := artistGap; gap >= 2; gap-- {
+		if out := s.attempt(gap, false); len(out) == s.slots {
+			return out
+		}
+	}
+	// Too few artists even for "not back to back": keep that where possible.
+	return s.attempt(2, true)
+}
+
+// fitting returns the candidates, best first, that score at least half the
+// mean of the best n and are related to the seed by more than the decade: far
+// ranges score new songs high even if they are mere filler. They can also leave
+// that mean at zero or below (nothing played yet); then up to weakMargin under
+// it still fits.
+func fitting(l []*cand, n int) []*cand {
+	if n == 0 {
+		return nil
+	}
+	sum := 0.0
+	for _, c := range l[:n] {
+		sum += c.score
+	}
+	mean := sum / float64(n)
+	floor := mean / 2
+	if mean <= 0 {
+		floor = mean - weakMargin
+	}
+	var out []*cand
+	for _, c := range l {
+		if c.score >= floor && (c.sameArtist || c.sim > simDecade) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// attempt fills the batch with the tracks of an artist at least gap apart and
+// stops when no candidate fits; force then takes what is left.
+func (s *sequencing) attempt(gap int, force bool) []*cand {
+	var out []*cand
+	placed := map[*cand]bool{}
+	lastAt := map[int64]int{} // position of the artist's latest track, history included
+	var runArtist int64       // artist of the latest tracks and how many in a row
+	run, pos := 0, 0
+	note := func(artist int64) {
+		if artist != runArtist {
+			runArtist, run = artist, 0
+		}
+		run++
+		lastAt[artist] = pos
+		pos++
+	}
+	for _, a := range s.hist {
+		note(a)
 	}
 
-	limitFor := func(artist int64) int {
-		if sc.kind == KindArtist && artist == sc.artistID {
-			return seedArtistMax
+	var artists []int64 // in order of appearance, so nothing depends on map order
+	seen := map[int64]bool{}
+	lists := make([][]*cand, len(s.pools))      // the candidates of this attempt
+	left := make([]map[int64]int, len(s.pools)) // unplaced candidates by pool and artist
+	total := make([]int, len(s.pools))          // unplaced candidates by pool
+	quota := make([]int, len(s.pools))          // places still to fill by pool
+	for i, p := range s.pools {
+		lists[i] = p.cands
+		if gap > anyGap {
+			lists[i] = p.fit
 		}
-		return perArtist
-	}
-	fits := func(c *cand, strict bool) bool {
-		if n := len(hist); n > 0 && hist[n-1] == c.artistID {
-			return false
-		}
-		if !strict {
-			return true
-		}
-		count := 0
-		for i := max(0, len(hist)-(window-1)); i < len(hist); i++ {
-			if hist[i] == c.artistID {
-				count++
+		left[i] = map[int64]int{}
+		total[i], quota[i] = len(lists[i]), p.quota
+		for _, c := range lists[i] {
+			left[i][c.artistID]++
+			if !seen[c.artistID] {
+				seen[c.artistID] = true
+				artists = append(artists, c.artistID)
 			}
 		}
-		return count < limitFor(c.artistID)
 	}
-	for len(out) < o.Limit {
+	push := func(c *cand, i int) {
+		out = append(out, c)
+		placed[c] = true
+		note(c.artistID)
+		if i >= 0 {
+			quota[i]--
+			if slices.Contains(lists[i], c) { // the start track may be a weak one
+				left[i][c.artistID]--
+				total[i]--
+			}
+		}
+	}
+	if s.lead != nil && s.slots > 0 {
+		push(s.lead, s.leadPool)
+	}
+
+	order := make([]int, len(s.pools))
+	for len(out) < s.slots {
+		rest := s.slots - len(out)
+		// need is how many tracks of the artist pool i can't do without.
+		need := func(i int, a int64) int { return max(0, left[i][a]-(total[i]-min(quota[i], rest))) }
+		needAll := func(a int64) (n int) {
+			for i := range s.pools {
+				n += need(i, a)
+			}
+			return n
+		}
+		dist := func(a int64) int {
+			if s.sc.kind == KindArtist && a == s.sc.artistID {
+				return min(gap, seedArtistGap)
+			}
+			return gap
+		}
+		fits := func(a int64) bool {
+			at, ok := lastAt[a]
+			if !ok || pos-at >= dist(a) {
+				return true
+			}
+			if !force || a != runArtist {
+				return false
+			}
+			// An artist with more tracks than the others can separate comes
+			// back to back, in runs of even length over the whole batch.
+			n := needAll(a)
+			others := max(0, rest-n)
+			return run < (run+n+others)/(others+1)
+		}
+
+		// The pool that is most behind its share goes first.
+		for i := range order {
+			order[i] = i
+		}
+		behind := func(i int) int {
+			p := s.pools[i]
+			return p.quota*(len(out)+1) - (p.quota-quota[i])*s.slots
+		}
+		slices.SortStableFunc(order, func(a, b int) int { return behind(b) - behind(a) })
+		first := func(ok func(c *cand, i int) bool) (*cand, int) {
+			for _, i := range order {
+				if quota[i] == 0 {
+					continue
+				}
+				for _, c := range lists[i] {
+					if !placed[c] && ok(c, i) {
+						return c, i
+					}
+				}
+			}
+			return nil, -1
+		}
+
+		// An artist whose remaining tracks only just fit into the rest of the
+		// batch goes now, so they don't pile up at the end.
+		urgent := map[int64]bool{}
+		most := 0
+		for _, a := range artists {
+			n := needAll(a)
+			span := (n - 1) * dist(a)
+			if n == 0 || span+1 < rest || span < most || !fits(a) {
+				continue
+			}
+			if span > most {
+				clear(urgent)
+				most = span
+			}
+			urgent[a] = true
+		}
 		var pick *cand
-		for _, c := range list {
-			if !placed[c.id] && fits(c, true) {
-				pick = c
-				break
-			}
+		from := -1
+		if len(urgent) > 0 {
+			pick, from = first(func(c *cand, i int) bool { return urgent[c.artistID] && need(i, c.artistID) > 0 })
 		}
-		if pick == nil { // too few artists for the window rule: keep only "not back to back"
-			for _, c := range list {
-				if !placed[c.id] && fits(c, false) {
-					pick = c
-					break
-				}
-			}
+		if pick == nil {
+			pick, from = first(func(c *cand, _ int) bool { return fits(c.artistID) })
 		}
-		if pick == nil { // a library with one artist: nothing to vary
-			for _, c := range list {
-				if !placed[c.id] {
-					pick = c
-					break
-				}
-			}
+		if pick == nil && force {
+			pick, from = first(func(*cand, int) bool { return true })
 		}
 		if pick == nil {
 			break
 		}
-		push(pick)
+		push(pick, from)
 	}
 	return out
 }
 
 // startTrack picks the first track of an artist radio: one of the three best
 // known tracks of the artist (most played by the person, liked, then most
-// listened to on ListenBrainz).
-func (e *Engine) startTrack(sc *seedCtx, list []*cand, prev int64) *cand {
+// listened to on ListenBrainz). There is none if the artist was heard too
+// short a while ago.
+func (e *Engine) startTrack(sc *seedCtx, list []*cand, hist []int64) *cand {
 	var own []*cand
 	for _, c := range list {
 		if c.artistID == sc.artistID && c.sameArtist {
 			own = append(own, c)
 		}
 	}
-	if len(own) == 0 || prev == sc.artistID {
+	recent := hist[max(0, len(hist)-(seedArtistGap-1)):]
+	if len(own) == 0 || slices.Contains(recent, sc.artistID) {
 		return nil
 	}
 	sort.SliceStable(own, func(i, j int) bool {

@@ -493,7 +493,7 @@ func TestSyncAppendsNewSongs(t *testing.T) {
 	}
 	// Reading again finds nothing new, and the person's own additions stay.
 	own := e.song("Other", "Own Song", "Own", 100000, "", "")
-	if err := e.pl.AddSongs(ctx, e.anna, imp.PlaylistID, []int64{own}, nil); err != nil {
+	if err := e.pl.AddSongs(ctx, e.anna, imp.PlaylistID, []int64{own}, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	*e.clock = e.clock.Add(25 * time.Hour)

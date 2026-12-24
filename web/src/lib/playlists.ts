@@ -3,7 +3,7 @@
 import { api, type ImportGap, type Playlist, type RadioReason, type Suggestion, type Track } from "./api";
 import { player } from "./player.svelte";
 import { session } from "./session.svelte";
-import { permutation, shuffleTracks } from "./shuffle";
+import { permutation, shuffleTracks, spaceExtras } from "./shuffle";
 
 /** One suggestion after this many playlist songs, by the person's setting (0 off, 1 few, 2 some, 3 many). */
 const EVERY = [0, 5, 3, 2] as const;
@@ -120,8 +120,13 @@ export function playBlended(songs: Track[], suggestions: Suggestion[], every: nu
   const placed = place(suggestions, songs.length, every);
   const own = interleave(songs, placed);
   if (!shuffle) return playEntries(own, 0, playlistId);
-  const mixed = interleave(shuffleTracks(songs, { recent: player.recent }), placed);
   const track = (e: Entry) => (e as Playable).track;
+  const blended = interleave(shuffleTracks(songs, { recent: player.recent }), placed);
+  // Any suggestion may take any suggestion's place, so artists stay apart.
+  const mixed = spaceExtras(blended, (e) => e.kind === "suggestion", (e) => track(e).artist.id).map((e, i) => {
+    const there = blended[i];
+    return e.kind === "suggestion" && there.kind === "suggestion" ? { ...e, after: there.after } : e;
+  });
   playEntries(mixed, 0, playlistId, permutation(own.map(track), mixed.map(track)));
 }
 
