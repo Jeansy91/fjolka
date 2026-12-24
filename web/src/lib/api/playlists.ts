@@ -43,6 +43,19 @@ export interface PlaylistDuplicate {
   existing: Track;
 }
 
+/** An entry of a playlist: its place (0-based, as read) and song. */
+export interface PlaylistEntry {
+  position: number;
+  trackId: number;
+}
+
+/** A song that the playlist has more than once, also from other albums. */
+export interface DuplicateGroup {
+  /** The position suggested to keep. */
+  keep: number;
+  entries: { position: number; track: Track }[];
+}
+
 export default {
   playlists: (signal?: AbortSignal) => get<{ items: Playlist[] }>("/api/playlists", signal).then((r) => r.items),
   /** Public playlists of the other people on this server. */
@@ -64,6 +77,10 @@ export default {
   /** Removes the entry at `position`; `trackId` guards against a list that changed meanwhile. */
   removeFromPlaylist: (id: number, position: number, trackId: number) =>
     request<void>("DELETE", `/api/playlists/${id}/tracks/${position}${qs({ trackId })}`),
+  playlistDuplicates: (id: number, signal?: AbortSignal) =>
+    get<{ items: DuplicateGroup[] }>(`/api/playlists/${id}/duplicates`, signal).then((r) => r.items),
+  /** Removes all the entries or none; 409 if the list changed meanwhile. */
+  removeEntries: (id: number, entries: PlaylistEntry[]) => request<Playlist>("POST", `/api/playlists/${id}/tracks/remove`, { entries }),
   playlistSuggestions: (id: number, count: number, exclude: number[], signal?: AbortSignal) =>
     get<{ items: Suggestion[] }>(`/api/playlists/${id}/suggestions${qs({ count, exclude: exclude.join(",") || undefined })}`, signal).then(
       (r) => r.items,

@@ -93,7 +93,8 @@ cd web && npm install && npm run dev
 | `FJOLKA_APPLE_MUSIC` | `true` | Offer Apple Music (iTunes Search API, no key) as a cover source in the manual cover picker; sends artist and album title; follows `FJOLKA_METADATA_ONLINE` |
 | `FJOLKA_APPLE_MUSIC_COUNTRY` | `us,de,gb,fr` | Two-letter Apple Music stores, comma-separated and searched in this order until one has the album (a single code works too) |
 | `FJOLKA_APPLE_MUSIC_URL` | `https://itunes.apple.com` | iTunes Search API, for mirrors and testing |
-| `FJOLKA_DEEZER_URL` | `https://api.deezer.com` | Deezer API for the playlist import, for mirrors and testing |
+| `FJOLKA_DEEZER_SEARCH` | `true` | Offer Deezer (public API, no key) as a second search source for music outside the library; sends the search words; follows `FJOLKA_METADATA_ONLINE` |
+| `FJOLKA_DEEZER_URL` | `https://api.deezer.com` | Deezer API for the search and the playlist import, for mirrors and testing |
 | `FJOLKA_SPOTIFY_URL` | `https://open.spotify.com` | Spotify web player (embed pages) for the playlist import |
 | `FJOLKA_YTMUSIC_URL` | `https://music.youtube.com` | YouTube Music (InnerTube) for the playlist import |
 | `FJOLKA_IMPORT_MAX_UPLOAD` | `200M` | Largest export (YouTube Takeout ZIP) a person may upload to the playlist import |
@@ -673,7 +674,8 @@ server replaces (missing, in the future or older than a year) never matches.
 | `GET /api/plays/albums?limit=` | Recently played albums |
 | `GET /api/likes?cursor=`, `PUT/DELETE /api/likes/{trackId}` | Liked songs |
 
-Tracks in API responses carry `liked` for the current user.
+Tracks in API responses carry `liked` for the current user. Tracks and albums also carry `lossless`
+(boolean): the file is stored in a lossless format, for albums every one of them.
 
 Starting a scan is admin-only. The last admin can't be removed or demoted.
 

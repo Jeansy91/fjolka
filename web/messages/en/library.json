@@ -19,8 +19,11 @@
   "search_none_local_tracks": "No matching songs in your library.",
   "search_show_all_aria": "Show all {kind}",
   "search_beyond_title": "Not in your library",
-  "search_beyond_hint": "Found on MusicBrainz – wish for what's missing.",
+  "search_beyond_hint": "From online music catalogues. Wish for what's missing.",
   "search_beyond_link": "Search beyond your library",
+  "search_still_musicbrainz": "MusicBrainz is still searching…",
+  "search_still_searching": "Still searching…",
+  "search_resolve_missing": "Not found on MusicBrainz, so Fjolka can't load it.",
   "search_song_wish": "Wish for album",
   "search_song_request": "Request album",
   "search_song_wish_aria": "Wish for album: {album}",
@@ -82,5 +85,6 @@
   "info_mb_release_group": "All editions of this album",
   "info_mb_artist": "Artist page",
   "info_mb_album_unmatched": "This album isn't matched yet.",
-  "info_mb_artist_unmatched": "This artist isn't matched yet."
+  "info_mb_artist_unmatched": "This artist isn't matched yet.",
+  "lossless": "Lossless"
 }

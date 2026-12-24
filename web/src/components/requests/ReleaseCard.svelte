@@ -1,6 +1,7 @@
 <script lang="ts">
   import { m } from "../../lib/paraglide/messages.js";
   import { api, releaseCoverUrl, type AcqAlbum } from "../../lib/api";
+  import { resolveAlbum } from "../../lib/beyondSearch.svelte";
   import { player } from "../../lib/player.svelte";
   import { toast } from "../../lib/toast.svelte";
   import { requests } from "../../lib/requests.svelte";
@@ -27,7 +28,7 @@
   let busy = $state(false);
 
   // Something to tell the placeholder shapes apart.
-  const seed = $derived([...album.mbid].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 1000003, 7));
+  const seed = $derived([...(album.deezerId || album.mbid)].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 1000003, 7));
   const types = $derived([album.primaryType, ...album.secondaryTypes].filter(Boolean).join(" · "));
   const rest = $derived([album.year ? String(album.year) : "", types].filter(Boolean).join(" · "));
   const artistName = $derived(showArtist ? album.artist : "");
@@ -36,9 +37,17 @@
     !artistName ? null : album.artistLibraryId ? `/artists/${album.artistLibraryId}` : album.artistMbid ? `/requests/artist/${album.artistMbid}` : null,
   );
 
+  // Without one of its own the Cover Art Archive needs the MusicBrainz id.
+  const cover = $derived(album.coverUrl || (album.mbid ? releaseCoverUrl(album.mbid) : undefined));
+
   async function request() {
     if (busy) return;
     busy = true;
+    // A hit from Deezer is looked up at MusicBrainz first.
+    if (!(await resolveAlbum(album))) {
+      busy = false;
+      return;
+    }
     const req = await requests.submit("album", album.mbid, album.title);
     busy = false;
     if (req) onchange?.(req.status === "approved" ? "wanted" : "requested");
@@ -66,7 +75,7 @@
           <Cover albumId={album.library.id} hasCover={album.library.hasCover} rev={album.library.coverRev} />
         </a>
       {:else}
-        <Cover albumId={seed} hasCover={online} src={releaseCoverUrl(album.mbid)} />
+        <Cover albumId={seed} hasCover={online && !!cover} src={cover} />
       {/if}
     </div>
 
@@ -87,6 +96,7 @@
         type="button"
         class="fab add"
         disabled={busy}
+        aria-busy={busy}
         title={label}
         aria-label={session.isAdmin ? m.req_btn_wish_aria({ title: album.title }) : m.req_btn_request_aria({ title: album.title })}
         onclick={request}

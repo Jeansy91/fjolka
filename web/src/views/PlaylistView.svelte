@@ -4,9 +4,9 @@
   // "+" makes one a real entry at its place, "×" drops it. Suggestions are never saved by themselves.
   import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
-  import { api, ApiError, type ImportGap, type Playlist, type PlaylistDuplicate, type PlaylistImport, type Suggestion, type Track } from "../lib/api";
+  import { api, ApiError, type ImportGap, type Playlist, type PlaylistDuplicate, type PlaylistEntry, type PlaylistImport, type Suggestion, type Track } from "../lib/api";
   import { duration } from "../lib/format";
-  import { duplicatesOf } from "../lib/playlistDuplicates";
+  import { duplicatesOf, placedAfterRemoval } from "../lib/playlistDuplicates";
   import { blendEvery, insertGaps, interleave, playBlended, playEntries, suggestionCount, type Entry, type Placed } from "../lib/playlists";
   import { importErrorText } from "../lib/playlistImport";
   import { reasonText } from "../lib/reasons";
@@ -15,6 +15,7 @@
   import { requests } from "../lib/requests.svelte";
   import { toast } from "../lib/toast.svelte";
   import DuplicateDialog from "../components/playlists/DuplicateDialog.svelte";
+  import FindDuplicatesDialog from "../components/playlists/FindDuplicatesDialog.svelte";
   import GapRow from "../components/playlists/GapRow.svelte";
   import GapSearchDialog from "../components/playlists/GapSearchDialog.svelte";
   import Icon from "../components/ui/Icon.svelte";
@@ -37,6 +38,7 @@
   let tip = $state<"blend" | "share" | null>(null);
   let renaming = $state(false);
   let deleting = $state(false);
+  let finding = $state(false);
   let menuRoot = $state<HTMLDivElement>();
 
   // The import this playlist came from (only the owner gets it), kept fresh while it works.
@@ -46,6 +48,7 @@
   $effect(() => {
     reload;
     duplicate = null;
+    finding = false;
     const ctrl = new AbortController();
     status = "loading";
     api
@@ -365,6 +368,24 @@
     }
   }
 
+  /** The duplicates dialog removed these entries; `meta` is the playlist without them. */
+  async function removedEntries(meta: Playlist, entries: PlaylistEntry[]) {
+    if (meta.id !== id) return;
+    const gone = new Map(entries.map((e) => [e.position, e.trackId]));
+    placed = placedAfterRemoval(placed, [...gone.keys()]);
+    tracks = tracks.filter((t, i) => gone.get(i) !== t.id);
+    playlist = meta;
+    await refreshTracks();
+    await refreshGaps();
+  }
+
+  /** The list changed under the duplicates dialog: show it as it is now. */
+  async function changedElsewhere() {
+    await refreshTracks();
+    placed = placed.map((p) => (p.after > tracks.length ? { ...p, after: tracks.length } : p));
+    await refreshGaps();
+  }
+
   async function toggleBlend() {
     const pl = playlist;
     if (!pl) return;
@@ -520,6 +541,15 @@
                       menuOpen = false;
                       renaming = true;
                     }}><Icon name="pencil" />{m.playlist_rename()}</button
+                  >
+                  <button
+                    role="menuitem"
+                    type="button"
+                    disabled={tracks.length < 2}
+                    onclick={() => {
+                      menuOpen = false;
+                      finding = true;
+                    }}><Icon name="copy" />{m.playlist_find_dup_menu()}</button
                   >
                   <button
                     role="menuitem"
@@ -700,6 +730,16 @@
   />
 {/if}
 
+{#if finding && playlist}
+  <FindDuplicatesDialog
+    playlistId={playlist.id}
+    name={playlist.name}
+    onclose={() => (finding = false)}
+    onremoved={removedEntries}
+    onchanged={changedElsewhere}
+  />
+{/if}
+
 {#if searchGap && importId}
   <GapSearchDialog {importId} gap={searchGap} onclose={() => (searchGap = null)} onchosen={gapChosen} />
 {/if}
@@ -752,6 +792,20 @@
     flex-direction: column;
     z-index: 20;
     box-shadow: 0 16px 40px -16px rgb(0 0 0 / 0.35);
+  }
+  /* The button is near the right edge on phones, so the menu lines up with the whole row instead. */
+  @media (max-width: 640px) {
+    .actions {
+      position: relative;
+    }
+    .menu-root {
+      position: static;
+    }
+    .menu {
+      left: auto;
+      right: 0;
+      top: calc(100% + 4px);
+    }
   }
   .menu button {
     height: 44px;

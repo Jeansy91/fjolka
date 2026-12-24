@@ -11,7 +11,8 @@ core components. It is the source of truth for the frontend.
   generous spacing, no visual noise (no gradients, glows or glass).
 - **Discovery is visible.** Every recommendation can say *why* it is there, and the
   discovery range control is a first-class element, not a hidden setting.
-- **Light and dark.** Light mode is the default; every theme has both modes.
+- **Light and dark.** The mode follows the system by default; every theme has both
+  modes, and either one can be chosen instead.
 - **Accessible.** Text contrast at least 4.5:1, touch targets at least 44 px, real buttons
   and links, visible focus.
 
@@ -114,6 +115,11 @@ Three themes, each with a light and a dark mode. Token names should become CSS c
 - **Fresh find.** A `block`-coloured card with cover, title, a one-line "Why this?" and
   actions (Play, Artist radio, next).
 - **Covers.** 1:1, 18 px radius. Until real artwork loads, a geometric placeholder in theme colours.
+- **Lossless tag.** Music in a lossless format carries a small flat tag reading "Lossless" in every
+  language: 18 px high, 6 px radius, `tint` fill (`surface` on tinted rows), 11 px 600, never an
+  edge. In song lists it has a column of its own before the length (phones: below the
+  length). Lossy music gets none,
+  and Settings, Appearance switches the tags off per device (no column is kept).
 - **Buttons.** 44 px high, fully rounded. Primary: `onBlock` on `block` cards, `text` elsewhere.
   Secondary: 2 px outline.
 - **Cards.** `surface` background, 1 px `line` outline, 24 px radius, no drop shadows.
