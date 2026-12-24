@@ -5,6 +5,7 @@ package io.github.jeansy91.fjolka.player
 import android.content.Context
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -13,6 +14,11 @@ import io.github.jeansy91.fjolka.net.ServerHttp
 
 /** The ExoPlayer as the app uses it. */
 object PlayerFactory {
+    private const val BUFFER_MS = 5 * 60_000
+
+    // Held in memory: about six minutes of FLAC in CD quality, 20 of Opus at 320 kbit/s.
+    private const val BUFFER_BYTES = 48 * 1024 * 1024
+
     fun create(context: Context, http: ServerHttp): ExoPlayer =
         configure(ExoPlayer.Builder(context), http).build().also {
             it.setAudioAttributes(
@@ -24,7 +30,22 @@ object PlayerFactory {
         }
 
     private fun configure(builder: ExoPlayer.Builder, http: ServerHttp): ExoPlayer.Builder =
-        builder.setMediaSourceFactory(mediaSources(http))
+        builder.setMediaSourceFactory(mediaSources(http)).setLoadControl(farAhead())
+
+    /**
+     * Loads far ahead, the next songs included, so that a dead zone on the road
+     * isn't heard. Minimum and maximum are the same on purpose: loading goes on
+     * in small steps. Longer pauses could make a proxy close a live transcode.
+     */
+    fun farAhead(): DefaultLoadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            BUFFER_MS,
+            BUFFER_MS,
+            DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
+            DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+        )
+        .setTargetBufferBytes(BUFFER_BYTES)
+        .build()
 
     fun mediaSources(http: ServerHttp): DefaultMediaSourceFactory =
         DefaultMediaSourceFactory(OriginDataSource.Factory(http)).setLoadErrorHandlingPolicy(NoRestartPolicy())
