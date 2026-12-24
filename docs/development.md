@@ -660,7 +660,7 @@ server replaces (missing, in the future or older than a year) never matches.
 
 | Endpoint | |
 |----------|-|
-| `POST /api/plays`, `GET /api/plays?cursor=` | Report a play, listening history |
+| `POST /api/plays`, `GET /api/plays?cursor=&limit=` | Report a play; listening history, newest first, each with `track`, `startedAt`, `skipped` and `context` (as reported, "" if none) |
 | `GET /api/plays/albums?limit=` | Recently played albums |
 | `GET /api/likes?cursor=`, `PUT/DELETE /api/likes/{trackId}` | Liked songs |
 
