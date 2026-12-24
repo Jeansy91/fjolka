@@ -2,7 +2,7 @@
   // Take over a playlist from another service: paste its link (the service is recognised and a preview
   // shown while you type) or upload a CSV export. Fjolka makes the playlist at once; songs the library
   // lacks are looked up in the background.
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { m } from "../../lib/paraglide/messages.js";
   import { api, type ImportPreview, type ImportProvider } from "../../lib/api";
   import { guessProvider, importErrorText, looksLikeLink } from "../../lib/playlistImport";
@@ -18,6 +18,7 @@
     ondoneMany,
     initialTab = "link",
     initialSource = "",
+    initialUrl = "",
   }: {
     onclose: () => void;
     ondone: (playlistId: number, name: string) => void;
@@ -26,6 +27,8 @@
     /** "mine" opens the picker, with the service named by `initialSource` selected. */
     initialTab?: "link" | "mine";
     initialSource?: string;
+    /** A link that is filled in already, so its preview shows right away. */
+    initialUrl?: string;
   } = $props();
 
   // "Link or file", or the person's own favorites and playlists at a service (the picker).
@@ -37,7 +40,7 @@
   let canFetch = $state(false);
   let online = $state(true);
 
-  let url = $state("");
+  let url = $state(untrack(() => initialUrl));
   let file = $state<File | null>(null);
   let fileInput = $state<HTMLInputElement>();
   let preview = $state<ImportPreview | null>(null);
@@ -175,7 +178,7 @@
           autocomplete="off"
           autocapitalize="off"
           spellcheck="false"
-          autofocus
+          autofocus={!initialUrl}
           placeholder={m.pimport_url_placeholder()}
           aria-invalid={linkError ? "true" : undefined}
           aria-describedby="pimport-url-note"

@@ -6,6 +6,8 @@
   import { requests } from "../../lib/requests.svelte";
   import ArtistAvatar from "../library/ArtistAvatar.svelte";
   import Cover from "../library/Cover.svelte";
+  import MixCover from "../discover/MixCover.svelte";
+  import { localPlaylistSearch } from "../../lib/playlistSearch.svelte";
   import Icon from "../ui/Icon.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
@@ -41,6 +43,9 @@
     };
   });
 
+  // Only the playlists here; other services are asked on the results page, never while typing.
+  const playlists = localPlaylistSearch(() => query, 3, 120);
+
   function submit(e: SubmitEvent) {
     e.preventDefault();
     const q = query.trim();
@@ -58,7 +63,7 @@
     if (!next || !(e.currentTarget as HTMLElement).contains(next)) onclose();
   }
 
-  const empty = $derived(result && !result.artists.length && !result.albums.length && !result.tracks.length);
+  const empty = $derived(result && !result.artists.length && !result.albums.length && !result.tracks.length && !playlists.busy && !playlists.items.length);
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape closes the search from any element inside) -->
@@ -119,6 +124,15 @@
             <Cover albumId={t.album.id} hasCover={t.hasCover} rev={t.coverRev} size="40px" radius="10px" />
             <span class="name">{t.title} <span class="muted">· {t.artist.name}</span></span>
           </button>
+        {/each}
+      {/if}
+      {#if playlists.items.length}
+        <h2>{m.playlists_title()}</h2>
+        {#each playlists.items as p (p.id)}
+          <a class="row" href={`/playlists/${p.id}`} onclick={onclose}>
+            <MixCover mix={p} size="40px" radius="10px" />
+            <span class="name">{p.name}{#if !p.own}{" "}<span class="muted">· {p.owner}</span>{/if}</span>
+          </a>
         {/each}
       {/if}
       {#if beyond}

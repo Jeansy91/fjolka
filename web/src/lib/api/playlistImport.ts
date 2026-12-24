@@ -11,6 +11,24 @@ export interface ImportProvider {
   file: boolean;
   /** The service can list the person's own favorites and playlists: through a connected account, a profile link or an uploaded export. */
   library: "" | "account" | "profile" | "archive";
+  /** Playlists can be searched at the service; "account": the person has to connect their account first. */
+  search: "ready" | "account" | "";
+}
+
+/** A playlist found at a service. */
+export interface ExternalPlaylist {
+  provider: string;
+  providerName: string;
+  ref: string;
+  name: string;
+  /** "" when unknown. */
+  owner: string;
+  imageUrl: string;
+  url: string;
+  /** 0 when unknown. */
+  trackCount: number;
+  /** Above 0 when this person has taken it over already. */
+  playlistId: number;
 }
 
 /** One list in a person's library at a service. */
@@ -174,6 +192,9 @@ export interface GapCandidates {
 export default {
   importProviders: (signal?: AbortSignal) =>
     get<{ items: ImportProvider[]; canFetch: boolean; online: boolean }>("/api/playlist-import/providers", signal),
+  /** Errors: ApiError code `provider_unreachable`, `rate_limited`, `account_required` or `offline`. */
+  searchExternalPlaylists: (provider: string, q: string, signal?: AbortSignal) =>
+    get<{ items: ExternalPlaylist[] }>(`/api/playlist-import/search/${provider}${qs({ q })}`, signal).then((r) => r.items),
   importPreview: (url: string, signal?: AbortSignal) => request<ImportPreview>("POST", "/api/playlist-import/preview", { url }, signal),
   /** Takes a playlist over from a link, from a service and reference (`spotify`, a playlist id or `me:liked`), or from a CSV file when `file` is set. */
   importLibrary: (provider: string, signal?: AbortSignal) => get<Library>(`/api/playlist-import/library/${provider}`, signal),

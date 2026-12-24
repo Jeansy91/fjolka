@@ -55,5 +55,11 @@
   "add_to_playlist_none": "Noch keine Playlists",
   "add_to_playlist_loading": "Lädt …",
   "add_to_playlist_filter": "Playlists filtern",
-  "add_to_playlist_no_match": "Keine passende Playlist"
+  "add_to_playlist_no_match": "Keine passende Playlist",
+  "search_services_title": "Playlists von anderen Diensten",
+  "search_provider_failed": "{name} antwortet gerade nicht.",
+  "search_spotify_connect": "Verbinde dein Spotify-Konto, um auch dort zu suchen.",
+  "search_playlists_empty": "Keine Playlists gefunden für „{query}“.",
+  "search_external_take": "Playlist {name} von {service} übernehmen",
+  "search_external_imported": "Übernommen"
 }

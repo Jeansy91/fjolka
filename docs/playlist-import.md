@@ -69,6 +69,18 @@ Rows with only a video id have **no title yet**: the background job (rate limit 
 
 An export can't be read again, so it has no sync. Importing a list of a **newer upload** again (same list name) adds only the songs that are new to the earlier import (`Updatable`), instead of making a second one. The last upload of a person is kept for 30 days (`import_archives`).
 
+## Searching for playlists
+
+The search of the web app also finds playlists: your own and the public ones of other profiles (by name, on your server), and playlists at the services below. Each service is asked by its own request, so a slow one holds up nothing; a result is imported with one click.
+
+| Service | What is asked | Notes |
+|---|---|---|
+| Deezer | the public API, `/search/playlist`, no key | public playlists only |
+| YouTube Music | the unofficial InnerTube endpoint `/youtubei/v1/search`, once for featured and once for community playlists | often without a song count |
+| Spotify | the Web API, `/v1/search`, with **your connected account** (not without one) | at most 10 results (Development Mode). Playlists of other people may be cut at about 100 songs when imported (embed page) |
+
+The **search text is sent to these services** when someone opens the search results page. `FJOLKA_METADATA_ONLINE=false` switches it off (the local search stays). A service gets 6 seconds; answers are kept in memory for 15 minutes.
+
 ## How songs are matched
 
 1. **By name in the library.** Title and artist are compared after removing additions like `(feat. X)`, `- Remastered 2011`, `(Explicit)` or `[Official Video]`; a length within 5 seconds is preferred, up to 12 seconds is accepted. If there are several editions, the **explicit one wins over the clean one**.
@@ -107,15 +119,17 @@ MusicBrainz lookups follow `FJOLKA_METADATA_ONLINE`; without them songs that are
 A service that can list a person's own favorites and playlists additionally implements **`LibraryLister`** (`LibraryMode`, `Library`). The dialog's "Meine Playlists" picker is generic: it lists every registered service that has a `LibraryLister`, shows the favorites entry with the likes switches and imports the chosen lists by `provider` and `ref` (`CreateFromRef`). How the person lets Fjolka see their library depends on the mode: `account` (Spotify: connected account), `profile` (`ProfileLibrary`, Deezer: the link of a public profile, `ResolveProfile`) or `archive` (`ArchiveLibrary`, YouTube Music: an uploaded export, `ReadArchive`; a `TitleResolver` fills in titles of songs that are known by an id only). Apple Music or others plug in the same way. The refs of the listed sources are what `Fetch` / `FetchFor` read, and a source that is the person's favorites sets `Source.Favorites` and `SourceTrack.AddedAt`.
 
 
-Write a `Provider` (see `internal/playlistimport/provider.go`: `ID`, `Name`, `Example`, `Parse` to recognise links without network access, `Fetch` to read the list) in its own file and add one `Register` line to `DefaultRegistry`. A service with logins (Apple Music, Deezer) additionally implements `UserFetcher` (`FetchFor(ctx, userID, ref)`): the service calls it instead of `Fetch` whenever it knows the person, the sync too, and the provider falls back to `Fetch` where the account doesn't help. A reference that only an account can read (like Spotify's `me:liked`) returns `ErrNeedsAccount` from `Fetch`. Nothing else changes: matching, loading, ordering and sync work on the common `Source`.
+Write a `Provider` (see `internal/playlistimport/provider.go`: `ID`, `Name`, `Example`, `Parse` to recognise links without network access, `Fetch` to read the list) in its own file and add one `Register` line to `DefaultRegistry`. A service whose playlists can be searched additionally implements **`Searcher`** (`SearchPlaylists(ctx, userID, q, limit)`, returning refs that `Fetch` reads and links that `Parse` recognises); if that needs the person's account, **`AccountSearcher`** (`Connected`). A service with logins (Apple Music, Deezer) additionally implements `UserFetcher` (`FetchFor(ctx, userID, ref)`): the service calls it instead of `Fetch` whenever it knows the person, the sync too, and the provider falls back to `Fetch` where the account doesn't help. A reference that only an account can read (like Spotify's `me:liked`) returns `ErrNeedsAccount` from `Fetch`. Nothing else changes: matching, loading, ordering and sync work on the common `Source`.
 
 ## API
 
-All routes need a signed-in person and only see their own imports. Errors are `{"error": "...", "code": "..."}` with the codes `unsupported_url` (400), `invalid_file` (400), `sync_unsupported` (400), `file_too_large` (413), `playlist_not_found` (404), `empty_playlist` (422), `rate_limited` (429), `provider_unreachable` (502) and `account_required` (409, the source needs the connected account), `profile_private` (403) and `profile_not_found` (404). The import has the extra fields `likeSongs`, `favorites`, `liked` (songs liked so far), `refreshable` (false for files and uploads), `ref`, and `counts.resolving`.
+All routes need a signed-in person and only see their own imports. Errors are `{"error": "...", "code": "..."}` with the codes `unsupported_url` (400), `invalid_file` (400), `sync_unsupported` (400), `file_too_large` (413), `playlist_not_found` (404), `empty_playlist` (422), `rate_limited` (429), `provider_unreachable` (502) and `account_required` (409, the source needs the connected account), `profile_private` (403), `profile_not_found` (404), `search_unsupported` (404) and `offline` (503). The import has the extra fields `likeSongs`, `favorites`, `liked` (songs liked so far), `refreshable` (false for files and uploads), `ref`, and `counts.resolving`.
 
 | Route | |
 |---|---|
-| `GET /api/playlist-import/providers` | `{"items": [{"id", "name", "example", "file", "library": "account"\|"profile"\|"archive"\|""}], "canFetch": bool, "online": bool}` |
+| `GET /api/playlist-import/providers` | `{"items": [{"id", "name", "example", "file", "library": "account"\|"profile"\|"archive"\|"", "search": "ready"\|"account"\|""}], "canFetch": bool, "online": bool}` |
+| `GET /api/playlists/search?q=&limit=` | own and public playlists whose name contains every word of `q`, own first, then by name: `{"items": [playlist as in GET /api/playlists], "total": n}`; `limit` 50 by default, at most 200 |
+| `GET /api/playlist-import/search/{provider}?q=` | playlists at a service: `{"items": [{"provider", "providerName", "ref", "name", "owner", "imageUrl", "url", "trackCount", "playlistId"}]}`, at most 20; `trackCount` 0 and `owner` "" mean unknown, `playlistId` is your playlist of an earlier import (else 0), `url` is what `preview` and `POST /api/playlist-import` take. `search_unsupported` (404), `offline` (503), `account_required` (409), `rate_limited` (429), `provider_unreachable` (502); `q` over 200 characters: 400 |
 | `GET /api/playlist-import/library/{provider}` | the person's library at a service: `{"provider", "mode", "connected", "account", "imageUrl", "sources": [{"ref", "kind": "favorites"\|"playlist"\|"library", "name", "imageUrl", "url", "trackCount", "importable", "updatable", "imported", "importId", "playlistId"}], "skipped", "skippedCount", "truncated", "uploadedAt"}`; not connected: `connected` false and no sources |
 | `PUT /api/playlist-import/library/{provider}` `{"link"}` | remembers the public profile (Deezer) and answers like `GET`; `profile_private` (403), `profile_not_found` (404), `unsupported_url` (400) |
 | `POST /api/playlist-import/library/{provider}/upload` `multipart/form-data` with `file` | reads an export (YouTube Music: Takeout ZIP or CSV) and answers like `GET`; `invalid_file` (400), `file_too_large` (413) |
