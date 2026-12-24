@@ -117,9 +117,8 @@ type Album struct {
 	// group's; from the tags or matched online.
 	MBID             *string `json:"mbid"`
 	ReleaseGroupMBID *string `json:"releaseGroupMbid"`
-	// Lossless is set when every track is stored lossless: their common type
-	// (such as "FLAC") or "mixed" if they differ; null otherwise.
-	Lossless *string `json:"lossless"`
+	// Lossless is true when every track is stored lossless.
+	Lossless bool `json:"lossless"`
 }
 
 type AlbumDetail struct {
@@ -143,13 +142,8 @@ type Track struct {
 	CoverRev   int    `json:"coverRev"`
 	// Liked is true when the current user likes the track.
 	Liked bool `json:"liked"`
-	// Lossless is the type of a lossless file ("FLAC", "ALAC", "WAV", ...),
-	// null for lossy ones.
-	Lossless *string `json:"lossless"`
-	// BitDepth and SampleRate (Hz) of the file; null when unknown, which the
-	// bit depth of most lossy files is.
-	BitDepth   *int `json:"bitDepth"`
-	SampleRate *int `json:"sampleRate"`
+	// Lossless is true when the file is stored in a lossless format.
+	Lossless bool `json:"lossless"`
 }
 
 type Page[T any] struct {
@@ -237,7 +231,7 @@ func trackCols(userParam string) string {
 	return `t.id, t.title, ar.id, ar.name, al.id, al.title, t.disc_no, t.track_no,
 	t.duration_ms, t.format, t.bitrate, (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL),
 	EXISTS (SELECT 1 FROM likes lk WHERE lk.user_id = ` + userParam + ` AND lk.track_id = t.id), al.art_rev,
-	t.lossless, t.bit_depth, t.sample_rate`
+	t.lossless`
 }
 
 // trackJoins joins the artist and album of t.
@@ -247,8 +241,7 @@ const trackJoins = `
 
 func scanTrack(row pgx.Row, t *Track, extra ...any) error {
 	return row.Scan(append([]any{&t.ID, &t.Title, &t.Artist.ID, &t.Artist.Name, &t.Album.ID, &t.Album.Name,
-		&t.DiscNo, &t.TrackNo, &t.DurationMS, &t.Format, &t.Bitrate, &t.HasCover, &t.Liked, &t.CoverRev,
-		&t.Lossless, &t.BitDepth, &t.SampleRate}, extra...)...)
+		&t.DiscNo, &t.TrackNo, &t.DurationMS, &t.Format, &t.Bitrate, &t.HasCover, &t.Liked, &t.CoverRev, &t.Lossless}, extra...)...)
 }
 
 // Artists lists album artists alphabetically.

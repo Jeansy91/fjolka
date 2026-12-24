@@ -79,7 +79,7 @@
         <span class="by">
           <a class="artist" href={`/artists/${track.artist.id}`}>{track.artist.name}</a>
           <!-- Only while the file itself is what sounds, not a transcode of it. -->
-          {#if player.streamsOriginal}<LosslessTag type={track.lossless} bitDepth={track.bitDepth} sampleRate={track.sampleRate} />{/if}
+          {#if track.lossless && player.streamsOriginal}<LosslessTag />{/if}
           {#if player.suggestionAt(player.index)}<SuggestionChip />{/if}
         </span>
       </div>

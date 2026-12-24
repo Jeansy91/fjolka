@@ -1,28 +1,13 @@
 <script lang="ts">
+  // Marks music stored in a lossless format. A flat fill without any edge; rows
+  // that are tinted themselves set --fj-lossless-fill.
   import { m } from "../../lib/paraglide/messages.js";
-  import { losslessDetail } from "../../lib/lossless";
-  import { prefs } from "../../lib/prefs.svelte";
-
-  // Marks music stored in a lossless format and names the type; renders nothing
-  // for lossy music. A flat fill without any edge; rows that are tinted
-  // themselves set --fj-lossless-fill.
-  let { type, bitDepth, sampleRate }: { type: string | null | undefined; bitDepth?: number | null; sampleRate?: number | null } = $props();
-
-  const label = $derived(type === "mixed" ? m.lossless() : type);
-  const title = $derived.by(() => {
-    if (!type) return "";
-    const detail = losslessDetail(type, bitDepth, sampleRate, prefs.locale, (n) => m.lossless_bits({ bits: String(n) }));
-    return detail ? m.lossless_title({ detail }) : m.lossless();
-  });
 </script>
 
-{#if type}
-  <span class="lossless" {title}><span aria-hidden="true">{label}</span><span class="visually-hidden">{title}</span></span>
-{/if}
+<span class="lossless">{m.lossless()}</span>
 
 <style>
   .lossless {
-    position: relative;
     display: inline-block;
     flex-shrink: 0;
     height: 18px;

@@ -7,7 +7,6 @@
   import { retouch } from "../lib/retouch.svelte";
   import { toast } from "../lib/toast.svelte";
   import { duration } from "../lib/format";
-  import { commonQuality } from "../lib/lossless";
   import { player } from "../lib/player.svelte";
   import { session } from "../lib/session.svelte";
   import Cover from "../components/library/Cover.svelte";
@@ -183,13 +182,13 @@
     openDiscs = openDiscs.includes(no) ? openDiscs.filter((n) => n !== no) : [...openDiscs, no];
   }
   // One line per format, with the bitrate (kbit/s) or its range where known.
-  // Lossless files go by their type ("ALAC", not "M4A") and say so.
+  // Lossless and lossy files of one extension (M4A) get their own lines.
   const formats = $derived.by(() => {
     const groups = new Map<string, { name: string; lossless: boolean; rates: number[] }>();
     for (const t of album?.tracks ?? []) {
-      const name = t.lossless ?? t.format.toUpperCase();
-      const key = `${name} ${!!t.lossless}`;
-      const group = groups.get(key) ?? { name, lossless: !!t.lossless, rates: [] };
+      const name = t.format.toUpperCase();
+      const key = `${name} ${t.lossless}`;
+      const group = groups.get(key) ?? { name, lossless: t.lossless, rates: [] };
       if (t.bitrate) group.rates.push(t.bitrate);
       groups.set(key, group);
     }
@@ -200,12 +199,11 @@
         const max = Math.max(...rates);
         parts.push(`${min === max ? min : `${min}–${max}`} kbit/s`);
       }
-      if (lossless) parts.push(m.lossless_lower());
+      if (lossless) parts.push(m.lossless());
       return parts.join(", ");
     });
   });
 
-  const quality = $derived(commonQuality(album?.tracks ?? []));
   // Only some songs are lossless: the header has no tag, so phones show it in the rows.
   const partlyLossless = $derived(!!album && !album.lossless && album.tracks.some((t) => t.lossless));
 
@@ -274,7 +272,7 @@
           {#if album.year}<span class="muted"> · {album.year}</span>{/if}
           {#if album.genre}<span class="muted"> · {album.genre}</span>{/if}
           <span class="muted num"> · {m.track_count({ count: String(album.trackCount) })} · {duration(album.durationMs)}</span>
-          {#if album.lossless}<span class="quality"><LosslessTag type={album.lossless} bitDepth={quality.bitDepth} sampleRate={quality.sampleRate} /></span>{/if}
+          {#if album.lossless}<span class="quality"><LosslessTag /></span>{/if}
         </p>
         {#if upgrade?.clean}
           <span class="edition" title={m.album_upgrade_clean()}><StatusChip tone="info" label={upgrade.searching ? m.album_clean_chip_searching() : m.album_clean_chip()} /></span>
@@ -313,12 +311,12 @@
               <span class="t-sub">
                 {#if t.artist.id !== album!.artist.id}<span class="muted small t-artist">{t.artist.name}</span>{/if}
                 <!-- Phones have no format column; without a tag in the header the row carries it. -->
-                {#if partlyLossless && t.lossless}<span class="phone-tag"><LosslessTag type={t.lossless} bitDepth={t.bitDepth} sampleRate={t.sampleRate} /></span>{/if}
+                {#if partlyLossless && t.lossless}<span class="phone-tag"><LosslessTag /></span>{/if}
               </span>
             {/if}
           </span>
           {#if t.lossless}
-            <span class="fmt"><LosslessTag type={t.lossless} bitDepth={t.bitDepth} sampleRate={t.sampleRate} /></span>
+            <span class="fmt"><LosslessTag /></span>
           {:else}
             <span class="fmt muted small">{t.format.toUpperCase()}</span>
           {/if}

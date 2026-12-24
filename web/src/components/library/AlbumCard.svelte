@@ -12,7 +12,7 @@
   <span class="sub">
     <!-- The artist is shortened first; the year is never cut in the middle. -->
     <span class="by"><span class="artist">{album.artist.name}</span>{#if album.year}<span class="year">{` · ${album.year}`}</span>{/if}</span>
-    <LosslessTag type={album.lossless} />
+    {#if album.lossless}<LosslessTag />{/if}
   </span>
 </a>
 

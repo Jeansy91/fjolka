@@ -43,8 +43,8 @@ export interface Album {
   /** MusicBrainz release ID and release group ID. */
   mbid: string | null;
   releaseGroupMbid: string | null;
-  /** Set when every track is lossless: their type ("FLAC", ...) or "mixed"; else null. */
-  lossless: string | null;
+  /** True when every track is lossless. */
+  lossless: boolean;
 }
 
 export interface Track {
@@ -60,11 +60,8 @@ export interface Track {
   hasCover: boolean;
   coverRev: number;
   liked: boolean;
-  /** Type of a lossless file ("FLAC", "ALAC", "WAV", ...); null for lossy ones. */
-  lossless: string | null;
-  /** Bit depth and sample rate (Hz) of the file; null when unknown. */
-  bitDepth: number | null;
-  sampleRate: number | null;
+  /** True when the file is stored in a lossless format. */
+  lossless: boolean;
 }
 
 export interface LyricsLine {

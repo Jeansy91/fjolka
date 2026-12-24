@@ -579,7 +579,7 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 	return added, updated, nil
 }
 
-// refreshAggregates recomputes album totals, covers and lossless types and removes
+// refreshAggregates recomputes album totals, covers and lossless marks and removes
 // albums and artists that no longer have any tracks.
 func (s *Scanner) refreshAggregates(ctx context.Context) error {
 	tx, err := s.pool.Begin(ctx)
@@ -600,11 +600,7 @@ func (s *Scanner) refreshAggregates(ctx context.Context) error {
 		                count(*) AS n,
 		                coalesce(sum(duration_ms), 0) AS d,
 		                min(year) AS year,
-		                -- NULL unless every track is lossless, else their type or 'mixed'.
-		                CASE WHEN count(lossless) < count(*) THEN NULL
-		                     WHEN min(lossless) = max(lossless) THEN min(lossless)
-		                     ELSE 'mixed'
-		                END AS lossless,
+		                bool_and(lossless) AS lossless,
 		                -- Small folder images last, else images before embedded art.
 		                (array_agg(cover_path ORDER BY
 		                     cover_small,

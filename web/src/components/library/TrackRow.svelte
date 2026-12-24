@@ -25,14 +25,16 @@
     <Cover albumId={track.album.id} hasCover={track.hasCover} rev={track.coverRev} size="44px" radius="10px" />
     <span class="t">
       <span class="title">{track.title}</span>
-      <span class="sub">
-        <span class="muted small">{track.artist.name} · {track.album.name}</span>
-        <LosslessTag type={track.lossless} bitDepth={track.bitDepth} sampleRate={track.sampleRate} />
-      </span>
+      <span class="muted small">{track.artist.name} · {track.album.name}</span>
       {#if reason}<span class="why small">{reason}</span>{/if}
     </span>
-    {#if meta}<span class="muted small meta">{meta}</span>{/if}
-    <span class="muted small num">{duration(track.durationMs)}</span>
+    <!-- Columns of their own on desktop; on phones one column, length above the tag.
+         The tag's place is also there for lossy songs, so nothing moves from row to row. -->
+    <span class="end" class:with-reason={reason}>
+      <span class="quality">{#if track.lossless}<LosslessTag />{/if}</span>
+      {#if meta}<span class="muted small num meta">{meta}</span>{/if}
+      <span class="muted small num length">{duration(track.durationMs)}</span>
+    </span>
   </button>
   <LikeButton {track} />
   <TrackMenu tracks={[track]} label={track.title} {onremove} />
@@ -86,19 +88,31 @@
   .small {
     font-size: 13px;
   }
-  .sub {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-  .sub .small {
-    min-width: 0;
-  }
   .t .small {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* Fixed widths right of the title: the tags don't move with the texts after them. */
+  .end {
+    display: contents;
+  }
+  .quality {
+    width: 56px;
+    flex-shrink: 0;
+    display: flex;
+    justify-content: center;
+  }
+  .meta {
+    width: 124px;
+    flex-shrink: 0;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .length {
+    min-width: 52px;
+    flex-shrink: 0;
+    text-align: right;
   }
   .t .why {
     color: var(--fj-muted);
@@ -109,6 +123,28 @@
     .meta,
     .no {
       display: none;
+    }
+    /* The lines match those of title and artist. */
+    .end {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      flex-shrink: 0;
+    }
+    .length {
+      order: -1;
+      line-height: 21px;
+    }
+    .quality {
+      height: 18px;
+      justify-content: flex-end;
+    }
+    /* Keeps both on those lines when a reason adds a third one. */
+    .end.with-reason {
+      padding-bottom: 17.5px;
+    }
+    .t .why {
+      line-height: 17.5px;
     }
   }
 </style>
