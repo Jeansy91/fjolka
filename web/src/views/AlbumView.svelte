@@ -523,9 +523,12 @@
   .byline a {
     font-weight: 600;
   }
+  /* The gap belongs to the text before the tag: on a line of its own the tag starts flush left. */
+  .byline .num {
+    margin-right: 8px;
+  }
   .quality {
     display: inline-block;
-    margin-left: 8px;
     vertical-align: 1px;
   }
   .byline a:hover {
