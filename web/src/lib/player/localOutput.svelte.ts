@@ -83,6 +83,7 @@ export class LocalOutput implements DeviceOutput {
   load(track: Track, start: number, play: boolean, force: boolean) {
     const src = streaming.source(track, start, force);
     this.transcoded = src.transcoded;
+    this.events.source(src.transcoded);
     // Originals are seekable, so they always start at 0 and seek locally.
     this.offset = src.transcoded ? Math.max(0, Math.round(start * 10) / 10) : 0;
     this.events.jumped(start);
