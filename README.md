@@ -46,7 +46,7 @@ The screenshots show a made-up demo library.
 - Subsonic/OpenSubsonic API with per-app passwords
 - Play on Chromecast and AirPlay devices (see [docs/casting.md](docs/casting.md))
 - See what plays on your other devices, continue there or here, and control them from any of your browsers
-- German and English interface, three themes in light and dark
+- German and English interface, three themes in light and dark (or following the system)
 - Images for amd64 and arm64, including Raspberry Pi 5
 
 ## Planned
