@@ -86,5 +86,6 @@
   "info_mb_release_group": "Alle Ausgaben dieses Albums",
   "info_mb_artist": "Künstlerseite",
   "info_mb_album_unmatched": "Dieses Album ist noch nicht zugeordnet.",
-  "info_mb_artist_unmatched": "Dieser Künstler ist noch nicht zugeordnet."
+  "info_mb_artist_unmatched": "Dieser Künstler ist noch nicht zugeordnet.",
+  "lossless": "Lossless"
 }

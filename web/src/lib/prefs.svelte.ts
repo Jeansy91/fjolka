@@ -1,4 +1,4 @@
-// Per-device preferences: theme, light/dark mode and UI language.
+// Per-device preferences: theme, light/dark mode, UI language and lossless tags.
 import { getLocale, setLocale as setRuntimeLocale, locales, type Locale } from "./paraglide/runtime.js";
 
 export const themes = ["nordlicht", "glut", "fjord"] as const;
@@ -30,6 +30,7 @@ class Prefs {
   theme = $state<Theme>(read("fjolka.theme", themes, "nordlicht"));
   mode = $state<Mode>(read("fjolka.mode", ["light", "dark"] as const, "light"));
   locale = $state<Locale>(getLocale());
+  losslessTags = $state(read("fjolka.losslessTags", ["on", "off"] as const, "on") === "on");
 
   constructor() {
     document.documentElement.lang = this.locale;
@@ -49,6 +50,16 @@ class Prefs {
 
   toggleMode() {
     this.setMode(this.mode === "light" ? "dark" : "light");
+  }
+
+  setLosslessTags(on: boolean) {
+    this.losslessTags = on;
+    write("fjolka.losslessTags", on ? "on" : "off");
+  }
+
+  /** Whether a track or album shows the lossless tag. */
+  tagged(item: { lossless: boolean }): boolean {
+    return this.losslessTags && item.lossless;
   }
 
   toggleLocale() {

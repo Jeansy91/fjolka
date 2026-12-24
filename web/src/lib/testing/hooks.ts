@@ -17,7 +17,7 @@ const compiled = new Map<string, string>();
 // A message becomes its key and arguments, e.g. `play_failed {"title":"Song 1"}`.
 const stubs: Record<string, string> = {
   "stub:messages": `export const m = new Proxy({}, { get: (_, key) => (args) => (args ? key + " " + JSON.stringify(args) : key) });`,
-  "stub:runtime": `export const getLocale = () => "en";`,
+  "stub:runtime": `export const getLocale = () => "en"; export const locales = ["de", "en"]; export const setLocale = () => {};`,
 };
 
 const isApp = (url: string | undefined) => !!url && url.startsWith(lib) && !url.startsWith(testing);
