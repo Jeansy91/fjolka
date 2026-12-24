@@ -73,7 +73,7 @@ func TestPlaysAndLikes(t *testing.T) {
 	now := time.Now()
 	for i, tr := range []library.Track{t1, t2, t1} {
 		res := send(t, admin, "POST", srv.URL+"/api/plays", library.Play{
-			TrackID: tr.ID, StartedAt: now.Add(time.Duration(i-3) * time.Minute), PlayedMS: 800, DurationMS: 1000, Context: "test",
+			TrackID: tr.ID, StartedAt: now.Add(time.Duration(i-3) * time.Minute), PlayedMS: 800, DurationMS: 1000, Context: []string{"playlist:3", "", "liked"}[i],
 		})
 		if res.StatusCode != http.StatusNoContent {
 			t.Fatalf("record play: %d", res.StatusCode)
@@ -86,6 +86,9 @@ func TestPlaysAndLikes(t *testing.T) {
 	getJSON(t, srv.URL+"/api/plays?limit=2", &hist)
 	if len(hist.Items) != 2 || hist.Items[0].Track.ID != t1.ID || hist.Items[1].Track.ID != t2.ID || hist.Next == "" {
 		t.Fatalf("history = %+v", hist)
+	}
+	if hist.Items[0].Context != "liked" || hist.Items[1].Context != "" {
+		t.Errorf("history contexts = %q, %q", hist.Items[0].Context, hist.Items[1].Context)
 	}
 	next = hist.Next
 	hist = library.Page[library.HistoryItem]{}

@@ -4,3 +4,4 @@ web/dist
 web/src/lib/paraglide
 *.md
 docs/
+android/

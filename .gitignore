@@ -6,3 +6,6 @@ web/src/lib/paraglide/
 .env
 *.local
 __pycache__/
+# The signed Android app, put there by CI for the image build.
+dist/android/*.apk
+dist/android/*.json

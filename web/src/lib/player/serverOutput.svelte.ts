@@ -8,7 +8,7 @@ import { m } from "../paraglide/messages.js";
 import { serverCast, type ServerCastHandlers } from "../serverCast.svelte";
 import { streaming } from "../stream.svelte";
 import { toast } from "../toast.svelte";
-import type { Output } from "./output";
+import { nearWindowEnd, windowStart, type Output } from "./output";
 import type { PlayQueue } from "./queue.svelte";
 
 // Queue edits go to the server's session a moment after they are made.
@@ -180,7 +180,7 @@ export class ServerOutput implements Output {
 
   /** Near the end of the window: the next part of a very long queue is to be sent. */
   needsNextWindow(session: CastSession): boolean {
-    return session.index > this.keys.length - REMOTE_QUEUE_MARGIN && this.keys.at(-1) !== this.host.queue.keys.at(-1);
+    return nearWindowEnd(session.index, this.keys, this.host.queue.keys, REMOTE_QUEUE_MARGIN);
   }
 
   /** The session is at `position` right now. */
@@ -249,7 +249,7 @@ export class ServerOutput implements Output {
 
   private queueWindow() {
     const { tracks, keys, index } = this.host.queue;
-    const from = Math.max(0, Math.min(index - REMOTE_QUEUE_MARGIN, tracks.length - REMOTE_QUEUE_MAX));
+    const from = windowStart(index, tracks.length, REMOTE_QUEUE_MAX, REMOTE_QUEUE_MARGIN);
     return {
       trackIds: tracks.slice(from, from + REMOTE_QUEUE_MAX).map((t) => t.id),
       keys: keys.slice(from, from + REMOTE_QUEUE_MAX),

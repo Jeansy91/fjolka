@@ -112,3 +112,13 @@ func TestPlaylistImportURLs(t *testing.T) {
 		t.Errorf("overrides %v %+v", err, c)
 	}
 }
+
+func TestAppDir(t *testing.T) {
+	if c, err := Load(); err != nil || c.AppDir != "" {
+		t.Errorf("default: %q, %v", c.AppDir, err)
+	}
+	t.Setenv("FJOLKA_APP_DIR", "/app/android")
+	if c, err := Load(); err != nil || c.AppDir != "/app/android" {
+		t.Errorf("app dir: %q, %v", c.AppDir, err)
+	}
+}

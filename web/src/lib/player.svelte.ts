@@ -11,7 +11,9 @@ import { Radio, type ActiveRadio } from "./player/radio.svelte";
 import { permutation, shuffleTracks } from "./shuffle";
 import { PLAYBACK_VERSION, type PlaybackState, type ProgressState, type QueueState } from "./playbackState";
 import { findSongs, PlaybackStore, setSteering, steering } from "./player/persistence";
-import type { Output, SoundEvents } from "./player/output";
+import type { DeviceOutput, Output, SoundEvents } from "./player/output";
+import { findNativeApp, type NativeAppInfo, type NativeError, type NativeQueue, type NativeState, type UpdateAction } from "./player/nativeBridge";
+import { NativeOutput } from "./player/nativeOutput.svelte";
 import { LocalOutput, onClickOutsidePlayer } from "./player/localOutput.svelte";
 import { ReceiverOutput } from "./player/receiverOutput";
 import { reconnectStep, resumeStep, ReturningSession, type SongPosition } from "./player/castResume";
@@ -71,8 +73,10 @@ class Player {
   // The exact string that is reported: the server merges reports of one play by it.
   private startedAt = new Date().toISOString();
   private fellBack = false;
-  // The three places the songs can sound (see player/output.ts).
-  private local: LocalOutput;
+  // The places the songs can sound (see player/output.ts). `local` is this
+  // device: its audio element, or in the Android app `native`.
+  private local: DeviceOutput;
+  private native: NativeOutput | null = null;
   private receiver: ReceiverOutput;
   private server = new ServerOutput({
     queue: this.list,
@@ -123,22 +127,39 @@ class Player {
       failed: (transcoded) => this.sourceFailed(transcoded),
       restart: (start, play) => this.setSource(start, play),
     };
-    this.local = new LocalOutput({
-      ...sound,
-      muted: () => this.casting,
-      paused: (fromOutside) => {
-        if (this.store.unloading) return;
-        this.playing = false;
-        if (fromOutside) this.wantPlay = false;
-        this.store.saveProgress();
-      },
-      duration: (seconds) => (this.duration = seconds),
-      generation: () => this.loadGen,
-      refused: (name) => {
-        this.playing = false;
-        if (name === "NotAllowedError" && this.autoplaying) this.playOnFirstClick();
-      },
-    });
+    const app = findNativeApp();
+    if (app) {
+      this.local = this.native = new NativeOutput(app, {
+        queue: this.list,
+        context: () => this.context,
+        radio: () => this.radio,
+        position: () => this.currentTime,
+        play: () => ({ startedAt: this.startedAt, listenedMs: Math.round(this.listenedMs) }),
+        intend: (play) => {
+          this.playing = this.wantPlay = play;
+          this.store.saveProgress();
+        },
+        state: (state) => this.mirror(state),
+        failed: (error) => this.appFailed(error),
+      });
+    } else {
+      this.local = new LocalOutput({
+        ...sound,
+        muted: () => this.casting,
+        paused: (fromOutside) => {
+          if (this.store.unloading) return;
+          this.playing = false;
+          if (fromOutside) this.wantPlay = false;
+          this.store.saveProgress();
+        },
+        duration: (seconds) => (this.duration = seconds),
+        generation: () => this.loadGen,
+        refused: (name) => {
+          this.playing = false;
+          if (name === "NotAllowedError" && this.autoplaying) this.playOnFirstClick();
+        },
+      });
+    }
     this.volume = this.local.deviceVolume;
     this.receiver = new ReceiverOutput({
       ...sound,
@@ -158,7 +179,9 @@ class Player {
     addEventListener("pagehide", () => {
       this.store.flush();
       this.store.unloading = true;
-      this.report(true, true);
+      // The app plays on and reports for itself; it only must not miss an edit.
+      if (this.native) this.native.flush();
+      else this.report(true, true);
     });
     addEventListener("pageshow", () => (this.store.unloading = false));
     document.addEventListener("visibilitychange", () => {
@@ -167,7 +190,8 @@ class Player {
     });
     addEventListener("online", () => this.retryRestore());
 
-    if ("mediaSession" in navigator) {
+    // The app has its own media session.
+    if (!this.native && "mediaSession" in navigator) {
       const ms = navigator.mediaSession;
       ms.setActionHandler("play", () => this.play());
       ms.setActionHandler("pause", () => this.pause());
@@ -250,14 +274,17 @@ class Player {
   playTracks(tracks: Track[], start = 0, context = "", suggestions?: (RadioReason | undefined)[], options: { original?: number[] } = {}) {
     if (tracks.length === 0) return;
     this.stopRadio();
-    this.startQueue(tracks, start, context);
-    if (suggestions) this.list.markSuggestions(suggestions);
-    if (options.original) this.list.setOriginal(options.original);
+    this.startQueue(tracks, start, context, () => {
+      if (suggestions) this.list.markSuggestions(suggestions);
+      if (options.original) this.list.setOriginal(options.original);
+    });
   }
 
-  private startQueue(tracks: Track[], start: number, context: string) {
+  private startQueue(tracks: Track[], start: number, context: string, mark?: () => void) {
     this.report(true);
     this.list.start(tracks);
+    // Before the queue is sent anywhere: it goes out with its marks.
+    mark?.();
     this.context = context;
     this.failures = 0;
     this.replaced++;
@@ -398,7 +425,35 @@ class Player {
   handOver() {
     this.pause();
     this.report(false);
+    this.renewPlay();
     this.store.saveProgress();
+  }
+
+  // The app counts the play on: after a report or a handover it needs the new figures.
+  private renewPlay() {
+    if (this.native && !this.remote) this.setSource(this.currentTime, this.wantPlay);
+  }
+
+  /** Whether the Android app starts playing by itself in the car; null while unknown or without it. */
+  get carAutoplay(): boolean | null {
+    return this.native?.carAutoplay ?? null;
+  }
+
+  setCarAutoplay(autoplay: boolean) {
+    this.native?.setCarAutoplay(autoplay);
+  }
+
+  /** The Android app and its updates; null while unknown or without it. */
+  get appInfo(): NativeAppInfo | null {
+    return this.native?.appInfo ?? null;
+  }
+
+  setAutoUpdate(on: boolean) {
+    this.native?.setAutoUpdate(on);
+  }
+
+  appUpdate(action: UpdateAction) {
+    this.native?.update(action);
   }
 
   /** Call inside a click whose song only starts after a request: Safari then lets the element play. */
@@ -541,9 +596,9 @@ class Player {
   }
 
   // Stop the local element; nothing more is buffered here.
-  private silence() {
+  private silence(forget = false) {
     this.loadGen++;
-    this.local.silence();
+    this.local.silence(forget);
     this.playing = false;
   }
 
@@ -634,7 +689,7 @@ class Player {
    * Stop and clear the player, e.g. when the session is gone. What is stored
    * for a reload stays; only signing out removes it (see signOut).
    */
-  reset() {
+  reset(forget = false) {
     this.store.flush();
     // The server goes on playing; only this tab lets go.
     if (this.remote) this.leaveRemote();
@@ -644,7 +699,8 @@ class Player {
     this.replaced++;
     this.takeOver();
     this.receiver.stop();
-    this.silence();
+    this.silence(forget);
+    this.native?.detach();
     this.list.clear();
     this.local.reset();
     this.broken = false;
@@ -659,7 +715,7 @@ class Player {
     // Sent right away, before the sign-in is gone.
     if (this.remote) this.server.stopNow();
     setSteering(false);
-    this.reset();
+    this.reset(true);
     this.store.clear();
   }
 
@@ -670,7 +726,12 @@ class Player {
   resume(userId: number) {
     this.store.userId = userId;
     this.loadRecent();
+    if (this.native) return this.greetApp(userId);
     this.store.restore(this.queue.length === 0, this.restoreStored);
+    this.watchSession();
+  }
+
+  private watchSession() {
     this.server.watch({
       wantsQueue: (session) => this.remote || this.mayJoin(session),
       update: (session) => this.serverUpdate(session),
@@ -693,7 +754,8 @@ class Player {
     this.store.retry(this.queue.length === 0, this.restoreStored);
   }
 
-  private restoreStored = (state: PlaybackState, autoplay: boolean) => this.restore(state, { autoplay });
+  // With the app the music just goes on: nothing starts by itself after a reload.
+  private restoreStored = (state: PlaybackState, autoplay: boolean) => this.restore(state, { autoplay: autoplay && !this.native });
 
   /** The player's state as plain JSON; null if nothing is queued. */
   snapshot(): PlaybackState | null {
@@ -830,6 +892,7 @@ class Player {
 
   private queueChanged() {
     this.server.queueChanged();
+    this.native?.queueChanged();
     this.store.queueChanged();
   }
 
@@ -906,6 +969,7 @@ class Player {
       // Still the same play.
       this.startedAt = handed.startedAt;
       this.listenedMs = handed.listenedMs;
+      this.renewPlay();
     }
   }
 
@@ -935,6 +999,7 @@ class Player {
     this.listenedMs += last.listenedMs;
     if (this.current!.id === last.trackId) {
       if (Math.abs(this.currentTime - last.position) > 3) this.seek(last.position);
+      this.renewPlay();
     } else {
       // The server was a song further than the last reading.
       const at = this.keys.indexOf(keys[last.index]);
@@ -993,6 +1058,113 @@ class Player {
     this.goLocal(ran ? 0 : this.currentTime, false);
     if (session) toast.show(m.scast_failed({ device }));
     else if (!ran) toast.show(m.scast_ended());
+  }
+
+  // The app may be playing already: its queue wins over what is stored. The
+  // server's session is read only afterwards, so it doesn't stop that music.
+  private greetApp(userId: number) {
+    const before = this.replaced;
+    this.native!.hello(userId, (state) => {
+      // Unless the listener chose something meanwhile.
+      if (before === this.replaced) {
+        if (state?.queue?.tracks.length) {
+          this.mirror(state);
+          if (state.playing) this.server.joinedOrNot();
+        } else this.store.restore(this.queue.length === 0, this.restoreStored);
+      }
+      this.watchSession();
+    });
+  }
+
+  // Follow the app's player. What it did by itself it has also reported.
+  private mirror(state: NativeState) {
+    if (this.remote) return;
+    const was = { track: this.current, key: this.keys[this.index], playing: this.playing };
+    const adopted = !!state.queue?.tracks.length && this.adoptAppQueue(state.queue, state.key);
+    if (state.key === null) {
+      if (!this.current) return;
+      this.native!.dropped();
+      this.playing = this.wantPlay = false;
+      return this.store.saveProgress();
+    }
+    const at = this.keys.indexOf(state.key);
+    if (at < 0) return this.native!.sync();
+    const moved = adopted || state.key !== was.key;
+    if (moved) {
+      if (was.track && state.key !== was.key && this.listenedMs >= MIN_REPORT_MS) this.recent.set(was.track.id, Date.now());
+      this.select(at);
+    }
+    if (state.duration > 0) this.duration = state.duration;
+    this.currentTime = this.lastTime = state.position;
+    this.startedAt = state.startedAt || this.startedAt;
+    this.listenedMs = state.listenedMs;
+    this.playing = this.wantPlay = state.playing;
+    this.broken = false;
+    if (state.playing) this.store.owns = true;
+    if (moved || state.playing !== was.playing) this.store.saveProgress();
+    else this.store.saveProgressNow();
+    this.native!.followWindow();
+    if (moved) this.station.refill();
+  }
+
+  // Take the app's queue, e.g. after a reload or when the car chose something.
+  // False if it is the one we have already (or a window of it).
+  private adoptAppQueue({ tracks, keys, context, radio, original }: NativeQueue, current: number | null): boolean {
+    const ids = new Map(this.keys.map((k, i) => [k, this.queue[i].id]));
+    const known = [this.native!.sentKeys, this.keys].some((list) => list.join() === keys.join());
+    const same = keys.every((k, i) => ids.get(k) === tracks[i].id);
+    const sameRadio = radio?.kind === this.radio?.kind && radio?.id === this.radio?.id;
+    const sameShuffle = original === undefined || (original !== null) === this.shuffled;
+    if (known && same && sameRadio && sameShuffle && context === this.context) return false;
+    if (original !== undefined && this.shuffledWindow(keys)) {
+      this.followShuffle(original !== null, keys, current);
+      return false;
+    }
+    // Reasons aren't the app's, nor is an older one's shuffle order; after a
+    // reload they come from the stored state if it is about the same songs.
+    const stored = this.current ? null : this.store.load();
+    const restored = stored?.trackIds.join() === tracks.map((t) => t.id).join() ? stored : null;
+    const seen = radio && sameRadio ? this.station.lastSeen() : (restored?.radioSeen ?? tracks.map((t) => t.id));
+    // Keys that stand for other songs now must not inherit marks.
+    if (keys.some((k, i) => ids.has(k) && ids.get(k) !== tracks[i].id) || !keys.some((k) => ids.has(k))) this.list.resetMarks();
+    this.list.adopt(tracks, keys);
+    if (restored) this.list.apply(restored);
+    if (original !== undefined) this.list.followOrder(original);
+    this.context = context;
+    this.station.stop();
+    this.station.restore(radio, radio ? seen : []);
+    this.native!.adopted(keys);
+    this.replaced++;
+    this.failures = 0;
+    this.store.owns = true;
+    this.store.queueChanged();
+    return true;
+  }
+
+  // The app has just the songs we sent, in whatever order, and we have more.
+  private shuffledWindow(keys: number[]): boolean {
+    const sent = new Set(this.native!.sentKeys);
+    return keys.length === sent.size && keys.every((k) => sent.has(k)) && this.keys.some((k) => !sent.has(k));
+  }
+
+  // Its order covers only the window: shuffle or restore the whole queue here
+  // instead and send the app the window of that, so no song is lost.
+  private followShuffle(shuffled: boolean, appKeys: number[], current: number | null) {
+    this.native!.adopted(appKeys);
+    const at = this.keys.indexOf(current!);
+    if (shuffled !== this.shuffled && at >= 0) {
+      this.select(at);
+      this.list.toggleShuffle(this.recent);
+    }
+    this.edited();
+  }
+
+  private appFailed({ code, title = this.current?.title ?? "" }: NativeError) {
+    if (code === "skipped") toast.show(m.play_failed_next({ title }));
+    else if (code === "unplayable") toast.show(m.play_failed({ title }));
+    else if (code === "offline") toast.show(m.play_offline());
+    // Any request of the API shows the login if the sign-in is really gone.
+    else api.history(undefined, 1).catch(() => {});
   }
 
   // Take the session over, e.g. after a reload; it wins over what is stored here.
@@ -1084,7 +1256,7 @@ class Player {
     const track = this.list.select(index);
     this.duration = track.durationMs / 1000;
     this.fellBack = false;
-    if ("mediaSession" in navigator) {
+    if (!this.native && "mediaSession" in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title,
         artist: track.artist.name,

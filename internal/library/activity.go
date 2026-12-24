@@ -27,6 +27,9 @@ type HistoryItem struct {
 	Track     Track     `json:"track"`
 	StartedAt time.Time `json:"startedAt"`
 	Skipped   bool      `json:"skipped"`
+	// Context is what the play was started from, as the client reported it
+	// (e.g. "playlist:3"); empty when it didn't say.
+	Context string `json:"context"`
 }
 
 // RecordPlay stores a play. Plays of tracks that no longer exist are ignored.
@@ -92,7 +95,7 @@ func (l *Library) History(ctx context.Context, userID int64, after string, limit
 		id = c.ID
 	}
 	rows, err := l.pool.Query(ctx, `
-		SELECT `+trackCols("$1")+`, p.started_at, p.skipped, p.id
+		SELECT `+trackCols("$1")+`, p.started_at, p.skipped, coalesce(p.context, ''), p.id
 		  FROM plays p
 		  JOIN tracks t ON t.id = p.track_id`+trackJoins+`
 		 WHERE p.user_id = $1 AND p.id < $2
@@ -107,7 +110,7 @@ func (l *Library) History(ctx context.Context, userID int64, after string, limit
 	for rows.Next() {
 		var h HistoryItem
 		var playID int64
-		if err := scanTrack(rows, &h.Track, &h.StartedAt, &h.Skipped, &playID); err != nil {
+		if err := scanTrack(rows, &h.Track, &h.StartedAt, &h.Skipped, &h.Context, &playID); err != nil {
 			return page, err
 		}
 		if len(page.Items) == limit {

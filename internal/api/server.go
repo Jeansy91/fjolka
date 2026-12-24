@@ -80,7 +80,9 @@ type Server struct {
 	// musicDir is the absolute library root; files outside it are never served.
 	musicDir string
 	webDir   string
-	log      *slog.Logger
+	// app offers the Android app from a folder; see androidapp.go.
+	app androidApp
+	log *slog.Logger
 	// baseCtx outlives single requests; scans started over HTTP use it.
 	baseCtx context.Context
 	// proxies says which peers may set X-Forwarded-* headers; secureCookies
@@ -132,7 +134,10 @@ type Deps struct {
 	Lyrics   *lyrics.Service
 	MusicDir string
 	WebDir   string
-	Log      *slog.Logger
+	// AppDir holds the Android app (fjolka.apk and fjolka.json); empty or
+	// without those files the app endpoints answer 404.
+	AppDir string
+	Log    *slog.Logger
 	// AppPasswords and Pool enable the Subsonic API (/rest) and the app
 	// password endpoints; without them both answer 404.
 	AppPasswords *auth.AppPasswords
@@ -166,6 +171,7 @@ func New(ctx context.Context, d Deps) *Server {
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
 	srv.castURL = d.CastURL
+	srv.app.dir = d.AppDir
 	if d.Pool != nil {
 		srv.settings = settings.New(d.Pool)
 	}

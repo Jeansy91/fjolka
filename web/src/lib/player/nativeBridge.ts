@@ -1,0 +1,204 @@
+// The line to the Android app (docs/android.md): JSON messages through
+// `window.fjolkaNative`, which the app only adds to pages of its server.
+import type { RadioKind, Track } from "../api";
+import type { Quality } from "../stream.svelte";
+
+export interface NativeApp {
+  postMessage(text: string): void;
+  onmessage: ((event: { data: unknown }) => void) | null;
+}
+
+/** The app's object; null in any browser. */
+export function findNativeApp(): NativeApp | null {
+  const app = typeof window === "undefined" ? undefined : (window as unknown as { fjolkaNative?: NativeApp }).fjolkaNative;
+  return app && typeof app.postMessage === "function" ? app : null;
+}
+
+export interface NativeRadio {
+  kind: RadioKind;
+  id: number;
+  label: string;
+}
+
+export interface NativeSettings {
+  quality: Quality;
+  transcode: boolean;
+  range: number;
+}
+
+/** A play report so far. */
+export interface NativePlay {
+  startedAt: string;
+  listenedMs: number;
+}
+
+type Start = { position: number; play: boolean } & NativePlay;
+
+/** The messages that change what the app plays; they are numbered. */
+export type Command =
+  | ({ type: "queue"; tracks: Track[]; keys: number[]; index: number; context: string; radio: NativeRadio | null; original: number[] | null } & Partial<Start>)
+  | ({ type: "jump"; key: number } & Start)
+  | { type: "play" }
+  | { type: "pause" }
+  | { type: "seek"; position: number }
+  | { type: "stop"; forget: boolean };
+
+export type Notice =
+  | ({ type: "hello"; v: 1; userId: number } & NativeSettings)
+  | ({ type: "settings" } & NativeSettings)
+  | { type: "volume"; volume: number }
+  | { type: "car"; autoplay: boolean }
+  | { type: "app"; autoUpdate: boolean }
+  | { type: "update"; action: UpdateAction }
+  | { type: "sync" }
+  | { type: "theme"; background: string; dark: boolean };
+
+export interface NativeQueue {
+  tracks: Track[];
+  keys: number[];
+  context: string;
+  radio: NativeRadio | null;
+  /** While shuffled, the keys in the order to go back to; missing from an older app. */
+  original?: number[] | null;
+}
+
+export interface NativeState extends NativePlay {
+  type: "state";
+  ack: number;
+  key: number | null;
+  position: number;
+  duration: number;
+  playing: boolean;
+  queue?: NativeQueue;
+  /** Only in the answer to `hello`. */
+  carAutoplay?: boolean;
+}
+
+export interface NativeError {
+  type: "error";
+  code: "skipped" | "unplayable" | "offline" | "unauthorized";
+  title?: string;
+}
+
+export type UpdateAction = "allow" | "check" | "install";
+
+const updateStatuses = ["off", "current", "checking", "downloading", "ready", "failed"] as const;
+
+/** About the app itself and its updates. */
+export interface NativeAppInfo {
+  type: "app";
+  version: string;
+  autoUpdate: boolean;
+  /** Android lets Fjolka install apps. */
+  allowed: boolean;
+  status: (typeof updateStatuses)[number];
+  /** The version being fetched or waiting to be installed. */
+  newVersion?: string;
+}
+
+export type FromApp = NativeState | NativeError | NativeAppInfo;
+
+type Json = Record<string, unknown>;
+const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+const amount = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+
+const isTrack = (v: unknown): boolean =>
+  isObject(v) && isId(v.id) && typeof v.title === "string" && isObject(v.artist) && isObject(v.album) && typeof v.durationMs === "number";
+
+// All of the queue's keys, each once; anything else says nothing.
+function parseOriginal(v: unknown, keys: number[]): number[] | null | undefined {
+  if (v === null) return null;
+  if (!Array.isArray(v) || v.length !== keys.length) return undefined;
+  const left = new Set(keys);
+  return v.every((k) => left.delete(k)) ? (v as number[]) : undefined;
+}
+
+function parseQueue(v: unknown): NativeQueue | undefined {
+  if (!isObject(v)) return undefined;
+  const { tracks, keys, radio } = v;
+  if (!Array.isArray(tracks) || !Array.isArray(keys) || tracks.length !== keys.length) return undefined;
+  if (!tracks.every(isTrack) || !keys.every(isId) || new Set(keys).size !== keys.length) return undefined;
+  return {
+    tracks: tracks as Track[],
+    keys,
+    context: typeof v.context === "string" ? v.context : "",
+    radio:
+      isObject(radio) && (radio.kind === "track" || radio.kind === "artist") && isId(radio.id) && typeof radio.label === "string"
+        ? { kind: radio.kind, id: radio.id, label: radio.label }
+        : null,
+    original: parseOriginal(v.original, keys),
+  };
+}
+
+/** What the app said; null for anything this page doesn't understand. */
+export function parseMessage(data: unknown): FromApp | null {
+  let v: unknown;
+  try {
+    v = typeof data === "string" ? JSON.parse(data) : null;
+  } catch {
+    return null;
+  }
+  if (!isObject(v)) return null;
+  if (v.type === "error") {
+    const code = v.code;
+    if (code !== "skipped" && code !== "unplayable" && code !== "offline" && code !== "unauthorized") return null;
+    return { type: "error", code, title: typeof v.title === "string" ? v.title : undefined };
+  }
+  if (v.type === "app") {
+    const status = updateStatuses.find((s) => s === v.status);
+    if (!status || typeof v.version !== "string") return null;
+    return {
+      type: "app",
+      version: v.version,
+      autoUpdate: v.autoUpdate === true,
+      allowed: v.allowed === true,
+      status,
+      newVersion: typeof v.newVersion === "string" && v.newVersion ? v.newVersion : undefined,
+    };
+  }
+  if (v.type !== "state" || !Number.isSafeInteger(v.ack) || (v.key !== null && !isId(v.key))) return null;
+  return {
+    type: "state",
+    ack: v.ack as number,
+    key: v.key,
+    position: amount(v.position),
+    duration: amount(v.duration),
+    playing: v.playing === true,
+    startedAt: typeof v.startedAt === "string" && !Number.isNaN(Date.parse(v.startedAt)) ? v.startedAt : "",
+    listenedMs: amount(v.listenedMs),
+    queue: parseQueue(v.queue),
+    carAutoplay: typeof v.carAutoplay === "boolean" ? v.carAutoplay : undefined,
+  };
+}
+
+export class NativeBridge {
+  private seq = 0;
+  // A state that hasn't seen this command yet is out of date.
+  private awaited = 0;
+  private app: NativeApp;
+
+  constructor(app: NativeApp, receive: (message: FromApp) => void) {
+    this.app = app;
+    app.onmessage = (event) => {
+      const message = parseMessage(event.data);
+      if (message) receive(message);
+    };
+  }
+
+  send(message: Notice) {
+    // `hello` starts the app's count anew; ours just goes on growing.
+    if (message.type === "hello") this.awaited = 0;
+    this.app.postMessage(JSON.stringify(message));
+  }
+
+  command(message: Command) {
+    this.awaited = ++this.seq;
+    this.app.postMessage(JSON.stringify({ ...message, seq: this.seq }));
+  }
+
+  /** Whether the app knew every command when it sent a state with this `ack`. */
+  isCurrent(ack: number): boolean {
+    return ack >= this.awaited;
+  }
+}

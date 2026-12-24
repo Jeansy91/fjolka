@@ -5,6 +5,7 @@ import "./hooks.ts";
 import type { TestContext } from "node:test";
 import { FakeAudio, FakeElement, FakeLocks, FakeMediaMetadata, FakeMediaSession, FakeStorage, setGlobal } from "./browser.ts";
 import { FakeCastSdk } from "./castSdk.ts";
+import type { FakeNativeApp } from "./native.ts";
 import { FakeServer } from "./server.ts";
 
 export const START = Date.parse("2026-01-01T12:00:00.000Z");
@@ -18,6 +19,8 @@ export interface PageOptions {
   playable?: string[];
   /** Whether the server has ffmpeg. */
   transcoding?: boolean;
+  /** The page runs in the Android app with this native player. */
+  native?: FakeNativeApp;
   /** Sign in as this person (calls player.resume); null stays signed out. */
   user?: number | null;
   /** How the page was loaded. */
@@ -66,6 +69,13 @@ async function load(t: TestContext, shared: Shared, options: PageOptions) {
   };
   const sdk = new FakeCastSdk();
   const window: Record<string, any> = options.castSdk ? { chrome: { cast: sdk.chrome }, cast: { framework: sdk.framework }, isSecureContext: true } : {};
+  if (options.native) {
+    navigator.userAgent = "Mozilla/5.0 (Linux; Android 15; K; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36 FjolkaApp/0.1";
+    window.fjolkaNative = options.native.connect();
+    Object.assign(document, { documentElement: options.native.root });
+    setGlobal("getComputedStyle", () => ({ backgroundColor: options.native!.background }));
+    setGlobal("MutationObserver", options.native.observer());
+  }
   FakeAudio.playable = new Set(options.playable ?? ["audio/mpeg"]);
   FakeAudio.all = [];
   options.before?.(local, session);

@@ -1,0 +1,3 @@
+The image build copies this folder to /app/android. CI puts the signed Android
+app here (fjolka.apk and fjolka.json, see docs/android.md); without them the
+server offers no app. Both files are ignored by git.

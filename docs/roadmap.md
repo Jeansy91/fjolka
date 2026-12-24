@@ -21,4 +21,4 @@ Release v0.1.0 contains milestones 1 to 5. Release v0.2.0 contains milestone 6. 
    playlists (mixes included), play queue, lyrics, and the discovery radio behind the apps' "instant mix" buttons.
 6. **Acquisition** *(done, slskd optional)*: Prowlarr search, qBittorrent/SABnzbd, importer, requests and quotas, new releases of monitored artists, quality upgrades, the release radar, weekly discovery outside the library, and cleanup of names, tags, covers and orphaned lyrics of the existing library. Still optional: slskd (Soulseek) as an additional source, not implemented yet.
 7. **Extras**: audio analyzer (embeddings, BPM, key), Spotify taste import, smart
-   playlists, offline PWA.
+   playlists, offline PWA, the Android app with Android Auto (prototype, see [android.md](android.md)).

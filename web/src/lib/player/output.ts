@@ -1,6 +1,7 @@
-// The three places a song can sound: this device's audio element (localOutput),
-// a receiver driven by the browser's Cast SDK (receiverOutput) and a session of
-// the server (serverOutput). What the listener does in the same way with all
+// The places a song can sound: this device's audio element (localOutput) or, in
+// the Android app, its native player (nativeOutput), a receiver driven by the
+// browser's Cast SDK (receiverOutput) and a session of the server
+// (serverOutput). What the listener does in the same way with all
 // of them is here; the player asks whichever is in use.
 import type { Track } from "../api";
 
@@ -16,6 +17,33 @@ export interface Output {
   seek(seconds: number, playing: boolean): void;
   /** 0 to 1. */
   setVolume(volume: number): void;
+}
+
+/** This device's own output: what sounds when nothing is cast. */
+export interface DeviceOutput extends Output {
+  readonly airplayAvailable: boolean;
+  readonly airplayActive: boolean;
+  /** This device's own volume; while casting the slider is the receiver's. */
+  deviceVolume: number;
+  /** Sound comes back here: returns the device's volume and applies it. */
+  restoreVolume(): number;
+  /** Stop, e.g. because the sound goes elsewhere; `forget` when signing out. */
+  silence(forget?: boolean): void;
+  reset(): void;
+  unlock(): void;
+  showAirplayPicker(): void;
+}
+
+// A queue too long to send whole goes as a window of `max` songs that starts
+// `margin` songs before the current one and is moved on near its end.
+
+export function windowStart(index: number, length: number, max: number, margin: number): number {
+  return Math.max(0, Math.min(index - margin, length - max));
+}
+
+/** Whether the song at `at` of the window `sent` is near its end and more songs follow it. */
+export function nearWindowEnd(at: number, sent: readonly number[], keys: readonly number[], margin: number): boolean {
+  return at > sent.length - margin && sent.at(-1) !== keys.at(-1);
 }
 
 /**

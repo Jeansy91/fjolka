@@ -38,6 +38,17 @@ export interface AppPassword {
   lastUsedAt: string | null;
 }
 
+/** The Android app this server has to offer. */
+export interface AndroidRelease {
+  versionCode: number;
+  versionName: string;
+  /** Bytes. */
+  size: number;
+  sha256: string;
+}
+
+export const ANDROID_APK_URL = "/api/app/android/apk";
+
 /** Maps an account error from the server to a translated message key. */
 export function accountError(e: unknown): "login_failed" | "login_locked" | "setup_token_invalid" | "username_taken" | "invalid_username" | "weak_password" | "last_admin" | "error_generic" {
   if (!(e instanceof ApiError)) return "error_generic";
@@ -52,6 +63,12 @@ export function accountError(e: unknown): "login_failed" | "login_locked" | "set
 }
 
 export default {
+  /** Null if the server has no app. */
+  androidApp: () =>
+    get<AndroidRelease>("/api/app/android").catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }),
   setDiscoveryRange: (discoveryRange: number) => request<User>("PATCH", "/api/me", { discoveryRange }),
   setPlaylistBlend: (playlistBlend: number) => request<User>("PATCH", "/api/me", { playlistBlend }),
   setDiscoveryFetch: (discoveryFetch: boolean) => request<User>("PATCH", "/api/me", { discoveryFetch }),

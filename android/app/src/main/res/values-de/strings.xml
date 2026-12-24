@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_title">Verbinde dich mit deinem Server</string>
+    <string name="setup_text">Gib die Adresse deines Fjolka-Servers ein.</string>
+    <string name="setup_hint">z. B. https://musik.example.de</string>
+    <string name="setup_connect">Verbinden</string>
+    <string name="setup_testing">Suche den Server…</string>
+    <string name="setup_invalid">Das ist keine Serveradresse. Gib sie ohne Pfad ein.</string>
+    <string name="setup_unreachable">Dort antwortet kein Fjolka-Server.</string>
+    <string name="error_title">Der Server ist nicht erreichbar</string>
+    <string name="retry">Erneut versuchen</string>
+    <string name="change_server">Server wechseln</string>
+    <string name="tab_home">Start</string>
+    <string name="tab_playlists">Playlists</string>
+    <string name="tab_radios">Radios</string>
+    <string name="tab_albums">Alben</string>
+    <string name="play">Abspielen</string>
+    <string name="recently_played">Zuletzt gehört</string>
+    <string name="your_mixes">Deine Mixe</string>
+    <string name="radio">Radio</string>
+    <string name="shuffle_off">Zufällig aus</string>
+    <string name="shuffle">Zufällig</string>
+    <string name="liked_songs">Lieblingssongs</string>
+    <string name="daily_mix">Tagesmix %1$d</string>
+    <string name="discovery_mix">Entdeckermix</string>
+    <string name="themes_for_you">Für dich</string>
+    <string name="themes_mine">Deine Themen</string>
+    <string name="radios_top">Deine Top-Künstler</string>
+    <string name="radios_liked">Aus deinen Likes</string>
+    <string name="radios_fresh">Neu für dich</string>
+    <string name="like">Gefällt mir</string>
+    <string name="unlike">Gefällt mir nicht mehr</string>
+    <string name="start_radio">Radio starten</string>
+    <string name="car_sign_in">Melde dich in der Fjolka-App auf deinem Handy an</string>
+    <string name="car_offline">Der Fjolka-Server ist nicht erreichbar</string>
+</resources>

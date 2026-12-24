@@ -76,6 +76,8 @@ export interface HistoryItem {
   track: Track;
   startedAt: string;
   skipped: boolean;
+  /** What the play was started from, e.g. "playlist:3"; "" when unknown. */
+  context: string;
 }
 
 export interface PlayReport {

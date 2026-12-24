@@ -62,6 +62,17 @@ export class PlayQueue {
     this.keys.forEach((k, i) => (this.reasons[k] = reasons[i]));
   }
 
+  /** While shuffled, the queue keys in the order to go back to; null otherwise. */
+  get original(): number[] | null {
+    return this.shuffled ? [...this.order] : null;
+  }
+
+  /** Take over another owner's shuffle: `original` is all keys in its order, null when not shuffled. */
+  followOrder(original: number[] | null) {
+    this.shuffled = original !== null;
+    this.order = original ? [...original] : [];
+  }
+
   /** The queue is shuffled: `original` are its indices in the order to go back to. */
   setOriginal(original: number[]) {
     this.shuffled = true;

@@ -1,0 +1,153 @@
+# Android app
+
+Status: **prototype**. The code is in [`android/`](../android).
+
+The app is the web app in a WebView plus a native player. The WebView loads the web app from your own Fjolka server, so the interface is always the one of the server and there is nothing to keep in step. The songs do not play in the page but in a native [Media3](https://developer.android.com/media/media3) player that runs in a foreground service. That is what a web page cannot do on a phone:
+
+- playback goes on with the screen off and after the app was swiped away,
+- lock screen, notification, headset and Bluetooth buttons,
+- **Android Auto**: mixes, playlists, radios, albums and search on the car's display, without the phone's screen.
+
+```
+ ┌───────────────────────── Android app ─────────────────────────┐
+ │  MainActivity                      PlaybackService            │
+ │  ┌──────────────────┐   bridge   ┌──────────────────────────┐ │
+ │  │ WebView          │◀──────────▶│ PlayerController         │ │
+ │  │ web app (server) │   (JSON)   │  queue, play reports,    │ │
+ │  │ player.svelte.ts │            │  radio refill, ExoPlayer │ │
+ │  │  NativeOutput    │            ├──────────────────────────┤ │
+ │  └──────────────────┘            │ MediaLibrarySession      │◀── Android Auto, lock screen
+ │                                  │  browse tree, search     │ │
+ │                                  └──────────────────────────┘ │
+ └──────────────────────────────┬────────────────────────────────┘
+                                ▼ session cookie of the WebView
+                          Fjolka server
+```
+
+## Trying it
+
+1. **Server:** it has to run a Fjolka version with this bridge (with an older one the app works like a browser and the music stops with the screen).
+2. **App:** download `fjolka-android-debug` from the summary page of a CI run (or build it, see below), copy the APK to the phone and open it. Android asks once whether the browser or file manager may install apps.
+3. Open Fjolka, enter the server's address (`192.168.1.10:8090` or `https://music.example.org`) and sign in as usual. To change the address later, press the app icon for a moment and choose "Change server".
+
+**Android Auto** hides apps that don't come from the Play Store until you allow them:
+
+1. On the phone open Settings, search for "Android Auto" and open it.
+2. Scroll to the bottom, tap "Version" (then "Version and permission info") ten times and confirm the developer settings.
+3. Menu (three dots), "Developer settings", switch on "Unknown sources".
+4. Connect the car. Fjolka is in the app list; if not, check "Customize launcher" in the Android Auto settings.
+
+On the road the phone needs to reach the server from outside: HTTPS behind a reverse proxy, or a VPN such as WireGuard. In a home-only setup the app only works at home.
+
+## Who is in charge
+
+The **native player owns the queue**: it advances by itself, so it does not need the page, which Android may throttle or throw away. The page mirrors it, like it mirrors a Chromecast session of the server, and sends what the listener does.
+
+- The page sends a window of at most 1000 songs of its queue (from at most 100 songs before the current one).
+- **Plays are reported by whoever causes the change of song.** The page reports when it picks another song or replaces the queue (it knows from the state how much was heard). The app reports when it moves on by itself, or because of the lock screen, a headset or the car. The app never reports because of a message from the page.
+- A radio is refilled by the page when 5 songs are left. The app does it when 2 are left, which only happens without a page.
+
+## The bridge
+
+The app adds `window.fjolkaNative` to pages of the configured server's origin only, main frame only (`WebViewCompat.addWebMessageListener`). Both sides send JSON strings: the page with `fjolkaNative.postMessage(text)`, the app's messages arrive in `fjolkaNative.onmessage` as `event.data`. Without the object (any browser) the web app plays with its own audio element. Unknown types and fields are ignored on both sides. All times are seconds unless the name ends in `Ms`.
+
+`track` below is the track JSON of the server's API. `keys` are positive integers that identify a queue entry (a song can be in it twice).
+
+### Page to app
+
+`queue`, `jump`, `play`, `pause`, `seek` and `stop` carry `seq`, an integer that grows with each of them and starts at 1 on each page load.
+
+| `type` | Fields | Meaning |
+|---|---|---|
+| `hello` | `v: 1`, `userId`, `quality`, `transcode`, `range` | Someone is signed in. Resets the acknowledged `seq` to 0. A queue of another user is dropped. The app answers with a `state` that contains `queue` if it has one. `quality` is the quality setting (`original`, `max`, `high`, `normal`, `low`), `transcode` says whether the server has ffmpeg, `range` is the discovery range for radios. |
+| `settings` | `quality`, `transcode`, `range` | One of them changed; counts from the next song that loads. |
+| `queue` | `seq`, `tracks`, `keys`, `index`, `context`, `radio`, `original`, and to start: `position`, `play`, `startedAt`, `listenedMs` | The queue. With `position`: start the song at `index` there, playing or paused; `startedAt` and `listenedMs` are its play report so far. Without: an edit; the current song (`keys[index]`) goes on without interruption. `radio` is `{kind, id, label}` or null. `original` is null, or, while the queue is shuffled, its `keys` in the order to go back to. |
+| `jump` | `seq`, `key`, `position`, `play`, `startedAt`, `listenedMs` | Go to another song of the queue the app has. |
+| `play`, `pause` | `seq` | |
+| `seek` | `seq`, `position` | |
+| `volume` | `volume` | 0 to 1, on top of the device's volume. |
+| `stop` | `seq`, `forget` | Stop and drop the queue without a report (the page has reported or handed the play on). `forget`: signed out, also delete what is stored. |
+| `car` | `autoplay` | Whether music starts by itself when the phone connects to Android Auto. The app stores it. |
+| `app` | `autoUpdate` | Whether the app keeps itself up to date. The app stores it. |
+| `update` | `action` | `allow`: open Android's setting that lets Fjolka install apps. `check`: look for a new version now. `install`: install the one that is there, now; Android may ask. Playback stops with it. |
+| `sync` | | Send a `state` with `queue`. |
+| `theme` | `background`, `dark` | Colour (`#rrggbb`) behind the system bars, and whether it is dark. |
+
+### App to page
+
+| `type` | Fields | Meaning |
+|---|---|---|
+| `state` | `ack`, `key`, `index`, `position`, `duration`, `playing`, `buffering`, `startedAt`, `listenedMs`, `queue?`, `carAutoplay?` | Sent on every change, as the answer to `hello` and `sync`, and twice a second while the app is visible and plays. `ack` is the last `seq` handled. `key` is null without a queue. `playing` is the intent (true while buffering). `carAutoplay` is only in the answer to `hello`. `queue` is `{tracks, keys, context, radio, original}`; it is only there in answers to `hello` and `sync` and when something other than the page changed the queue (the car, a radio refill, the shuffle button). |
+| `app` | `version`, `autoUpdate`, `allowed`, `status`, `newVersion?` | About the app itself: after `hello` and on every change. `allowed`: Android lets Fjolka install apps. `status`: `off` (a debug build, or the server has no app), `current`, `checking`, `downloading`, `ready` (`newVersion` is there to be installed; `install` downloads it first if need be), `failed`. |
+| `error` | `code`, `title?` | `skipped`: the song `title` can't be played, the next one follows. `unplayable`: it can't be played and playback stopped. `offline`: the server can't be reached, playback is paused; play tries again. `unauthorized`: the sign-in is gone. |
+
+The page ignores a `state` whose `ack` is older than its last `seq`: it was sent before the app knew what the listener wants. If a state names a `key` the page does not have, the page sends `sync`.
+
+## In the car
+
+The tree is made for few taps and little reading:
+
+- **Start:** everything plays with one tap. What was heard lately (up to six, on any device), then your mixes and themes that aren't among them.
+- **Playlists:** liked songs, your own and the shared ones, as covers.
+- **Radios** and **Albums** (the latest hundred).
+
+Inside a playlist, an album or the liked songs come "Play", "Shuffle" and the first hundred songs; playing takes all of them. Search and "play ..." by voice find the rest.
+
+### Shuffle
+
+The car and the notification have a button that shuffles the running queue and puts it back, like the one in the web app: the current song plays on, the songs after it are mixed; switching off restores the original order around the current song. There is none for a radio. Page and app tell each other the original order (`original`), so either can undo what the other shuffled.
+
+### Starting by itself
+
+When the phone connects to Android Auto, Fjolka goes on where it stopped, or plays the discovery mix if nothing is stored. Two ways lead there:
+
+- Android Auto's own setting "Start music automatically" asks the last used media app to play.
+- Android Auto connects to the app's media service. If the app sees that the phone is projecting to a car (`androidx.car.app.connection`), it starts by itself, once per drive: not when other audio is playing, and not again after the listener paused.
+
+Settings, "In the car" switches the second one off. The first belongs to Android Auto.
+
+## Updates
+
+The Fjolka server brings the app that fits to it: the published container image contains the signed APK built from the same commit. Nothing else is asked, neither GitHub nor a store.
+
+- `GET /api/app/android` (signed in) answers `{versionCode, versionName, size, sha256}`, or 404 when the server has no app, such as one built by hand. `GET /api/app/android/apk` is the file.
+- The first installation: open Fjolka in the phone's browser, Settings, Apps, "Download".
+- Once a day and when it is opened, the app asks its server. A higher `versionCode` is downloaded (in the background only on a network without a data limit), checked against `sha256` and installed when nothing plays, the app is not on the screen and the phone is not connected to a car.
+- Android has to allow Fjolka once to install apps; Settings, Apps has the button. From Android 12 on an update then needs no question. Before that, or when Android insists, the question comes the next time the app is opened.
+- Android only accepts an update signed with the key of the installed app. A server can therefore withhold an update, but not slip in a foreign app.
+- `versionCode` is the number of commits, so it grows along `main` and its tags.
+
+### The signing key
+
+CI signs with the repository secrets `ANDROID_KEYSTORE` (the PKCS #12 file in base64, alias `fjolka`) and `ANDROID_KEYSTORE_PASSWORD`, only for pushes to `main` and version tags. Without the secrets the image is built without an app. `android/create-signing-key.sh` creates the key and sets both secrets. **Keep a copy of the file and the password:** without them nobody can publish an update for the installed apps, and everyone would have to remove and install the app again.
+
+## Building
+
+JDK 21 and the Android SDK (`ANDROID_HOME`; Gradle fetches the platform it needs once the licences are accepted). No Android Studio needed.
+
+```sh
+cd android
+./gradlew assembleDebug                      # app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest lintDebug        # what CI runs
+./gradlew connectedDebugAndroidTest          # on a device where the app is set up and signed in
+```
+
+A release build is signed when `FJOLKA_KEYSTORE` (path) and `FJOLKA_KEYSTORE_PASSWORD` are set, and takes `FJOLKA_VERSION_CODE` and `FJOLKA_VERSION_NAME` from the environment.
+
+Debug builds never update themselves. They are signed with the key of the machine that built them. An APK from another machine only installs after the old one was removed.
+
+## Security
+
+- The session cookie stays in the WebView's store. The app reads it for each request and sends it to the server's origin only, also on redirects.
+- The bridge exists only on pages of that origin; links to other sites open in the browser.
+- Covers are offered to the car and the notification by a read-only content provider that takes nothing but album numbers.
+- Plain HTTP is allowed, because many home servers have no TLS. Certificate errors are never skipped; an own certificate authority works when it is installed on the phone.
+
+## Not there yet
+
+- F-Droid or Play Store.
+- Downloads for listening offline.
+- While the page is closed the app is not visible as a device to the person's other devices.
+- Connecting a Spotify account leaves the app for the browser; do that step on a computer.
+- Playlists play in the car without the suggestions mixed in.
+- A transcoded song is only seekable by starting a new stream, which takes a moment.

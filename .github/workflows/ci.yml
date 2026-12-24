@@ -33,6 +33,7 @@ jobs:
       web: ${{ steps.detect.outputs.web }}
       image: ${{ steps.detect.outputs.image }}
       retouch: ${{ steps.detect.outputs.retouch }}
+      android: ${{ steps.detect.outputs.android }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,6 +46,7 @@ jobs:
             echo "web=$(has web/package-lock.json)"
             echo "image=$(has Dockerfile)"
             echo "retouch=$(has retouch/Dockerfile)"
+            echo "android=$(has android/gradlew)"
           } >> "$GITHUB_OUTPUT"
 
   backend:
@@ -152,15 +154,107 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The Android app (docs/android.md). The debug APK can be downloaded from the
+  # run's summary page. Pushes to main and version tags also build the signed
+  # release APK that goes into the container image and the GitHub release, if
+  # the signing secrets are set (android/create-signing-key.sh).
+  android:
+    needs: detect
+    if: needs.detect.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      apk: ${{ steps.release.outputs.apk }}
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The app's version code is the number of commits.
+          fetch-depth: 0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      # Also checks the Gradle wrapper's checksum.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        # A released app is built without anything an earlier run left behind.
+        with:
+          cache-disabled: ${{ startsWith(github.ref, 'refs/tags/') }}
+      - name: Build, test and lint
+        run: ./gradlew assembleDebug assembleDebugAndroidTest testDebugUnitTest lintDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fjolka-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      # Secrets can't be used in `if`, so a step says whether they are there.
+      - name: Check for the signing key
+        id: signing
+        if: >-
+          github.event_name != 'pull_request' &&
+          (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          AVAILABLE: ${{ secrets.ANDROID_KEYSTORE != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+        run: |
+          echo "available=$AVAILABLE" >> "$GITHUB_OUTPUT"
+          if [ "$AVAILABLE" != true ]; then
+            echo "::notice::No signing key, so the image gets no Android app (docs/android.md)."
+          fi
+      - name: Build the signed release APK
+        id: release
+        if: steps.signing.outputs.available == 'true'
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          FJOLKA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FJOLKA_KEYSTORE: ${{ runner.temp }}/fjolka-signing.p12
+        run: |
+          (umask 077 && printf '%s' "$ANDROID_KEYSTORE" | base64 --decode > "$FJOLKA_KEYSTORE")
+          unset ANDROID_KEYSTORE
+          FJOLKA_VERSION_CODE="$(git rev-list --count HEAD)"
+          case "$GITHUB_REF" in
+            refs/tags/v*) FJOLKA_VERSION_NAME="${GITHUB_REF_NAME#v}" ;;
+            *) FJOLKA_VERSION_NAME="edge-$(git rev-parse --short HEAD)" ;;
+          esac
+          export FJOLKA_VERSION_CODE FJOLKA_VERSION_NAME
+          # The configuration cache would keep the values read from the environment.
+          ./gradlew --no-configuration-cache --no-build-cache assembleRelease
+
+          apk=app/build/outputs/apk/release/app-release.apk
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          "$apksigner" verify --print-certs "$apk"
+          out="$RUNNER_TEMP/fjolka-android"
+          mkdir -p "$out"
+          cp "$apk" "$out/fjolka.apk"
+          jq -n --argjson versionCode "$FJOLKA_VERSION_CODE" --arg versionName "$FJOLKA_VERSION_NAME" \
+            '{versionCode: $versionCode, versionName: $versionName}' > "$out/fjolka.json"
+          echo "apk=true" >> "$GITHUB_OUTPUT"
+      - name: Delete the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/fjolka-signing.p12"
+      - name: Upload the signed app
+        if: steps.release.outputs.apk == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fjolka-android
+          path: ${{ runner.temp }}/fjolka-android/
+          if-no-files-found: error
+          retention-days: 14
+
   # Container image. Pull requests and pushes build an amd64 image and scan it
   # with Trivy; only pushes to main or a version tag (v1.2.3) publish the
   # multi-arch image (amd64 + arm64 for the Raspberry Pi) to GHCR, and only
-  # after green tests. Pull requests never push.
+  # after green tests. Pull requests never push. The image brings the signed
+  # Android app when the android job built one.
   image:
-    needs: [detect, backend, frontend]
+    needs: [detect, backend, frontend, android]
     if: >-
       !cancelled() && needs.detect.outputs.image == 'true' &&
-      needs.backend.result != 'failure' && needs.frontend.result != 'failure'
+      needs.backend.result != 'failure' && needs.frontend.result != 'failure' &&
+      (needs.android.result == 'success' || needs.android.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -201,6 +295,12 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,format=short
+      - name: Download the Android app
+        if: needs.android.outputs.apk == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fjolka-android
+          path: dist/android
       - name: Build image for scanning
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -381,7 +481,7 @@ jobs:
   # GitHub release for a version tag, published once the image is on GHCR.
   # The release notes are the matching section of CHANGELOG.md.
   release:
-    needs: [image, retouch]
+    needs: [android, image, retouch]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -398,6 +498,12 @@ jobs:
             echo "Tag $GITHUB_REF_NAME does not match web/package.json ($web)" >&2
             exit 1
           fi
+      - name: Download the Android app
+        if: needs.android.outputs.apk == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fjolka-android
+          path: dist/android
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -406,8 +512,16 @@ jobs:
           .github/scripts/release-notes.sh "$version" > notes.md
           prerelease=""
           case "$version" in *-*) prerelease="--prerelease" ;; esac
+          assets=()
+          if [ -f dist/android/fjolka.apk ]; then
+            cp dist/android/fjolka.apk "fjolka-$version.apk"
+            assets=("fjolka-$version.apk")
+          fi
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release edit "$GITHUB_REF_NAME" --title "Fjolka $version" --notes-file notes.md
+            if [ "${#assets[@]}" -gt 0 ]; then
+              gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+            fi
           else
-            gh release create "$GITHUB_REF_NAME" --title "Fjolka $version" --notes-file notes.md --verify-tag $prerelease
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" --title "Fjolka $version" --notes-file notes.md --verify-tag $prerelease
           fi
