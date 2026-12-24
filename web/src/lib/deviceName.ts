@@ -5,6 +5,7 @@ export type DeviceKind = "phone" | "tablet" | "desktop";
 
 // The first match wins: most browsers also name the ones they are built on.
 const BROWSERS: [RegExp, string][] = [
+  [/FjolkaApp\//, "Fjolka App"],
   [/Edg(e|A|iOS)?\//, "Edge"],
   [/SamsungBrowser\//, "Samsung Internet"],
   [/OPR\/|OPiOS\//, "Opera"],

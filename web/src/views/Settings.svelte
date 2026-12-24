@@ -1,6 +1,7 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
   import { api, accountError, ApiError, type AppPassword } from "../lib/api";
+  import { findNativeApp } from "../lib/player/nativeBridge";
   import { cast } from "../lib/cast.svelte";
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
@@ -269,32 +270,35 @@
             <small class="muted">{streaming.available ? m.quality_device() : m.transcode_unavailable()}</small>
           </fieldset>
         </section>
-        <section class="card">
-          <h2><Icon name="cast" size={20} /> {m.cast_title()}</h2>
-          {#if cast.chromium}
-            <label class="option" class:on={cast.enabled && cast.supported}>
-              <input
-                type="checkbox"
-                checked={cast.enabled && cast.supported}
-                disabled={!cast.supported}
-                onchange={(e) => cast.setEnabled(e.currentTarget.checked)}
-              />
-              <span>
-                <strong>{m.cast_switch_label()}</strong>
-                <small class="muted">{m.cast_switch_hint()}</small>
-              </span>
-            </label>
-            {#if cast.needsHttps}
-              <p class="muted note">{m.cast_https_needed()}</p>
-              <div class="row">
-                <button type="button" class="btn btn-secondary" onclick={() => (castGuide = true)}>{m.cast_guide_open()}</button>
-              </div>
-            {:else if cast.localAddress}
-              <p class="muted note">{m.cast_local_hint()}</p>
+        <!-- The app's WebView has neither Cast nor AirPlay. -->
+        {#if !findNativeApp()}
+          <section class="card">
+            <h2><Icon name="cast" size={20} /> {m.cast_title()}</h2>
+            {#if cast.chromium}
+              <label class="option" class:on={cast.enabled && cast.supported}>
+                <input
+                  type="checkbox"
+                  checked={cast.enabled && cast.supported}
+                  disabled={!cast.supported}
+                  onchange={(e) => cast.setEnabled(e.currentTarget.checked)}
+                />
+                <span>
+                  <strong>{m.cast_switch_label()}</strong>
+                  <small class="muted">{m.cast_switch_hint()}</small>
+                </span>
+              </label>
+              {#if cast.needsHttps}
+                <p class="muted note">{m.cast_https_needed()}</p>
+                <div class="row">
+                  <button type="button" class="btn btn-secondary" onclick={() => (castGuide = true)}>{m.cast_guide_open()}</button>
+                </div>
+              {:else if cast.localAddress}
+                <p class="muted note">{m.cast_local_hint()}</p>
+              {/if}
             {/if}
-          {/if}
-          <p class="muted note">{m.cast_airplay_note()}</p>
-        </section>
+            <p class="muted note">{m.cast_airplay_note()}</p>
+          </section>
+        {/if}
         {#if session.user}
           <section class="card">
             <h2><Icon name="sparkle" size={20} /> {m.blend_label()}</h2>

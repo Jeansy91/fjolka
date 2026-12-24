@@ -8,6 +8,7 @@
 // signed address (see api.castSession). Queue, radio and play reports stay in
 // the player; this module only wraps the SDK.
 import { api, coverUrl } from "./api";
+import { findNativeApp } from "./player/nativeBridge";
 
 const SDK = "https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1";
 const KEY = "fjolka.cast";
@@ -98,8 +99,8 @@ class Cast {
   /** The name of the receiver while connected, e.g. "Wohnzimmer". */
   deviceName = $state("");
 
-  /** Chromium browsers (Chrome, Edge, ...) have the Cast support built in. */
-  readonly chromium = typeof window !== "undefined" && !!(window as unknown as CastWindow).chrome && !/firefox/i.test(navigator.userAgent);
+  /** Chromium browsers (Chrome, Edge, ...) have the Cast support built in; the app's WebView doesn't. */
+  readonly chromium = typeof window !== "undefined" && !!(window as unknown as CastWindow).chrome && !/firefox/i.test(navigator.userAgent) && !findNativeApp();
   readonly secure = typeof window !== "undefined" && window.isSecureContext;
   /** The page is opened through an address only this computer can reach. */
   readonly localAddress = typeof location !== "undefined" && /^(localhost|127\.|\[?::1\]?$|.*\.localhost$)/i.test(location.hostname);

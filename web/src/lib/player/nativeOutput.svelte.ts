@@ -1,0 +1,269 @@
+// The Android app's native player, in the place of this device's <audio>
+// element. It owns the queue and plays on without the page: the page sends a
+// window of its queue and what the listener does, and mirrors the app's state
+// (docs/android.md).
+import { untrack } from "svelte";
+import type { Track } from "../api";
+import { discoveryRange } from "../discoveryRange.svelte";
+import { streaming } from "../stream.svelte";
+import { NativeBridge, type FromApp, type NativeApp, type NativeError, type NativePlay, type NativeRadio, type NativeSettings, type NativeState } from "./nativeBridge";
+import { pageTheme, watchTheme } from "./nativeTheme";
+import { nearWindowEnd, windowStart, type DeviceOutput } from "./output";
+import type { PlayQueue } from "./queue.svelte";
+
+// Queue edits go to the app a moment after they are made.
+const QUEUE_MS = 200;
+// The app takes this many songs, from at most this many before the current one.
+const QUEUE_MAX = 1000;
+const QUEUE_BEFORE = 100;
+// How long the app may take to say what it plays before the page goes on without.
+const HELLO_MS = 1500;
+
+/** What the output needs of the player. */
+export interface NativeHost {
+  queue: Readonly<Pick<PlayQueue, "tracks" | "keys" | "index">>;
+  context(): string;
+  radio(): NativeRadio | null;
+  position(): number;
+  play(): NativePlay;
+  /** What was just asked of the app is shown right away. */
+  intend(play: boolean): void;
+  /** A current state of the app's player. */
+  state(state: NativeState): void;
+  failed(error: NativeError): void;
+}
+
+export class NativeOutput implements DeviceOutput {
+  readonly airplayAvailable = false;
+  readonly airplayActive = false;
+  deviceVolume = 1;
+
+  private bridge: NativeBridge;
+  private host: NativeHost;
+  // Signed in and not reset since; only then does the app's state count.
+  private greeted = false;
+  // The keys of the queue the app has, and what else was said about it.
+  private sent: number[] = [];
+  private about = "";
+  private queueTimer: ReturnType<typeof setTimeout> | undefined;
+  private helloTimer: ReturnType<typeof setTimeout> | undefined;
+  private answered: ((state: NativeState | null) => void) | null = null;
+  private settings = "";
+
+  constructor(app: NativeApp, host: NativeHost) {
+    this.host = host;
+    this.bridge = new NativeBridge(app, (message) => this.receive(message));
+    try {
+      const v = localStorage.getItem("fjolka.volume");
+      if (v !== null && Number(v) >= 0 && Number(v) <= 1) this.deviceVolume = Number(v);
+    } catch {
+      /* ignore */
+    }
+    this.sendTheme();
+    watchTheme(() => this.sendTheme());
+    $effect.root(() => {
+      $effect(() => {
+        const now = this.readSettings();
+        untrack(() => this.sendSettings(now));
+      });
+    });
+  }
+
+  // The session.
+
+  /** Someone signed in. `answered` gets the app's first state, or null if none comes. */
+  hello(userId: number, answered: (state: NativeState | null) => void) {
+    this.greeted = true;
+    this.sent = [];
+    this.answered = answered;
+    const settings = this.readSettings();
+    this.settings = JSON.stringify(settings);
+    this.bridge.send({ type: "hello", v: 1, userId, ...settings });
+    this.bridge.send({ type: "volume", volume: this.deviceVolume });
+    this.sendTheme();
+    clearTimeout(this.helloTimer);
+    this.helloTimer = setTimeout(() => this.answer(null), HELLO_MS);
+  }
+
+  /** The player was emptied: nothing the app says counts until the next `hello`. */
+  detach() {
+    this.greeted = false;
+    this.answered = null;
+    clearTimeout(this.helloTimer);
+    clearTimeout(this.queueTimer);
+  }
+
+  private answer(state: NativeState | null) {
+    clearTimeout(this.helloTimer);
+    const answered = this.answered;
+    this.answered = null;
+    answered?.(state);
+  }
+
+  private receive(message: FromApp) {
+    if (!this.greeted) return;
+    if (message.type === "error") return this.host.failed(message);
+    if (!this.bridge.isCurrent(message.ack)) return;
+    if (!this.answered) return this.host.state(message);
+    // A song without the queue was sent before the app heard `hello`.
+    if (message.queue || message.key === null) this.answer(message);
+  }
+
+  private readSettings(): NativeSettings {
+    return { quality: streaming.quality, transcode: streaming.available, range: discoveryRange.value };
+  }
+
+  private sendSettings(settings: NativeSettings) {
+    const json = JSON.stringify(settings);
+    if (!this.greeted || json === this.settings) return;
+    this.settings = json;
+    this.bridge.send({ type: "settings", ...settings });
+  }
+
+  private sendTheme() {
+    const theme = pageTheme();
+    if (theme) this.bridge.send({ type: "theme", ...theme });
+  }
+
+  // What the listener does.
+
+  load(_track: Track, start: number, play: boolean) {
+    this.host.intend(play);
+    const at = { position: start, play, ...this.host.play() };
+    if (this.outdated()) return this.sendQueue(at);
+    // Any edit still waiting turned out to change nothing.
+    clearTimeout(this.queueTimer);
+    this.bridge.command({ type: "jump", key: this.currentKey, ...at });
+  }
+
+  play() {
+    // The app dropped the queue meanwhile: give it back.
+    if (!this.sent.includes(this.currentKey)) return this.load(this.host.queue.tracks[this.host.queue.index], this.host.position(), true);
+    this.flush();
+    this.host.intend(true);
+    this.bridge.command({ type: "play" });
+  }
+
+  pause() {
+    this.flush();
+    this.host.intend(false);
+    this.bridge.command({ type: "pause" });
+  }
+
+  seek(seconds: number) {
+    // Without the queue the position goes along with the next `play`.
+    if (!this.sent.includes(this.currentKey)) return;
+    this.flush();
+    this.bridge.command({ type: "seek", position: seconds });
+  }
+
+  setVolume(volume: number) {
+    this.deviceVolume = volume;
+    this.bridge.send({ type: "volume", volume });
+    try {
+      localStorage.setItem("fjolka.volume", String(volume));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  restoreVolume(): number {
+    this.bridge.send({ type: "volume", volume: this.deviceVolume });
+    return this.deviceVolume;
+  }
+
+  /** Stop the app's player; `forget` when signing out. */
+  silence(forget = false) {
+    clearTimeout(this.queueTimer);
+    this.sent = [];
+    if (this.greeted) this.bridge.command({ type: "stop", forget });
+  }
+
+  reset() {
+    this.sent = [];
+  }
+
+  // Only a browser needs these.
+  unlock() {}
+  showAirplayPicker() {}
+
+  // The queue.
+
+  private get currentKey(): number {
+    return this.host.queue.keys[this.host.queue.index];
+  }
+
+  /** The keys of the queue the app has. */
+  get sentKeys(): readonly number[] {
+    return this.sent;
+  }
+
+  /** The player took the app's queue: nothing to send. */
+  adopted(keys: number[]) {
+    clearTimeout(this.queueTimer);
+    this.sent = [...keys];
+    this.about = this.describe();
+  }
+
+  /** Ask for the app's queue, after it named a song we don't have. */
+  sync() {
+    this.bridge.send({ type: "sync" });
+  }
+
+  /** The app no longer has a queue. */
+  dropped() {
+    this.sent = [];
+  }
+
+  /** Send an edit a moment later. */
+  queueChanged() {
+    if (!this.sent.length) return;
+    clearTimeout(this.queueTimer);
+    this.queueTimer = setTimeout(() => this.flush(), QUEUE_MS);
+  }
+
+  /** Near the end of a very long queue's window: send the next part. */
+  followWindow() {
+    const { keys, index } = this.host.queue;
+    if (nearWindowEnd(this.sent.indexOf(keys[index]), this.sent, keys, QUEUE_BEFORE)) this.flush();
+  }
+
+  /** Send an edit that is still waiting. */
+  flush() {
+    clearTimeout(this.queueTimer);
+    if (this.sent.length && this.host.queue.keys[this.host.queue.index] !== undefined && this.outdated()) this.sendQueue();
+  }
+
+  // Whether the app's queue is no longer a part of ours that will do.
+  private outdated(): boolean {
+    const { keys, index } = this.host.queue;
+    const sent = this.sent;
+    const from = keys.indexOf(sent[0]);
+    const at = sent.indexOf(keys[index]);
+    if (from < 0 || at < 0 || this.about !== this.describe()) return true;
+    if (sent.some((k, i) => keys[from + i] !== k)) return true;
+    // Songs were added that there is room for, or the window has to move on.
+    return (sent.length < QUEUE_MAX && sent.at(-1) !== keys.at(-1)) || nearWindowEnd(at, sent, keys, QUEUE_BEFORE);
+  }
+
+  private describe(): string {
+    return JSON.stringify([this.host.context(), this.host.radio()]);
+  }
+
+  private sendQueue(start?: { position: number; play: boolean } & NativePlay) {
+    clearTimeout(this.queueTimer);
+    const { tracks, keys, index } = this.host.queue;
+    const from = windowStart(index, tracks.length, QUEUE_MAX, QUEUE_BEFORE);
+    this.sent = keys.slice(from, from + QUEUE_MAX);
+    this.about = this.describe();
+    this.bridge.command({
+      type: "queue",
+      tracks: tracks.slice(from, from + QUEUE_MAX),
+      keys: this.sent,
+      index: index - from,
+      context: this.host.context(),
+      radio: this.host.radio(),
+      ...start,
+    });
+  }
+}

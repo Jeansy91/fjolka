@@ -1,0 +1,159 @@
+// The line to the Android app (docs/android.md): JSON messages through
+// `window.fjolkaNative`, which the app only adds to pages of its server.
+import type { RadioKind, Track } from "../api";
+import type { Quality } from "../stream.svelte";
+
+export interface NativeApp {
+  postMessage(text: string): void;
+  onmessage: ((event: { data: unknown }) => void) | null;
+}
+
+/** The app's object; null in any browser. */
+export function findNativeApp(): NativeApp | null {
+  const app = typeof window === "undefined" ? undefined : (window as unknown as { fjolkaNative?: NativeApp }).fjolkaNative;
+  return app && typeof app.postMessage === "function" ? app : null;
+}
+
+export interface NativeRadio {
+  kind: RadioKind;
+  id: number;
+  label: string;
+}
+
+export interface NativeSettings {
+  quality: Quality;
+  transcode: boolean;
+  range: number;
+}
+
+/** A play report so far. */
+export interface NativePlay {
+  startedAt: string;
+  listenedMs: number;
+}
+
+type Start = { position: number; play: boolean } & NativePlay;
+
+/** The messages that change what the app plays; they are numbered. */
+export type Command =
+  | ({ type: "queue"; tracks: Track[]; keys: number[]; index: number; context: string; radio: NativeRadio | null } & Partial<Start>)
+  | ({ type: "jump"; key: number } & Start)
+  | { type: "play" }
+  | { type: "pause" }
+  | { type: "seek"; position: number }
+  | { type: "stop"; forget: boolean };
+
+export type Notice =
+  | ({ type: "hello"; v: 1; userId: number } & NativeSettings)
+  | ({ type: "settings" } & NativeSettings)
+  | { type: "volume"; volume: number }
+  | { type: "sync" }
+  | { type: "theme"; background: string; dark: boolean };
+
+export interface NativeQueue {
+  tracks: Track[];
+  keys: number[];
+  context: string;
+  radio: NativeRadio | null;
+}
+
+export interface NativeState extends NativePlay {
+  type: "state";
+  ack: number;
+  key: number | null;
+  position: number;
+  duration: number;
+  playing: boolean;
+  queue?: NativeQueue;
+}
+
+export interface NativeError {
+  type: "error";
+  code: "skipped" | "unplayable" | "offline" | "unauthorized";
+  title?: string;
+}
+
+export type FromApp = NativeState | NativeError;
+
+type Json = Record<string, unknown>;
+const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+const amount = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+
+const isTrack = (v: unknown): boolean =>
+  isObject(v) && isId(v.id) && typeof v.title === "string" && isObject(v.artist) && isObject(v.album) && typeof v.durationMs === "number";
+
+function parseQueue(v: unknown): NativeQueue | undefined {
+  if (!isObject(v)) return undefined;
+  const { tracks, keys, radio } = v;
+  if (!Array.isArray(tracks) || !Array.isArray(keys) || tracks.length !== keys.length) return undefined;
+  if (!tracks.every(isTrack) || !keys.every(isId) || new Set(keys).size !== keys.length) return undefined;
+  return {
+    tracks: tracks as Track[],
+    keys,
+    context: typeof v.context === "string" ? v.context : "",
+    radio:
+      isObject(radio) && (radio.kind === "track" || radio.kind === "artist") && isId(radio.id) && typeof radio.label === "string"
+        ? { kind: radio.kind, id: radio.id, label: radio.label }
+        : null,
+  };
+}
+
+/** What the app said; null for anything this page doesn't understand. */
+export function parseMessage(data: unknown): FromApp | null {
+  let v: unknown;
+  try {
+    v = typeof data === "string" ? JSON.parse(data) : null;
+  } catch {
+    return null;
+  }
+  if (!isObject(v)) return null;
+  if (v.type === "error") {
+    const code = v.code;
+    if (code !== "skipped" && code !== "unplayable" && code !== "offline" && code !== "unauthorized") return null;
+    return { type: "error", code, title: typeof v.title === "string" ? v.title : undefined };
+  }
+  if (v.type !== "state" || !Number.isSafeInteger(v.ack) || (v.key !== null && !isId(v.key))) return null;
+  return {
+    type: "state",
+    ack: v.ack as number,
+    key: v.key,
+    position: amount(v.position),
+    duration: amount(v.duration),
+    playing: v.playing === true,
+    startedAt: typeof v.startedAt === "string" && !Number.isNaN(Date.parse(v.startedAt)) ? v.startedAt : "",
+    listenedMs: amount(v.listenedMs),
+    queue: parseQueue(v.queue),
+  };
+}
+
+export class NativeBridge {
+  private seq = 0;
+  // A state that hasn't seen this command yet is out of date.
+  private awaited = 0;
+  private app: NativeApp;
+
+  constructor(app: NativeApp, receive: (message: FromApp) => void) {
+    this.app = app;
+    app.onmessage = (event) => {
+      const message = parseMessage(event.data);
+      if (message) receive(message);
+    };
+  }
+
+  send(message: Notice) {
+    // `hello` starts the app's count anew; ours just goes on growing.
+    if (message.type === "hello") this.awaited = 0;
+    this.app.postMessage(JSON.stringify(message));
+  }
+
+  command(message: Command) {
+    this.awaited = ++this.seq;
+    this.app.postMessage(JSON.stringify({ ...message, seq: this.seq }));
+  }
+
+  /** Whether the app knew every command when it sent a state with this `ack`. */
+  isCurrent(ack: number): boolean {
+    return ack >= this.awaited;
+  }
+}

@@ -1,0 +1,194 @@
+// The Android app's native player behind `window.fjolkaNative`, as
+// docs/android.md describes it. It owns the queue and reports the plays it
+// ends by itself; messages reach the page in a later microtask.
+import type { Track } from "../api/index.ts";
+
+export interface AppQueue {
+  tracks: Track[];
+  keys: number[];
+  context: string;
+  radio: { kind: string; id: number; label: string } | null;
+}
+
+export class FakeNativeApp {
+  /** Everything the page sent, in order. */
+  received: any[] = [];
+  /** The plays the app reported itself. */
+  reports: { trackId: number; startedAt: string; listenedMs: number }[] = [];
+  userId: number | null = null;
+  queue: AppQueue | null = null;
+  index = 0;
+  position = 0;
+  playing = false;
+  startedAt = "";
+  listenedMs = 0;
+  ack = 0;
+  /** While off the app doesn't answer, like one that is still starting. */
+  answering = true;
+
+  /** What the page looks like to it. */
+  root = { dataset: { mode: "dark" } as Record<string, string>, lang: "en" };
+  background = "rgb(16, 32, 48)";
+  private observers: (() => void)[] = [];
+  private page: { onmessage: ((event: { data: unknown }) => void) | null; postMessage(text: string): void } | null = null;
+
+  /** A page loads: the object it finds. The player in the app goes on. */
+  connect() {
+    const page = {
+      onmessage: null as ((event: { data: unknown }) => void) | null,
+      postMessage: (text: string) => {
+        if (this.page === page) this.handle(JSON.parse(text));
+      },
+    };
+    return (this.page = page);
+  }
+
+  observer() {
+    const observers = this.observers;
+    return class {
+      private changed: () => void;
+      constructor(changed: () => void) {
+        this.changed = changed;
+      }
+      observe() {
+        observers.push(this.changed);
+      }
+    };
+  }
+
+  /** The page's theme or mode changed. */
+  restyle(mode: string, background: string) {
+    this.root.dataset.mode = mode;
+    this.background = background;
+    this.observers.forEach((changed) => changed());
+  }
+
+  /** The messages of one type. */
+  got(type: string): any[] {
+    return this.received.filter((m) => m.type === type);
+  }
+
+  /** The types of the messages that change playback, since `from`. */
+  commands(from = 0): string[] {
+    return this.received.slice(from).flatMap((m) => (m.seq === undefined ? [] : m.type));
+  }
+
+  get key(): number | null {
+    return this.queue?.keys[this.index] ?? null;
+  }
+
+  get current(): Track | undefined {
+    return this.queue?.tracks[this.index];
+  }
+
+  private handle(m: any) {
+    this.received.push(m);
+    if (m.type === "hello") {
+      this.ack = 0;
+      if (this.userId !== m.userId) this.queue = null;
+      this.userId = m.userId;
+      return this.emit(true);
+    }
+    if (m.type === "sync") return this.emit(true);
+    if (m.seq === undefined) return;
+    this.ack = m.seq;
+    if (m.type === "queue") {
+      this.queue = { tracks: m.tracks, keys: m.keys, context: m.context, radio: m.radio };
+      this.index = m.index;
+      if (m.position !== undefined) this.start(m);
+    } else if (m.type === "jump") {
+      this.index = this.queue!.keys.indexOf(m.key);
+      if (this.index < 0) throw new Error(`jump to a key the app doesn't have: ${m.key}`);
+      this.start(m);
+    } else if (m.type === "play") this.playing = !!this.queue;
+    else if (m.type === "pause") this.playing = false;
+    else if (m.type === "seek") this.position = m.position;
+    else if (m.type === "stop") {
+      this.queue = null;
+      this.playing = false;
+    }
+    this.emit();
+  }
+
+  private start(m: any) {
+    this.position = m.position;
+    this.playing = m.play;
+    this.startedAt = m.startedAt;
+    this.listenedMs = m.listenedMs;
+  }
+
+  /** A state, with the queue if asked. */
+  state(withQueue = false) {
+    const track = this.current;
+    return {
+      type: "state",
+      ack: this.ack,
+      key: this.key,
+      index: this.index,
+      position: this.position,
+      duration: track ? track.durationMs / 1000 : 0,
+      playing: this.playing,
+      buffering: false,
+      startedAt: this.startedAt,
+      listenedMs: this.listenedMs,
+      ...(withQueue && this.queue ? { queue: structuredClone(this.queue) } : {}),
+    };
+  }
+
+  emit(withQueue = false) {
+    if (this.answering) this.send(this.state(withQueue));
+  }
+
+  send(message: unknown) {
+    const page = this.page;
+    const data = JSON.stringify(message);
+    queueMicrotask(() => page?.onmessage?.({ data }));
+  }
+
+  // What happens without the page.
+
+  /** The song plays on for `seconds`. */
+  listen(seconds: number) {
+    this.position += seconds;
+    this.listenedMs += seconds * 1000;
+    this.emit();
+  }
+
+  private report() {
+    if (this.current && this.listenedMs >= 1000) this.reports.push({ trackId: this.current.id, startedAt: this.startedAt, listenedMs: this.listenedMs });
+  }
+
+  private fresh() {
+    this.position = 0;
+    this.listenedMs = 0;
+    this.startedAt = new Date().toISOString();
+  }
+
+  /** The song ended, or a button of the lock screen was pressed. */
+  skip(to = this.index + 1) {
+    this.report();
+    this.index = to;
+    this.fresh();
+    this.emit();
+  }
+
+  /** The car chose something else. */
+  fromCar(tracks: Track[], context: string, radio: AppQueue["radio"] = null) {
+    this.report();
+    this.queue = { tracks, keys: tracks.map((_, i) => 1000 + i), context, radio };
+    this.index = 0;
+    this.playing = true;
+    this.fresh();
+    this.emit(true);
+  }
+
+  /** The app refilled a radio itself. */
+  refill(tracks: Track[]) {
+    const queue = this.queue!;
+    for (const t of tracks) {
+      queue.keys.push(Math.max(...queue.keys) + 1);
+      queue.tracks.push(t);
+    }
+    this.emit(true);
+  }
+}

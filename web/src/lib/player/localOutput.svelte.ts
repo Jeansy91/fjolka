@@ -2,7 +2,7 @@
 // begins, seeking in it, the device's volume and AirPlay.
 import type { Track } from "../api";
 import { streaming } from "../stream.svelte";
-import type { Output, SoundEvents } from "./output";
+import type { DeviceOutput, SoundEvents } from "./output";
 
 export interface LocalEvents extends SoundEvents {
   /** While casting the local element is silent and its events don't count. */
@@ -16,7 +16,7 @@ export interface LocalEvents extends SoundEvents {
   refused(name: string | undefined): void;
 }
 
-export class LocalOutput implements Output {
+export class LocalOutput implements DeviceOutput {
   /** AirPlay targets are in reach (Safari only). The sound still comes from our own audio element. */
   airplayAvailable = $state(false);
   /** The audio is playing on an AirPlay target right now. */

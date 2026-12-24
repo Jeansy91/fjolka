@@ -50,6 +50,7 @@
   "duration_m": "{m} Min.",
   "player_open_album": "Album „{name}“ öffnen",
   "play_failed_next": "„{title}“ lässt sich nicht abspielen, weiter mit dem nächsten Titel",
+  "play_offline": "Der Server ist nicht erreichbar. Die Wiedergabe ist pausiert; tippe auf Play, um es erneut zu versuchen.",
   "play_failed": "„{title}“ lässt sich nicht abspielen",
   "shuffle_on": "Zufallswiedergabe einschalten",
   "shuffle_off": "Zufallswiedergabe ausschalten",

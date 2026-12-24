@@ -50,6 +50,7 @@
   "duration_m": "{m} min",
   "player_open_album": "Open album “{name}”",
   "play_failed_next": "“{title}” can't be played, continuing with the next song",
+  "play_offline": "Can't reach the server. Playback is paused; press play to try again.",
   "play_failed": "“{title}” can't be played",
   "shuffle_on": "Turn shuffle on",
   "shuffle_off": "Turn shuffle off",
