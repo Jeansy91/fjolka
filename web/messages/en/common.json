@@ -26,6 +26,8 @@
   "mode_dark": "Dark",
   "mode_system": "System",
   "language_label": "Language",
+  "lossless_tags_label": "Lossless tags",
+  "lossless_tags_hint": "Marks music stored in a lossless format.",
   "close": "Close",
   "load_more": "Load more",
   "show_all_link": "Show all",
