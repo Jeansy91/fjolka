@@ -145,6 +145,7 @@ export class LocalOutput implements DeviceOutput {
     // A copy is the whole song, asked for without a start.
     const copy = this.preloader.take(this.airplayActive ? null : streaming.source(track, 0, force).url);
     this.transcoded = src.transcoded;
+    this.events.source(src.transcoded);
     // Originals and copies are seekable, so they always start at 0 and seek locally.
     const seekLocally = !!copy || !src.transcoded;
     this.offset = seekLocally ? 0 : Math.max(0, Math.round(start * 10) / 10);

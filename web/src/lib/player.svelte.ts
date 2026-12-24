@@ -73,6 +73,8 @@ class Player {
   // The exact string that is reported: the server merges reports of one play by it.
   private startedAt = new Date().toISOString();
   private fellBack = false;
+  // The source loaded here or on the receiver is the file itself.
+  private originalSource = $state(false);
   // The places the songs can sound (see player/output.ts). `local` is this
   // device: its audio element, or in the Android app `native`.
   private local: DeviceOutput;
@@ -118,6 +120,7 @@ class Player {
         this.store.saveProgress();
       },
       heard: (position, counts) => this.heard(position, counts),
+      source: (transcoded) => (this.originalSource = !transcoded),
       jumped: (position) => (this.lastTime = position),
       idle: () => (this.playing = false),
       ended: () => {
@@ -211,6 +214,15 @@ class Player {
   /** The server plays on a Chromecast and this tab controls it (see serverCast). */
   get remote(): boolean {
     return this.server.active;
+  }
+
+  /**
+   * The current song's original file is what gets streamed, to this device or to
+   * the Cast receiver. False when unknown: nothing loaded, the server's session
+   * and the Android app choose their own stream.
+   */
+  get streamsOriginal(): boolean {
+    return !this.remote && this.originalSource;
   }
 
   get airplayAvailable(): boolean {
@@ -529,6 +541,7 @@ class Player {
     if (!track) return;
     const gen = this.loadGen;
     this.broken = true;
+    this.originalSource = false;
     this.playing = false;
     // If the network or the server is gone, every song would fail: stay here.
     const away = await serverAway();
@@ -599,6 +612,7 @@ class Player {
   // Stop the local element; nothing more is buffered here.
   private silence(forget = false) {
     this.loadGen++;
+    this.originalSource = false;
     this.local.silence(forget);
     this.playing = false;
   }
