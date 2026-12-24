@@ -1,8 +1,2 @@
 # Temporary exceptions for the image scan. Each entry needs a reason and an
 # expiry date (exp:), after which Trivy reports the finding again.
-
-# busybox wget heap overflow when resuming FTP downloads. Fixed in
-# busybox 1.37.0-r35, which Alpine 3.24 had not published yet on 2026-12-18.
-# Fjolka only uses busybox wget for the HTTP health check. Accepted by the
-# maintainer for 3 days.
-CVE-2026-124747 exp:2026-12-21
