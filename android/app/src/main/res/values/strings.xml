@@ -31,6 +31,8 @@
     <string name="radios_fresh">New to you</string>
     <string name="like">Like</string>
     <string name="unlike">Unlike</string>
+    <string name="dislike">Dislike</string>
+    <string name="undislike">Remove dislike</string>
     <string name="start_radio">Start radio</string>
     <string name="car_sign_in" tools:ignore="Typos">Sign in in the Fjolka app on your phone</string>
     <string name="car_offline">The Fjolka server can\'t be reached</string>

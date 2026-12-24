@@ -71,6 +71,7 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 | `app` | `autoUpdate` | Whether the app keeps itself up to date. The app stores it. |
 | `update` | `action` | `allow`: open Android's setting that lets Fjolka install apps. `check`: look for a new version now. `install`: install the one that is there, now; Android may ask. Playback stops with it. |
 | `sync` | | Send a `state` with `queue`. |
+| `rated` | `id`, `liked`, `disliked` | The page has liked or disliked the song `id`, or taken that back (never both true). The app updates its entries and buttons; it sends no request and skips nothing. The page sends `sync` shortly after, to know what the app holds. |
 | `theme` | `background`, `dark` | Colour (`#rrggbb`) behind the system bars, and whether it is dark. |
 
 ### App to page
@@ -92,6 +93,12 @@ The tree is made for few taps and little reading:
 - **Radios** and **Albums** (the latest hundred).
 
 Inside a playlist, an album or the liked songs come "Play", "Shuffle" and the first hundred songs; playing takes all of them. Search and "play ..." by voice find the rest.
+
+### Like and dislike
+
+The car and the notification have a like and a dislike button for the current song; one takes the other back. The server never offers a disliked song in mixes and radios again. Once the server has accepted a new dislike, the app goes on to the next song if that one is still playing, which counts as a skip; paused stays paused, and at the end of the queue it pauses. In a mix, theme or radio later entries of the same song are removed. Taking a dislike back skips nothing. If the request fails, nothing changes.
+
+The buttons are, in this order: like, dislike, shuffle, radio. Android Auto shows the first ones beside the playback controls and the rest in its overflow menu. The media controls of Android 13 and later have five places and no overflow: previous, play, next, like and dislike, so shuffle and radio are not there.
 
 ### Shuffle
 

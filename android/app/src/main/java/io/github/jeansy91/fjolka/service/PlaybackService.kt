@@ -69,15 +69,16 @@ class PlaybackService : MediaLibraryService() {
         }
         val created = MediaLibrarySession.Builder(this, SessionPlayer(controller), callback)
             .setSessionActivity(open)
-            .setMediaButtonPreferences(buttons(liked = false, shuffled = false, canShuffle = false))
+            .setMediaButtonPreferences(buttons(Shown()))
             .build()
         session = created
-        var shown = Triple(false, false, false)
+        var shown = Shown()
         controller.onCurrentChanged = {
-            val now = Triple(controller.current?.track?.liked == true, controller.shuffled, controller.canShuffle)
+            val track = controller.current?.track
+            val now = Shown(track?.liked == true, track?.disliked == true, controller.shuffled, controller.canShuffle)
             if (now != shown) {
                 shown = now
-                created.setMediaButtonPreferences(buttons(now.first, now.second, now.third))
+                created.setMediaButtonPreferences(buttons(now))
             }
         }
         controller.onCurrentChanged?.invoke()
@@ -148,15 +149,29 @@ class PlaybackService : MediaLibraryService() {
         return super.onUpdateNotificationAsync(session, startInForegroundRequired)
     }
 
-    private fun buttons(liked: Boolean, shuffled: Boolean, canShuffle: Boolean): List<CommandButton> = listOfNotNull(
+    // What the buttons show.
+    private data class Shown(
+        val liked: Boolean = false,
+        val disliked: Boolean = false,
+        val shuffled: Boolean = false,
+        val canShuffle: Boolean = false,
+    )
+
+    // The order counts: all are "overflow" buttons, so the car and the system's
+    // media controls place them in this order, as many as they have room for.
+    private fun buttons(shown: Shown): List<CommandButton> = listOfNotNull(
         button(
-            if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED,
-            LibraryCallback.LIKE, if (liked) R.string.unlike else R.string.like,
+            if (shown.liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED,
+            LibraryCallback.LIKE, if (shown.liked) R.string.unlike else R.string.like,
         ),
         button(
-            if (shuffled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF,
-            LibraryCallback.SHUFFLE, if (shuffled) R.string.shuffle_off else R.string.shuffle,
-        ).takeIf { canShuffle },
+            if (shown.disliked) CommandButton.ICON_THUMB_DOWN_FILLED else CommandButton.ICON_THUMB_DOWN_UNFILLED,
+            LibraryCallback.DISLIKE, if (shown.disliked) R.string.undislike else R.string.dislike,
+        ),
+        button(
+            if (shown.shuffled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF,
+            LibraryCallback.SHUFFLE, if (shown.shuffled) R.string.shuffle_off else R.string.shuffle,
+        ).takeIf { shown.canShuffle },
         button(CommandButton.ICON_RADIO, LibraryCallback.RADIO, R.string.start_radio),
     )
 
