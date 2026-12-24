@@ -73,5 +73,21 @@
   "playlist_dup_skip": "Nicht hinzufügen",
   "playlist_dup_add_anyway": "Trotzdem hinzufügen",
   "playlist_dup_add_all": "Alle hinzufügen",
-  "playlist_dup_add_new": "Nur neue hinzufügen ({count})"
+  "playlist_dup_add_new": "Nur neue hinzufügen ({count})",
+  "playlist_find_dup_menu": "Duplikate finden",
+  "playlist_find_dup_title": "Duplikate",
+  "playlist_find_dup_loading": "Suche Duplikate …",
+  "playlist_find_dup_failed": "Die Duplikate konnten nicht geladen werden.",
+  "playlist_find_dup_none_title": "Keine Duplikate",
+  "playlist_find_dup_none_body": "Live-Versionen und Remixe zählen als eigene Songs.",
+  "playlist_find_dup_intro_one": "1 Song ist mehr als einmal in „{name}“. Angehakte Einträge werden entfernt.",
+  "playlist_find_dup_intro_many": "{count} Songs sind mehr als einmal in „{name}“. Angehakte Einträge werden entfernt.",
+  "playlist_find_dup_place": "Platz {place}",
+  "playlist_find_dup_tick": "Entfernen",
+  "playlist_find_dup_stays": "Bleibt",
+  "playlist_find_dup_goes": "Wird entfernt",
+  "playlist_find_dup_all": "Alle Einträge sind angehakt: Der Song verschwindet ganz aus der Playlist.",
+  "playlist_find_dup_remove": "{count} entfernen",
+  "playlist_find_dup_removed_one": "1 Song aus der Playlist entfernt.",
+  "playlist_find_dup_removed_many": "{count} Songs aus der Playlist entfernt."
 }

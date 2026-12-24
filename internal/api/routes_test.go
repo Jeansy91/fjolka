@@ -118,6 +118,8 @@ var routeTable = []struct {
 	{"DELETE /api/playlists/{id}", session, notFound},
 	{"POST /api/playlists/{id}/tracks", session, notFound},
 	{"DELETE /api/playlists/{id}/tracks/{position}", session, notFound},
+	{"GET /api/playlists/{id}/duplicates", session, notFound},
+	{"POST /api/playlists/{id}/tracks/remove", session, notFound},
 	{"GET /api/playlists/{id}/suggestions", session, notFound},
 	{"GET /api/playlists/{id}/import", session, notFound},
 	{"GET /api/spotify/connection", session, notFound},

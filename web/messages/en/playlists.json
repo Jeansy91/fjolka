@@ -73,5 +73,21 @@
   "playlist_dup_skip": "Don't add",
   "playlist_dup_add_anyway": "Add anyway",
   "playlist_dup_add_all": "Add all",
-  "playlist_dup_add_new": "Add only new ones ({count})"
+  "playlist_dup_add_new": "Add only new ones ({count})",
+  "playlist_find_dup_menu": "Find duplicates",
+  "playlist_find_dup_title": "Duplicates",
+  "playlist_find_dup_loading": "Looking for duplicates…",
+  "playlist_find_dup_failed": "Couldn't load the duplicates.",
+  "playlist_find_dup_none_title": "No duplicates",
+  "playlist_find_dup_none_body": "Live versions and remixes count as separate songs.",
+  "playlist_find_dup_intro_one": "1 song is in “{name}” more than once. Ticked entries are removed.",
+  "playlist_find_dup_intro_many": "{count} songs are in “{name}” more than once. Ticked entries are removed.",
+  "playlist_find_dup_place": "Number {place}",
+  "playlist_find_dup_tick": "Remove",
+  "playlist_find_dup_stays": "Stays",
+  "playlist_find_dup_goes": "Will be removed",
+  "playlist_find_dup_all": "All entries are ticked: the song leaves the playlist completely.",
+  "playlist_find_dup_remove": "Remove {count}",
+  "playlist_find_dup_removed_one": "1 song removed from the playlist.",
+  "playlist_find_dup_removed_many": "{count} songs removed from the playlist."
 }
