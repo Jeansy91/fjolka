@@ -96,6 +96,8 @@
   "andapp_guide_title": "App installieren",
   "andapp_g1_title": "Herunterladen und öffnen",
   "andapp_g1_text": "Öffne diese Seite auf deinem Android-Handy, tippe auf „Herunterladen“ und öffne die Datei.",
+  "andapp_g1_started_title": "Datei öffnen",
+  "andapp_g1_started_text": "Der Download läuft. Öffne danach die Datei, zum Beispiel über die Benachrichtigung.",
   "andapp_g2_title": "Installation erlauben",
   "andapp_g2_text": "Android fragt einmal, ob dein Browser Apps installieren darf. Erlaube es und tippe auf „Installieren“.",
   "andapp_g3_title": "Anmelden",
@@ -119,5 +121,8 @@
   "andapp_failed": "Das Update ist fehlgeschlagen.",
   "andapp_check": "Nach Update suchen",
   "andapp_install": "Jetzt installieren",
-  "andapp_install_hint": "Die Musik stoppt dabei."
+  "andapp_install_hint": "Die Musik stoppt dabei.",
+  "andapp_hint_title": "Fjolka als App",
+  "andapp_hint_text": "Musik läuft bei ausgeschaltetem Bildschirm weiter, auch im Auto.",
+  "andapp_hint_close": "Hinweis schließen"
 }
