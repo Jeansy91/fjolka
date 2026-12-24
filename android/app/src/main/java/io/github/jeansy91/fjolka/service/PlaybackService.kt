@@ -55,7 +55,7 @@ class PlaybackService : MediaLibraryService() {
         // Also plans the daily look for a new version, when only the car runs the app.
         Fjolka.updater(this)
         val prefs = Prefs(this)
-        val tree = BrowseTree(this, Fjolka.api(this)) { prefs.range }
+        val tree = BrowseTree(this, Fjolka.carApi(this)) { prefs.range }
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

@@ -80,6 +80,16 @@ async function load(t: TestContext, shared: Shared, options: PageOptions) {
   FakeAudio.all = [];
   options.before?.(local, session);
 
+  // The object URLs that are still alive.
+  const blobs = new Map<string, Blob>();
+  let made = 0;
+  t.mock.method(URL, "createObjectURL", (blob: Blob) => {
+    const url = `blob:fjolka/${++made}`;
+    blobs.set(url, blob);
+    return url;
+  });
+  t.mock.method(URL, "revokeObjectURL", (url: string) => void blobs.delete(url));
+
   setGlobal("window", window);
   setGlobal("document", document);
   setGlobal("navigator", navigator);
@@ -101,6 +111,8 @@ async function load(t: TestContext, shared: Shared, options: PageOptions) {
   const { serverCast } = (await app("serverCast.svelte")) as typeof import("../serverCast.svelte.ts");
   const { streaming } = (await app("stream.svelte")) as typeof import("../stream.svelte.ts");
   const { toast } = (await app("toast.svelte")) as typeof import("../toast.svelte.ts");
+  const { downloads } = (await app("downloads.svelte")) as typeof import("../downloads.svelte.ts");
+  const { api } = (await app("api/index")) as typeof import("../api/index.ts");
   streaming.available = options.transcoding ?? true;
   if (options.castSdk) {
     window.__onGCastApiAvailable(true);
@@ -115,6 +127,8 @@ async function load(t: TestContext, shared: Shared, options: PageOptions) {
     serverCast,
     streaming,
     toast,
+    downloads,
+    api,
     audio,
     server,
     local,
@@ -124,6 +138,7 @@ async function load(t: TestContext, shared: Shared, options: PageOptions) {
     navigator,
     locks,
     beacons,
+    blobs,
     settle,
     /** Moves the clock, running timers on the way. */
     async advance(ms: number) {

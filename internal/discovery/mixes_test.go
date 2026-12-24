@@ -278,17 +278,17 @@ func TestMixRegeneration(t *testing.T) {
 	if got := f.mixes(2); fmt.Sprint(ids(got)) != fmt.Sprint(ids(first)) {
 		t.Errorf("same day regenerated: %v -> %v", ids(first), ids(got))
 	}
-	// Another range: new mixes, with that range.
+	// Another range: new content with that range, under the same IDs.
 	second := f.mixes(4)
-	if fmt.Sprint(ids(second)) == fmt.Sprint(ids(first)) || second[0].RangeUsed != 4 {
-		t.Errorf("range change did not regenerate: %v range %d", ids(second), second[0].RangeUsed)
+	if fmt.Sprint(ids(second)) != fmt.Sprint(ids(first)) || second[0].RangeUsed != 4 || !second[0].CreatedAt.After(first[0].CreatedAt) {
+		t.Errorf("range change: %v -> %v, range %d", ids(first), ids(second), second[0].RangeUsed)
 	}
-	// The next day: new mixes, but not the very same order as yesterday.
+	// The next day: new content, but not the very same order as yesterday.
 	yesterday := f.mix(second[0].ID)
 	now = time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, now.Location()).Add(24 * time.Hour)
 	third := f.mixes(4)
-	if fmt.Sprint(ids(third)) == fmt.Sprint(ids(second)) {
-		t.Errorf("next day did not regenerate")
+	if fmt.Sprint(ids(third)) != fmt.Sprint(ids(second)) || !third[0].CreatedAt.After(second[0].CreatedAt) {
+		t.Errorf("next day: %v -> %v, made %v", ids(second), ids(third), third[0].CreatedAt)
 	}
 	today := f.mix(third[0].ID)
 	same := len(today.Tracks) == len(yesterday.Tracks)
@@ -298,14 +298,64 @@ func TestMixRegeneration(t *testing.T) {
 	if same {
 		t.Errorf("same order two days in a row")
 	}
-	// The old mixes are gone.
-	if _, err := f.eng.Mix(context.Background(), f.user, second[0].ID); !errors.Is(err, library.ErrNotFound) {
-		t.Errorf("old mix: %v", err)
-	}
 	// Refresh regenerates even on the same day.
+	now = now.Add(time.Minute)
 	r, err := f.eng.RefreshMixes(context.Background(), f.user, 4)
-	if err != nil || fmt.Sprint(ids(r)) == fmt.Sprint(ids(third)) {
+	if err != nil || fmt.Sprint(ids(r)) != fmt.Sprint(ids(third)) || !r[0].CreatedAt.After(third[0].CreatedAt) {
 		t.Errorf("refresh: %v %v", ids(r), err)
+	}
+}
+
+func TestRegeneratedMixKeepsItsIDAndGetsNewContent(t *testing.T) {
+	f := newFx(t)
+	newMixScene(f)
+	ctx := context.Background()
+	first := f.mixes(2)
+	if len(first) < 2 {
+		t.Fatalf("mixes: %+v", first)
+	}
+	id := first[0].ID
+	// Stand-ins for what a regeneration has to replace or remove: other
+	// content, a second row in the same slot and a position nobody makes.
+	stale := f.tracks(f.artist("Stale", "Polka", 1990), "Stale", 1)[0]
+	f.exec(`UPDATE mixes SET artist_ids = '{}', genre = 'Polka', album_ids = '{}', range_used = 0 WHERE id = $1`, id)
+	f.exec(`DELETE FROM mix_tracks WHERE mix_id = $1`, id)
+	f.exec(`INSERT INTO mix_tracks (mix_id, pos, track_id, reason) VALUES ($1, 0, $2, '{}')`, id, stale)
+	var gone []int64
+	for _, pos := range []int{first[0].Position, 6} {
+		var other int64
+		if err := f.pool.QueryRow(ctx, `INSERT INTO mixes (user_id, kind, position, range_used) VALUES ($1, 'daily', $2, 2) RETURNING id`,
+			f.user, pos).Scan(&other); err != nil {
+			t.Fatal(err)
+		}
+		gone = append(gone, other)
+	}
+
+	got, err := f.eng.RefreshMixes(ctx, f.user, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(first) {
+		t.Fatalf("%d mixes, want %d: %+v", len(got), len(first), got)
+	}
+	for i, m := range got {
+		if m.ID != first[i].ID || m.Kind != first[i].Kind || m.Position != first[i].Position {
+			t.Errorf("mix %d: %d %s %d, was %d %s %d", i, m.ID, m.Kind, m.Position, first[i].ID, first[i].Kind, first[i].Position)
+		}
+	}
+	d := f.mix(id)
+	if d.RangeUsed != 2 || d.Genre == nil || *d.Genre == "Polka" || len(d.Artists) == 0 || len(d.Albums) == 0 || len(d.Tracks) != d.TrackCount || len(d.Tracks) < 30 {
+		t.Errorf("content not replaced: %+v, %d tracks", d.Mix, len(d.Tracks))
+	}
+	for _, p := range d.Tracks {
+		if p.Track.ID == stale {
+			t.Errorf("stale track kept")
+		}
+	}
+	for _, other := range gone {
+		if _, err := f.eng.Mix(ctx, f.user, other); !errors.Is(err, library.ErrNotFound) {
+			t.Errorf("mix %d: %v", other, err)
+		}
 	}
 }
 

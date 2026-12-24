@@ -2,6 +2,10 @@
   import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
   import { api, type Album, type Artist, type HistoryItem, type LikesSummary, type Stats, type Track } from "../lib/api";
+  import { downloads } from "../lib/downloads.svelte";
+  import { findNativeApp } from "../lib/player/nativeBridge";
+  import DownloadButton from "../components/library/DownloadButton.svelte";
+  import DownloadsView from "./DownloadsView.svelte";
   import { number } from "../lib/format";
   import { likes } from "../lib/likes.svelte";
   import { player } from "../lib/player.svelte";
@@ -15,7 +19,9 @@
   import TrackRow from "../components/library/TrackRow.svelte";
   import VirtualList from "../components/ui/VirtualList.svelte";
 
-  let { tab, sort }: { tab: LibraryTab; sort: "title" | "recent" } = $props();
+  let { tab: asked, sort }: { tab: LibraryTab; sort: "title" | "recent" } = $props();
+  // A browser has no downloads; the app says in a moment that it has.
+  const tab = $derived(asked === "downloads" && !findNativeApp() ? "albums" : asked);
 
   let albums = $state<Album[]>([]);
   let artists = $state<Artist[]>([]);
@@ -57,7 +63,7 @@
   });
 
   async function loadMore() {
-    if (loading || done) return;
+    if (loading || done || tab === "downloads") return;
     loading = true;
     const gen = generation;
     try {
@@ -151,7 +157,17 @@
     { id: "artists", href: "/library/artists", label: m.library_artists() },
     { id: "liked", href: "/library/liked", label: m.liked_songs() },
     { id: "history", href: "/library/history", label: m.history() },
+    ...(downloads.available ? [{ id: "downloads", href: "/library/downloads", label: m.off_tab() }] : []),
   ]);
+
+  // On phones the tabs scroll sideways: keep the active one in sight.
+  let tabRow = $state<HTMLElement>();
+  $effect(() => {
+    tab;
+    tabs.length;
+    const el = tabRow?.querySelector<HTMLElement>("a.active");
+    if (tabRow && el) tabRow.scrollLeft = el.offsetLeft - tabRow.offsetLeft - (tabRow.clientWidth - el.offsetWidth) / 2;
+  });
 
   const timeFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "short", timeStyle: "short" }));
 </script>
@@ -171,7 +187,7 @@
   </div>
 
   <div class="bar">
-    <nav class="tabs" aria-label={m.nav_library()}>
+    <nav class="tabs" bind:this={tabRow} aria-label={m.nav_library()}>
       {#each tabs as t (t.id)}
         <a href={t.href} class:active={tab === t.id} aria-current={tab === t.id ? "page" : undefined}>{t.label}</a>
       {/each}
@@ -181,14 +197,22 @@
         <a href="/library" class:on={sort === "title"} aria-current={sort === "title" ? "true" : undefined}>{m.sort_title()}</a>
         <a href="/library?sort=recent" class:on={sort === "recent"} aria-current={sort === "recent" ? "true" : undefined}>{m.sort_recent()}</a>
       </div>
-    {:else if tab === "liked" && liked.length}
-      <button type="button" class="btn btn-primary play-all" onclick={() => player.playTracks(liked, 0, "liked")}>
-        <Icon name="play" size={16} />{m.play_all()}
-      </button>
+    {:else if tab === "liked"}
+      <div class="liked-actions">
+        {#if liked.length}
+          <button type="button" class="btn btn-primary" onclick={() => player.playTracks(liked, 0, "liked")}>
+            <Icon name="play" size={16} />{m.play_all()}
+          </button>
+        {/if}
+        <!-- It loads all liked songs, so it is not offered for the filtered list. -->
+        {#if !unlisted}<DownloadButton kind="liked" id={0} name={m.liked_songs()} disabled={!liked.length} />{/if}
+      </div>
     {/if}
   </div>
 
-  {#if tab === "albums"}
+  {#if tab === "downloads"}
+    {#if downloads.available}<DownloadsView />{/if}
+  {:else if tab === "albums"}
     <VirtualList items={albums} key={(a) => a.id} class="album-grid">
       {#snippet item(album)}
         <AlbumCard {album} />
@@ -243,7 +267,9 @@
     {/if}
   {/if}
 
-  {#if failed}
+  {#if tab === "downloads"}
+    <!-- Nothing is paged here. -->
+  {:else if failed}
     <p class="muted">
       {m.load_error()}
       <button
@@ -329,8 +355,11 @@
   .count:empty {
     min-width: 3ch;
   }
-  .play-all {
-    margin-bottom: 8px;
+  .liked-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 1px 1px 8px;
   }
   .artist {
     display: flex;

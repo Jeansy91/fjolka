@@ -2,6 +2,12 @@
 // docs/android.md describes it. It owns the queue and reports the plays it
 // ends by itself; messages reach the page in a later microtask.
 import type { Track } from "../api/index.ts";
+import type { DownloadItem, NativeDownloads } from "../player/nativeBridge.ts";
+
+/** A downloaded collection; `over` sets what a test is about. */
+export function downloadItem(over: Partial<DownloadItem> = {}): DownloadItem {
+  return { kind: "album", id: 1, title: "Album 1", subtitle: "", albums: [], songs: 3, done: 3, failed: 0, bytes: 1000, gone: false, ...over };
+}
 
 export interface AppQueue {
   tracks: Track[];
@@ -34,6 +40,21 @@ export class FakeNativeApp {
   /** What the page looks like to it. */
   root = { dataset: { mode: "dark" } as Record<string, string>, lang: "en" };
   background = "rgb(16, 32, 48)";
+  /** Its downloads; null: an older app that has none. */
+  downloads: Omit<NativeDownloads, "type"> | null = {
+    items: [],
+    quality: "max",
+    wifiOnly: true,
+    forced: false,
+    offline: false,
+    status: "idle",
+    reason: null,
+    bytes: 0,
+    free: 1_000_000,
+    others: 0,
+  };
+  /** The songs on the phone. */
+  songs: number[] = [];
   private observers: (() => void)[] = [];
   private page: { onmessage: ((event: { data: unknown }) => void) | null; postMessage(text: string): void } | null = null;
 
@@ -93,8 +114,12 @@ export class FakeNativeApp {
       if (this.userId !== m.userId) this.queue = null;
       this.userId = m.userId;
       this.emit(true, this.carAutoplay === null ? {} : { carAutoplay: this.carAutoplay });
-      return this.sendAbout();
+      this.sendAbout();
+      this.sendDownloads();
+      if (this.downloads && this.answering) this.send({ type: "downloadedSongs", all: this.songs });
+      return;
     }
+    if (this.downloads && this.handleDownloads(m)) return;
     if (m.type === "app") {
       this.about = { ...this.about, autoUpdate: m.autoUpdate };
       return this.sendAbout();
@@ -119,6 +144,32 @@ export class FakeNativeApp {
       this.playing = false;
     }
     this.emit();
+  }
+
+  /** The `downloads` message, with `change` applied. */
+  sendDownloads(change: Partial<Omit<NativeDownloads, "type">> = {}) {
+    if (!this.downloads || !this.answering) return;
+    this.downloads = { ...this.downloads, ...change };
+    this.send({ type: "downloads", ...this.downloads });
+  }
+
+  private handleDownloads(m: any): boolean {
+    const state = this.downloads!;
+    if (m.type === "download") {
+      const rest = state.items.filter((i) => i.kind !== m.kind || i.id !== m.id);
+      this.sendDownloads({ items: m.on ? [...rest, downloadItem({ kind: m.kind, id: m.id, done: 0 })] : rest });
+    } else if (m.type === "downloads") {
+      if (m.action === "clear") this.sendDownloads({ items: [], bytes: 0 });
+      if (m.action === "clearOthers") this.sendDownloads({ others: 0 });
+    } else if (m.type === "downloadSettings") {
+      this.sendDownloads({
+        quality: m.quality ?? state.quality,
+        wifiOnly: m.wifiOnly ?? state.wifiOnly,
+        forced: m.offline ?? state.forced,
+        offline: m.offline ?? state.offline,
+      });
+    } else return m.type === "report" || m.type === "check";
+    return true;
   }
 
   private start(m: any) {

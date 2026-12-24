@@ -28,6 +28,8 @@ export interface AuthStatus {
   setupRequired: boolean;
   user: User | null;
   transcode: boolean;
+  /** The Android app answers from its downloads (docs/android.md, "Offline"). */
+  offline?: boolean;
 }
 
 /** An app password for the Subsonic API; the secret is only known at creation. */

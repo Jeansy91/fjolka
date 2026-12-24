@@ -105,7 +105,7 @@ func TestJSONAnswers(t *testing.T) {
 		fields       string
 	}{
 		{"POST", "/api/plays", 64 << 10, invalidJSON, false, false, ""},
-		{"POST", "/api/playlists", 256 << 10, invalidJSON, false, false, ""},
+		{"POST", "/api/playlists", 512 << 10, invalidJSON, false, false, ""},
 		{"POST", "/api/themes", 16 << 10, invalidRequest, false, false, ""},
 		{"POST", "/api/themes/999/playlist", 16 << 10, invalidRequest, true, false, ""},
 		{"POST", "/api/requests", 1 << 10, invalidRequest, false, false, ""},

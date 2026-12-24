@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { Track } from "../../lib/api";
   import { duration } from "../../lib/format";
+  import { downloads } from "../../lib/downloads.svelte";
+  import OnDevice from "./OnDevice.svelte";
   import { player } from "../../lib/player.svelte";
   import { prefs } from "../../lib/prefs.svelte";
   import Cover from "./Cover.svelte";
@@ -23,7 +25,10 @@
 <li class="row">
   <button type="button" class="track" class:current onclick={onplay}>
     {#if number !== undefined}<span class="no num muted small">{number}</span>{/if}
-    <Cover albumId={track.album.id} hasCover={track.hasCover} rev={track.coverRev} size="44px" radius="10px" />
+    <span class="art">
+      <Cover albumId={track.album.id} hasCover={track.hasCover} rev={track.coverRev} size="44px" radius="10px" />
+      {#if downloads.has(track.id)}<span class="kept"><OnDevice size={16} /></span>{/if}
+    </span>
     <span class="t">
       <span class="title">{track.title}</span>
       <span class="muted small">{track.artist.name} · {track.album.name}</span>
@@ -74,6 +79,17 @@
     width: 28px;
     flex-shrink: 0;
     text-align: right;
+  }
+  .art {
+    position: relative;
+    display: flex;
+    flex-shrink: 0;
+  }
+  .kept {
+    position: absolute;
+    right: -4px;
+    bottom: -4px;
+    display: flex;
   }
   .t {
     flex: 1;

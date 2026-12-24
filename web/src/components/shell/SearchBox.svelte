@@ -1,6 +1,7 @@
 <script lang="ts">
   import { m } from "../../lib/paraglide/messages.js";
   import { api, type SearchResult } from "../../lib/api";
+  import { downloads } from "../../lib/downloads.svelte";
   import { router } from "../../lib/router.svelte";
   import { player } from "../../lib/player.svelte";
   import { requests } from "../../lib/requests.svelte";
@@ -21,7 +22,7 @@
     if (!requests.info) requests.loadInfo();
   });
   // Acquisition (and the server being online) decides whether MusicBrainz can be searched.
-  const beyond = $derived(!!requests.info?.online);
+  const beyond = $derived(!!requests.info?.online && !downloads.offline);
 
   // Debounced live results; stale requests are aborted.
   $effect(() => {

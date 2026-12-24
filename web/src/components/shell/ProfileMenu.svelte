@@ -1,6 +1,7 @@
 <script lang="ts">
   import { m } from "../../lib/paraglide/messages.js";
   import { devices } from "../../lib/devices.svelte";
+  import { downloads } from "../../lib/downloads.svelte";
   import { player } from "../../lib/player.svelte";
   import { session } from "../../lib/session.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -44,11 +45,14 @@
         <span class="muted">{user.username} · {user.role === "admin" ? m.role_admin() : m.role_user()}</span>
       </div>
       <a role="menuitem" href="/settings" onclick={() => (open = false)}><Icon name="gear" />{m.settings()}</a>
-      {#if session.isAdmin}
+      {#if session.isAdmin && !downloads.offline}
         <a role="menuitem" href="/admin" onclick={() => (open = false)}><Icon name="shield" />{m.admin_title()}</a>
       {/if}
-      <div class="separator" role="separator"></div>
-      <button role="menuitem" type="button" onclick={logout}><Icon name="logout" />{m.logout()}</button>
+      <!-- Signing out needs the server. -->
+      {#if !downloads.offline}
+        <div class="separator" role="separator"></div>
+        <button role="menuitem" type="button" onclick={logout}><Icon name="logout" />{m.logout()}</button>
+      {/if}
     </div>
   {/if}
 </div>

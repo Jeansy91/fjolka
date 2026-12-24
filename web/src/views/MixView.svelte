@@ -11,6 +11,9 @@
   import MixCover from "../components/discover/MixCover.svelte";
   import TrackRow from "../components/library/TrackRow.svelte";
   import NotFound from "./NotFound.svelte";
+  import { downloads } from "../lib/downloads.svelte";
+  import DownloadButton from "../components/library/DownloadButton.svelte";
+  import OfflineNotice from "../components/ui/OfflineNotice.svelte";
 
   let { id }: { id: number } = $props();
 
@@ -38,7 +41,9 @@
   const playingHere = $derived(player.current?.id);
 </script>
 
-{#if status === "missing"}
+{#if downloads.offline && (status === "missing" || status === "error")}
+  <OfflineNotice />
+{:else if status === "missing"}
   <div class="page gone">
     <h1 class="page-title">{m.mix_gone_title()}</h1>
     <p class="muted">{m.mix_gone_body()}</p>
@@ -73,6 +78,7 @@
             <Icon name="shuffle" size={16} />
             {m.shuffle()}
           </button>
+          <DownloadButton kind="mix" {id} name={mixTitle(mix)} tint />
         </div>
       </div>
     </header>

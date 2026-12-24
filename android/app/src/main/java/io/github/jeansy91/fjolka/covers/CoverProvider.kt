@@ -23,7 +23,10 @@ class CoverProvider : ContentProvider() {
     override fun onCreate() = true
 
     private fun cache(): CoverCache = synchronized(this) {
-        cache ?: CoverCache(File(context!!.cacheDir, "covers"), Fjolka.http(context!!)) { Prefs(context!!).origin }
+        cache ?: CoverCache(
+            File(context!!.cacheDir, "covers"), Fjolka.http(context!!),
+            permanent = { album, rev -> Fjolka.store(context!!).cover(album, rev) },
+        ) { Prefs(context!!).origin }
             .also { cache = it }
     }
 

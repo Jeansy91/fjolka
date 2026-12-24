@@ -185,6 +185,21 @@ func TestAcquisitionSearchAndDiscography(t *testing.T) {
 	if _, res := call(t, anna, "GET", srv.URL+"/api/acquisition/search?q=", nil); len(res["artists"].([]any)) != 0 {
 		t.Errorf("empty search: %v", res)
 	}
+	// Sources: this server has no Deezer.
+	for query, want := range map[string]int{"source=musicbrainz": 200, "source=nope": 400, "source=deezer": 503} {
+		code, res := call(t, anna, "GET", srv.URL+"/api/acquisition/search?q=radiohead&"+query, nil)
+		if code != want || (code == 503 && res["code"] != "deezer_off") {
+			t.Errorf("%s: %d %v", query, code, res)
+		}
+	}
+	if code, res := call(t, anna, "GET", srv.URL+"/api/acquisition/resolve?kind=artist&artist=radiohead", nil); code != 200 || res["artist"].(map[string]any)["mbid"] != acqArtist {
+		t.Errorf("resolve: %d %v", code, res)
+	}
+	for query, want := range map[string]int{"kind=artist&artist=Nobody": 404, "kind=artist": 400, "kind=album&artist=x": 400, "kind=song&artist=x": 400} {
+		if code, res := call(t, anna, "GET", srv.URL+"/api/acquisition/resolve?"+query, nil); code != want {
+			t.Errorf("%s: %d %v", query, code, res)
+		}
+	}
 
 	code, d := call(t, anna, "GET", srv.URL+"/api/acquisition/artists/"+acqArtist, nil)
 	if code != 200 {

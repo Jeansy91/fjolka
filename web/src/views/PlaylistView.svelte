@@ -4,9 +4,9 @@
   // "+" makes one a real entry at its place, "×" drops it. Suggestions are never saved by themselves.
   import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
-  import { api, ApiError, type ImportGap, type Playlist, type PlaylistDuplicate, type PlaylistImport, type Suggestion, type Track } from "../lib/api";
+  import { api, ApiError, type ImportGap, type Playlist, type PlaylistDuplicate, type PlaylistEntry, type PlaylistImport, type Suggestion, type Track } from "../lib/api";
   import { duration } from "../lib/format";
-  import { duplicatesOf } from "../lib/playlistDuplicates";
+  import { duplicatesOf, placedAfterRemoval } from "../lib/playlistDuplicates";
   import { blendEvery, insertGaps, interleave, playBlended, playEntries, suggestionCount, type Entry, type Placed } from "../lib/playlists";
   import { importErrorText } from "../lib/playlistImport";
   import { reasonText } from "../lib/reasons";
@@ -15,6 +15,7 @@
   import { requests } from "../lib/requests.svelte";
   import { toast } from "../lib/toast.svelte";
   import DuplicateDialog from "../components/playlists/DuplicateDialog.svelte";
+  import FindDuplicatesDialog from "../components/playlists/FindDuplicatesDialog.svelte";
   import GapRow from "../components/playlists/GapRow.svelte";
   import GapSearchDialog from "../components/playlists/GapSearchDialog.svelte";
   import Icon from "../components/ui/Icon.svelte";
@@ -25,6 +26,9 @@
   import SuggestionRow from "../components/library/SuggestionRow.svelte";
   import TrackRow from "../components/library/TrackRow.svelte";
   import VirtualList from "../components/ui/VirtualList.svelte";
+  import { downloads } from "../lib/downloads.svelte";
+  import DownloadButton from "../components/library/DownloadButton.svelte";
+  import OfflineNotice from "../components/ui/OfflineNotice.svelte";
 
   let { id }: { id: number } = $props();
 
@@ -37,6 +41,7 @@
   let tip = $state<"blend" | "share" | null>(null);
   let renaming = $state(false);
   let deleting = $state(false);
+  let finding = $state(false);
   let menuRoot = $state<HTMLDivElement>();
 
   // The import this playlist came from (only the owner gets it), kept fresh while it works.
@@ -46,6 +51,7 @@
   $effect(() => {
     reload;
     duplicate = null;
+    finding = false;
     const ctrl = new AbortController();
     status = "loading";
     api
@@ -54,7 +60,8 @@
         const { tracks: list, ...meta } = d;
         playlist = meta;
         tracks = list;
-        imp = meta.import ?? null;
+        // Importing and its gaps need the server.
+        imp = downloads.offline ? null : (meta.import ?? null);
         status = "ok";
       })
       .catch((e) => {
@@ -227,7 +234,8 @@
   const level = $derived(session.user?.playlistBlend ?? 0);
   const every = $derived(blendEvery(level));
   const own = $derived(playlist?.own ?? false);
-  const active = $derived(own && !!playlist?.blend && every > 0 && tracks.length > 0);
+  const editable = $derived(own && !downloads.offline);
+  const active = $derived(!downloads.offline && own && !!playlist?.blend && every > 0 && tracks.length > 0);
   const need = $derived(active ? suggestionCount(tracks.length, every) : 0);
 
   let placed = $state<Placed[]>([]);
@@ -365,6 +373,24 @@
     }
   }
 
+  /** The duplicates dialog removed these entries; `meta` is the playlist without them. */
+  async function removedEntries(meta: Playlist, entries: PlaylistEntry[]) {
+    if (meta.id !== id) return;
+    const gone = new Map(entries.map((e) => [e.position, e.trackId]));
+    placed = placedAfterRemoval(placed, [...gone.keys()]);
+    tracks = tracks.filter((t, i) => gone.get(i) !== t.id);
+    playlist = meta;
+    await refreshTracks();
+    await refreshGaps();
+  }
+
+  /** The list changed under the duplicates dialog: show it as it is now. */
+  async function changedElsewhere() {
+    await refreshTracks();
+    placed = placed.map((p) => (p.after > tracks.length ? { ...p, after: tracks.length } : p));
+    await refreshGaps();
+  }
+
   async function toggleBlend() {
     const pl = playlist;
     if (!pl) return;
@@ -461,7 +487,9 @@
 <svelte:window onpointerdown={outside} />
 <svelte:document onvisibilitychange={onvisibility} />
 
-{#if status === "missing"}
+{#if downloads.offline && (status === "missing" || status === "error")}
+  <OfflineNotice />
+{:else if status === "missing"}
   <div class="page gone">
     <h1 class="page-title">{m.playlist_gone_title()}</h1>
     <p class="muted">{m.playlist_gone_body()}</p>
@@ -492,13 +520,15 @@
             <Icon name="shuffle" size={16} />
             {m.shuffle()}
           </button>
-          {#if !own}
+          {#if !own && !downloads.offline}
             <button type="button" class="btn btn-secondary" disabled={saving || tracks.length === 0} onclick={saveCopy}>
               <Icon name="plus" size={16} />
               {m.playlist_save_copy()}
             </button>
           {/if}
-          {#if own}
+          <div class="icons">
+          <DownloadButton kind="playlist" id={playlist.id} name={playlist.name} tint disabled={tracks.length === 0} />
+          {#if editable}
             <!-- svelte-ignore a11y_no_static_element_interactions (focus tracking only) -->
             <div class="menu-root" bind:this={menuRoot} {onfocusout} onkeydown={(e) => e.key === "Escape" && (menuOpen = false)}>
               <button
@@ -520,6 +550,15 @@
                       menuOpen = false;
                       renaming = true;
                     }}><Icon name="pencil" />{m.playlist_rename()}</button
+                  >
+                  <button
+                    role="menuitem"
+                    type="button"
+                    disabled={tracks.length < 2}
+                    onclick={() => {
+                      menuOpen = false;
+                      finding = true;
+                    }}><Icon name="copy" />{m.playlist_find_dup_menu()}</button
                   >
                   <button
                     role="menuitem"
@@ -565,8 +604,9 @@
               {/if}
             </div>
           {/if}
+          </div>
         </div>
-        {#if own}
+        {#if editable}
           <!-- svelte-ignore a11y_no_static_element_interactions (focus tracking only) -->
           <div class="opts" onfocusout={tipFocusout} onkeydown={(e) => e.key === "Escape" && (tip = null)}>
             <div class="opt" data-tip-root>
@@ -638,7 +678,7 @@
       <VirtualList items={entries} key={(e, i) => (e.kind === "song" ? `s${e.index}:${e.track.id}` : e.kind === "gap" ? `p${e.gap.position}` : `g${e.track.id}:${i}`)} tag="ol" frame="card" class="playlist-list">
         {#snippet item(e, i)}
           {#if e.kind === "song"}
-            <TrackRow track={e.track} number={e.index + 1} onplay={() => play(i)} onremove={own ? () => removeAt(e.index) : undefined} />
+            <TrackRow track={e.track} number={e.index + 1} onplay={() => play(i)} onremove={editable ? () => removeAt(e.index) : undefined} />
           {:else if e.kind === "gap"}
             <GapRow gap={e.gap} busy={wishing} onwish={own ? () => wish(e.gap) : undefined} onsearch={own ? () => (searchGap = e.gap) : undefined} />
           {:else}
@@ -700,6 +740,16 @@
   />
 {/if}
 
+{#if finding && playlist}
+  <FindDuplicatesDialog
+    playlistId={playlist.id}
+    name={playlist.name}
+    onclose={() => (finding = false)}
+    onremoved={removedEntries}
+    onchanged={changedElsewhere}
+  />
+{/if}
+
 {#if searchGap && importId}
   <GapSearchDialog {importId} gap={searchGap} onclose={() => (searchGap = null)} onchosen={gapChosen} />
 {/if}
@@ -738,6 +788,13 @@
     align-items: center;
     margin-top: 6px;
   }
+  .icons:empty {
+    display: none;
+  }
+  .icons {
+    display: flex;
+    gap: 8px;
+  }
   .menu-root {
     position: relative;
   }
@@ -752,6 +809,20 @@
     flex-direction: column;
     z-index: 20;
     box-shadow: 0 16px 40px -16px rgb(0 0 0 / 0.35);
+  }
+  /* The button is near the right edge on phones, so the menu lines up with the whole row instead. */
+  @media (max-width: 640px) {
+    .actions {
+      position: relative;
+    }
+    .menu-root {
+      position: static;
+    }
+    .menu {
+      left: auto;
+      right: 0;
+      top: calc(100% + 4px);
+    }
   }
   .menu button {
     height: 44px;
@@ -939,6 +1010,15 @@
     flex-direction: column;
     gap: 12px;
     align-items: flex-start;
+  }
+  /* Phones: as much as possible in one line. */
+  @media (max-width: 440px) {
+    .head .actions {
+      gap: 6px;
+    }
+    .head .actions .btn {
+      padding: 0 12px;
+    }
   }
   @media (max-width: 720px) {
     .head {
