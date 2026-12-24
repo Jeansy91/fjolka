@@ -162,6 +162,7 @@ var routeTable = []struct {
 	{"POST /api/playback/devices/{id}/commands", session, notFound},
 	{"GET /api/acquisition/info", session, notFound},
 	{"GET /api/acquisition/search", session, notFound},
+	{"GET /api/acquisition/resolve", session, notFound},
 	{"GET /api/acquisition/artists/{mbid}", session, notFound},
 	{"GET /api/acquisition/counts", session, notFound},
 	{"GET /api/requests", session, notFound},

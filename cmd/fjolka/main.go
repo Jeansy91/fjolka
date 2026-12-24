@@ -26,6 +26,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/config"
 	"github.com/jeansy91/fjolka/internal/covercheck"
 	"github.com/jeansy91/fjolka/internal/db"
+	"github.com/jeansy91/fjolka/internal/deezer"
 	"github.com/jeansy91/fjolka/internal/discovery"
 	"github.com/jeansy91/fjolka/internal/imaging"
 	"github.com/jeansy91/fjolka/internal/importer"
@@ -165,8 +166,12 @@ func run(log *slog.Logger) error {
 	go similarityLoop(ctx, sim, log)
 	images := imaging.New(cfg.FFmpeg, subdir(cfg.CacheDir, "covers"), cfg.TranscodeWorkers, log)
 	lyricsSvc := lyrics.New(pool, cfg.LyricsOnline, cfg.LRCLIBURL)
+	var deezerSearch *deezer.Client // second search source; nil = off
+	if cfg.DeezerSearch && cfg.MetadataOnline {
+		deezerSearch = deezer.New(deezer.Options{BaseURL: cfg.DeezerURL, Version: version})
+	}
 	acq = acquisition.New(acquisition.Options{
-		Pool: pool, Settings: settings.New(pool), MB: mb, Online: cfg.MetadataOnline, CoverArtURL: cfg.CoverArtURL, Version: version, Log: log,
+		Pool: pool, Settings: settings.New(pool), MB: mb, Online: cfg.MetadataOnline, Deezer: deezerSearch, CoverArtURL: cfg.CoverArtURL, Version: version, Log: log,
 		Keys: keys, MusicDir: cfg.MusicDir, DownloadsDirs: acquisition.SplitDirs(cfg.DownloadsDir), Covers: art, Images: images, Lyrics: lyricsSvc,
 		// After an import the new album folder is read, then matching and artwork follow like after any scan.
 		Scan: chain.scanDir(true),

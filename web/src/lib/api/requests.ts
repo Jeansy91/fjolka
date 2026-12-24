@@ -37,6 +37,9 @@ export interface AcqAlbum {
   status: AcqStatus;
   /** The library album, when `status` is `library`. */
   library?: { id: number; hasCover: boolean; coverRev: number };
+  /** Only in Deezer answers, where `mbid` is empty unless the album is known locally. */
+  deezerId?: string;
+  coverUrl?: string;
 }
 
 export interface AcqArtistHit {
@@ -49,6 +52,9 @@ export interface AcqArtistHit {
   monitored: boolean;
   /** A request to monitor the artist waits for approval. */
   requested: boolean;
+  /** Only in Deezer answers, where `mbid` is empty unless the artist is known locally. */
+  deezerId?: string;
+  imageUrl?: string;
 }
 
 /** A recording found at MusicBrainz. */
@@ -63,6 +69,8 @@ export interface AcqSongHit {
   album: AcqAlbum | null;
   /** Set when a track of the library is this recording. */
   libraryTrackId: number | null;
+  /** Only in Deezer answers, where `mbid` is empty. */
+  deezerId?: string;
 }
 
 export interface AcqSearch {
@@ -246,9 +254,25 @@ export interface UpgradeState {
 
 export default {
   requestsInfo: (signal?: AbortSignal) => get<RequestsInfo>("/api/acquisition/info", signal),
-  /** With `type` only that kind is searched, albums and songs by title only. */
-  acqSearch: (q: string, limit = 8, opts: { songs?: boolean; type?: "artists" | "albums" | "tracks"; signal?: AbortSignal } = {}) =>
-    get<AcqSearch>(`/api/acquisition/search${qs({ q, limit, songs: opts.songs ? 1 : undefined, type: opts.type })}`, opts.signal),
+  /**
+   * With `type` only that kind is searched, albums and songs by title only;
+   * `broad` matches them like the search without `type` (by artist too).
+   * Without `source` MusicBrainz is asked.
+   */
+  acqSearch: (
+    q: string,
+    limit = 8,
+    opts: { songs?: boolean; type?: "artists" | "albums" | "tracks"; broad?: boolean; source?: "deezer"; signal?: AbortSignal } = {},
+  ) =>
+    get<AcqSearch>(
+      `/api/acquisition/search${qs({ q, limit, songs: opts.songs ? 1 : undefined, type: opts.type, broad: opts.broad ? 1 : undefined, source: opts.source })}`,
+      opts.signal,
+    ),
+  /** The MusicBrainz entry of a Deezer hit; 404 when there is no confident match. */
+  resolveArtist: (artist: string) =>
+    get<{ artist: AcqArtistHit }>(`/api/acquisition/resolve${qs({ kind: "artist", artist })}`).then((r) => r.artist),
+  resolveAlbum: (artist: string, title: string) =>
+    get<{ album: AcqAlbum }>(`/api/acquisition/resolve${qs({ kind: "album", artist, title })}`).then((r) => r.album),
   acqArtist: (mbid: string, signal?: AbortSignal) => get<Discography>(`/api/acquisition/artists/${mbid}`, signal),
   missingAlbums: (artistId: number, signal?: AbortSignal) => get<MissingAlbums>(`/api/artists/${artistId}/missing`, signal),
   /** `all` lists everybody's requests (admin). */
