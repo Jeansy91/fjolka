@@ -1,9 +1,12 @@
-// Fetches one song completely ahead of time, so it starts and plays without
-// gaps. The download waits whenever the song that plays needs the bandwidth,
-// and ends up as an object URL for the audio element.
+// Fetches the next songs completely ahead of time, so they start and play
+// without gaps, also after a skip. One download runs at a time, the nearest
+// song first. It waits whenever the song that plays needs the bandwidth, and
+// ends up as an object URL for the audio element.
 
 // Larger songs are streamed as usual instead of being held in memory.
 const MAX_BYTES = 100 * 1024 * 1024;
+// All copies of songs still to come stay within this.
+const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
 // How often a waiting download looks whether it may go on.
 const POLL_MS = 500;
 // A download the network broke is tried again after this long.
@@ -14,12 +17,13 @@ interface Copy {
   src: string;
 }
 
-interface Download {
+/** A song to have ready. */
+interface Wanted {
   url: string;
-  calm: () => boolean;
-  abort: AbortController;
   /** The object URL, once the song is complete. */
   src?: string;
+  /** Its bytes, as far as known: of the copy, or of a song there was no room for. */
+  size?: number;
   /** Given up: nothing is held, and nothing is asked again. */
   refused?: boolean;
   /** Broken off by the network: may start again from this time on. */
@@ -27,7 +31,10 @@ interface Download {
 }
 
 export class Preloader {
-  private next: Download | null = null;
+  // In playing order, one entry per URL.
+  private wanted: Wanted[] = [];
+  private running: { song: Wanted; abort: AbortController } | null = null;
+  private calm = () => true;
   private current: Copy | null = null;
   // Copies no longer wanted that the element may still use.
   private stale: string[] = [];
@@ -37,35 +44,38 @@ export class Preloader {
     return !!this.current;
   }
 
-  /** The song to have ready, or none; `calm` says whether there is bandwidth to spare. */
-  want(url: string | null, calm: () => boolean) {
-    if (url !== null && url === this.next?.url) {
-      this.next.calm = calm;
-      if (this.next.retryAt !== undefined && Date.now() >= this.next.retryAt) this.start(url, calm);
-      return;
-    }
-    this.drop();
+  /** The songs to have ready, the next one first; `calm` says whether there is bandwidth to spare. */
+  want(urls: string[], calm: () => boolean) {
+    this.calm = calm;
+    const before = new Map(this.wanted.map((song) => [song.url, song]));
     // What plays is here already.
-    if (url !== null && url !== this.current?.url) this.start(url, calm);
+    const wanted = [...new Set(urls)].filter((url) => url !== this.current?.url);
+    this.wanted = wanted.map((url) => before.get(url) ?? { url });
+    for (const song of before.values()) if (!this.wanted.includes(song)) this.discard(song);
+    this.pump();
   }
 
   /**
-   * The object URL of a complete copy of `url`, or null. An unfinished download
-   * gives way; one that is complete stays until `want` names another song or `url` is null. Call
-   * `release` once the element has its new source.
+   * The object URL of a complete copy of `url`, or null: then the song is
+   * streamed, and unfinished downloads give way, as they would occupy the
+   * server it needs. null as `url` drops everything. Call `release` once the
+   * element has its new source.
    */
   take(url: string | null): string | null {
-    const next = this.next;
-    if (next?.src && next.url === url) {
-      this.dropCurrent();
-      this.current = { url: next.url, src: next.src };
-      this.next = null;
-      return next.src;
+    if (url !== null && url === this.current?.url) return this.current.src;
+    this.dropCurrent();
+    if (url === null) {
+      this.dropWanted();
+      return null;
     }
-    // What was given up stays known, so it isn't asked for again.
-    if (next && (url === null || !next.src) && !next.refused && next.retryAt === undefined) this.drop();
-    if (this.current && this.current.url !== url) this.dropCurrent();
-    return this.current?.src ?? null;
+    const at = this.wanted.findIndex((song) => song.url === url && song.src);
+    if (at < 0) {
+      this.halt();
+      return null;
+    }
+    const [{ src }] = this.wanted.splice(at, 1);
+    this.current = { url, src: src! };
+    return src!;
   }
 
   /** The copy in use won't be used again. */
@@ -82,59 +92,108 @@ export class Preloader {
 
   /** Abort and forget everything; the element must not use a copy anymore. */
   clear() {
-    this.drop();
+    this.dropWanted();
     this.dropCurrent();
     this.release();
   }
 
-  private drop() {
-    if (!this.next) return;
-    this.next.abort.abort();
-    if (this.next.src) URL.revokeObjectURL(this.next.src);
-    this.next = null;
+  private dropWanted() {
+    for (const song of this.wanted) this.discard(song);
+    this.wanted = [];
   }
 
-  private start(url: string, calm: () => boolean) {
-    this.next = { url, calm, abort: new AbortController() };
-    void this.download(this.next);
+  private discard(song: Wanted) {
+    if (this.running?.song === song) this.halt();
+    if (song.src) URL.revokeObjectURL(song.src);
   }
 
-  private async download(job: Download) {
-    const { signal } = job.abort;
-    try {
-      await untilCalm(job);
-      const res = await fetch(job.url, { priority: "low", signal });
-      if (!res.ok || Number(res.headers.get("Content-Length")) > MAX_BYTES) return refuse(job);
-      const reader = res.body!.getReader();
-      const parts: BlobPart[] = [];
-      let size = 0;
-      for (;;) {
-        await untilCalm(job);
-        const { done, value } = await reader.read();
-        signal.throwIfAborted();
-        if (done) break;
-        size += value.byteLength;
-        if (size > MAX_BYTES) return refuse(job);
-        parts.push(value);
+  private halt() {
+    this.running?.abort.abort();
+    this.running = null;
+  }
+
+  private room(): number {
+    return this.wanted.reduce((room, song) => room - (song.src ? song.size! : 0), MAX_TOTAL_BYTES);
+  }
+
+  // Sees to it that the nearest missing song is the one being fetched.
+  private pump() {
+    for (const song of this.wanted) {
+      if (song.src || song.refused) continue;
+      if (this.running?.song === song) return;
+      if (song.retryAt !== undefined) {
+        // A retry doesn't cut off a download under way: a song that keeps
+        // failing would never let a later one finish.
+        if (this.running || Date.now() < song.retryAt) continue;
       }
-      job.src = URL.createObjectURL(new Blob(parts, { type: res.headers.get("Content-Type") ?? "" }));
-    } catch {
-      if (!signal.aborted) job.retryAt = Date.now() + RETRY_MS;
+      this.halt();
+      // No room for it: nothing farther away goes first.
+      if (song.size === undefined || song.size <= this.room()) this.start(song);
+      return;
     }
   }
-}
 
-// Ends the transfer and remembers that this one isn't to be had.
-function refuse(job: Download) {
-  job.refused = true;
-  job.abort.abort();
+  private start(song: Wanted) {
+    const abort = new AbortController();
+    this.running = { song, abort };
+    song.retryAt = undefined;
+    void this.run(song, abort);
+  }
+
+  private async run(song: Wanted, abort: AbortController) {
+    try {
+      await this.download(song, abort.signal);
+    } catch {
+      if (abort.signal.aborted) return;
+      song.retryAt = Date.now() + RETRY_MS;
+    }
+    if (this.running?.abort !== abort) return;
+    // Also ends the transfer of a song that isn't taken.
+    this.halt();
+    this.pump();
+  }
+
+  private async download(song: Wanted, signal: AbortSignal) {
+    const calm = () => this.calm();
+    await untilCalm(signal, calm);
+    const res = await fetch(song.url, { priority: "low", signal });
+    const length = Number(res.headers.get("Content-Length"));
+    if (!res.ok || length > MAX_BYTES) {
+      song.refused = true;
+      return;
+    }
+    if (length > this.room()) {
+      song.size = length;
+      return;
+    }
+    const reader = res.body!.getReader();
+    const parts: BlobPart[] = [];
+    let size = 0;
+    for (;;) {
+      await untilCalm(signal, calm);
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_BYTES) {
+        song.refused = true;
+        return;
+      }
+      if (size > this.room()) {
+        song.size = size;
+        return;
+      }
+      parts.push(value);
+    }
+    song.size = Math.max(size, length);
+    song.src = URL.createObjectURL(new Blob(parts, { type: res.headers.get("Content-Type") ?? "" }));
+  }
 }
 
 // Throws once the download is aborted.
-async function untilCalm(job: Download) {
-  const { signal } = job.abort;
+async function untilCalm(signal: AbortSignal, calm: () => boolean) {
   signal.throwIfAborted();
-  while (!job.calm()) {
+  while (!calm()) {
     await new Promise<void>((resolve) => {
       const done = () => {
         clearTimeout(timer);

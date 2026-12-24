@@ -1,5 +1,5 @@
 // Stream sources, songs that don't play, play reports and the radio.
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { RadioBatch } from "./api/index.ts";
 import { openPlayer, START, type Page } from "./testing/page.ts";
@@ -66,7 +66,7 @@ const source = (page: Page) => (page.blobs.has(page.audio.src) ? "copy" : page.a
 
 test("the next song is fetched completely while the current one plays, and starts from that copy", async (t) => {
   const page = await openPlayer(t);
-  page.player.playTracks(tracks(1, 2, 3));
+  page.player.playTracks(tracks(1, 2, 3, 4, 5));
   await page.settle();
   await buffered(page);
   await buffered(page);
@@ -80,15 +80,194 @@ test("the next song is fetched completely while the current one plays, and start
   assert.equal(page.blobs.get(page.audio.src)!.size, 1000);
   assert.equal(page.player.playing, true);
   const first = page.audio.src;
-  // A copy needs no bandwidth: the one after it is fetched at once.
+  // A copy needs no bandwidth: the list is filled up at once.
+  assert.equal(stream(page, 5).length, 0);
   await page.listen(1);
-  assert.equal(stream(page, 3).length, 1);
+  assert.equal(stream(page, 5).length, 1);
   assert.ok(page.blobs.has(first), "still in use");
   page.player.next();
   await page.settle();
   assert.equal(source(page), "copy");
   assert.ok(!page.blobs.has(first));
+  assert.equal(page.blobs.size, 3);
+});
+
+/** Streams of a song that the test sends itself, one for every request. */
+function held(page: Page, id: number) {
+  const made: ReturnType<typeof slowStream>[] = [];
+  page.server.on(`GET /api/tracks/${id}/stream`, () => {
+    const slow = slowStream();
+    made.push(slow);
+    return slow.response;
+  });
+  return made;
+}
+
+async function finishStream(page: Page, slow: ReturnType<typeof slowStream>) {
+  slow.end();
+  await page.settle();
+}
+
+const asked = (page: Page, ...ids: number[]) => ids.map((id) => stream(page, id).length);
+
+async function playing(t: TestContext, ...ids: number[]) {
+  const page = await openPlayer(t);
+  page.player.playTracks(tracks(...ids));
+  await page.settle();
+  return page;
+}
+
+test("the next three songs are fetched one after another, the fourth only when a song started", async (t) => {
+  const page = await playing(t, 1, 2, 3, 4, 5, 6);
+  const two = held(page, 2);
+  const three = held(page, 3);
+  const four = held(page, 4);
+  await buffered(page);
+  assert.deepEqual(asked(page, 2, 3, 4), [1, 0, 0]);
+  await finishStream(page, two[0]);
+  assert.deepEqual(asked(page, 2, 3, 4), [1, 1, 0], "without waiting for the player");
+  await finishStream(page, three[0]);
+  await finishStream(page, four[0]);
+  await buffered(page);
+  assert.deepEqual(asked(page, 2, 3, 4, 5), [1, 1, 1, 0]);
+  assert.equal(page.blobs.size, 3);
+  page.player.next();
+  await page.settle();
+  await page.listen(1);
+  assert.deepEqual(asked(page, 5, 6), [1, 0]);
+});
+
+test("skipping twice plays copies and fills up again", async (t) => {
+  const page = await playing(t, 1, 2, 3, 4, 5, 6);
+  await buffered(page);
+  page.player.next();
+  assert.equal(source(page), "copy");
+  page.player.next();
+  assert.equal(source(page), "copy");
+  await page.settle();
+  await page.listen(1);
+  assert.deepEqual(asked(page, 2, 3, 4, 5, 6), [1, 1, 1, 1, 1]);
+  assert.equal(page.blobs.size, 4, "the current song and three more");
+  page.player.signOut();
+  assert.equal(page.blobs.size, 0);
+});
+
+test("skipping to a ready copy keeps the download of the song after it", async (t) => {
+  const page = await playing(t, 1, 2, 3, 4);
+  const three = held(page, 3);
+  await buffered(page);
+  page.player.next();
+  await page.settle();
+  await page.listen(1);
+  assert.equal(source(page), "copy");
+  assert.equal(stream(page, 3)[0].signal!.aborted, false);
+  await finishStream(page, three[0]);
+  assert.deepEqual(asked(page, 3, 4), [1, 1]);
+  assert.equal(page.blobs.size, 3);
+});
+
+test("a song that is streamed stops the unfinished download and keeps the complete ones", async (t) => {
+  const page = await playing(t, 1, 2, 3, 4);
+  held(page, 3);
+  await buffered(page);
+  page.player.playAt(2);
+  await page.settle();
+  assert.equal(page.audio.src, "/api/tracks/3/stream");
+  assert.equal(stream(page, 3)[0].signal!.aborted, true);
   assert.equal(page.blobs.size, 1);
+  await page.advance(20_000);
+  assert.deepEqual(asked(page, 3, 4), [1, 0]);
+  await buffered(page);
+  assert.deepEqual(asked(page, 4), [1]);
+  assert.equal(page.blobs.size, 1, "what is no longer to come is gone");
+});
+
+test("reordering keeps the copies still wanted and fetches the nearest missing song first", async (t) => {
+  const page = await playing(t, 1, 2, 3, 4);
+  await buffered(page);
+  page.player.move(3, 1);
+  await buffered(page);
+  page.player.toggleShuffle();
+  await buffered(page);
+  assert.deepEqual(asked(page, 2, 3, 4), [1, 1, 1]);
+  assert.equal(page.blobs.size, 3);
+
+  const six = held(page, 6);
+  const seven = held(page, 7);
+  page.player.playTracks(tracks(5, 8, 6));
+  await page.settle();
+  await buffered(page);
+  page.player.playNext(tracks(7));
+  await buffered(page);
+  assert.equal(stream(page, 6)[0].signal!.aborted, true);
+  assert.deepEqual(asked(page, 7, 6), [1, 1]);
+  await finishStream(page, seven[0]);
+  assert.deepEqual(asked(page, 7, 6, 8), [1, 2, 1]);
+  await finishStream(page, six[1]);
+  assert.equal(page.blobs.size, 3);
+});
+
+test("copies stay within the memory limit, without asking again and again", async (t) => {
+  const page = await playing(t, 1, 2, 3, 4, 5, 6);
+  for (let id = 2; id <= 6; id++) {
+    page.server.on(`GET /api/tracks/${id}/stream`, () => new Response("song", { headers: { "Content-Length": String(90 * 1024 * 1024) } }));
+  }
+  await buffered(page);
+  await page.advance(20_000);
+  await buffered(page);
+  await buffered(page);
+  assert.deepEqual(asked(page, 2, 3, 4, 5), [1, 1, 1, 0]);
+  assert.equal(page.blobs.size, 2);
+  page.player.next();
+  await page.settle();
+  await page.listen(1);
+  await page.listen(1);
+  assert.deepEqual(asked(page, 4, 5), [2, 1], "there is room for one more now");
+  assert.equal(page.blobs.size, 3, "the current song doesn't count");
+});
+
+test("a song that can't be had doesn't block the ones after it", async (t) => {
+  const page = await playing(t, 1, 2, 3, 4);
+  page.server.on("GET /api/tracks/2/stream", () => new Failure(500));
+  const three = held(page, 3);
+  await buffered(page);
+  three[0].break();
+  await page.settle();
+  assert.deepEqual(asked(page, 2, 3, 4), [1, 1, 1]);
+  await page.advance(15_000);
+  await buffered(page);
+  assert.deepEqual(asked(page, 2, 3, 4), [1, 2, 1]);
+});
+
+test("a retry waits for the download under way and then goes first", async (t) => {
+  const page = await playing(t, 1, 2, 3, 4);
+  const two = held(page, 2);
+  const three = held(page, 3);
+  await buffered(page);
+  two[0].break();
+  await page.advance(15_000);
+  await buffered(page);
+  assert.equal(stream(page, 3)[0].signal!.aborted, false);
+  assert.deepEqual(asked(page, 2, 3, 4), [1, 1, 0]);
+  await finishStream(page, three[0]);
+  assert.deepEqual(asked(page, 2, 4), [2, 0]);
+});
+
+test("a song queued twice is fetched once", async (t) => {
+  const page = await playing(t, 1, 2, 2, 3);
+  await buffered(page);
+  assert.deepEqual(asked(page, 2, 3), [1, 1]);
+  assert.equal(page.blobs.size, 2);
+  page.player.next();
+  await page.settle();
+  const copy = page.audio.src;
+  await page.listen(1);
+  page.player.next();
+  assert.equal(page.audio.src, copy);
+  assert.ok(page.blobs.has(copy));
+  assert.deepEqual(asked(page, 2), [1]);
+  page.player.signOut();
+  assert.equal(page.blobs.size, 0);
 });
 
 test("nothing is fetched before the current song is far enough ahead", async (t) => {
@@ -172,8 +351,7 @@ test("the download holds while the current song runs dry", async (t) => {
 
 test("a changed queue, shuffle or quality switches the download", async (t) => {
   const page = await openPlayer(t);
-  const slow = slowStream();
-  page.server.on("GET /api/tracks/2/stream", () => slow.response);
+  page.server.on("GET /api/tracks/2/stream", () => slowStream().response);
   page.player.playTracks(tracks(1, 2));
   await page.settle();
   await buffered(page);
@@ -192,10 +370,11 @@ test("a changed queue, shuffle or quality switches the download", async (t) => {
   await buffered(page);
   const next = page.player.queue[1].id;
   assert.equal(stream(page, next).length, 1);
+  assert.equal(page.blobs.size, 3);
   page.player.next();
   await page.settle();
   assert.equal(source(page), "copy");
-  assert.equal(page.blobs.size, 1);
+  assert.equal(page.blobs.size, 3);
 });
 
 test("skipping while the download is unfinished aborts it and streams normally", async (t) => {

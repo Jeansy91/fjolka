@@ -83,7 +83,7 @@ class Harness : ExternalResource() {
         Fjolka.clock = { time }
         Fjolka.http(context).cookies = CookieSource { "fjolka_session=secret" }
         Fjolka.playerFactory = { c, http ->
-            TestExoPlayerBuilder(c).setClock(FakeClock(true)).setMediaSourceFactory(PlayerFactory.mediaSources(http)).setLoadControl(PlayerFactory.farAhead()).build()
+            TestExoPlayerBuilder(c).setClock(FakeClock(true)).setMediaSourceFactory(PlayerFactory.mediaSources(http)).setLoadControl(PlayerFactory.farAhead(c)).build()
         }
     }
 

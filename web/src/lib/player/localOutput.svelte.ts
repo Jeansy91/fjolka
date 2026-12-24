@@ -1,12 +1,14 @@
 // This device's own <audio> element: the stream it plays, where a transcode
-// begins, seeking in it, the next song fetched ahead, the device's volume and
+// begins, seeking in it, the next songs fetched ahead, the device's volume and
 // AirPlay.
 import type { Track } from "../api";
 import { streaming } from "../stream.svelte";
 import type { DeviceOutput, SoundEvents } from "./output";
 import { Preloader } from "./preloader";
 
-// This much of the song that plays must be there for the next one to be fetched.
+// So many songs after the current one are fetched ahead.
+const PRELOAD_SONGS = 3;
+// This much of the song that plays must be there for the next ones to be fetched.
 // What is on its way when the download is held still arrives and slows the
 // current song down, so there has to be some reserve.
 const AHEAD_SECONDS = 15;
@@ -25,8 +27,8 @@ export interface LocalEvents extends SoundEvents {
   generation(): number;
   /** The browser didn't start the song; `name` is the error's. */
   refused(name: string | undefined): void;
-  /** The song after the current one. */
-  upcoming(): Track | undefined;
+  /** Up to `count` songs that come after the current one. */
+  upcoming(count: number): Track[];
 }
 
 export class LocalOutput implements DeviceOutput {
@@ -115,12 +117,12 @@ export class LocalOutput implements DeviceOutput {
     this.events.restart(this.offset + this.audio.currentTime, !this.audio.paused);
   }
 
-  // Fetch the next song while this one plays.
+  // Fetch the next songs while this one plays.
   private preload() {
     const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
     if (this.audio.paused || this.airplayActive || saveData) return;
-    const next = this.events.upcoming();
-    this.preloader.want(next ? streaming.source(next).url : null, () => this.calm());
+    const urls = this.events.upcoming(PRELOAD_SONGS).map((track) => streaming.source(track).url);
+    this.preloader.want(urls, () => this.calm());
   }
 
   // Whether the song that plays can spare the bandwidth.
