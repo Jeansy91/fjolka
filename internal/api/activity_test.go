@@ -13,6 +13,79 @@ import (
 	"github.com/jeansy91/fjolka/internal/library"
 )
 
+func TestDislikes(t *testing.T) {
+	srv, _ := setup(t)
+	loginAdmin(t, srv)
+	admin := client
+
+	var albums library.Page[library.Album]
+	getJSON(t, srv.URL+"/api/albums?limit=2", &albums)
+	var a1, a2 library.AlbumDetail
+	getJSON(t, fmt.Sprintf("%s/api/albums/%d", srv.URL, albums.Items[0].ID), &a1)
+	getJSON(t, fmt.Sprintf("%s/api/albums/%d", srv.URL, albums.Items[1].ID), &a2)
+	t1, t2 := a1.Tracks[0], a2.Tracks[0]
+	put := func(kind string, id int64, want int) {
+		t.Helper()
+		if res := send(t, admin, "PUT", fmt.Sprintf("%s/api/%s/%d", srv.URL, kind, id), nil); res.StatusCode != want {
+			t.Fatalf("put %s %d: %d", kind, id, res.StatusCode)
+		}
+	}
+	list := func(c *http.Client, path string) library.Page[library.Track] {
+		t.Helper()
+		var p library.Page[library.Track]
+		if err := json.NewDecoder(send(t, c, "GET", srv.URL+path, nil).Body).Decode(&p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	// Disliking removes the like, liking removes the dislike.
+	put("likes", t1.ID, http.StatusNoContent)
+	put("dislikes", t1.ID, http.StatusNoContent)
+	put("dislikes", t1.ID, http.StatusNoContent) // idempotent
+	put("dislikes", 999999, http.StatusNotFound)
+	getJSON(t, fmt.Sprintf("%s/api/albums/%d", srv.URL, a1.ID), &a1)
+	if a1.Tracks[0].Liked || !a1.Tracks[0].Disliked {
+		t.Fatalf("after dislike: %+v", a1.Tracks[0])
+	}
+	if n := len(list(admin, "/api/likes").Items); n != 0 {
+		t.Fatalf("likes = %d", n)
+	}
+	put("likes", t1.ID, http.StatusNoContent)
+	if p := list(admin, "/api/likes"); len(p.Items) != 1 || !p.Items[0].Liked || p.Items[0].Disliked {
+		t.Fatalf("after like: %+v", p)
+	}
+	if n := len(list(admin, "/api/dislikes").Items); n != 0 {
+		t.Fatalf("dislikes = %d", n)
+	}
+
+	// Paging, newest first, as for likes.
+	put("dislikes", t1.ID, http.StatusNoContent)
+	put("dislikes", t2.ID, http.StatusNoContent)
+	p := list(admin, "/api/dislikes?limit=1")
+	if len(p.Items) != 1 || p.Items[0].ID != t2.ID || !p.Items[0].Disliked || p.Next == "" {
+		t.Fatalf("page 1 = %+v", p)
+	}
+	if p = list(admin, "/api/dislikes?limit=1&cursor="+p.Next); len(p.Items) != 1 || p.Items[0].ID != t1.ID || p.Next != "" {
+		t.Fatalf("page 2 = %+v", p)
+	}
+
+	// Dislikes are per user.
+	send(t, admin, "POST", srv.URL+"/api/users", map[string]string{"username": "anna", "password": "anna-password"})
+	anna := newClient(t)
+	send(t, anna, "POST", srv.URL+"/api/auth/login", map[string]string{"username": "anna", "password": "anna-password"})
+	if n := len(list(anna, "/api/dislikes").Items); n != 0 {
+		t.Fatalf("anna dislikes = %d", n)
+	}
+
+	if res := send(t, admin, "DELETE", fmt.Sprintf("%s/api/dislikes/%d", srv.URL, t2.ID), nil); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("undislike: %d", res.StatusCode)
+	}
+	if n := len(list(admin, "/api/dislikes").Items); n != 1 {
+		t.Fatalf("after undislike = %d", n)
+	}
+}
+
 func TestPlaysAndLikes(t *testing.T) {
 	srv, _ := setup(t)
 	loginAdmin(t, srv)

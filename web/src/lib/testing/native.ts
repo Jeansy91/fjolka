@@ -31,6 +31,8 @@ export class FakeNativeApp {
   /** What it says about itself; null: an older app that doesn't. */
   about: Record<string, unknown> | null = { version: "0.3.0", autoUpdate: true, allowed: true, status: "current" };
 
+  /** False: an older app that ignores what the page rated. */
+  rates = true;
   /** What the page looks like to it. */
   root = { dataset: { mode: "dark" } as Record<string, string>, lang: "en" };
   background = "rgb(16, 32, 48)";
@@ -101,6 +103,9 @@ export class FakeNativeApp {
     }
     if (m.type === "car") this.carAutoplay = m.autoplay;
     if (m.type === "sync") return this.emit(true);
+    if (m.type === "rated" && this.rates && this.queue) {
+      this.queue.tracks = this.queue.tracks.map((t) => (t.id === m.id ? { ...t, liked: m.liked, disliked: m.disliked } : t));
+    }
     if (m.seq === undefined) return;
     this.ack = m.seq;
     if (m.type === "queue") {

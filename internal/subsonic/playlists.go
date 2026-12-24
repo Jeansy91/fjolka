@@ -274,7 +274,8 @@ func (s *Server) getPlaylist(c *call) error {
 		}
 		ids, err := s.ids(c.ctx(), `
 			SELECT mt.track_id FROM mix_tracks mt JOIN mixes m ON m.id = mt.mix_id
-			 WHERE mt.mix_id = $1 AND m.user_id = $2 ORDER BY mt.pos`, id, c.user.ID)
+			 WHERE mt.mix_id = $1 AND m.user_id = $2 AND `+library.NotDisliked("$2", "mt.track_id")+`
+			 ORDER BY mt.pos`, id, c.user.ID)
 		if err != nil {
 			return err
 		}

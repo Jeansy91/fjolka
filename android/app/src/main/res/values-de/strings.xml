@@ -30,6 +30,8 @@
     <string name="radios_fresh">Neu für dich</string>
     <string name="like">Gefällt mir</string>
     <string name="unlike">Gefällt mir nicht mehr</string>
+    <string name="dislike">Gefällt mir nicht</string>
+    <string name="undislike">Doch wieder vorschlagen</string>
     <string name="start_radio">Radio starten</string>
     <string name="car_sign_in">Melde dich in der Fjolka-App auf deinem Handy an</string>
     <string name="car_offline">Der Fjolka-Server ist nicht erreichbar</string>

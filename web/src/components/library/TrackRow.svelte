@@ -2,13 +2,17 @@
   import type { Track } from "../../lib/api";
   import { duration } from "../../lib/format";
   import { player } from "../../lib/player.svelte";
+  import { likes } from "../../lib/likes.svelte";
   import { prefs } from "../../lib/prefs.svelte";
   import Cover from "./Cover.svelte";
+  import DislikeButton from "./DislikeButton.svelte";
   import LosslessTag from "./LosslessTag.svelte";
   import LikeButton from "./LikeButton.svelte";
   import TrackMenu from "./TrackMenu.svelte";
 
   // A song in a list: cover, title, artist · album, length and like button.
+  // `dislike` adds the thumbs down: "generated" for mixes and themes (not on
+  // phones, where the menu has it; a disliked row is muted), "always" else.
   let {
     track,
     onplay,
@@ -16,11 +20,20 @@
     reason,
     onremove,
     number,
-  }: { track: Track; onplay: () => void; meta?: string; reason?: string; onremove?: () => void; number?: number } = $props();
+    dislike,
+  }: {
+    track: Track;
+    onplay: () => void;
+    meta?: string;
+    reason?: string;
+    onremove?: () => void;
+    number?: number;
+    dislike?: "generated" | "always";
+  } = $props();
   const current = $derived(player.current?.id === track.id);
 </script>
 
-<li class="row">
+<li class="row" class:muted-row={dislike === "generated" && likes.isDisliked(track)}>
   <button type="button" class="track" class:current onclick={onplay}>
     {#if number !== undefined}<span class="no num muted small">{number}</span>{/if}
     <Cover albumId={track.album.id} hasCover={track.hasCover} rev={track.coverRev} size="44px" radius="10px" />
@@ -38,7 +51,11 @@
       <span class="muted small num length">{duration(track.durationMs)}</span>
     </span>
   </button>
-  <LikeButton {track} />
+  <!-- On the disliked page a phone has room for the thumb only. -->
+  <span class="rate" class:wide-only={dislike === "always"}><LikeButton {track} /></span>
+  {#if dislike}
+    <span class="rate" class:wide-only={dislike === "generated"}><DislikeButton {track} /></span>
+  {/if}
   <TrackMenu tracks={[track]} label={track.title} {onremove} />
 </li>
 
@@ -62,6 +79,13 @@
     border-radius: 14px;
     background: transparent;
     text-align: left;
+  }
+  .rate {
+    display: contents;
+  }
+  /* Dropped from mixes and radios; gone with the next load. */
+  .muted-row .track {
+    opacity: 0.45;
   }
   .track:hover {
     background: var(--fj-bg);
@@ -123,7 +147,8 @@
   }
   @media (max-width: 720px) {
     .meta,
-    .no {
+    .no,
+    .wide-only {
       display: none;
     }
     /* The lines match those of title and artist. */

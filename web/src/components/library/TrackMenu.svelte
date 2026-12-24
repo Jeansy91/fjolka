@@ -5,7 +5,9 @@
   import { m } from "../../lib/paraglide/messages.js";
   import type { Playlist, Track } from "../../lib/api";
   import { anchorSpot } from "../../lib/anchor";
+  import { likes } from "../../lib/likes.svelte";
   import { player } from "../../lib/player.svelte";
+  import { toggleDislike } from "../../lib/ratings";
   import { toast } from "../../lib/toast.svelte";
   import AddToPlaylistDialog from "../playlists/AddToPlaylistDialog.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -146,6 +148,11 @@
     );
   }
 
+  function dislike() {
+    hide(true);
+    void toggleDislike(tracks[0]);
+  }
+
   async function startRadio() {
     open = false;
     try {
@@ -181,6 +188,9 @@
       <button role="menuitem" type="button" onclick={addToPlaylist}><Icon name="plus" />{m.add_to_playlist()}</button>
       {#if tracks.length === 1}
         <button role="menuitem" type="button" onclick={startRadio}><Icon name="radio" />{m.radio_song_start()}</button>
+        <button role="menuitem" type="button" onclick={dislike}>
+          <Icon name="thumbdown" solid={likes.isDisliked(tracks[0])} />{likes.isDisliked(tracks[0]) ? m.undislike() : m.dislike()}
+        </button>
       {/if}
       {#if onremove}
         <button role="menuitem" type="button" onclick={remove}><Icon name="close" />{m.playlist_remove()}</button>

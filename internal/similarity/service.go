@@ -50,7 +50,7 @@ const (
 	// maxTracksPerRun caps the Last.fm track lookups of one run.
 	maxTracksPerRun = 200
 	// minPlays is how often someone must have played a track (without
-	// skipping) for Last.fm to be asked about it. Liked tracks count too.
+	// skipping) for Last.fm to be asked about it. Liked and disliked tracks count too.
 	minPlays = 3
 
 	lastfmKeySetting = "lastfm_api_key"

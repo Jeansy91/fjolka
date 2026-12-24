@@ -42,6 +42,8 @@ sealed interface PageMessage {
         enum class Action { ALLOW, CHECK, INSTALL }
     }
     data object Sync : PageMessage
+    /** The page has liked or disliked a song, or taken that back. */
+    data class Rated(val id: Long, val liked: Boolean, val disliked: Boolean) : PageMessage
     data class Theme(val background: String, val dark: Boolean) : PageMessage
 
     companion object {
@@ -81,6 +83,8 @@ sealed interface PageMessage {
                 "app" -> App(json.getBoolean("autoUpdate"))
                 "update" -> Update.Action.entries.firstOrNull { it.name.lowercase() == json.getString("action") }?.let(::Update)
                 "sync" -> Sync
+                "rated" -> Rated(json.getLong("id"), json.getBoolean("liked"), json.getBoolean("disliked"))
+                    .takeIf { it.id > 0 && !(it.liked && it.disliked) }
                 "theme" -> {
                     val color = json.getString("background")
                     if (Regex("#[0-9a-fA-F]{6}").matches(color)) Theme(color, json.getBoolean("dark")) else null

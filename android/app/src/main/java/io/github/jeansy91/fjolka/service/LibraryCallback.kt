@@ -44,7 +44,7 @@ class LibraryCallback(
     override fun onConnect(session: MediaSession, info: ControllerInfo): MediaSession.ConnectionResult {
         if (session.isAutoCompanionController(info)) main.post(onCar)
         val builder = MediaSession.ConnectionResult.AcceptedResultBuilder(session, info)
-        // Like and radio change data: not for controllers the system doesn't trust.
+        // Ratings and radio change data: not for controllers the system doesn't trust.
         if (!info.isTrusted && !session.isAutoCompanionController(info) && !session.isAutomotiveController(info)) {
             return builder.build()
         }
@@ -52,7 +52,7 @@ class LibraryCallback(
         // by default Media3 would silently drop its play and pause then.
         return builder
             .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
-            .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(LIKE).add(SHUFFLE).add(RADIO).build())
+            .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(LIKE).add(DISLIKE).add(SHUFFLE).add(RADIO).build())
             .build()
     }
 
@@ -64,6 +64,7 @@ class LibraryCallback(
     ): ListenableFuture<SessionResult> {
         when (command.customAction) {
             LIKE.customAction -> controller.toggleLike()
+            DISLIKE.customAction -> controller.toggleDislike()
             SHUFFLE.customAction -> controller.toggleShuffle()
             RADIO.customAction -> controller.startRadioOfCurrent()
             else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
@@ -244,6 +245,7 @@ class LibraryCallback(
 
     companion object {
         val LIKE = SessionCommand("io.github.jeansy91.fjolka.LIKE", Bundle.EMPTY)
+        val DISLIKE = SessionCommand("io.github.jeansy91.fjolka.DISLIKE", Bundle.EMPTY)
         val SHUFFLE = SessionCommand("io.github.jeansy91.fjolka.SHUFFLE", Bundle.EMPTY)
         val RADIO = SessionCommand("io.github.jeansy91.fjolka.RADIO", Bundle.EMPTY)
         const val MAX_ROWS = 500

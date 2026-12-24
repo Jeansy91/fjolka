@@ -316,7 +316,8 @@ func (e *Engine) genreCandidates(ctx context.Context, userID int64, v *vocab) ([
 
 // genreListening returns how much the person listens to each genre: by genre
 // tag (lower case, of the track, else of the album) and by artist genre name.
-// Plays count with the decay of the taste profile, likes weigh 1.5 each.
+// Plays count with the decay of the taste profile, likes weigh 1.5 each and
+// dislikes take the same off; what is left with nothing is left out.
 func (e *Engine) genreListening(ctx context.Context, userID int64) (local, artist map[string]float64, err error) {
 	const weights = `
 		SELECT t.id AS track_id, t.artist_id, power(0.5, extract(epoch FROM $2::timestamptz - p.started_at) / 86400.0 / $3::float8) AS w
@@ -324,13 +325,16 @@ func (e *Engine) genreListening(ctx context.Context, userID int64) (local, artis
 		 WHERE p.user_id = $1 AND NOT p.skipped AND p.started_at > $2::timestamptz - make_interval(days => $4::int)
 		UNION ALL
 		SELECT t.id, t.artist_id, $5::float8
-		  FROM likes l JOIN tracks t ON t.id = l.track_id WHERE l.user_id = $1`
+		  FROM likes l JOIN tracks t ON t.id = l.track_id WHERE l.user_id = $1
+		UNION ALL
+		SELECT t.id, t.artist_id, -$5::float8
+		  FROM dislikes d JOIN tracks t ON t.id = d.track_id WHERE d.user_id = $1`
 	args := []any{userID, e.now(), tasteHalfLife, tasteWindowDays, likeWeight}
 	local, artist = map[string]float64{}, map[string]float64{}
 	rows, err := e.pool.Query(ctx, `
 		SELECT lower(coalesce(nullif(t.genre, ''), al.genre)), sum(x.w)::float8
 		  FROM (`+weights+`) x JOIN tracks t ON t.id = x.track_id JOIN albums al ON al.id = t.album_id
-		 WHERE coalesce(nullif(t.genre, ''), al.genre) IS NOT NULL GROUP BY 1`, args...)
+		 WHERE coalesce(nullif(t.genre, ''), al.genre) IS NOT NULL GROUP BY 1 HAVING sum(x.w) > 0`, args...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -349,7 +353,7 @@ func (e *Engine) genreListening(ctx context.Context, userID int64) (local, artis
 	}
 	rows, err = e.pool.Query(ctx, `
 		SELECT g.name, sum(l.w * g.weight)::float8
-		  FROM (SELECT artist_id, sum(w) AS w FROM (`+weights+`) x GROUP BY artist_id) l
+		  FROM (SELECT artist_id, sum(w) AS w FROM (`+weights+`) x GROUP BY artist_id HAVING sum(w) > 0) l
 		  JOIN (SELECT artist_id, name, max(weight) AS weight FROM artist_genres WHERE weight >= 0.5 GROUP BY artist_id, name) g
 		    ON g.artist_id = l.artist_id
 		 GROUP BY g.name`, args...)

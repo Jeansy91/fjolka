@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"sort"
@@ -364,8 +365,9 @@ func (e *Engine) generate(ctx context.Context, userID int64, rng int, prev map[i
 }
 
 // taste returns the artists the person cares about: plays of the last 120
-// days (not skipped, half the weight every 40 days) and likes. At most 60,
-// strongest first; "Various Artists" and unknown artists don't count.
+// days (not skipped, half the weight every 40 days) and likes, minus dislikes
+// (a dislike takes off what a like adds, with the same cap); artists left with
+// nothing are no taste. At most 60, strongest first; "Various Artists" and unknown artists don't count.
 func (e *Engine) taste(ctx context.Context, userID int64) ([]tasteArtist, error) {
 	rows, err := e.pool.Query(ctx, `
 		SELECT x.artist_id, ar.name, x.w FROM (
@@ -376,8 +378,12 @@ func (e *Engine) taste(ctx context.Context, userID int64) ([]tasteArtist, error)
 		    UNION ALL
 		    SELECT t.artist_id, least(count(*) * $6::float8, $7::float8)
 		      FROM likes l JOIN tracks t ON t.id = l.track_id
-		     WHERE l.user_id = $1 GROUP BY t.artist_id) y
-		  GROUP BY artist_id) x
+		     WHERE l.user_id = $1 GROUP BY t.artist_id
+		    UNION ALL
+		    SELECT t.artist_id, -least(count(*) * $6::float8, $7::float8)
+		      FROM dislikes d JOIN tracks t ON t.id = d.track_id
+		     WHERE d.user_id = $1 GROUP BY t.artist_id) y
+		  GROUP BY artist_id HAVING sum(w) > 0) x
 		JOIN artists ar ON ar.id = x.artist_id
 		ORDER BY x.w DESC, x.artist_id
 		LIMIT $2`, userID, maxTasteArtists*2, e.now(), tasteHalfLife, tasteWindowDays, likeWeight, likeWeightCap)
@@ -609,6 +615,12 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 	size, share := mixSize, discoveryShare[rng]
 	var guaranteed []*cand
 	if discovery {
+		// An artist the person dislikes is not one to discover.
+		for id, c := range cands {
+			if sc.dis.artists[c.artistID] > 0 {
+				delete(cands, id)
+			}
+		}
 		size, share = discoveryMixSize, 1
 		guaranteed = freshSample(cands)
 		size -= len(guaranteed)
@@ -733,7 +745,7 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 // familiarKey ranks the tracks the person knows: liked and often played
 // first; recently played or skipped ones sink.
 func familiarKey(c *cand, jitter float64) float64 {
-	k := 0.15 * jitter
+	k := 0.15*jitter - c.penalty
 	if c.liked {
 		k += 0.5
 	}
@@ -855,14 +867,16 @@ func clusterReason(c *cand, sc *seedCtx, rng int, n lookups) Reason {
 // sample of the others), tracks of similar library artists, neighbours of the
 // most played songs in track_similarity and, with a thin graph, genre.
 func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCtx) (map[int64]*cand, error) {
-	g := &gatherer{cands: map[int64]*cand{}, excl: sc.exclude}
-	if g.excl == nil {
-		g.excl = map[int64]bool{}
+	if sc.dis == nil {
+		var err error
+		if sc.dis, err = e.loadDislikes(ctx, userID); err != nil {
+			return nil, err
+		}
 	}
-	excludeIDs := sc.excludeIDs
-	if excludeIDs == nil {
-		excludeIDs = []int64{}
-	}
+	g := &gatherer{cands: map[int64]*cand{}, excl: map[int64]bool{}}
+	maps.Copy(g.excl, sc.exclude)
+	maps.Copy(g.excl, sc.dis.tracks)
+	excludeIDs := append(append([]int64{}, sc.excludeIDs...), sc.dis.ids...)
 	memberIDs := make([]int64, len(sc.members))
 	isMember := map[int64]bool{}
 	maxW := sc.members[0].weight
@@ -975,7 +989,7 @@ func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCt
 		}
 		kept := list[:0]
 		for _, x := range list {
-			if never[x.id] {
+			if never[x.id] && sc.dis.artists[x.id] == 0 {
 				kept = append(kept, x)
 			}
 		}
@@ -1051,8 +1065,9 @@ func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCt
 func (e *Engine) listMixes(ctx context.Context, userID int64) ([]Mix, error) {
 	rows, err := e.pool.Query(ctx, `
 		SELECT m.id, m.kind, m.position, m.artist_ids, m.genre, m.album_ids, m.range_used, m.created_at,
-		       (SELECT count(*) FROM mix_tracks mt WHERE mt.mix_id = m.id)::int,
-		       coalesce((SELECT sum(t.duration_ms) FROM mix_tracks mt JOIN tracks t ON t.id = mt.track_id WHERE mt.mix_id = m.id), 0)::bigint
+		       (SELECT count(*) FROM mix_tracks mt WHERE mt.mix_id = m.id AND `+library.NotDisliked("$1", "mt.track_id")+`)::int,
+		       coalesce((SELECT sum(t.duration_ms) FROM mix_tracks mt JOIN tracks t ON t.id = mt.track_id
+		                  WHERE mt.mix_id = m.id AND `+library.NotDisliked("$1", "mt.track_id")+`), 0)::bigint
 		  FROM mixes m WHERE m.user_id = $1
 		 ORDER BY (m.kind = 'discovery'), m.position, m.id`, userID)
 	if err != nil {
@@ -1154,7 +1169,8 @@ func (e *Engine) Mix(ctx context.Context, userID, id int64) (MixDetail, error) {
 	if !found {
 		return MixDetail{}, library.ErrNotFound
 	}
-	rows, err := e.pool.Query(ctx, `SELECT track_id, reason FROM mix_tracks WHERE mix_id = $1 ORDER BY pos`, id)
+	rows, err := e.pool.Query(ctx, `SELECT mt.track_id, mt.reason FROM mix_tracks mt
+		 WHERE mt.mix_id = $1 AND `+library.NotDisliked("$2", "mt.track_id")+` ORDER BY mt.pos`, id, userID)
 	if err != nil {
 		return MixDetail{}, err
 	}

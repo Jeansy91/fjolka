@@ -256,8 +256,9 @@ type queryer interface {
 func (e *Engine) themeRows(ctx context.Context, q queryer, userID int64, kind string, id int64) ([]themeRow, error) {
 	rows, err := q.Query(ctx, `
 		SELECT p.id, p.kind, p.name, p.query, coalesce(p.theme_key, ''), p.terms, p.album_ids, p.range_used, p.position, p.created_at, p.refreshed_at,
-		       (SELECT count(*) FROM theme_tracks tt WHERE tt.theme_id = p.id)::int,
-		       coalesce((SELECT sum(t.duration_ms) FROM theme_tracks tt JOIN tracks t ON t.id = tt.track_id WHERE tt.theme_id = p.id), 0)::bigint
+		       (SELECT count(*) FROM theme_tracks tt WHERE tt.theme_id = p.id AND `+library.NotDisliked("$1", "tt.track_id")+`)::int,
+		       coalesce((SELECT sum(t.duration_ms) FROM theme_tracks tt JOIN tracks t ON t.id = tt.track_id
+		                  WHERE tt.theme_id = p.id AND `+library.NotDisliked("$1", "tt.track_id")+`), 0)::bigint
 		  FROM theme_playlists p
 		 WHERE p.user_id = $1 AND ($2 = '' OR p.kind = $2) AND ($3 = 0 OR p.id = $3)
 		 ORDER BY (p.kind = 'custom'), CASE WHEN p.kind = 'custom' THEN -p.id ELSE p.position END, p.id`, userID, kind, id)
@@ -310,7 +311,8 @@ func (e *Engine) themeDetail(ctx context.Context, userID, id int64, lang string)
 		return ThemeDetail{}, library.ErrNotFound
 	}
 	d := ThemeDetail{Theme: list[0]}
-	rows, err := e.pool.Query(ctx, `SELECT track_id, reason FROM theme_tracks WHERE theme_id = $1 ORDER BY pos`, id)
+	rows, err := e.pool.Query(ctx, `SELECT tt.track_id, tt.reason FROM theme_tracks tt
+		 WHERE tt.theme_id = $1 AND `+library.NotDisliked("$2", "tt.track_id")+` ORDER BY tt.pos`, id, userID)
 	if err != nil {
 		return ThemeDetail{}, err
 	}
@@ -362,7 +364,8 @@ func (e *Engine) ThemeSnapshot(ctx context.Context, userID, id int64, lang strin
 	if len(list) == 0 {
 		return "", nil, library.ErrNotFound
 	}
-	rows, err := e.pool.Query(ctx, `SELECT track_id FROM theme_tracks WHERE theme_id = $1 ORDER BY pos`, id)
+	rows, err := e.pool.Query(ctx, `SELECT tt.track_id FROM theme_tracks tt
+		 WHERE tt.theme_id = $1 AND `+library.NotDisliked("$2", "tt.track_id")+` ORDER BY tt.pos`, id, userID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -682,11 +685,15 @@ func (e *Engine) buildTheme(ctx context.Context, userID int64, th theme, gm *gen
 	if !gm.selective(th) {
 		return nil, nil
 	}
-	known, err := e.themeCandidates(ctx, userID, th, gm, true, themeKnownRows)
+	dis, err := e.loadDislikes(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	disc, err := e.themeCandidates(ctx, userID, th, gm, false, themeDiscRows)
+	known, err := e.themeCandidates(ctx, userID, th, gm, dis, true, themeKnownRows)
+	if err != nil {
+		return nil, err
+	}
+	disc, err := e.themeCandidates(ctx, userID, th, gm, dis, false, themeDiscRows)
 	if err != nil {
 		return nil, err
 	}
@@ -837,7 +844,7 @@ func themeKnownKey(c *tcand, jitter float64, now time.Time) float64 {
 	}
 	aff += 0.3 * (1 - math.Exp(-float64(c.plays)/trackPlayHalf))
 	aff += 0.2 * (1 - math.Exp(-(float64(c.artistPlays)/artistPlayHalf + float64(c.artistLikes)/2)))
-	return 0.6*aff + 0.25*c.theme + 0.1*c.bonus + 0.15*jitter - themeCommon(c, now)
+	return 0.6*aff + 0.25*c.theme + 0.1*c.bonus + 0.15*jitter - themeCommon(c, now) - c.penalty
 }
 
 // themeDiscoveryKey ranks the tracks the person never played: how well they
@@ -845,10 +852,10 @@ func themeKnownKey(c *tcand, jitter float64, now time.Time) float64 {
 // theme, and, depending on the range, whether the artist is a known one (low
 // ranges) or a new one (high ranges).
 func themeDiscoveryKey(c *tcand, rng int, jitter float64, now time.Time) float64 {
-	k := 0.45*c.theme + 0.4*c.bonus + 0.2*jitter - themeCommon(c, now)
+	k := 0.45*c.theme + 0.4*c.bonus + 0.2*jitter - themeCommon(c, now) - c.penalty
 	if c.artistPlays > 0 || c.artistLikes > 0 {
 		k += themeKnownArtist[rng]
-	} else {
+	} else if c.penalty == 0 { // no net dislikes
 		k += themeNewArtist[rng]
 	}
 	return k
@@ -898,7 +905,8 @@ func pickThemeTracks(known, disc []*tcand, nKnown, nDisc, size int) themePicked 
 // themeSignals selects the tracks of a theme with what the person did with
 // them. $7 user, $8 now, $9 half life in days, $10 window in days, $11
 // whether to select the tracks the person knows (liked or played) or the
-// others, $12 seed that varies the sample of the others, $13 row limit.
+// others, $12 seed that varies the sample of the others, $13 row limit, $14
+// disliked tracks, left out.
 const themeSignals = `
 	WITH pl AS (
 	  SELECT track_id, count(*) FILTER (WHERE NOT skipped)::int AS plays, count(*) FILTER (WHERE skipped)::int AS skips,
@@ -919,14 +927,15 @@ const themeSignals = `
 	  LEFT JOIN apl ON apl.artist_id = t.artist_id
 	  LEFT JOIN alk ON alk.artist_id = t.artist_id` + themeWhere + `
 	   AND ((lk.track_id IS NOT NULL OR coalesce(pl.plays, 0) > 0) = $11::boolean)
+	   AND t.id <> ALL($14::bigint[])
 	 ORDER BY CASE WHEN $11::boolean THEN coalesce(pl.w, 0) + CASE WHEN lk.track_id IS NOT NULL THEN 3 ELSE 0 END ELSE ` + themeScore + ` END DESC,
 	          CASE WHEN $11::boolean THEN t.id ELSE hashtext(t.id::text || $12::text) END
 	 LIMIT $13`
 
 // themeCandidates reads the known (or the other) tracks of the theme.
-func (e *Engine) themeCandidates(ctx context.Context, userID int64, th theme, gm *genreMatch, known bool, limit int) ([]*tcand, error) {
+func (e *Engine) themeCandidates(ctx context.Context, userID int64, th theme, gm *genreMatch, dis *dislikes, known bool, limit int) ([]*tcand, error) {
 	now := e.now()
-	args := append(gm.args(th), userID, now, tasteHalfLife, tasteWindowDays, known, now.Format("2006-01-02"), limit)
+	args := append(gm.args(th), userID, now, tasteHalfLife, tasteWindowDays, known, now.Format("2006-01-02"), limit, dis.ids)
 	rows, err := e.pool.Query(ctx, themeSignals, args...)
 	if err != nil {
 		return nil, err
@@ -941,6 +950,7 @@ func (e *Engine) themeCandidates(ctx context.Context, userID int64, th theme, gm
 			return nil, err
 		}
 		c.known = known
+		c.penalty = dis.artistPenalty(c.artistID)
 		switch {
 		case gm.rawLabel[tg] != "":
 			c.label = gm.rawLabel[tg]
@@ -1028,7 +1038,7 @@ func themeReason(c *tcand, rng int, via map[int64]string) Reason {
 		return Reason{Code: ReasonLiked}
 	case c.plays >= 5:
 		return Reason{Code: ReasonOftenPlayed}
-	case c.plays == 0 && c.artistPlays == 0 && c.artistLikes == 0 && rng >= 3:
+	case c.plays == 0 && c.artistPlays == 0 && c.artistLikes == 0 && c.penalty == 0 && rng >= 3:
 		return Reason{Code: ReasonNewToYou}
 	case c.plays == 0 && c.bonus >= 0.3 && c.via != 0 && via[c.via] != "":
 		return Reason{Code: ReasonSimilarArtist, ArtistID: c.via, ArtistName: via[c.via]}

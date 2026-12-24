@@ -62,6 +62,16 @@ func TestLikesOnMatchOnArrivalAndNeverUnlike(t *testing.T) {
 		t.Fatalf("likes at creation %v", likes)
 	}
 	e.run()
+	// A disliked song is not liked by the import (H arrives with B's album).
+	hated := e.song("Band", "Song H", "Album A", 200000, "", "")
+	if _, err := e.pool.Exec(ctx, `INSERT INTO dislikes (user_id, track_id) VALUES ($1, $2)`, e.anna, hated); err != nil {
+		t.Fatal(err)
+	}
+	other := e.create(e.anna, Source{Name: "More", Favorites: true, Tracks: []SourceTrack{st("Song H", "Band", 200)}}, CreateOptions{LikeSongs: true, NoPlaylist: true})
+	e.run()
+	if l := e.likedSongs(e.anna); !l[hated].IsZero() {
+		t.Fatalf("disliked song liked by import %d: %v", other.ID, l)
+	}
 	// B's album arrives later: B is liked on arrival.
 	b := e.song("Band", "Song B", "Album B", 200000, rgOne, "")
 	e.svc.RunOnce(ctx)
