@@ -48,6 +48,7 @@ type SpotifyAPI interface {
 	PlaylistMeta(ctx context.Context, userID int64, id string) (spotifyaccount.Playlist, error)
 	PlaylistItems(ctx context.Context, userID int64, id string) ([]spotifyaccount.Track, bool, error)
 	LikedTracks(ctx context.Context, userID int64) ([]spotifyaccount.Track, bool, error)
+	SearchPlaylists(ctx context.Context, userID int64, q string) ([]spotifyaccount.Playlist, error)
 }
 
 // DefaultSpotifyURL is the web player.
@@ -178,6 +179,45 @@ func (s *Spotify) FetchFor(ctx context.Context, userID int64, ref string) (Sourc
 		return Source{}, ErrEmpty
 	}
 	return Source{}, mapSpotifyErr(err)
+}
+
+// Connected reports whether the person can search: only the Web API can, with
+// their own account.
+func (s *Spotify) Connected(ctx context.Context, userID int64) (bool, error) {
+	if s.api == nil {
+		return false, ErrNoSearch
+	}
+	_, err := s.api.Account(ctx, userID)
+	if errors.Is(err, spotifyaccount.ErrNotConnected) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// SearchPlaylists searches with the person's account. The Web API gives an app
+// in Development Mode ten results at most, so limit can only lower that.
+func (s *Spotify) SearchPlaylists(ctx context.Context, userID int64, q string, limit int) ([]Found, error) {
+	if s.api == nil {
+		return nil, ErrNoSearch
+	}
+	lists, err := s.api.SearchPlaylists(ctx, userID, q)
+	if errors.Is(err, spotifyaccount.ErrNotConnected) {
+		return nil, ErrNeedsAccount
+	}
+	if err != nil {
+		return nil, mapSpotifyErr(err)
+	}
+	out := []Found{}
+	for _, p := range lists {
+		if len(out) >= limit {
+			break
+		}
+		out = append(out, Found{
+			Ref: p.ID, Name: p.Name, Owner: p.OwnerName, ImageURL: p.ImageURL,
+			URL: "https://open.spotify.com/playlist/" + p.ID, TrackCount: p.TrackCount,
+		})
+	}
+	return out, nil
 }
 
 var (

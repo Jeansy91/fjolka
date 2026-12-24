@@ -13,6 +13,8 @@
   import Cover from "../components/library/Cover.svelte";
   import MoreRows from "../components/ui/MoreRows.svelte";
   import SearchBeyond from "../components/requests/SearchBeyond.svelte";
+  import SearchPlaylists from "../components/playlists/SearchPlaylists.svelte";
+  import SearchPlaylistsOverview from "../components/playlists/SearchPlaylistsOverview.svelte";
   import { fitColumns } from "../lib/tiles";
 
   let { q, type = "all" }: { q: string; type?: SearchType } = $props();
@@ -38,13 +40,16 @@
   // Hits beyond the library that it doesn't have, shown below the local ones.
   let beyondBusy = $state(false);
   let beyondCount = $state(0);
+  // The same for the playlists of the overview, own and at other services.
+  let playlistsBusy = $state(true);
+  let playlistsCount = $state(0);
 
   $effect(() => {
     const text = q;
     const kind = type;
     untrack(() => {
       overview = kind === "all" ? openLocalSearch(text, OVERVIEW) : null;
-      paged = kind === "all" ? null : openLocalPages(text, apiType[kind]);
+      paged = kind === "all" || kind === "playlists" ? null : openLocalPages(text, apiType[kind]);
     });
   });
 
@@ -53,7 +58,15 @@
     { id: "artists", label: () => m.search_artists() },
     { id: "albums", label: () => m.search_albums() },
     { id: "songs", label: () => m.search_tracks() },
+    { id: "playlists", label: () => m.playlists_title() },
   ];
+  // On phones the row of chips scrolls: keep the active one in sight.
+  let chipRow = $state<HTMLElement>();
+  $effect(() => {
+    type;
+    const chip = chipRow?.querySelector<HTMLElement>(".active");
+    if (chipRow && chip) chipRow.scrollLeft = chip.offsetLeft - chipRow.offsetLeft - (chipRow.clientWidth - chip.offsetWidth) / 2;
+  });
   const kindLabel = (t: SearchType) => (t === "artists" ? m.search_artists() : t === "albums" ? m.search_albums() : m.search_tracks());
 
   const pagedItems = $derived(paged?.items ?? null);
@@ -103,7 +116,7 @@
 <div class="page">
   <h1 class="page-title">{m.search_title({ query: q })}</h1>
 
-  <nav class="chips" aria-label={m.search_filter_label()}>
+  <nav class="chips" bind:this={chipRow} aria-label={m.search_filter_label()}>
     {#each chips as c (c.id)}
       <a class="chip" class:active={type === c.id} href={searchPath(q, c.id)} aria-current={type === c.id ? "page" : undefined}>{c.label()}</a>
     {/each}
@@ -111,7 +124,7 @@
 
   {#if type === "all"}
     {#if result}
-      {#if localEmpty && beyondDone}
+      {#if localEmpty && beyondDone && !playlistsBusy && !playlistsCount}
         <p class="muted">{m.search_empty({ query: q })}</p>
       {/if}
       {#if result.artists.length}
@@ -141,6 +154,9 @@
         </section>
       {/if}
     {/if}
+    <SearchPlaylistsOverview {q} bind:busy={playlistsBusy} bind:count={playlistsCount} />
+  {:else if type === "playlists"}
+    <SearchPlaylists {q} />
   {:else if paged}
     {#if pagedItems === null}
       {#if paged.failed}
@@ -174,7 +190,9 @@
       </section>
     {/if}
   {/if}
-  <SearchBeyond {q} {type} bind:busy={beyondBusy} bind:count={beyondCount} />
+  {#if type !== "playlists"}
+    <SearchBeyond {q} {type} bind:busy={beyondBusy} bind:count={beyondCount} />
+  {/if}
 </div>
 
 <style>

@@ -50,6 +50,8 @@ type Stub struct {
 	DisplayName string
 	Playlists   []Playlist
 	Liked       []Track
+	// Found is what a playlist search answers, with a null entry in front.
+	Found []Playlist
 	// LegacyTrackKey names the song "track" in playlist items (before 2026) instead of "item".
 	LegacyTrackKey bool
 	// RotateRefresh makes every refresh answer a new refresh token.
@@ -245,6 +247,19 @@ func (s *Stub) api(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/v1/me":
 		jsonOut(w, 200, map[string]any{"id": s.UserID, "display_name": s.DisplayName})
+	case path == "/v1/search":
+		q := r.URL.Query()
+		if q.Get("type") != "playlist" || q.Get("limit") != "10" || q.Get("q") == "" {
+			jsonOut(w, 400, map[string]any{"error": map[string]any{"status": 400}})
+			return
+		}
+		items := []any{nil}
+		for i, p := range s.Found {
+			j := s.playlistJSON(p, i%2 == 1)
+			j["owner"] = map[string]string{"id": p.OwnerID, "display_name": "Name of " + p.OwnerID}
+			items = append(items, j)
+		}
+		jsonOut(w, 200, map[string]any{"playlists": map[string]any{"items": items, "total": len(s.Found)}})
 	case path == "/v1/me/tracks":
 		s.page(w, r, s.Liked, "track")
 	case path == "/v1/me/playlists":

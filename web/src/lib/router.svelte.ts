@@ -14,9 +14,9 @@ export type RequestsTab = "wishes" | "wanted" | "downloads" | "releases" | "moni
 export const requestsTabs: RequestsTab[] = ["wishes", "wanted", "downloads", "releases", "monitored"];
 export const requestsTabPath = (tab: RequestsTab) => (tab === "wishes" ? "/requests" : `/requests/${tab}`);
 
-/** The chips of the search page: /search?q=…&type=artists|albums|songs; no type means all. */
-export type SearchType = "all" | "artists" | "albums" | "songs";
-export const searchTypes: SearchType[] = ["all", "artists", "albums", "songs"];
+/** The chips of the search page: /search?q=…&type=artists|albums|songs|playlists; no type means all. */
+export type SearchType = "all" | "artists" | "albums" | "songs" | "playlists";
+export const searchTypes: SearchType[] = ["all", "artists", "albums", "songs", "playlists"];
 export const searchPath = (q: string, type: SearchType = "all") =>
   `/search?q=${encodeURIComponent(q)}${type === "all" ? "" : `&type=${type}`}`;
 
