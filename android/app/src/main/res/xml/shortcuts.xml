@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_server"
+        android:shortcutId="server"
+        android:shortcutLongLabel="@string/change_server"
+        android:shortcutShortLabel="@string/change_server">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="io.github.jeansy91.fjolka.ui.SetupActivity"
+            android:targetPackage="io.github.jeansy91.fjolka" />
+    </shortcut>
+</shortcuts>

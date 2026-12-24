@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name" translatable="false">Fjolka</string>
+    <string name="setup_title">Connect to your server</string>
+    <string name="setup_text">Enter the address of your Fjolka server.</string>
+    <string name="setup_hint">e.g. music.example.org or 192.168.1.10:8090</string>
+    <string name="setup_connect">Connect</string>
+    <string name="setup_testing">Looking for the server…</string>
+    <string name="setup_invalid">That is not a server address. Enter it without a path.</string>
+    <string name="setup_unreachable">No Fjolka server answers there.</string>
+    <string name="error_title">The server can\'t be reached</string>
+    <string name="retry">Try again</string>
+    <string name="change_server">Change server</string>
+    <string name="tab_mixes">Mixes</string>
+    <string name="tab_playlists">Playlists</string>
+    <string name="tab_radios">Radios</string>
+    <string name="tab_albums">Albums</string>
+    <string name="shuffle">Shuffle</string>
+    <string name="liked_songs">Liked songs</string>
+    <string name="daily_mix">Daily mix %1$d</string>
+    <string name="discovery_mix">Discovery mix</string>
+    <string name="themes_for_you">For you</string>
+    <string name="themes_mine">Your themes</string>
+    <string name="radios_top">Your top artists</string>
+    <string name="radios_liked">From your likes</string>
+    <string name="radios_fresh">New to you</string>
+    <string name="like">Like</string>
+    <string name="unlike">Unlike</string>
+    <string name="start_radio">Start radio</string>
+    <string name="car_sign_in" tools:ignore="Typos">Sign in in the Fjolka app on your phone</string>
+    <string name="car_offline">The Fjolka server can\'t be reached</string>
+</resources>

@@ -1,0 +1,35 @@
+package io.github.jeansy91.fjolka.data
+
+import android.content.Context
+import androidx.core.content.edit
+
+/** The few things the app remembers itself. */
+class Prefs(context: Context) {
+    private val store = context.getSharedPreferences("fjolka", Context.MODE_PRIVATE)
+
+    /** The server's origin, e.g. "http://192.168.1.10:8090"; null until set up. */
+    var origin: String?
+        get() = store.getString("origin", null)
+        set(value) = store.edit { putString("origin", value) }
+
+    // What the page said last; playback without the page (car) goes by it.
+    var userId: Long
+        get() = store.getLong("userId", 0)
+        set(value) = store.edit { putLong("userId", value) }
+    var quality: String
+        get() = store.getString("quality", "original")!!
+        set(value) = store.edit { putString("quality", value) }
+    var transcode: Boolean
+        get() = store.getBoolean("transcode", false)
+        set(value) = store.edit { putBoolean("transcode", value) }
+    var range: Int
+        get() = store.getInt("range", 1)
+        set(value) = store.edit { putInt("range", value) }
+
+    var themeBackground: String?
+        get() = store.getString("themeBackground", null)
+        set(value) = store.edit { putString("themeBackground", value) }
+    var themeDark: Boolean
+        get() = store.getBoolean("themeDark", false)
+        set(value) = store.edit { putBoolean("themeDark", value) }
+}

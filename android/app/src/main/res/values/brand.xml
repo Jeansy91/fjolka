@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nordlicht theme of docs/design.md; the same in light and dark. -->
+<resources>
+    <color name="block">#3DDBB0</color>
+    <color name="on_block">#07251D</color>
+</resources>
