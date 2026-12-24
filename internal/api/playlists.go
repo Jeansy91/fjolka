@@ -15,8 +15,9 @@ import (
 )
 
 // maxPlaylistBody bounds the body of a request that sends song ids: 10,000
-// ids with separators.
-const maxPlaylistBody = 256 << 10
+// ids with separators, or as many entries to remove (position and id, up to
+// about 50 bytes each).
+const maxPlaylistBody = 512 << 10
 
 // maxSearchQuery is the longest search text for playlists, in characters.
 const maxSearchQuery = 200
@@ -32,6 +33,8 @@ func (s *Server) playlistRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/playlists/{id}", s.authed(s.playlistRoute(s.deletePlaylist)))
 	mux.HandleFunc("POST /api/playlists/{id}/tracks", s.authed(s.playlistRoute(s.addPlaylistTracks)))
 	mux.HandleFunc("DELETE /api/playlists/{id}/tracks/{position}", s.authed(s.playlistRoute(s.removePlaylistTrack)))
+	mux.HandleFunc("GET /api/playlists/{id}/duplicates", s.authed(s.playlistRoute(s.playlistDuplicates)))
+	mux.HandleFunc("POST /api/playlists/{id}/tracks/remove", s.authed(s.playlistRoute(s.removePlaylistTracks)))
 	mux.HandleFunc("GET /api/playlists/{id}/suggestions", s.authed(s.playlistRoute(s.playlistSuggestions)))
 }
 
@@ -321,6 +324,55 @@ func (s *Server) removePlaylistTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// playlistDuplicates returns the songs the playlist has more than once, also
+// from other albums, with the position suggested to keep. Owner only.
+//
+//	GET /api/playlists/{id}/duplicates → {"items": [{"keep": 0, "entries": [{"position": 0, "track": {...}}]}]}
+func (s *Server) playlistDuplicates(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	items, err := s.playlists.Duplicates(r.Context(), currentUser(r).ID, id)
+	if err != nil {
+		s.playlistFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
+
+// removePlaylistTracks removes several entries at once. If one of them no
+// longer holds its song, nothing is removed and the answer is 409.
+//
+//	POST /api/playlists/{id}/tracks/remove {"entries": [{"position": 3, "trackId": 5}]} → the playlist
+func (s *Server) removePlaylistTracks(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var body struct {
+		Entries []playlists.Entry `json:"entries"`
+	}
+	if !readPlaylistJSON(w, r, &body) {
+		return
+	}
+	u := currentUser(r)
+	if err := s.playlists.RemoveSongs(r.Context(), u.ID, id, body.Entries); err != nil {
+		s.playlistFail(w, r, err)
+		return
+	}
+	p, err := s.playlists.Get(r.Context(), u.ID, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, p)
 }
 
 // playlistSuggestions returns songs that fit a playlist and are not in it,

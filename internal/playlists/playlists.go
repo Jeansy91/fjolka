@@ -608,6 +608,51 @@ func (s *Store) RemoveSong(ctx context.Context, userID, id int64, index int, son
 	return tx.Commit(ctx)
 }
 
+// Entry names an entry of a playlist by its place and song.
+type Entry struct {
+	Position int   `json:"position"` // 0-based, in the list as read
+	TrackID  int64 `json:"trackId"`
+}
+
+// RemoveSongs removes several entries at once, all or nothing: if one of them
+// no longer holds its song the list changed meanwhile (ErrConflict).
+func (s *Store) RemoveSongs(ctx context.Context, userID, id int64, entries []Entry) error {
+	if len(entries) == 0 {
+		return fmt.Errorf("%w: entries is required", library.ErrBadRequest)
+	}
+	remove := make(map[int]bool, len(entries))
+	for _, e := range entries {
+		if e.Position < 0 || remove[e.Position] {
+			return fmt.Errorf("%w: invalid position", library.ErrBadRequest)
+		}
+		remove[e.Position] = true
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	if err := lock(ctx, tx, userID, id); err != nil {
+		return err
+	}
+	cur, err := currentSongs(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Position >= len(cur) || cur[e.Position] != e.TrackID {
+			return ErrConflict
+		}
+	}
+	if err := removeAndAdd(ctx, tx, id, remove, nil); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE playlists SET updated_at = now() WHERE id = $1`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // Mutate rewrites the songs of one of the person's playlists inside a
 // transaction: fn gets the current song ids and the transaction (so the caller
 // can keep its own bookkeeping atomic) and returns the new list. It is for
