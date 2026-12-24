@@ -579,7 +579,7 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 	return added, updated, nil
 }
 
-// refreshAggregates recomputes album totals and covers and removes
+// refreshAggregates recomputes album totals, covers and lossless types and removes
 // albums and artists that no longer have any tracks.
 func (s *Scanner) refreshAggregates(ctx context.Context) error {
 	tx, err := s.pool.Begin(ctx)
@@ -594,11 +594,17 @@ func (s *Scanner) refreshAggregates(ctx context.Context) error {
 		        -- proposals for the old one no longer apply.
 		        art_rev = a.art_rev + (a.art_path IS NULL AND a.cover_path IS NOT NULL
 		                               AND a.cover_path IS DISTINCT FROM s.cover)::int,
-		        year = coalesce(a.year, s.year)
+		        year = coalesce(a.year, s.year),
+		        lossless = s.lossless
 		   FROM (SELECT album_id,
 		                count(*) AS n,
 		                coalesce(sum(duration_ms), 0) AS d,
 		                min(year) AS year,
+		                -- NULL unless every track is lossless, else their type or 'mixed'.
+		                CASE WHEN count(lossless) < count(*) THEN NULL
+		                     WHEN min(lossless) = max(lossless) THEN min(lossless)
+		                     ELSE 'mixed'
+		                END AS lossless,
 		                -- Small folder images last, else images before embedded art.
 		                (array_agg(cover_path ORDER BY
 		                     cover_small,
@@ -607,8 +613,8 @@ func (s *Scanner) refreshAggregates(ctx context.Context) error {
 		                 FILTER (WHERE cover_path IS NOT NULL))[1] AS cover
 		           FROM tracks GROUP BY album_id) s
 		  WHERE a.id = s.album_id
-		    AND (a.track_count, a.duration_ms, a.cover_path, a.year)
-		        IS DISTINCT FROM (s.n, s.d, s.cover, coalesce(a.year, s.year))`,
+		    AND (a.track_count, a.duration_ms, a.cover_path, a.year, a.lossless)
+		        IS DISTINCT FROM (s.n, s.d, s.cover, coalesce(a.year, s.year), s.lossless)`,
 		`DELETE FROM albums a WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)`,
 		`DELETE FROM artists ar
 		  WHERE NOT EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)

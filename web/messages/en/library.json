@@ -82,5 +82,9 @@
   "info_mb_release_group": "All editions of this album",
   "info_mb_artist": "Artist page",
   "info_mb_album_unmatched": "This album isn't matched yet.",
-  "info_mb_artist_unmatched": "This artist isn't matched yet."
+  "info_mb_artist_unmatched": "This artist isn't matched yet.",
+  "lossless": "Lossless",
+  "lossless_lower": "lossless",
+  "lossless_title": "Lossless: {detail}",
+  "lossless_bits": "{bits}-bit"
 }

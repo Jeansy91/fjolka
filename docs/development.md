@@ -665,7 +665,10 @@ server replaces (missing, in the future or older than a year) never matches.
 | `GET /api/plays/albums?limit=` | Recently played albums |
 | `GET /api/likes?cursor=`, `PUT/DELETE /api/likes/{trackId}` | Liked songs |
 
-Tracks in API responses carry `liked` for the current user.
+Tracks in API responses carry `liked` for the current user. Tracks and albums also carry `lossless`
+(the type such as `"FLAC"`; `"mixed"` for albums of different lossless types; `null` for lossy ones and
+for albums with any lossy track), tracks additionally `bitDepth` and `sampleRate` (Hz), `null` when
+unknown.
 
 Starting a scan is admin-only. The last admin can't be removed or demoted.
 
