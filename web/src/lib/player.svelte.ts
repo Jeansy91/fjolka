@@ -274,14 +274,17 @@ class Player {
   playTracks(tracks: Track[], start = 0, context = "", suggestions?: (RadioReason | undefined)[], options: { original?: number[] } = {}) {
     if (tracks.length === 0) return;
     this.stopRadio();
-    this.startQueue(tracks, start, context);
-    if (suggestions) this.list.markSuggestions(suggestions);
-    if (options.original) this.list.setOriginal(options.original);
+    this.startQueue(tracks, start, context, () => {
+      if (suggestions) this.list.markSuggestions(suggestions);
+      if (options.original) this.list.setOriginal(options.original);
+    });
   }
 
-  private startQueue(tracks: Track[], start: number, context: string) {
+  private startQueue(tracks: Track[], start: number, context: string, mark?: () => void) {
     this.report(true);
     this.list.start(tracks);
+    // Before the queue is sent anywhere: it goes out with its marks.
+    mark?.();
     this.context = context;
     this.failures = 0;
     this.replaced++;
@@ -429,6 +432,15 @@ class Player {
   // The app counts the play on: after a report or a handover it needs the new figures.
   private renewPlay() {
     if (this.native && !this.remote) this.setSource(this.currentTime, this.wantPlay);
+  }
+
+  /** Whether the Android app starts playing by itself in the car; null while unknown or without it. */
+  get carAutoplay(): boolean | null {
+    return this.native?.carAutoplay ?? null;
+  }
+
+  setCarAutoplay(autoplay: boolean) {
+    this.native?.setCarAutoplay(autoplay);
   }
 
   /** Call inside a click whose song only starts after a request: Safari then lets the element play. */
@@ -1055,7 +1067,7 @@ class Player {
   private mirror(state: NativeState) {
     if (this.remote) return;
     const was = { track: this.current, key: this.keys[this.index], playing: this.playing };
-    const adopted = !!state.queue?.tracks.length && this.adoptAppQueue(state.queue);
+    const adopted = !!state.queue?.tracks.length && this.adoptAppQueue(state.queue, state.key);
     if (state.key === null) {
       if (!this.current) return;
       this.native!.dropped();
@@ -1084,14 +1096,19 @@ class Player {
 
   // Take the app's queue, e.g. after a reload or when the car chose something.
   // False if it is the one we have already (or a window of it).
-  private adoptAppQueue({ tracks, keys, context, radio }: NativeQueue): boolean {
+  private adoptAppQueue({ tracks, keys, context, radio, original }: NativeQueue, current: number | null): boolean {
     const ids = new Map(this.keys.map((k, i) => [k, this.queue[i].id]));
     const known = [this.native!.sentKeys, this.keys].some((list) => list.join() === keys.join());
     const same = keys.every((k, i) => ids.get(k) === tracks[i].id);
     const sameRadio = radio?.kind === this.radio?.kind && radio?.id === this.radio?.id;
-    if (known && same && sameRadio && context === this.context) return false;
-    // Shuffle order and reasons aren't the app's; after a reload they come from
-    // the stored state if it is about the same songs.
+    const sameShuffle = original === undefined || (original !== null) === this.shuffled;
+    if (known && same && sameRadio && sameShuffle && context === this.context) return false;
+    if (original !== undefined && this.shuffledWindow(keys)) {
+      this.followShuffle(original !== null, keys, current);
+      return false;
+    }
+    // Reasons aren't the app's, nor is an older one's shuffle order; after a
+    // reload they come from the stored state if it is about the same songs.
     const stored = this.current ? null : this.store.load();
     const restored = stored?.trackIds.join() === tracks.map((t) => t.id).join() ? stored : null;
     const seen = radio && sameRadio ? this.station.lastSeen() : (restored?.radioSeen ?? tracks.map((t) => t.id));
@@ -1099,6 +1116,7 @@ class Player {
     if (keys.some((k, i) => ids.has(k) && ids.get(k) !== tracks[i].id) || !keys.some((k) => ids.has(k))) this.list.resetMarks();
     this.list.adopt(tracks, keys);
     if (restored) this.list.apply(restored);
+    if (original !== undefined) this.list.followOrder(original);
     this.context = context;
     this.station.stop();
     this.station.restore(radio, radio ? seen : []);
@@ -1108,6 +1126,24 @@ class Player {
     this.store.owns = true;
     this.store.queueChanged();
     return true;
+  }
+
+  // The app has just the songs we sent, in whatever order, and we have more.
+  private shuffledWindow(keys: number[]): boolean {
+    const sent = new Set(this.native!.sentKeys);
+    return keys.length === sent.size && keys.every((k) => sent.has(k)) && this.keys.some((k) => !sent.has(k));
+  }
+
+  // Its order covers only the window: shuffle or restore the whole queue here
+  // instead and send the app the window of that, so no song is lost.
+  private followShuffle(shuffled: boolean, appKeys: number[], current: number | null) {
+    this.native!.adopted(appKeys);
+    const at = this.keys.indexOf(current!);
+    if (shuffled !== this.shuffled && at >= 0) {
+      this.select(at);
+      this.list.toggleShuffle(this.recent);
+    }
+    this.edited();
   }
 
   private appFailed({ code, title = this.current?.title ?? "" }: NativeError) {

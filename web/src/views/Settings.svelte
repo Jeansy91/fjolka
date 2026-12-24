@@ -11,6 +11,7 @@
   import { qualities, streaming, type Quality } from "../lib/stream.svelte";
   import Icon, { type IconName } from "../components/ui/Icon.svelte";
   import GuideWizard, { type Step } from "../components/ui/GuideWizard.svelte";
+  import CarSettings from "../components/player/CarSettings.svelte";
   import SpotifySettings from "../components/playlists/SpotifySettings.svelte";
   import SectionShell from "../components/ui/SectionShell.svelte";
   import UserAvatar from "../components/shell/UserAvatar.svelte";
@@ -270,8 +271,10 @@
             <small class="muted">{streaming.available ? m.quality_device() : m.transcode_unavailable()}</small>
           </fieldset>
         </section>
-        <!-- The app's WebView has neither Cast nor AirPlay. -->
-        {#if !findNativeApp()}
+        <!-- The app's WebView has neither Cast nor AirPlay; it has the car. -->
+        {#if findNativeApp()}
+          <CarSettings />
+        {:else}
           <section class="card">
             <h2><Icon name="cast" size={20} /> {m.cast_title()}</h2>
             {#if cast.chromium}

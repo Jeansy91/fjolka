@@ -341,6 +341,96 @@ test("a very long queue goes as a window that moves on near its end", async (t) 
   assert.equal(app.got("queue").length, 3, "a song outside the window needs another one");
 });
 
+const sorted = (list: number[]) => [...list].sort((a, b) => a - b);
+
+test("a shuffled queue goes with its original order, and so does switching it off", async (t) => {
+  const { app, page } = await inApp(t);
+  page.player.shuffle(tracks(1, 2, 3, 4), "album:1");
+  const [first] = app.got("queue");
+  const keyOf = (id: number) => first.keys[first.tracks.findIndex((s: { id: number }) => s.id === id)];
+  assert.deepEqual(first.original, [1, 2, 3, 4].map(keyOf));
+  page.player.toggleShuffle();
+  await page.advance(300);
+  assert.equal(app.got("queue").at(-1).original, null);
+  assert.deepEqual(app.queue!.tracks.map((s) => s.id), [1, 2, 3, 4]);
+  page.player.toggleShuffle();
+  await page.advance(300);
+  assert.deepEqual(app.got("queue").at(-1).original, first.keys.slice().sort((a: number, b: number) => a - b).map((_: number, i: number) => keyOf(i + 1)));
+});
+
+test("the car's shuffle button is followed and can be undone on the page", async (t) => {
+  const { app, page } = await playing(t);
+  const keys = [...page.player.keys];
+  app.shuffle();
+  await page.settle();
+  assert.equal(page.player.shuffled, true);
+  assert.deepEqual(page.ids, [1, 3, 2]);
+  assert.equal(page.player.current!.id, 1);
+  await page.advance(500);
+  assert.deepEqual(app.commands(), ["queue"], "nothing to send back");
+  app.shuffle();
+  await page.settle();
+  assert.equal(page.player.shuffled, false);
+  assert.deepEqual(page.ids, [1, 2, 3]);
+  app.shuffle();
+  await page.settle();
+  page.player.toggleShuffle();
+  await page.advance(300);
+  assert.deepEqual([...page.player.keys], keys);
+  assert.deepEqual(app.queue!.keys, keys);
+  assert.equal(app.queue!.original, null);
+});
+
+test("an older app says nothing about shuffling, and the page's shuffle stays", async (t) => {
+  const { app, page } = await inApp(t);
+  page.player.shuffle(tracks(1, 2, 3), "album:1");
+  await page.settle();
+  delete app.queue!.original;
+  app.emit(true);
+  await page.settle();
+  assert.equal(page.player.shuffled, true);
+});
+
+test("shuffling in the car keeps the songs of a very long queue outside the window", async (t) => {
+  const { app, page } = await inApp(t);
+  const all = Array.from({ length: 1500 }, (_, i) => i + 1);
+  page.player.playTracks(all.map((i) => track(i)), 0);
+  await page.settle();
+  app.shuffle();
+  await page.advance(300);
+  assert.equal(page.player.shuffled, true);
+  assert.deepEqual(sorted(page.ids), all);
+  assert.equal(page.player.current!.id, 1);
+  assert.ok(page.ids.slice(1, 1000).some((id) => id > 1000), "the whole queue is mixed");
+  const mixed = app.got("queue").at(-1);
+  assert.deepEqual([mixed.tracks.length, mixed.original.length, mixed.position], [1000, 1000, undefined]);
+  assert.deepEqual(app.queue!.keys, page.player.keys.slice(0, 1000));
+  app.shuffle();
+  await page.advance(300);
+  assert.equal(page.player.shuffled, false);
+  assert.deepEqual(page.ids, all);
+  assert.deepEqual(app.queue!.tracks.map((s) => s.id), all.slice(0, 1000));
+  assert.equal(app.got("queue").at(-1).original, null);
+  assert.equal(app.current!.id, 1);
+});
+
+test("the car's autoplay switch shows what the app says and tells it changes", async (t) => {
+  const { app, page } = await inApp(t);
+  assert.equal(page.player.carAutoplay, true);
+  page.player.setCarAutoplay(false);
+  assert.equal(page.player.carAutoplay, false);
+  assert.deepEqual(app.got("car"), [{ type: "car", autoplay: false }]);
+  const again = await page.reload();
+  assert.equal(again.player.carAutoplay, false);
+});
+
+test("an older app has no autoplay switch", async (t) => {
+  const app = new FakeNativeApp();
+  app.carAutoplay = null;
+  const page = await openPlayer(t, { native: app });
+  assert.equal(page.player.carAutoplay, null);
+});
+
 test("the app's errors show up as messages; a lost sign-in is checked", async (t) => {
   const { app, page } = await playing(t);
   app.send({ type: "error", code: "skipped", title: "Song 1" });

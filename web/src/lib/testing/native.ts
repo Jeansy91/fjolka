@@ -8,6 +8,7 @@ export interface AppQueue {
   keys: number[];
   context: string;
   radio: { kind: string; id: number; label: string } | null;
+  original?: number[] | null;
 }
 
 export class FakeNativeApp {
@@ -25,6 +26,8 @@ export class FakeNativeApp {
   ack = 0;
   /** While off the app doesn't answer, like one that is still starting. */
   answering = true;
+  /** Null: an older app that knows nothing about the car. */
+  carAutoplay: boolean | null = true;
 
   /** What the page looks like to it. */
   root = { dataset: { mode: "dark" } as Record<string, string>, lang: "en" };
@@ -87,13 +90,14 @@ export class FakeNativeApp {
       this.ack = 0;
       if (this.userId !== m.userId) this.queue = null;
       this.userId = m.userId;
-      return this.emit(true);
+      return this.emit(true, this.carAutoplay === null ? {} : { carAutoplay: this.carAutoplay });
     }
+    if (m.type === "car") this.carAutoplay = m.autoplay;
     if (m.type === "sync") return this.emit(true);
     if (m.seq === undefined) return;
     this.ack = m.seq;
     if (m.type === "queue") {
-      this.queue = { tracks: m.tracks, keys: m.keys, context: m.context, radio: m.radio };
+      this.queue = { tracks: m.tracks, keys: m.keys, context: m.context, radio: m.radio, original: m.original };
       this.index = m.index;
       if (m.position !== undefined) this.start(m);
     } else if (m.type === "jump") {
@@ -135,8 +139,8 @@ export class FakeNativeApp {
     };
   }
 
-  emit(withQueue = false) {
-    if (this.answering) this.send(this.state(withQueue));
+  emit(withQueue = false, more: object = {}) {
+    if (this.answering) this.send({ ...this.state(withQueue), ...more });
   }
 
   send(message: unknown) {
@@ -179,6 +183,26 @@ export class FakeNativeApp {
     this.index = 0;
     this.playing = true;
     this.fresh();
+    this.emit(true);
+  }
+
+  /** The car's shuffle button: mix what follows, or restore the original order around the current song. */
+  shuffle() {
+    const queue = this.queue!;
+    const key = this.key!;
+    const byKey = new Map(queue.keys.map((k, i) => [k, queue.tracks[i]]));
+    let keys: number[];
+    if (queue.original) {
+      keys = queue.original;
+      queue.original = null;
+    } else {
+      queue.original = [...queue.keys];
+      // Reversed is as random as a test needs.
+      keys = [...queue.keys.slice(0, this.index + 1), ...queue.keys.slice(this.index + 1).reverse()];
+    }
+    queue.keys = keys;
+    queue.tracks = keys.map((k) => byKey.get(k)!);
+    this.index = keys.indexOf(key);
     this.emit(true);
   }
 

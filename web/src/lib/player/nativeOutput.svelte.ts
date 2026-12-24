@@ -21,7 +21,7 @@ const HELLO_MS = 1500;
 
 /** What the output needs of the player. */
 export interface NativeHost {
-  queue: Readonly<Pick<PlayQueue, "tracks" | "keys" | "index">>;
+  queue: Readonly<Pick<PlayQueue, "tracks" | "keys" | "index" | "shuffled" | "original">>;
   context(): string;
   radio(): NativeRadio | null;
   position(): number;
@@ -37,6 +37,8 @@ export class NativeOutput implements DeviceOutput {
   readonly airplayAvailable = false;
   readonly airplayActive = false;
   deviceVolume = 1;
+  /** Whether music starts by itself in the car; null until the app has said (an older one never does). */
+  carAutoplay = $state<boolean | null>(null);
 
   private bridge: NativeBridge;
   private host: NativeHost;
@@ -89,6 +91,7 @@ export class NativeOutput implements DeviceOutput {
   detach() {
     this.greeted = false;
     this.answered = null;
+    this.carAutoplay = null;
     clearTimeout(this.helloTimer);
     clearTimeout(this.queueTimer);
   }
@@ -103,6 +106,8 @@ export class NativeOutput implements DeviceOutput {
   private receive(message: FromApp) {
     if (!this.greeted) return;
     if (message.type === "error") return this.host.failed(message);
+    // Not about the queue, so it counts even from an outdated state.
+    if (message.carAutoplay !== undefined) this.carAutoplay = message.carAutoplay;
     if (!this.bridge.isCurrent(message.ack)) return;
     if (!this.answered) return this.host.state(message);
     // A song without the queue was sent before the app heard `hello`.
@@ -126,6 +131,11 @@ export class NativeOutput implements DeviceOutput {
   }
 
   // What the listener does.
+
+  setCarAutoplay(autoplay: boolean) {
+    this.carAutoplay = autoplay;
+    this.bridge.send({ type: "car", autoplay });
+  }
 
   load(_track: Track, start: number, play: boolean) {
     this.host.intend(play);
@@ -247,7 +257,7 @@ export class NativeOutput implements DeviceOutput {
   }
 
   private describe(): string {
-    return JSON.stringify([this.host.context(), this.host.radio()]);
+    return JSON.stringify([this.host.context(), this.host.radio(), this.host.queue.shuffled]);
   }
 
   private sendQueue(start?: { position: number; play: boolean } & NativePlay) {
@@ -256,6 +266,7 @@ export class NativeOutput implements DeviceOutput {
     const from = windowStart(index, tracks.length, QUEUE_MAX, QUEUE_BEFORE);
     this.sent = keys.slice(from, from + QUEUE_MAX);
     this.about = this.describe();
+    const inWindow = new Set(this.sent);
     this.bridge.command({
       type: "queue",
       tracks: tracks.slice(from, from + QUEUE_MAX),
@@ -263,6 +274,7 @@ export class NativeOutput implements DeviceOutput {
       index: index - from,
       context: this.host.context(),
       radio: this.host.radio(),
+      original: this.host.queue.original?.filter((k) => inWindow.has(k)) ?? null,
       ...start,
     });
   }

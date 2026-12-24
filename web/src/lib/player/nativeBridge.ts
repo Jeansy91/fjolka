@@ -36,7 +36,7 @@ type Start = { position: number; play: boolean } & NativePlay;
 
 /** The messages that change what the app plays; they are numbered. */
 export type Command =
-  | ({ type: "queue"; tracks: Track[]; keys: number[]; index: number; context: string; radio: NativeRadio | null } & Partial<Start>)
+  | ({ type: "queue"; tracks: Track[]; keys: number[]; index: number; context: string; radio: NativeRadio | null; original: number[] | null } & Partial<Start>)
   | ({ type: "jump"; key: number } & Start)
   | { type: "play" }
   | { type: "pause" }
@@ -47,6 +47,7 @@ export type Notice =
   | ({ type: "hello"; v: 1; userId: number } & NativeSettings)
   | ({ type: "settings" } & NativeSettings)
   | { type: "volume"; volume: number }
+  | { type: "car"; autoplay: boolean }
   | { type: "sync" }
   | { type: "theme"; background: string; dark: boolean };
 
@@ -55,6 +56,8 @@ export interface NativeQueue {
   keys: number[];
   context: string;
   radio: NativeRadio | null;
+  /** While shuffled, the keys in the order to go back to; missing from an older app. */
+  original?: number[] | null;
 }
 
 export interface NativeState extends NativePlay {
@@ -65,6 +68,8 @@ export interface NativeState extends NativePlay {
   duration: number;
   playing: boolean;
   queue?: NativeQueue;
+  /** Only in the answer to `hello`. */
+  carAutoplay?: boolean;
 }
 
 export interface NativeError {
@@ -83,6 +88,14 @@ const amount = (v: unknown): number => (typeof v === "number" && Number.isFinite
 const isTrack = (v: unknown): boolean =>
   isObject(v) && isId(v.id) && typeof v.title === "string" && isObject(v.artist) && isObject(v.album) && typeof v.durationMs === "number";
 
+// All of the queue's keys, each once; anything else says nothing.
+function parseOriginal(v: unknown, keys: number[]): number[] | null | undefined {
+  if (v === null) return null;
+  if (!Array.isArray(v) || v.length !== keys.length) return undefined;
+  const left = new Set(keys);
+  return v.every((k) => left.delete(k)) ? (v as number[]) : undefined;
+}
+
 function parseQueue(v: unknown): NativeQueue | undefined {
   if (!isObject(v)) return undefined;
   const { tracks, keys, radio } = v;
@@ -96,6 +109,7 @@ function parseQueue(v: unknown): NativeQueue | undefined {
       isObject(radio) && (radio.kind === "track" || radio.kind === "artist") && isId(radio.id) && typeof radio.label === "string"
         ? { kind: radio.kind, id: radio.id, label: radio.label }
         : null,
+    original: parseOriginal(v.original, keys),
   };
 }
 
@@ -124,6 +138,7 @@ export function parseMessage(data: unknown): FromApp | null {
     startedAt: typeof v.startedAt === "string" && !Number.isNaN(Date.parse(v.startedAt)) ? v.startedAt : "",
     listenedMs: amount(v.listenedMs),
     queue: parseQueue(v.queue),
+    carAutoplay: typeof v.carAutoplay === "boolean" ? v.carAutoplay : undefined,
   };
 }
 
