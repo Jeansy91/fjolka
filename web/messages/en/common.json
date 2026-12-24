@@ -24,6 +24,7 @@
   "mode_label": "Brightness",
   "mode_light": "Light",
   "mode_dark": "Dark",
+  "mode_system": "System",
   "language_label": "Language",
   "close": "Close",
   "load_more": "Load more",

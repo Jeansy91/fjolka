@@ -4,6 +4,8 @@ import { getLocale, setLocale as setRuntimeLocale, locales, type Locale } from "
 export const themes = ["nordlicht", "glut", "fjord"] as const;
 export type Theme = (typeof themes)[number];
 export type Mode = "light" | "dark";
+/** What the person picked; "system" follows the OS. */
+export type ModeChoice = Mode | "system";
 
 export const themeNames: Record<Theme, string> = { nordlicht: "Nordlicht", glut: "Glut", fjord: "Fjord" };
 // The `block` colour of each theme, used for the theme picker swatches.
@@ -18,6 +20,10 @@ function read<T extends string>(key: string, allowed: readonly T[], fallback: T)
   }
 }
 
+// Absent in node tests.
+const systemDark = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null;
+const effective = (choice: ModeChoice): Mode => (choice !== "system" ? choice : systemDark?.matches ? "dark" : "light");
+
 function write(key: string, value: string) {
   try {
     localStorage.setItem(key, value);
@@ -28,11 +34,16 @@ function write(key: string, value: string) {
 
 class Prefs {
   theme = $state<Theme>(read("fjolka.theme", themes, "nordlicht"));
-  mode = $state<Mode>(read("fjolka.mode", ["light", "dark"] as const, "light"));
+  modeChoice = $state<ModeChoice>(read("fjolka.mode", ["light", "dark", "system"] as const, "light"));
+  /** The mode shown. */
+  mode = $state<Mode>(effective(this.modeChoice));
   locale = $state<Locale>(getLocale());
 
   constructor() {
     document.documentElement.lang = this.locale;
+    systemDark?.addEventListener("change", () => {
+      if (this.modeChoice === "system") this.showMode(effective("system"));
+    });
   }
 
   setTheme(t: Theme) {
@@ -41,10 +52,15 @@ class Prefs {
     write("fjolka.theme", t);
   }
 
-  setMode(mode: Mode) {
+  setMode(choice: ModeChoice) {
+    this.modeChoice = choice;
+    this.showMode(effective(choice));
+    write("fjolka.mode", choice);
+  }
+
+  private showMode(mode: Mode) {
     this.mode = mode;
     document.documentElement.dataset.mode = mode;
-    write("fjolka.mode", mode);
   }
 
   toggleMode() {

@@ -1,0 +1,79 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import "./testing/hooks.ts";
+import { FakeStorage, setGlobal } from "./testing/browser.ts";
+
+let pages = 0;
+
+/** A fresh load of the preferences with this stored mode, on a system that is dark or not. */
+async function open(stored: string | null, systemDark: boolean) {
+  const local = new FakeStorage();
+  if (stored !== null) local.map.set("fjolka.mode", stored);
+  const system = Object.assign(new EventTarget(), { matches: systemDark });
+  const root = { lang: "", dataset: {} as Record<string, string> };
+  setGlobal("localStorage", local);
+  setGlobal("matchMedia", () => system);
+  setGlobal("document", { documentElement: root });
+  const { prefs } = (await import(new URL(`./prefs.svelte.ts?page=${++pages}`, import.meta.url).href)) as typeof import("./prefs.svelte.ts");
+  const switchSystem = (dark: boolean) => {
+    system.matches = dark;
+    system.dispatchEvent(new Event("change"));
+  };
+  return { prefs, local, root, switchSystem };
+}
+
+test("light is the default, whatever the system says", async () => {
+  const { prefs, switchSystem } = await open(null, true);
+  assert.equal(prefs.modeChoice, "light");
+  assert.equal(prefs.mode, "light");
+  switchSystem(true);
+  assert.equal(prefs.mode, "light");
+});
+
+test("a stored system choice shows the system's mode", async () => {
+  for (const dark of [true, false]) {
+    const { prefs } = await open("system", dark);
+    assert.equal(prefs.modeChoice, "system");
+    assert.equal(prefs.mode, dark ? "dark" : "light");
+  }
+});
+
+test("with the system choice a change of the system is followed at once", async () => {
+  const { prefs, local, root, switchSystem } = await open("light", false);
+  prefs.setMode("system");
+  assert.equal(local.getItem("fjolka.mode"), "system");
+  switchSystem(true);
+  assert.equal(prefs.mode, "dark");
+  assert.equal(root.dataset.mode, "dark");
+  switchSystem(false);
+  assert.equal(prefs.mode, "light");
+  assert.equal(root.dataset.mode, "light");
+});
+
+test("an explicit choice ignores the system", async () => {
+  const { prefs, root, switchSystem } = await open("system", false);
+  prefs.setMode("dark");
+  switchSystem(true);
+  switchSystem(false);
+  assert.equal(prefs.mode, "dark");
+  assert.equal(root.dataset.mode, "dark");
+});
+
+test("the toggle leaves system with the opposite of what is shown", async () => {
+  const { prefs, local, root, switchSystem } = await open("system", true);
+  prefs.toggleMode();
+  assert.equal(prefs.modeChoice, "light");
+  assert.equal(local.getItem("fjolka.mode"), "light");
+  assert.equal(root.dataset.mode, "light");
+  switchSystem(true);
+  assert.equal(prefs.mode, "light");
+});
+
+test("without matchMedia the system choice shows light", async () => {
+  setGlobal("localStorage", new FakeStorage());
+  setGlobal("matchMedia", undefined);
+  setGlobal("document", { documentElement: { dataset: {} } });
+  const { prefs } = (await import(new URL(`./prefs.svelte.ts?page=${++pages}`, import.meta.url).href)) as typeof import("./prefs.svelte.ts");
+  prefs.setMode("system");
+  assert.equal(prefs.mode, "light");
+});
