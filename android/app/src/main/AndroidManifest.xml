@@ -1,11 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- The app updates itself from the own server, see AppUpdater. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:ignore="RequestInstallPackagesPolicy" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!-- Android Auto's connection state, see CarEnvironment. -->
     <queries>
@@ -56,8 +62,7 @@
             android:name=".service.PlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback"
-            tools:ignore="ExportedService"
-            xmlns:tools="http://schemas.android.com/tools">
+            tools:ignore="ExportedService">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="android.media.browse.MediaBrowserService" />
@@ -73,12 +78,20 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".update.InstallReceiver"
+            android:exported="false" />
+
+        <service
+            android:name=".update.UpdateJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Read only; see CoverProvider. Android Auto has no permission of ours. -->
         <provider
             android:name=".covers.CoverProvider"
             android:authorities="${applicationId}.covers"
             android:exported="true"
-            tools:ignore="ExportedContentProvider"
-            xmlns:tools="http://schemas.android.com/tools" />
+            tools:ignore="ExportedContentProvider" />
     </application>
 </manifest>

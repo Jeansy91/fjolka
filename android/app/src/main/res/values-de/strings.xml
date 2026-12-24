@@ -2,7 +2,7 @@
 <resources>
     <string name="setup_title">Verbinde dich mit deinem Server</string>
     <string name="setup_text">Gib die Adresse deines Fjolka-Servers ein.</string>
-    <string name="setup_hint">z. B. 192.168.1.10:8090</string>
+    <string name="setup_hint">z. B. https://musik.example.de</string>
     <string name="setup_connect">Verbinden</string>
     <string name="setup_testing">Suche den Server…</string>
     <string name="setup_invalid">Das ist keine Serveradresse. Gib sie ohne Pfad ein.</string>

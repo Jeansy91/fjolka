@@ -19,6 +19,8 @@ class WebBridge(
     private val origin: String,
     private val controller: PlayerController,
     private val onTheme: () -> Unit,
+    /** `hello` and the messages about the app itself. */
+    private val onApp: (PageMessage) -> Unit,
 ) {
     private var proxy: JavaScriptReplyProxy? = null
     private var sink: PageSink? = null
@@ -46,7 +48,17 @@ class WebBridge(
             sink = PageSink { replyProxy.postMessage(it) }
         }
         controller.onPageMessage(parsed, sink!!)
-        if (parsed is PageMessage.Theme) onTheme()
+        when (parsed) {
+            is PageMessage.Theme -> onTheme()
+            // After the controller's answer: the page waits for that one.
+            is PageMessage.Hello, is PageMessage.App, is PageMessage.Update -> onApp(parsed)
+            else -> Unit
+        }
+    }
+
+    /** A message that isn't the player's; nothing without a page. */
+    fun send(text: String) {
+        sink?.send(text)
     }
 
     fun detach() {

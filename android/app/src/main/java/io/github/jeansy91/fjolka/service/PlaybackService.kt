@@ -52,6 +52,8 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         val controller = Fjolka.controller(this)
+        // Also plans the daily look for a new version, when only the car runs the app.
+        Fjolka.updater(this)
         val prefs = Prefs(this)
         val tree = BrowseTree(this, Fjolka.api(this)) { prefs.range }
         val open = PendingIntent.getActivity(

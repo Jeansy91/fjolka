@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.net.http.SslError
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.provider.MediaStore
 import android.view.View
 import android.view.ViewGroup
@@ -40,10 +41,13 @@ import com.google.common.util.concurrent.ListenableFuture
 import io.github.jeansy91.fjolka.BuildConfig
 import io.github.jeansy91.fjolka.Fjolka
 import io.github.jeansy91.fjolka.R
+import io.github.jeansy91.fjolka.bridge.PageMessage
 import io.github.jeansy91.fjolka.bridge.WebBridge
 import io.github.jeansy91.fjolka.data.Prefs
 import io.github.jeansy91.fjolka.net.ServerAddress
 import io.github.jeansy91.fjolka.service.PlaybackService
+import io.github.jeansy91.fjolka.update.AppUpdater
+import io.github.jeansy91.fjolka.update.UpdateJob
 
 /** The web app of the server in a WebView, with the native player behind it. */
 class MainActivity : ComponentActivity() {
@@ -88,6 +92,7 @@ class MainActivity : ComponentActivity() {
         applyTheme()
 
         Fjolka.controller(this)
+        Fjolka.updater(this).onChanged = ::sendApp
         // Binding the service lets Media3 bring it to the foreground once something plays.
         browser = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
         startPage()
@@ -104,12 +109,39 @@ class MainActivity : ComponentActivity() {
 
     // A WebView with its bridge, showing the server's web app.
     private fun startPage() {
-        val bridge = WebBridge(origin, Fjolka.controller(this), ::applyTheme).also { this.bridge = it }
+        val bridge = WebBridge(origin, Fjolka.controller(this), ::applyTheme, ::onApp).also { this.bridge = it }
         web = createWebView().also {
             // Below the error view, if that is up.
             root.addView(it, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             bridge.attach(it)
             it.loadUrl("$origin/")
+        }
+    }
+
+    // The page's messages about the app itself.
+    private fun onApp(message: PageMessage) {
+        val updater = Fjolka.updater(this)
+        when (message) {
+            is PageMessage.App -> updater.setAutoUpdate(message.autoUpdate)
+            is PageMessage.Update -> when (message.action) {
+                PageMessage.Update.Action.ALLOW -> allowInstalling()
+                PageMessage.Update.Action.CHECK -> updater.check(AppUpdater.Why.ASKED)
+                PageMessage.Update.Action.INSTALL -> updater.install()
+            }
+            else -> sendApp()
+        }
+    }
+
+    private fun sendApp() {
+        bridge?.send(Fjolka.updater(this).message().toString())
+    }
+
+    // Coming back starts the activity again, which tells the page.
+    private fun allowInstalling() {
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri()))
+        } catch (_: ActivityNotFoundException) {
+            // No such setting on this device.
         }
     }
 
@@ -257,7 +289,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (origin.isNotEmpty()) Fjolka.controller(this).setVisible(true)
+        if (origin.isEmpty()) return
+        Fjolka.controller(this).setVisible(true)
+        Fjolka.updater(this).shown()
     }
 
     // The WebView is not paused: the page keeps mirroring the player.
@@ -265,6 +299,7 @@ class MainActivity : ComponentActivity() {
         if (origin.isNotEmpty()) {
             Fjolka.controller(this).setVisible(false)
             CookieManager.getInstance().flush()
+            if (Fjolka.updater(this).waiting()) UpdateJob.soon(this)
         }
         super.onStop()
     }
@@ -280,6 +315,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (web != null) destroyWebView()
+        if (origin.isNotEmpty()) Fjolka.updater(this).onChanged = null
         browser?.let(MediaController::releaseFuture)
         browser = null
         super.onDestroy()

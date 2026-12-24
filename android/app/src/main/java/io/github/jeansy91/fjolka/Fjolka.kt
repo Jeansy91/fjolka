@@ -20,6 +20,10 @@ import io.github.jeansy91.fjolka.player.ReportOutbox
 import io.github.jeansy91.fjolka.service.BrowseTree
 import io.github.jeansy91.fjolka.service.CarAutoplay
 import io.github.jeansy91.fjolka.service.CarEnvironment
+import io.github.jeansy91.fjolka.update.AppUpdater
+import io.github.jeansy91.fjolka.update.SystemPhone
+import io.github.jeansy91.fjolka.update.UpdateJob
+import io.github.jeansy91.fjolka.update.UpdateStore
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ExecutorService
@@ -43,6 +47,10 @@ object Fjolka {
     /** Set by the service: whether Android Auto is connected to it. */
     var autoAttached: () -> Boolean = { false }
 
+    /** Debug builds never update themselves. Replaced by tests. */
+    var updates = !BuildConfig.DEBUG
+
+    private var updater: AppUpdater? = null
     private var http: ServerHttp? = null
     private var autoplay: CarAutoplay? = null
     private var carReceiver: BroadcastReceiver? = null
@@ -145,10 +153,29 @@ object Fjolka {
         return autoplay
     }
 
+    /** Main thread only. */
+    fun updater(context: Context): AppUpdater = updater ?: run {
+        val app = context.applicationContext
+        val controller = controller(app)
+        val worker = Executors.newSingleThreadExecutor()
+        val post: (() -> Unit) -> Unit = { action -> main.post { action() } }
+        val created = AppUpdater(
+            Prefs(app), api(app), UpdateStore(File(app.cacheDir, "update")), SystemPhone(app, worker, post),
+            AppUpdater.Config(updates, BuildConfig.VERSION_CODE.toLong(), BuildConfig.VERSION_NAME, System::currentTimeMillis),
+            worker, post,
+        ) { Log.i(AppUpdater.TAG, it) }
+        updater = created
+        controller.onQuiet = { if (created.waiting()) UpdateJob.soon(app) }
+        if (updates) UpdateJob.daily(app)
+        created
+    }
+
     /** For tests: forget everything, as a new process would. */
     fun reset(context: Context) {
         network?.let { context.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(it) }
         network = null
+        updater = null
+        updates = !BuildConfig.DEBUG
         carReceiver?.let(context.applicationContext::unregisterReceiver)
         carReceiver = null
         autoplay = null

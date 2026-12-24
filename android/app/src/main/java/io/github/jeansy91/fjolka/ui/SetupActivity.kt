@@ -73,6 +73,7 @@ class SetupActivity : ComponentActivity() {
         if (prefs.origin != origin) {
             if (prefs.origin != null) Fjolka.controller(this).reset()
             prefs.origin = origin
+            Fjolka.updater(this).discard()
             prefs.themeBackground = null
         }
         // A fresh start: the old page and its bridge belong to the old server.

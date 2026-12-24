@@ -31,6 +31,25 @@ class Prefs(context: Context) {
         get() = store.getBoolean("carAutoplay", true)
         set(value) = store.edit { putBoolean("carAutoplay", value) }
 
+    // Updates of the app itself, see AppUpdater.
+    var autoUpdate: Boolean
+        get() = store.getBoolean("autoUpdate", true)
+        set(value) = store.edit { putBoolean("autoUpdate", value) }
+    var updateCheckedAt: Long
+        get() = store.getLong("updateCheckedAt", 0)
+        set(value) = store.edit { putLong("updateCheckedAt", value) }
+    var updateHoldUntil: Long
+        get() = store.getLong("updateHoldUntil", 0)
+        set(value) = store.edit { putLong("updateHoldUntil", value) }
+    /** Android wants to ask before installing. */
+    var updateAsk: Boolean
+        get() = store.getBoolean("updateAsk", false)
+        set(value) = store.edit { putBoolean("updateAsk", value) }
+    /** The server has no app. */
+    var updateNone: Boolean
+        get() = store.getBoolean("updateNone", false)
+        set(value) = store.edit { putBoolean("updateNone", value) }
+
     var themeBackground: String?
         get() = store.getString("themeBackground", null)
         set(value) = store.edit { putString("themeBackground", value) }

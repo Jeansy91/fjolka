@@ -44,7 +44,7 @@ class PlayerController(
     private val io: Executor,
     private val store: PlaybackStore,
     val outbox: ReportOutbox,
-    clock: () -> Long,
+    private val clock: () -> Long,
 ) : Player.Listener {
     /** The queue, parallel to the player's playlist. */
     var entries: List<Entry> = emptyList()
@@ -71,7 +71,16 @@ class PlayerController(
     private var page: PageSink? = null
     private var ack = 0L
     private var queueNews = false
-    private var visible = false
+    /** Whether the app is on screen, and since when it isn't. */
+    var visible = false
+        private set
+    var hiddenAt: Long? = null
+        private set
+
+    /** When music last played; null if not in this process. */
+    var playedAt: Long? = null
+        private set
+        get() = if (player.isPlaying) clock() else field
 
     // Songs in a row that didn't play.
     private var failures = 0
@@ -83,6 +92,9 @@ class PlayerController(
 
     /** Told before playback starts, i.e. before the player asks for audio focus. */
     var beforePlay: (() -> Unit)? = null
+
+    /** Told when the music stopped. */
+    var onQuiet: (() -> Unit)? = null
 
     /** Told when someone paused: the page, the car, a headset... */
     var onUserPause: (() -> Unit)? = null
@@ -152,6 +164,8 @@ class PlayerController(
             is PageMessage.Stop -> stop(message.forget)
             is PageMessage.Volume -> player.volume = message.volume
             is PageMessage.Car -> prefs.carAutoplay = message.autoplay
+            // About the app, not about playing: see the activity.
+            is PageMessage.App, is PageMessage.Update -> Unit
             PageMessage.Sync -> postState(true)
             is PageMessage.Theme -> {
                 prefs.themeBackground = message.background
@@ -168,6 +182,7 @@ class PlayerController(
 
     /** Whether the app is on screen; only then positions are sent continuously. */
     fun setVisible(visible: Boolean) {
+        if (this.visible && !visible) hiddenAt = clock()
         this.visible = visible
         main.removeCallbacks(tick)
         if (visible) main.post(tick) else save()
@@ -560,6 +575,10 @@ class PlayerController(
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (!isPlaying) {
+            playedAt = clock()
+            onQuiet?.invoke()
+        }
         play.count(isPlaying)
         main.removeCallbacks(tick)
         main.removeCallbacks(autosave)

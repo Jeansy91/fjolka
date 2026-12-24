@@ -2,6 +2,9 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+// Set by CI for the app a server image brings; see docs/android.md.
+fun environment(name: String): String? = providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "io.github.jeansy91.fjolka"
     compileSdk {
@@ -15,9 +18,30 @@ android {
         // where most Fjolka servers live, and the app doesn't ask for it.
         //noinspection OldTargetApi
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-prototype"
+        versionCode = environment("FJOLKA_VERSION_CODE")?.toInt() ?: 1
+        versionName = environment("FJOLKA_VERSION_NAME") ?: "0.1.0-prototype"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    val keystore = environment("FJOLKA_KEYSTORE")
+    signingConfigs {
+        if (keystore != null) {
+            create("release") {
+                storeFile = file(keystore)
+                storeType = "pkcs12"
+                storePassword = environment("FJOLKA_KEYSTORE_PASSWORD")
+                keyAlias = "fjolka"
+                keyPassword = storePassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            // Without the key the release APK is unsigned.
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
 
     buildFeatures {
