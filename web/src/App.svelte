@@ -17,6 +17,7 @@
   import ImportView from "./views/ImportView.svelte";
   import RadioView from "./views/RadioView.svelte";
   import Discover from "./views/Discover.svelte";
+  import DislikedView from "./views/DislikedView.svelte";
   import Requests from "./views/Requests.svelte";
   import RequestArtist from "./views/RequestArtist.svelte";
   import Library from "./views/Library.svelte";
@@ -36,7 +37,7 @@
 
   const route = $derived(router.route);
   // Pages that are nothing without the server.
-  const serverOnly = ["radio", "requests", "requestArtist", "imports", "importDetail", "admin"];
+  const serverOnly = ["radio", "disliked", "requests", "requestArtist", "imports", "importDetail", "admin"];
 
   session.init();
   // Offline there is nothing to discover: the start page is what is on the phone.

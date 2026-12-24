@@ -42,6 +42,8 @@ sealed interface PageMessage {
         enum class Action { ALLOW, CHECK, INSTALL }
     }
     data object Sync : PageMessage
+    /** The page has liked or disliked a song, or taken that back. */
+    data class Rated(val id: Long, val liked: Boolean, val disliked: Boolean) : PageMessage
 
     /** Keep a collection on the phone, or delete it. */
     data class Download(val kind: String, val id: Long, val on: Boolean) : PageMessage
@@ -98,6 +100,8 @@ sealed interface PageMessage {
                 "app" -> App(json.getBoolean("autoUpdate"))
                 "update" -> Update.Action.entries.firstOrNull { it.name.lowercase() == json.getString("action") }?.let(::Update)
                 "sync" -> Sync
+                "rated" -> Rated(json.getLong("id"), json.getBoolean("liked"), json.getBoolean("disliked"))
+                    .takeIf { it.id > 0 && !(it.liked && it.disliked) }
                 "download" -> download(json)
                 "downloads" -> DownloadsAction.Action.entries.firstOrNull { it.wire == json.getString("action") }
                     ?.let(::DownloadsAction)

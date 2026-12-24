@@ -492,6 +492,7 @@ func TestImportUpgradeReplacesFilesAndKeepsWhatPeopleDid(t *testing.T) {
 	dir := e.rip(t, "release", okcFiles)
 	id := e.completed(t, "torrent", dir)
 	album, liked := e.oldMP3Library(t)
+	e.exec(t, `INSERT INTO dislikes (user_id, track_id) SELECT $1, id FROM tracks WHERE path LIKE '%Airbag.mp3'`, e.anna.ID)
 	// The wish was imported earlier, now a better copy is searched.
 	e.exec(t, `UPDATE wanted_albums SET upgrade = true, source = 'upgrade_manual'`)
 	e.run(t)
@@ -526,6 +527,10 @@ func TestImportUpgradeReplacesFilesAndKeepsWhatPeopleDid(t *testing.T) {
 	var likedPath string
 	if err := e.pool.QueryRow(ctx, `SELECT t.path FROM likes l JOIN tracks t ON t.id = l.track_id WHERE l.user_id = $1`, e.anna.ID).Scan(&likedPath); err != nil || !strings.HasSuffix(likedPath, "03 Karma Police.flac") {
 		t.Errorf("like moved to %q %v", likedPath, err)
+	}
+	var dislikedPath string
+	if err := e.pool.QueryRow(ctx, `SELECT t.path FROM dislikes d JOIN tracks t ON t.id = d.track_id WHERE d.user_id = $1`, e.anna.ID).Scan(&dislikedPath); err != nil || !strings.HasSuffix(dislikedPath, "01 Airbag.flac") {
+		t.Errorf("dislike moved to %q %v", dislikedPath, err)
 	}
 	var playPath string
 	if err := e.pool.QueryRow(ctx, `SELECT t.path FROM plays p JOIN tracks t ON t.id = p.track_id`).Scan(&playPath); err != nil || !strings.HasSuffix(playPath, "03 Karma Police.flac") {

@@ -20,13 +20,18 @@ const (
 	freshPool         = 24
 )
 
-// Fresh returns albums by library artists the person never played that are
+// Fresh returns albums by library artists the person never played (and doesn't
+// dislike) that are
 // similar to the artists they listen to most, each with the artist it is
 // similar to. Without such artists (no history, no similarity data) random
 // albums without a reason fill up.
 func (e *Engine) Fresh(ctx context.Context, userID int64, limit int) ([]FreshAlbum, error) {
 	limit = min(max(limit, 1), 20)
 	taste, err := e.taste(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	dis, err := e.loadDislikes(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -53,13 +58,13 @@ func (e *Engine) Fresh(ctx context.Context, userID int64, limit int) ([]FreshAlb
 			          FROM artist_similarity s
 			          JOIN artists vn ON vn.id = s.similar_artist_id JOIN artists o ON o.id = s.artist_id
 			         WHERE s.similar_artist_id = ANY($1)) x
-			 WHERE other <> ALL($1)
+			 WHERE other <> ALL($1) AND other <> ALL($4)
 			   AND EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = other)
 			   AND NOT EXISTS (SELECT 1 FROM plays p JOIN tracks t ON t.id = p.track_id WHERE p.user_id = $2 AND t.artist_id = other)
 			   AND NOT EXISTS (SELECT 1 FROM likes l JOIN tracks t ON t.id = l.track_id WHERE l.user_id = $2 AND t.artist_id = other)
 			 GROUP BY other
 			 ORDER BY sum(w) DESC, other
-			 LIMIT $3`, base, userID, freshPool)
+			 LIMIT $3`, base, userID, freshPool, dis.dislikedArtists())
 		if err != nil {
 			return nil, err
 		}
@@ -139,7 +144,7 @@ func (e *Engine) Fresh(ctx context.Context, userID int64, limit int) ([]FreshAlb
 			if len(ids) >= limit {
 				break
 			}
-			if _, dup := why[a.ID]; !dup && !contains(ids, a.ID) {
+			if _, dup := why[a.ID]; !dup && !contains(ids, a.ID) && dis.artists[a.Artist.ID] == 0 {
 				ids = append(ids, a.ID)
 			}
 		}

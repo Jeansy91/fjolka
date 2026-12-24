@@ -26,6 +26,7 @@ export function track(id: number, over: Partial<Track> = {}): Track {
     hasCover: true,
     coverRev: 1,
     liked: false,
+    disliked: false,
     lossless: false,
     ...over,
   };
@@ -116,6 +117,7 @@ export class FakeServer {
     const route = `${r.method} ${r.path}`;
     const override = this.overrides.get(route);
     if (override) return override(r);
+    if (/^(PUT|DELETE) \/api\/(likes|dislikes)\/\d+$/.test(route)) return undefined;
     if (r.method === "GET" && /^\/api\/tracks\/\d+\/stream$/.test(r.path)) {
       return new Response(new Uint8Array(1000), { headers: { "Content-Type": r.query.has("format") ? "audio/mpeg" : "audio/flac" } });
     }

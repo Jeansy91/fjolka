@@ -200,6 +200,7 @@ class PlayerController(
             // About the app, not about playing: see the activity.
             is PageMessage.App, is PageMessage.Update -> Unit
             PageMessage.Sync -> postState(true)
+            is PageMessage.Rated -> rated(message.id, message.liked, message.disliked)
             is PageMessage.Report -> if (prefs.userId != 0L) outbox.add(message.body)
             // Downloads, offline mode and the song cache: see onPage.
             is PageMessage.Download, is PageMessage.DownloadsAction, is PageMessage.DownloadSettings, is PageMessage.Cache,
@@ -564,28 +565,73 @@ class PlayerController(
     fun toggleLike() {
         val track = current?.track ?: return
         val liked = !track.liked
+        rate("/api/likes/${track.id}", liked) {
+            setRating(track.id) { it.withRating(liked, it.disliked && !liked) }
+            external()
+        }
+    }
+
+    /** A song that is newly disliked is left, like with the skip button. */
+    fun toggleDislike() {
+        val track = current?.track ?: return
+        val disliked = !track.disliked
+        rate("/api/dislikes/${track.id}", disliked) {
+            val newly = disliked && entries.any { it.track.id == track.id && !it.track.disliked }
+            setRating(track.id) { it.withRating(it.liked && !disliked, disliked) }
+            external()
+            if (newly) leave(track.id)
+        }
+    }
+
+    // `done` runs only if the server took it: else the buttons keep showing what it has.
+    private fun rate(path: String, on: Boolean, done: () -> Unit) {
         io.execute {
             try {
-                api.send(if (liked) "PUT" else "DELETE", "/api/likes/${track.id}")
-                main.post { setLiked(track.id, liked) }
+                api.send(if (on) "PUT" else "DELETE", path)
+                main.post(done)
             } catch (_: IOException) {
-                // The button keeps showing what the server has.
             }
         }
     }
 
-    private fun setLiked(id: Long, liked: Boolean) {
+    // The page has rated a song itself: only the entries follow, for the buttons.
+    private fun rated(id: Long, liked: Boolean, disliked: Boolean) {
+        setRating(id) { it.withRating(liked, disliked) }
+        onCurrentChanged?.invoke()
+        main.removeCallbacks(saveLater)
+        main.postDelayed(saveLater, SAVE_SOON_MS)
+    }
+
+    private fun setRating(id: Long, change: (Track) -> Track) {
         entries = entries.mapIndexed { i, e ->
             if (e.track.id != id) {
                 e
             } else {
-                e.copy(track = e.track.withLiked(liked)).also {
+                e.copy(track = change(e.track)).also {
                     player.replaceMediaItem(i, MediaItems.of(it))
                     play.update(it)
                 }
             }
         }
-        external()
+    }
+
+    // Away from a disliked song. A generated queue doesn't bring it again either.
+    private fun leave(id: Long) {
+        if (GENERATED.any(context::startsWith)) {
+            for (i in entries.lastIndex downTo currentIndex + 1) {
+                if (entries[i].track.id == id) remove(i, i + 1)
+            }
+        }
+        if (current?.track?.id != id) return
+        if (currentIndex < entries.lastIndex) {
+            skipTo(currentIndex + 1)
+        } else {
+            val wanted = player.playWhenReady
+            pause()
+            refill()
+            // Like at the end of the queue: a radio goes on once its songs arrive.
+            resumeAfterRefill = wanted && radioLoading
+        }
     }
 
     fun startRadioOfCurrent() {
@@ -1028,6 +1074,8 @@ class PlayerController(
         const val SAVE_MS = 5000L
         const val SAVE_SOON_MS = 1000L
         const val SAME_MS = 100L
+        /** How the contexts of queues the server made up start. */
+        val GENERATED = listOf("radio:", "mix:", "theme:")
         const val RENEW_MS = 500L
         /** Reading, parsing and decoding. */
         val FILE_ERRORS = 2000 until 5000

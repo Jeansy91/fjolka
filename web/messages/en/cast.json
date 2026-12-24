@@ -22,7 +22,7 @@
   "cast_g2_title": "Open Fjolka through that address",
   "cast_g2_text": "Open Fjolka in Chrome or Edge through the new https address, not through localhost or an IP address. The Chromecast has to reach the server on the same network.",
   "cast_g3_title": "Tap “Devices”",
-  "cast_g3_text": "The Chromecast has to be on the same Wi-Fi as your device. Tap “Devices” in the player bar, then “Other device”, and choose the Chromecast.",
+  "cast_g3_text": "The Chromecast has to be on the same Wi-Fi as your device. Tap “Devices” in the player bar (on phones and tablets under “⋯”), then “Other device”, and choose the Chromecast.",
   "cast_g3_hint": "“Other device” appears once Google's script is loaded.",
   "cast_app_label": "Own receiver name (application ID)",
   "cast_app_placeholder": "Application ID, 8 characters",

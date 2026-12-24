@@ -170,7 +170,7 @@ type seed struct {
 
 // topArtists are the person's most listened artists of the library, with a weight
 // from 1 down: plays of the last year (skipped ones don't count) plus three
-// per liked track, in order.
+// per liked track and minus three per disliked one, in order.
 func (s *Service) topArtists(ctx context.Context, userID int64) ([]seed, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT x.artist_id, ar.name FROM (
@@ -178,8 +178,10 @@ func (s *Service) topArtists(ctx context.Context, userID int64) ([]seed, error) 
 		    SELECT t.artist_id, 1.0 AS w FROM plays p JOIN tracks t ON t.id = p.track_id
 		     WHERE p.user_id = $1 AND NOT p.skipped AND p.started_at > $2
 		    UNION ALL
-		    SELECT t.artist_id, 3.0 FROM likes l JOIN tracks t ON t.id = l.track_id WHERE l.user_id = $1) y
-		  GROUP BY artist_id) x JOIN artists ar ON ar.id = x.artist_id
+		    SELECT t.artist_id, 3.0 FROM likes l JOIN tracks t ON t.id = l.track_id WHERE l.user_id = $1
+		    UNION ALL
+		    SELECT t.artist_id, -3.0 FROM dislikes d JOIN tracks t ON t.id = d.track_id WHERE d.user_id = $1) y
+		  GROUP BY artist_id HAVING sum(w) > 0) x JOIN artists ar ON ar.id = x.artist_id
 		ORDER BY x.w DESC, x.artist_id LIMIT $3`, userID, s.now().Add(-listenWindow), weeklySeeds*2)
 	if err != nil {
 		return nil, err

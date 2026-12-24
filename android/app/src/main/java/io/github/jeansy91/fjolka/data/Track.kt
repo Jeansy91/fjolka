@@ -18,8 +18,10 @@ class Track private constructor(val json: JSONObject) {
     val hasCover: Boolean = json.optBoolean("hasCover")
     val coverRev: Long = json.optLong("coverRev")
     val liked: Boolean = json.optBoolean("liked")
+    val disliked: Boolean = json.optBoolean("disliked")
 
-    fun withLiked(liked: Boolean): Track = Track(JSONObject(json.toString()).put("liked", liked))
+    fun withRating(liked: Boolean, disliked: Boolean): Track =
+        Track(JSONObject(json.toString()).put("liked", liked).put("disliked", disliked))
 
     companion object {
         /** Null unless it has what the page and the player need. */

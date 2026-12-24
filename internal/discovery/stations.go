@@ -211,7 +211,11 @@ func (e *Engine) Stations(ctx context.Context, userID int64) (Stations, error) {
 	}
 	var freshList []fresh
 	if len(base) > 0 {
-		seenList := make([]int64, 0, len(seen))
+		dis, err := e.loadDislikes(ctx, userID)
+		if err != nil {
+			return out, err
+		}
+		seenList := dis.dislikedArtists() // artists with net dislikes are not new for you
 		for id := range seen {
 			seenList = append(seenList, id)
 		}

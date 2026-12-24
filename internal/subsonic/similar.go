@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/jeansy91/fjolka/internal/discovery"
+	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
 
@@ -31,8 +32,9 @@ func (s *Server) registerSimilar() {
 
 // radioSeed turns the id of a song, album or artist into the seed of a radio.
 // There is no album radio: an album starts the radio of its artist, or, for a
-// compilation (whose "artist" is Various Artists), of its first song.
-func (s *Server) radioSeed(ctx context.Context, raw string) (discovery.Seed, error) {
+// compilation (whose "artist" is Various Artists), of its first song the
+// person doesn't dislike.
+func (s *Server) radioSeed(ctx context.Context, userID int64, raw string) (discovery.Seed, error) {
 	prefix, id, ok := parseID(raw)
 	if !ok {
 		return discovery.Seed{}, errNotFound("Item")
@@ -59,7 +61,8 @@ func (s *Server) radioSeed(ctx context.Context, raw string) (discovery.Seed, err
 		if compilation {
 			var first int64
 			err := s.db.QueryRow(ctx, `
-				SELECT id FROM tracks WHERE album_id = $1 ORDER BY disc_no NULLS FIRST, track_no NULLS LAST, id LIMIT 1`, id).Scan(&first)
+				SELECT t.id FROM tracks t WHERE t.album_id = $1 AND `+library.NotDisliked("$2", "t.id")+`
+				 ORDER BY t.disc_no NULLS FIRST, t.track_no NULLS LAST, t.id LIMIT 1`, id, userID).Scan(&first)
 			if err == nil {
 				return discovery.Seed{Kind: discovery.KindTrack, ID: first}, nil
 			}
@@ -98,7 +101,7 @@ func (s *Server) getSimilarSongs(second bool) handler {
 		} else {
 			c.resp.SimilarSongs = out
 		}
-		seed, err := s.radioSeed(c.ctx(), raw)
+		seed, err := s.radioSeed(c.ctx(), c.user.ID, raw)
 		if err != nil {
 			return err
 		}

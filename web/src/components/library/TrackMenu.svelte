@@ -1,12 +1,15 @@
 <script lang="ts">
   // "⋯" menu for one or more songs: play next, add to the queue or to a playlist.
+  // In the player bar it is the current song's menu, after the bar's own entries.
   // It lives in the top layer (Popover API), so scrolling containers and dialogs don't clip it.
-  import { tick } from "svelte";
+  import { tick, type ComponentProps } from "svelte";
   import { m } from "../../lib/paraglide/messages.js";
   import type { Playlist, Track } from "../../lib/api";
   import { anchorSpot } from "../../lib/anchor";
+  import { likes } from "../../lib/likes.svelte";
   import { downloads } from "../../lib/downloads.svelte";
   import { player } from "../../lib/player.svelte";
+  import { toggleDislike } from "../../lib/ratings";
   import { toast } from "../../lib/toast.svelte";
   import AddToPlaylistDialog from "../playlists/AddToPlaylistDialog.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -14,8 +17,26 @@
 
   // `onremove` adds "Remove from playlist" (set by the playlist page),
   // `oninfo` adds "Album info" (set by the album page).
-  let { tracks, label, onremove, oninfo }: { tracks: Track[]; label: string; onremove?: () => void; oninfo?: () => void } = $props();
+  // `current` is the player bar: the song is already playing, so it can't be queued,
+  // and `extra` are entries of the bar itself, above the song's (which may be none).
+  let {
+    tracks,
+    label,
+    onremove,
+    oninfo,
+    current = false,
+    extra = [],
+  }: {
+    tracks: Track[];
+    label: string;
+    onremove?: () => void;
+    oninfo?: () => void;
+    current?: boolean;
+    extra?: { icon: ComponentProps<typeof Icon>["name"]; label: string; hint?: string; onpick: () => void }[];
+  } = $props();
   let open = $state(false);
+  // What the menu was opened for: the current song may move on while it or a dialog is open.
+  let shot = $state.raw<{ tracks: Track[]; label: string }>({ tracks: [], label: "" });
   let root: HTMLDivElement;
   let trigger: HTMLButtonElement;
   let menu = $state<HTMLDivElement>();
@@ -39,6 +60,7 @@
   const items = () => [...(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
 
   async function show() {
+    shot = { tracks, label };
     open = true;
     await tick();
     if (!menu) return;
@@ -121,6 +143,11 @@
     toast.show(m.playlist_created({ name: p.name }));
   }
 
+  function pick(onpick: () => void) {
+    hide(true);
+    onpick();
+  }
+
   function info() {
     hide(true);
     oninfo?.();
@@ -133,24 +160,29 @@
 
   function act(next: boolean) {
     open = false;
-    if (next) player.playNext(tracks);
-    else player.enqueue(tracks);
-    const one = tracks.length === 1;
+    if (next) player.playNext(shot.tracks);
+    else player.enqueue(shot.tracks);
+    const one = shot.tracks.length === 1;
     toast.show(
       one
         ? next
-          ? m.queued_next({ title: tracks[0].title })
-          : m.queued_end({ title: tracks[0].title })
+          ? m.queued_next({ title: shot.tracks[0].title })
+          : m.queued_end({ title: shot.tracks[0].title })
         : next
-          ? m.queued_album_next({ count: String(tracks.length) })
-          : m.queued_album_end({ count: String(tracks.length) }),
+          ? m.queued_album_next({ count: String(shot.tracks.length) })
+          : m.queued_album_end({ count: String(shot.tracks.length) }),
     );
+  }
+
+  function dislike() {
+    hide(true);
+    void toggleDislike(shot.tracks[0]);
   }
 
   async function startRadio() {
     open = false;
     try {
-      if (!(await player.startRadio("track", tracks[0].id))) toast.show(m.radio_nothing());
+      if (!(await player.startRadio("track", shot.tracks[0].id))) toast.show(m.radio_nothing());
     } catch {
       toast.show(m.radio_failed());
     }
@@ -161,6 +193,12 @@
     if (e.relatedTarget && !root.contains(e.relatedTarget as Node)) hide();
   }
 </script>
+
+{#snippet thumb()}
+  <button role="menuitem" type="button" onclick={dislike}>
+    <Icon name="thumbdown" solid={likes.isDisliked(shot.tracks[0])} />{likes.isDisliked(shot.tracks[0]) ? m.undislike() : m.dislike()}
+  </button>
+{/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions (focus and key handling only) -->
 <div class="track-menu" bind:this={root} {onfocusout} {onkeydown}>
@@ -177,13 +215,28 @@
   </button>
   {#if open}
     <div bind:this={menu} class="menu card" role="menu" popover="manual">
-      <button role="menuitem" type="button" onclick={() => act(true)}><Icon name="playnext" />{m.play_next()}</button>
-      <button role="menuitem" type="button" onclick={() => act(false)}><Icon name="queue" />{m.add_to_queue()}</button>
-      {#if !downloads.offline}
-        <button role="menuitem" type="button" onclick={addToPlaylist}><Icon name="plus" />{m.add_to_playlist()}</button>
+      {#each extra as item (item.label)}
+        <button role="menuitem" type="button" onclick={() => pick(item.onpick)}>
+          <Icon name={item.icon} />{item.label}
+          {#if item.hint}<span class="hint">{item.hint}</span>{/if}
+        </button>
+      {/each}
+      {#if extra.length && shot.tracks.length && !downloads.offline}
+        <div class="sep" role="separator"></div>
       {/if}
-      {#if tracks.length === 1 && !downloads.offline}
-        <button role="menuitem" type="button" onclick={startRadio}><Icon name="radio" />{m.radio_song_start()}</button>
+      {#if !current}
+        <button role="menuitem" type="button" onclick={() => act(true)}><Icon name="playnext" />{m.play_next()}</button>
+        <button role="menuitem" type="button" onclick={() => act(false)}><Icon name="queue" />{m.add_to_queue()}</button>
+      {/if}
+      {#if !downloads.offline}
+        {#if current && shot.tracks.length === 1}{@render thumb()}{/if}
+        {#if !current || shot.tracks.length}
+          <button role="menuitem" type="button" onclick={addToPlaylist}><Icon name="plus" />{m.add_to_playlist()}</button>
+        {/if}
+        {#if shot.tracks.length === 1}
+          <button role="menuitem" type="button" onclick={startRadio}><Icon name="radio" />{m.radio_song_start()}</button>
+          {#if !current}{@render thumb()}{/if}
+        {/if}
       {/if}
       {#if onremove}
         <button role="menuitem" type="button" onclick={remove}><Icon name="close" />{m.playlist_remove()}</button>
@@ -197,8 +250,8 @@
 
 {#if adding}
   <AddToPlaylistDialog
-    {tracks}
-    {label}
+    tracks={shot.tracks}
+    label={shot.label}
     onclose={() => {
       adding = false;
       refocus();
@@ -209,7 +262,7 @@
 
 {#if creating}
   <PlaylistNameDialog
-    trackIds={tracks.map((t) => t.id)}
+    trackIds={shot.tracks.map((t) => t.id)}
     onclose={() => {
       creating = false;
       refocus();
@@ -274,5 +327,20 @@
   .menu button:hover,
   .menu button:focus-visible {
     background: var(--fj-tint);
+  }
+  .hint {
+    margin-left: auto;
+    padding-left: 12px;
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 13px;
+    color: var(--fj-muted);
+  }
+  .sep {
+    flex-shrink: 0;
+    height: 1px;
+    margin: 6px 12px;
+    background: var(--fj-line);
   }
 </style>

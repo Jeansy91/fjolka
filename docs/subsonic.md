@@ -175,7 +175,8 @@ Fjolka's radio is the engine behind the "radio" or "instant mix" button of most 
 ### Stars and ratings
 
 - **`star` / `unstar`** take `id` (song, album or artist), `albumId` and `artistId`, each possibly several times,
-  up to 1,000 ids per request. A star on a song is a like in the web app (the heart), shared both ways. Albums
+  up to 1,000 ids per request. A star on a song is a like in the web app (the heart), shared both ways, and it removes a dislike the
+  song had. The Subsonic API has no dislike: it is set in Fjolka's own apps. Albums
   and artists have their own stars, which the web app doesn't show yet. An unknown id fails `star` (error 70)
   without changing anything; starring again keeps the first date.
 - **`getStarred`, `getStarred2`** list starred artists, albums and songs, newest first. They have no paging, so
@@ -210,6 +211,8 @@ Fjolka's radio is the engine behind the "radio" or "instant mix" button of most 
   A playlist's `coverArt` is the cover of the first song that has one. Songs that leave the library disappear
   from playlists. `getPlaylist` returns only the saved songs, never the suggestions the web app can mix in
   while a playlist plays, so editing by index stays correct.
+- **Disliked songs** (and the same song on another release) are left out of `getSimilarSongs(2)` and of the mixes,
+  unless a radio is started from that very song. Albums, playlists and search still show them.
 - **Mixes are playlists too.** Your daily mixes ("Mix 1" ...) and the discovery mix appear in `getPlaylists` with
   ids `mx-34`, `readonly: true`, you as owner, and the artists (or the hint of the discovery mix) as comment.
   The names are English, or German if the app sends `Accept-Language: de`. Mixes are made anew every day, so

@@ -5,6 +5,7 @@
 import { untrack } from "svelte";
 import type { Track } from "../api";
 import { discoveryRange } from "../discoveryRange.svelte";
+import { likes, type Rating } from "../likes.svelte";
 import { downloads } from "../downloads.svelte";
 import { songCache } from "../songCache.svelte";
 import { streaming } from "../stream.svelte";
@@ -55,6 +56,9 @@ export class NativeOutput implements DeviceOutput {
   private helloTimer: ReturnType<typeof setTimeout> | undefined;
   private answered: ((state: NativeState | null) => void) | null = null;
   private settings = "";
+  // Per song, the rating the app's track last carried, and the one it was told since.
+  private ratings = new Map<number, { has?: string; told?: string }>();
+  private echoTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(app: NativeApp, host: NativeHost) {
     this.host = host;
@@ -67,6 +71,7 @@ export class NativeOutput implements DeviceOutput {
     } catch {
       /* ignore */
     }
+    likes.onRated = (id, rating) => this.rated(id, rating);
     this.sendTheme();
     watchTheme(() => this.sendTheme());
     $effect.root(() => {
@@ -99,6 +104,8 @@ export class NativeOutput implements DeviceOutput {
     this.answered = null;
     this.carAutoplay = null;
     this.appInfo = null;
+    this.ratings.clear();
+    clearTimeout(this.echoTimer);
     downloads.reset();
     songCache.reset();
     clearTimeout(this.helloTimer);
@@ -124,6 +131,7 @@ export class NativeOutput implements DeviceOutput {
     // Not about the queue, so it counts even from an outdated state.
     if (message.carAutoplay !== undefined) this.carAutoplay = message.carAutoplay;
     if (!this.bridge.isCurrent(message.ack)) return;
+    if (message.queue) this.learnRatings(message.queue.tracks);
     if (!this.answered) return this.host.state(message);
     // A song without the queue was sent before the app heard `hello`.
     if (message.queue || message.key === null) this.answer(message);
@@ -143,6 +151,38 @@ export class NativeOutput implements DeviceOutput {
   private sendTheme() {
     const theme = pageTheme();
     if (theme) this.bridge.send({ type: "theme", ...theme });
+  }
+
+  // Ratings. The app can rate too (in the car) and then sends its queue with
+  // the changed songs.
+
+  private rated(id: number, rating: Rating) {
+    if (!this.greeted) return;
+    const known = this.ratings.get(id);
+    this.ratings.set(id, { has: known?.has, told: ratingKey(rating) });
+    this.bridge.send({ type: "rated", id, ...rating });
+    // Its queue then shows whether it took the rating, so that a later change in
+    // the car is seen. A moment later: what the rating does to the queue goes first.
+    clearTimeout(this.echoTimer);
+    this.echoTimer = setTimeout(() => {
+      this.flush();
+      this.sync();
+    }, QUEUE_MS);
+  }
+
+  // A value the app's track didn't have before is newer than this session's.
+  // One it had already says nothing: an older app doesn't know what it was told.
+  private learnRatings(tracks: Track[]) {
+    for (const t of tracks) {
+      const rating = { liked: t.liked, disliked: !!t.disliked };
+      const has = ratingKey(rating);
+      const known = this.ratings.get(t.id);
+      if (known?.has === has) continue;
+      this.ratings.set(t.id, { has });
+      // What it was told and now has is no news; a song new to it was just looked up.
+      if (known?.told === has) continue;
+      if (known || likes.overridden(t.id)) likes.learn(t.id, rating);
+    }
   }
 
   // What the listener does.
@@ -239,7 +279,7 @@ export class NativeOutput implements DeviceOutput {
     this.about = this.describe();
   }
 
-  /** Ask for the app's queue, after it named a song we don't have. */
+  /** Ask for the app's queue, e.g. after it named a song we don't have. */
   sync() {
     this.bridge.send({ type: "sync" });
   }
@@ -284,6 +324,13 @@ export class NativeOutput implements DeviceOutput {
     return JSON.stringify([this.host.context(), this.host.radio(), this.host.queue.shuffled]);
   }
 
+  // With the rating as it is now, which the app then has.
+  private outgoing(t: Track): Track {
+    const track = likes.rated(t);
+    this.ratings.set(t.id, { has: ratingKey({ liked: track.liked, disliked: !!track.disliked }) });
+    return track;
+  }
+
   private sendQueue(start?: { position: number; play: boolean } & NativePlay) {
     clearTimeout(this.queueTimer);
     const { tracks, keys, index } = this.host.queue;
@@ -293,7 +340,7 @@ export class NativeOutput implements DeviceOutput {
     const inWindow = new Set(this.sent);
     this.bridge.command({
       type: "queue",
-      tracks: tracks.slice(from, from + QUEUE_MAX),
+      tracks: tracks.slice(from, from + QUEUE_MAX).map((t) => this.outgoing(t)),
       keys: this.sent,
       index: index - from,
       context: this.host.context(),
@@ -303,3 +350,5 @@ export class NativeOutput implements DeviceOutput {
     });
   }
 }
+
+const ratingKey = (r: Rating) => `${r.liked} ${r.disliked}`;

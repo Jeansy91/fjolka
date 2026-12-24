@@ -61,6 +61,8 @@ type seedCtx struct {
 	// fresh are the tracks of fresh fetched albums of the person (see freshFetched);
 	// nil until score or buildMix has loaded them.
 	fresh map[int64]freshTrack
+	// dis are the dislikes of the person; nil until loaded.
+	dis *dislikes
 }
 
 // cand is a track that might go into the radio, with everything scoring
@@ -93,6 +95,8 @@ type cand struct {
 	listens     *int64
 	// fresh is set for a track of a fresh fetched album (see freshFetched).
 	fresh *freshTrack
+	// penalty is what dislikes take off the score.
+	penalty float64
 
 	sim   float64
 	score float64
@@ -181,6 +185,10 @@ func (e *Engine) resolve(ctx context.Context, userID int64, seed Seed) (*seedCtx
 		}
 	}
 
+	if sc.dis, err = e.loadDislikes(ctx, userID); err != nil {
+		return nil, err
+	}
+
 	if seed.Kind == KindArtist {
 		// The artist's best known tracks: most played by this person, liked,
 		// then most listened to on ListenBrainz.
@@ -190,11 +198,11 @@ func (e *Engine) resolve(ctx context.Context, userID int64, seed Seed) (*seedCtx
 			  LEFT JOIN (SELECT track_id, count(*) AS n FROM plays
 			              WHERE user_id = $1 AND NOT skipped AND track_id IS NOT NULL GROUP BY track_id) p ON p.track_id = t.id
 			  LEFT JOIN track_popularity pop ON pop.track_id = t.id
-			 WHERE t.artist_id = $2
+			 WHERE t.artist_id = $2 AND t.id <> ALL($4)
 			 ORDER BY coalesce(p.n, 0) DESC,
 			          EXISTS (SELECT 1 FROM likes lk WHERE lk.user_id = $1 AND lk.track_id = t.id) DESC,
 			          coalesce(pop.listens, 0) DESC, t.id
-			 LIMIT $3`, userID, sc.artistID, seedTrackNeighbors)
+			 LIMIT $3`, userID, sc.artistID, seedTrackNeighbors, sc.dis.ids)
 		if err != nil {
 			return nil, err
 		}
@@ -301,6 +309,9 @@ func edgeNorm(sum float64) float64 { return min(1, sum/1.5) }
 func (e *Engine) candidates(ctx context.Context, userID int64, sc *seedCtx, o Options) (map[int64]*cand, error) {
 	g := &gatherer{cands: map[int64]*cand{}, excl: map[int64]bool{}}
 	for _, id := range o.Exclude {
+		g.excl[id] = true
+	}
+	for id := range sc.dis.tracks {
 		g.excl[id] = true
 	}
 	if sc.kind == KindTrack {

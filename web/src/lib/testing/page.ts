@@ -111,6 +111,8 @@ async function load(t: TestContext, shared: Shared, options: PageOptions) {
   const { serverCast } = (await app("serverCast.svelte")) as typeof import("../serverCast.svelte.ts");
   const { streaming } = (await app("stream.svelte")) as typeof import("../stream.svelte.ts");
   const { toast } = (await app("toast.svelte")) as typeof import("../toast.svelte.ts");
+  const { likes } = (await app("likes.svelte")) as typeof import("../likes.svelte.ts");
+  const { toggleDislike } = (await app("ratings")) as typeof import("../ratings.ts");
   const { downloads } = (await app("downloads.svelte")) as typeof import("../downloads.svelte.ts");
   const { songCache } = (await app("songCache.svelte")) as typeof import("../songCache.svelte.ts");
   const { api } = (await app("api/index")) as typeof import("../api/index.ts");
@@ -128,6 +130,8 @@ async function load(t: TestContext, shared: Shared, options: PageOptions) {
     serverCast,
     streaming,
     toast,
+    likes,
+    toggleDislike,
     downloads,
     songCache,
     api,

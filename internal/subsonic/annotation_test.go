@@ -7,6 +7,24 @@ import (
 	"time"
 )
 
+func TestStarRemovesDislike(t *testing.T) {
+	e := newEnv(t)
+	for _, u := range []int64{e.user.ID, e.anna.ID} {
+		e.exec(`INSERT INTO dislikes (user_id, track_id) VALUES ($1, $2)`, u, e.ids["Crying"])
+	}
+	e.fail(CodeNotFound, "star", "id", "tr-99999")
+	e.ok("star", "id", ids("tr", e.ids["Crying"]))
+	if n := count(e, `SELECT count(*) FROM likes WHERE user_id = $1`, e.user.ID); n != 1 {
+		t.Errorf("likes = %d", n)
+	}
+	if n := count(e, `SELECT count(*) FROM dislikes WHERE user_id = $1`, e.user.ID); n != 0 {
+		t.Errorf("dislikes = %d", n)
+	}
+	if n := count(e, `SELECT count(*) FROM dislikes WHERE user_id = $1`, e.anna.ID); n != 1 {
+		t.Errorf("anna's dislikes = %d", n)
+	}
+}
+
 func TestStarAndUnstar(t *testing.T) {
 	e := newEnv(t)
 	song, album, artist := ids("tr", e.ids["Crying"]), ids("al", e.ids["Debut"]), ids("ar", e.ids["Björk"])
