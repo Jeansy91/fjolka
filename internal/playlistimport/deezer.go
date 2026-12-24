@@ -224,6 +224,39 @@ func (d *Deezer) Fetch(ctx context.Context, ref string) (Source, error) {
 	return src, nil
 }
 
+// SearchPlaylists searches the public playlists of Deezer.
+func (d *Deezer) SearchPlaylists(ctx context.Context, _ int64, q string, limit int) ([]Found, error) {
+	var doc struct {
+		Data []struct {
+			ID         json.Number `json:"id"`
+			Title      string      `json:"title"`
+			Public     *bool       `json:"public"`
+			NbTracks   int         `json:"nb_tracks"`
+			Picture    string      `json:"picture_medium"`
+			PictureBig string      `json:"picture_big"`
+			User       struct {
+				Name string `json:"name"`
+			} `json:"user"`
+		} `json:"data"`
+	}
+	v := url.Values{"q": {q}, "limit": {strconv.Itoa(limit)}}
+	if err := d.getJSON(ctx, d.base+"/search/playlist?"+v.Encode(), &doc); err != nil {
+		return nil, err
+	}
+	out := []Found{}
+	for _, p := range doc.Data {
+		id := p.ID.String()
+		if _, err := strconv.ParseUint(id, 10, 64); err != nil || (p.Public != nil && !*p.Public) {
+			continue
+		}
+		out = append(out, Found{
+			Ref: id, Name: p.Title, Owner: p.User.Name, ImageURL: firstNonEmpty(p.Picture, p.PictureBig),
+			URL: "https://www.deezer.com/playlist/" + id, TrackCount: p.NbTracks,
+		})
+	}
+	return out, nil
+}
+
 func (d *Deezer) getJSON(ctx context.Context, u string, v any) error {
 	body, _, code, err := d.f.get(ctx, u, nil)
 	if err != nil {

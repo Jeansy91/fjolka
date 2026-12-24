@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -39,6 +40,8 @@ func importServer(t *testing.T) (*httptest.Server, *playlistimport.Service, *pgx
 		switch r.URL.Path {
 		case "/playlist/4242":
 			_, _ = io.WriteString(w, deezerList)
+		case "/search/playlist":
+			_, _ = io.WriteString(w, `{"data":[{"id":4242,"title":"Christmas","public":true,"nb_tracks":3,"picture_medium":"https://cdn.example/m.jpg","user":{"id":77,"name":"Jane"}}],"total":1}`)
 		case "/user/77":
 			_, _ = io.WriteString(w, `{"id":77,"name":"Jane"}`)
 		case "/user/77/playlists":
@@ -507,5 +510,65 @@ func TestPlaylistImportLibraryAPI(t *testing.T) {
 	}
 	if res = upload(t, base+"/library/deezer/upload", "x.csv", "a", nil); res.StatusCode != 400 {
 		t.Errorf("upload to a provider without archives: %d", res.StatusCode)
+	}
+}
+
+func TestPlaylistImportSearchAPI(t *testing.T) {
+	srv, _, _ := importServer(t)
+	base := srv.URL + "/api/playlist-import"
+	if res := send(t, newClient(t), "GET", base+"/search/deezer?q=x", nil); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("anonymous: %d", res.StatusCode)
+	}
+	loginAdmin(t, srv)
+	var prov struct {
+		Items []struct{ ID, Search string } `json:"items"`
+	}
+	getJSON(t, base+"/providers", &prov)
+	states := map[string]string{}
+	for _, p := range prov.Items {
+		states[p.ID] = p.Search
+	}
+	// No Spotify accounts on this server: it can't be searched.
+	if states["deezer"] != "ready" || states["ytmusic"] != "ready" || states["spotify"] != "" || states["file"] != "" {
+		t.Errorf("search states %v", states)
+	}
+	var found struct {
+		Items []jsonObj `json:"items"`
+	}
+	getJSON(t, base+"/search/deezer?q=christmas", &found)
+	want := jsonObj{"provider": "deezer", "providerName": "Deezer", "ref": "4242", "name": "Christmas", "owner": "Jane",
+		"imageUrl": "https://cdn.example/m.jpg", "url": "https://www.deezer.com/playlist/4242", "trackCount": 3.0, "playlistId": 0.0}
+	if len(found.Items) != 1 || !reflect.DeepEqual(found.Items[0], want) {
+		t.Fatalf("%v", found.Items)
+	}
+	// The link of a result can be imported, and is then marked.
+	res := send(t, client, "POST", base, jsonObj{"url": want["url"]})
+	made := decodeObj(t, res)
+	if res.StatusCode != 201 {
+		t.Fatalf("import: %d %v", res.StatusCode, made)
+	}
+	getJSON(t, base+"/search/deezer?q=christmas", &found)
+	if found.Items[0]["playlistId"] != made["playlistId"] {
+		t.Errorf("mark %v", found.Items[0])
+	}
+	getJSON(t, base+"/search/deezer?q=%20", &found)
+	if found.Items == nil || len(found.Items) != 0 {
+		t.Errorf("blank: %v", found.Items)
+	}
+	for _, c := range []struct {
+		path   string
+		status int
+		code   string
+	}{
+		{"/search/nonsense?q=x", 404, "search_unsupported"},
+		{"/search/file?q=x", 404, "search_unsupported"},
+		{"/search/spotify?q=x", 404, "search_unsupported"},
+		{"/search/deezer?q=" + strings.Repeat("a", 201), 400, ""},
+	} {
+		res := get(t, base+c.path, nil)
+		body := decodeObj(t, res)
+		if res.StatusCode != c.status || (c.code != "" && body["code"] != c.code) {
+			t.Errorf("%s: %d %v", c.path, res.StatusCode, body)
+		}
 	}
 }

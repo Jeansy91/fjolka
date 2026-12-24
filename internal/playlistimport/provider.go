@@ -56,6 +56,8 @@ var (
 	ErrProfilePrivate = errors.New("the profile is private")
 	// ErrProfileNotFound means there is no such profile.
 	ErrProfileNotFound = errors.New("profile not found")
+	// ErrNoSearch means there is no such service or it can't be searched.
+	ErrNoSearch = errors.New("the service can't be searched")
 	// ErrNoSync means the import has no source that can be read again (a file).
 	ErrNoSync = errors.New("this import can't be read again")
 )
@@ -229,6 +231,30 @@ type ArchiveLibrary interface {
 // ArchiveStore gives a provider the archive a person uploaded.
 type ArchiveStore interface {
 	Archive(ctx context.Context, userID int64, provider string) (Archive, time.Time, error)
+}
+
+// Found is a playlist a search at a service came up with.
+type Found struct {
+	// Ref is what Fetch reads; URL is a link Parse recognises.
+	Ref, Name, Owner, ImageURL, URL string
+	// TrackCount 0 means the service doesn't tell, as does an empty Owner.
+	TrackCount int
+}
+
+// Searcher is a Provider whose playlists can be searched by text. A search that
+// finds nothing returns no error. Errors are ErrRateLimited, ErrUnreachable or
+// ErrNeedsAccount (wrapped is fine).
+type Searcher interface {
+	Provider
+	SearchPlaylists(ctx context.Context, userID int64, q string, limit int) ([]Found, error)
+}
+
+// AccountSearcher is a Searcher that can only search with the account a person
+// connected (Spotify). Its answers are cached per person.
+type AccountSearcher interface {
+	Searcher
+	// Connected reports whether the person has connected an account.
+	Connected(ctx context.Context, userID int64) (bool, error)
 }
 
 // TitleResolver is a Provider whose lists may hold songs known by an id only

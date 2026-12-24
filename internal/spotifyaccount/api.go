@@ -33,12 +33,14 @@ type Track struct {
 
 // Playlist is a playlist of the Web API.
 type Playlist struct {
-	ID            string
-	Name          string
-	Description   string
-	ImageURL      string
-	TrackCount    int
-	OwnerID       string
+	ID          string
+	Name        string
+	Description string
+	ImageURL    string
+	TrackCount  int
+	OwnerID     string
+	// OwnerName is the display name of the owner; only search results have it.
+	OwnerName     string
 	Collaborative bool
 }
 
@@ -235,7 +237,8 @@ type apiPlaylist struct {
 	Images        []apiImage `json:"images"`
 	Collaborative bool       `json:"collaborative"`
 	Owner         struct {
-		ID string `json:"id"`
+		ID          string `json:"id"`
+		DisplayName string `json:"display_name"`
 	} `json:"owner"`
 	// The count sits in "tracks" and, since 2026, in "items".
 	Tracks *struct {
@@ -250,7 +253,7 @@ func (a *apiPlaylist) playlist() (Playlist, bool) {
 	if a == nil || !playlistIDRe.MatchString(a.ID) {
 		return Playlist{}, false
 	}
-	p := Playlist{ID: a.ID, Name: a.Name, Description: a.Description, OwnerID: a.Owner.ID, Collaborative: a.Collaborative}
+	p := Playlist{ID: a.ID, Name: a.Name, Description: a.Description, OwnerID: a.Owner.ID, OwnerName: a.Owner.DisplayName, Collaborative: a.Collaborative}
 	switch {
 	case a.Tracks != nil:
 		p.TrackCount = a.Tracks.Total
@@ -281,6 +284,29 @@ func (s *Service) PlaylistMeta(ctx context.Context, userID int64, id string) (Pl
 		p, _ = a.playlist()
 	}
 	return p, nil
+}
+
+// SearchLimit is the most results of one search: since 2026 apps in Development
+// Mode get ten per page, and one page is what is read.
+const SearchLimit = 10
+
+// SearchPlaylists searches the public playlists of Spotify with the person's account.
+func (s *Service) SearchPlaylists(ctx context.Context, userID int64, q string) ([]Playlist, error) {
+	var p struct {
+		Playlists struct {
+			Items []*apiPlaylist `json:"items"` // entries may be null
+		} `json:"playlists"`
+	}
+	if err := s.get(ctx, userID, "/v1/search", url.Values{"type": {"playlist"}, "limit": {strconv.Itoa(SearchLimit)}, "q": {q}}, &p); err != nil {
+		return nil, err
+	}
+	var out []Playlist
+	for _, a := range p.Playlists.Items {
+		if pl, ok := a.playlist(); ok {
+			out = append(out, pl)
+		}
+	}
+	return out, nil
 }
 
 // Playlists lists the playlists of the account (own, collaborative and followed).

@@ -1,7 +1,7 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "search": "Search",
-  "search_placeholder": "Artists, albums, songs",
+  "search_placeholder": "Artists, albums, songs, playlists",
   "search_close": "Close search",
   "search_empty": "Nothing found for “{query}”.",
   "search_artists": "Artists",
