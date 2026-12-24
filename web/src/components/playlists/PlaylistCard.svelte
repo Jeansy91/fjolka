@@ -1,6 +1,8 @@
 <script lang="ts">
   import { m } from "../../lib/paraglide/messages.js";
   import type { Playlist } from "../../lib/api";
+  import { downloads } from "../../lib/downloads.svelte";
+  import OnDevice from "../library/OnDevice.svelte";
   import Icon from "../ui/Icon.svelte";
   import MixCover from "../discover/MixCover.svelte";
 
@@ -14,6 +16,8 @@
     <a class="face" href={`/playlists/${playlist.id}`} aria-label={m.playlist_open({ name: playlist.name })}>
       <MixCover mix={playlist} radius="18px" />
     </a>
+    <!-- Top right: the shared chip is top left, play bottom right. -->
+    {#if downloads.complete("playlist", playlist.id)}<span class="kept"><OnDevice size={22} /></span>{/if}
     {#if playlist.own && playlist.public}
       <span class="chip"><Icon name="people" size={14} />{m.playlist_shared_chip()}</span>
     {/if}
@@ -73,6 +77,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .kept {
+    position: absolute;
+    right: 8px;
+    top: 8px;
+    display: flex;
   }
   .chip {
     position: absolute;

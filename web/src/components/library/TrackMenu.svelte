@@ -5,6 +5,7 @@
   import { m } from "../../lib/paraglide/messages.js";
   import type { Playlist, Track } from "../../lib/api";
   import { anchorSpot } from "../../lib/anchor";
+  import { downloads } from "../../lib/downloads.svelte";
   import { player } from "../../lib/player.svelte";
   import { toast } from "../../lib/toast.svelte";
   import AddToPlaylistDialog from "../playlists/AddToPlaylistDialog.svelte";
@@ -178,8 +179,10 @@
     <div bind:this={menu} class="menu card" role="menu" popover="manual">
       <button role="menuitem" type="button" onclick={() => act(true)}><Icon name="playnext" />{m.play_next()}</button>
       <button role="menuitem" type="button" onclick={() => act(false)}><Icon name="queue" />{m.add_to_queue()}</button>
-      <button role="menuitem" type="button" onclick={addToPlaylist}><Icon name="plus" />{m.add_to_playlist()}</button>
-      {#if tracks.length === 1}
+      {#if !downloads.offline}
+        <button role="menuitem" type="button" onclick={addToPlaylist}><Icon name="plus" />{m.add_to_playlist()}</button>
+      {/if}
+      {#if tracks.length === 1 && !downloads.offline}
         <button role="menuitem" type="button" onclick={startRadio}><Icon name="radio" />{m.radio_song_start()}</button>
       {/if}
       {#if onremove}

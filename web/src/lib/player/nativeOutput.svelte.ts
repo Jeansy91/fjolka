@@ -5,6 +5,7 @@
 import { untrack } from "svelte";
 import type { Track } from "../api";
 import { discoveryRange } from "../discoveryRange.svelte";
+import { downloads } from "../downloads.svelte";
 import { streaming } from "../stream.svelte";
 import { NativeBridge, type FromApp, type NativeApp, type NativeAppInfo, type NativeError, type NativePlay, type NativeRadio, type NativeSettings, type NativeState, type UpdateAction } from "./nativeBridge";
 import { pageTheme, watchTheme } from "./nativeTheme";
@@ -57,6 +58,7 @@ export class NativeOutput implements DeviceOutput {
   constructor(app: NativeApp, host: NativeHost) {
     this.host = host;
     this.bridge = new NativeBridge(app, (message) => this.receive(message));
+    downloads.connect((notice) => this.bridge.send(notice));
     try {
       const v = localStorage.getItem("fjolka.volume");
       if (v !== null && Number(v) >= 0 && Number(v) <= 1) this.deviceVolume = Number(v);
@@ -95,6 +97,7 @@ export class NativeOutput implements DeviceOutput {
     this.answered = null;
     this.carAutoplay = null;
     this.appInfo = null;
+    downloads.reset();
     clearTimeout(this.helloTimer);
     clearTimeout(this.queueTimer);
   }
@@ -109,6 +112,7 @@ export class NativeOutput implements DeviceOutput {
   private receive(message: FromApp) {
     if (!this.greeted) return;
     if (message.type === "error") return this.host.failed(message);
+    if (message.type === "downloads" || message.type === "downloadedSongs") return downloads.receive(message);
     if (message.type === "app") {
       this.appInfo = message;
       return;

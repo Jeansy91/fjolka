@@ -3,6 +3,8 @@
   import { api, accountError, ApiError, type AppPassword } from "../lib/api";
   import { findNativeApp } from "../lib/player/nativeBridge";
   import { cast } from "../lib/cast.svelte";
+  import { downloads } from "../lib/downloads.svelte";
+  import OfflineNotice from "../components/ui/OfflineNotice.svelte";
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
   import { requests } from "../lib/requests.svelte";
@@ -103,7 +105,7 @@
     { title: m.cast_g3_title(), text: m.cast_g3_text(), hint: m.cast_g3_hint() },
   ]);
   $effect(() => {
-    if (active === "playback") requests.loadInfo();
+    if (active === "playback" && !downloads.offline) requests.loadInfo();
   });
   const canFetch = $derived(requests.info?.autoFetch === true);
   async function setFetch(on: boolean) {
@@ -146,7 +148,7 @@
       .then((r) => ((appList = r.items), (appMax = r.max)))
       .catch(() => (appMsg = m.error_generic()));
   $effect(() => {
-    if (active === "apps") loadApps();
+    if (active === "apps" && !downloads.offline) loadApps();
     else newSecret = null; // a secret is never kept around after leaving the section
   });
   async function createApp(e: SubmitEvent) {
@@ -184,7 +186,9 @@
 <SectionShell title={m.settings()} base="/settings" {sections} {active}>
     <!-- The Spotify card brings its own styles. -->
     <div style:display="contents" class:form-cards={active !== "spotify"}>
-      {#if active === "profile" && session.user}
+      {#if downloads.offline && (active === "profile" || active === "password" || active === "spotify")}
+        <OfflineNotice inline />
+      {:else if active === "profile" && session.user}
         <section class="card">
           <div class="identity">
             <UserAvatar user={session.user} size={88} />
@@ -314,7 +318,16 @@
             <p class="muted note">{m.cast_airplay_note()}</p>
           </section>
         {/if}
-        {#if session.user}
+        {#if downloads.available}
+          <section class="card">
+            <h2><Icon name="download" size={20} /> {m.off_tab()}</h2>
+            <p class="muted">{m.off_manage_hint()}</p>
+            <div class="row">
+              <a class="btn btn-secondary" href="/library/downloads">{m.off_manage()}</a>
+            </div>
+          </section>
+        {/if}
+        {#if session.user && !downloads.offline}
           <section class="card">
             <h2><Icon name="sparkle" size={20} /> {m.blend_label()}</h2>
             <fieldset>
@@ -363,6 +376,9 @@
         <SpotifySettings />
       {:else if active === "apps" && session.user}
         <AndroidApp />
+        {#if downloads.offline}
+          <OfflineNotice inline />
+        {:else}
         <section class="card">
           <h2>{m.apps_section()}</h2>
           <p class="muted">{m.apps_intro()}</p>
@@ -433,6 +449,7 @@
             </div>
           </form>
         </section>
+        {/if}
       {/if}
     </div>
 </SectionShell>

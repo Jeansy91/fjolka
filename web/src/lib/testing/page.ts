@@ -111,6 +111,8 @@ async function load(t: TestContext, shared: Shared, options: PageOptions) {
   const { serverCast } = (await app("serverCast.svelte")) as typeof import("../serverCast.svelte.ts");
   const { streaming } = (await app("stream.svelte")) as typeof import("../stream.svelte.ts");
   const { toast } = (await app("toast.svelte")) as typeof import("../toast.svelte.ts");
+  const { downloads } = (await app("downloads.svelte")) as typeof import("../downloads.svelte.ts");
+  const { api } = (await app("api/index")) as typeof import("../api/index.ts");
   streaming.available = options.transcoding ?? true;
   if (options.castSdk) {
     window.__onGCastApiAvailable(true);
@@ -125,6 +127,8 @@ async function load(t: TestContext, shared: Shared, options: PageOptions) {
     serverCast,
     streaming,
     toast,
+    downloads,
+    api,
     audio,
     server,
     local,

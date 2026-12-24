@@ -33,4 +33,10 @@
     <string name="start_radio">Radio starten</string>
     <string name="car_sign_in">Melde dich in der Fjolka-App auf deinem Handy an</string>
     <string name="car_offline">Der Fjolka-Server ist nicht erreichbar</string>
+    <string name="downloads">Downloads</string>
+    <string name="downloading">Musik wird heruntergeladen</string>
+    <plurals name="downloading_count">
+        <item quantity="one">%1$d von %2$d Song</item>
+        <item quantity="other">%1$d von %2$d Songs</item>
+    </plurals>
 </resources>

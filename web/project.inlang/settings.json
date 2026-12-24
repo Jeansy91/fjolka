@@ -16,6 +16,7 @@
       "./messages/{locale}/import-services.json",
       "./messages/{locale}/requests.json",
       "./messages/{locale}/downloads.json",
+      "./messages/{locale}/offline.json",
       "./messages/{locale}/library-import.json",
       "./messages/{locale}/cleanup.json",
       "./messages/{locale}/leftovers.json",

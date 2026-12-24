@@ -123,7 +123,8 @@ func TestMixes(t *testing.T) {
 		t.Errorf("cache control %q", res.Header.Get("Cache-Control"))
 	}
 
-	// Same day: the same mixes. Refresh: new ones. A new range: new ones too.
+	// Same day: the same mixes. Refresh and a new range make them anew under the
+	// same IDs.
 	var again mixList
 	getJSON(t, srv.URL+"/api/mixes", &again)
 	if again.Items[0].ID != l.Items[0].ID {
@@ -133,15 +134,15 @@ func TestMixes(t *testing.T) {
 		t.Fatalf("refresh: %d", res.StatusCode)
 	}
 	getJSON(t, srv.URL+"/api/mixes", &again)
-	if again.Items[0].ID == l.Items[0].ID {
-		t.Errorf("refresh kept the mixes")
+	if again.Items[0].ID != l.Items[0].ID || !again.Items[0].CreatedAt.After(l.Items[0].CreatedAt) {
+		t.Errorf("refresh: %+v", again.Items[0])
 	}
 	before := again.Items[0].ID
 	if res := send(t, client, "PATCH", srv.URL+"/api/me", map[string]int{"discoveryRange": 4}); res.StatusCode != http.StatusOK {
 		t.Fatalf("patch range: %d", res.StatusCode)
 	}
 	getJSON(t, srv.URL+"/api/mixes", &again)
-	if again.Items[0].ID == before || again.Items[0].RangeUsed != 4 {
+	if again.Items[0].ID != before || again.Items[0].RangeUsed != 4 {
 		t.Errorf("range change: %+v", again.Items[0])
 	}
 

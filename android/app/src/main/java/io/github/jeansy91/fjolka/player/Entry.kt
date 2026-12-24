@@ -41,4 +41,6 @@ data class Entry(
     val offsetMs: Long = 0,
     /** Set on items of a queue that isn't playing yet. */
     val source: QueueSource? = null,
+    /** The stream is the downloaded file. */
+    val local: Boolean = false,
 )

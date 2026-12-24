@@ -236,6 +236,8 @@ type authStatus struct {
 	User          *auth.User `json:"user"`
 	// Transcode tells the client whether ?format= works on streams.
 	Transcode bool `json:"transcode"`
+	// ServerID stays the same when the server gets a new address.
+	ServerID string `json:"serverId,omitempty"`
 }
 
 func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
@@ -248,6 +250,8 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		if u, _, err := s.auth.Authenticate(r.Context(), c.Value); err == nil {
 			st.User = &u
+			// Only for signed-in people, so the server can't be fingerprinted.
+			st.ServerID = s.serverIDFor(r.Context())
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")

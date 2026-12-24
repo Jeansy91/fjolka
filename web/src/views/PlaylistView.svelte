@@ -26,6 +26,9 @@
   import SuggestionRow from "../components/library/SuggestionRow.svelte";
   import TrackRow from "../components/library/TrackRow.svelte";
   import VirtualList from "../components/ui/VirtualList.svelte";
+  import { downloads } from "../lib/downloads.svelte";
+  import DownloadButton from "../components/library/DownloadButton.svelte";
+  import OfflineNotice from "../components/ui/OfflineNotice.svelte";
 
   let { id }: { id: number } = $props();
 
@@ -57,7 +60,8 @@
         const { tracks: list, ...meta } = d;
         playlist = meta;
         tracks = list;
-        imp = meta.import ?? null;
+        // Importing and its gaps need the server.
+        imp = downloads.offline ? null : (meta.import ?? null);
         status = "ok";
       })
       .catch((e) => {
@@ -230,7 +234,8 @@
   const level = $derived(session.user?.playlistBlend ?? 0);
   const every = $derived(blendEvery(level));
   const own = $derived(playlist?.own ?? false);
-  const active = $derived(own && !!playlist?.blend && every > 0 && tracks.length > 0);
+  const editable = $derived(own && !downloads.offline);
+  const active = $derived(!downloads.offline && own && !!playlist?.blend && every > 0 && tracks.length > 0);
   const need = $derived(active ? suggestionCount(tracks.length, every) : 0);
 
   let placed = $state<Placed[]>([]);
@@ -482,7 +487,9 @@
 <svelte:window onpointerdown={outside} />
 <svelte:document onvisibilitychange={onvisibility} />
 
-{#if status === "missing"}
+{#if downloads.offline && (status === "missing" || status === "error")}
+  <OfflineNotice />
+{:else if status === "missing"}
   <div class="page gone">
     <h1 class="page-title">{m.playlist_gone_title()}</h1>
     <p class="muted">{m.playlist_gone_body()}</p>
@@ -513,13 +520,15 @@
             <Icon name="shuffle" size={16} />
             {m.shuffle()}
           </button>
-          {#if !own}
+          {#if !own && !downloads.offline}
             <button type="button" class="btn btn-secondary" disabled={saving || tracks.length === 0} onclick={saveCopy}>
               <Icon name="plus" size={16} />
               {m.playlist_save_copy()}
             </button>
           {/if}
-          {#if own}
+          <div class="icons">
+          <DownloadButton kind="playlist" id={playlist.id} name={playlist.name} tint disabled={tracks.length === 0} />
+          {#if editable}
             <!-- svelte-ignore a11y_no_static_element_interactions (focus tracking only) -->
             <div class="menu-root" bind:this={menuRoot} {onfocusout} onkeydown={(e) => e.key === "Escape" && (menuOpen = false)}>
               <button
@@ -595,8 +604,9 @@
               {/if}
             </div>
           {/if}
+          </div>
         </div>
-        {#if own}
+        {#if editable}
           <!-- svelte-ignore a11y_no_static_element_interactions (focus tracking only) -->
           <div class="opts" onfocusout={tipFocusout} onkeydown={(e) => e.key === "Escape" && (tip = null)}>
             <div class="opt" data-tip-root>
@@ -668,7 +678,7 @@
       <VirtualList items={entries} key={(e, i) => (e.kind === "song" ? `s${e.index}:${e.track.id}` : e.kind === "gap" ? `p${e.gap.position}` : `g${e.track.id}:${i}`)} tag="ol" frame="card" class="playlist-list">
         {#snippet item(e, i)}
           {#if e.kind === "song"}
-            <TrackRow track={e.track} number={e.index + 1} onplay={() => play(i)} onremove={own ? () => removeAt(e.index) : undefined} />
+            <TrackRow track={e.track} number={e.index + 1} onplay={() => play(i)} onremove={editable ? () => removeAt(e.index) : undefined} />
           {:else if e.kind === "gap"}
             <GapRow gap={e.gap} busy={wishing} onwish={own ? () => wish(e.gap) : undefined} onsearch={own ? () => (searchGap = e.gap) : undefined} />
           {:else}
@@ -777,6 +787,13 @@
     flex-wrap: wrap;
     align-items: center;
     margin-top: 6px;
+  }
+  .icons:empty {
+    display: none;
+  }
+  .icons {
+    display: flex;
+    gap: 8px;
   }
   .menu-root {
     position: relative;
@@ -993,6 +1010,15 @@
     flex-direction: column;
     gap: 12px;
     align-items: flex-start;
+  }
+  /* Phones: as much as possible in one line. */
+  @media (max-width: 440px) {
+    .head .actions {
+      gap: 6px;
+    }
+    .head .actions .btn {
+      padding: 0 12px;
+    }
   }
   @media (max-width: 720px) {
     .head {

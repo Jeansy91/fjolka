@@ -41,6 +41,7 @@ func (s *Server) Handler() http.Handler {
 	s.artistInfoRoutes(api)
 	s.artistFilesRoutes(api)
 	s.androidAppRoutes(api)
+	s.webAppRoutes(api)
 	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})

@@ -3,6 +3,7 @@
   import { m } from "../lib/paraglide/messages.js";
   import { api, type SearchResult, type Album, type Artist, type Track } from "../lib/api";
   import { duration } from "../lib/format";
+  import { downloads } from "../lib/downloads.svelte";
   import { matchesTitle } from "../lib/match";
   import { player } from "../lib/player.svelte";
   import { openLocalSearch, openLocalPages } from "../lib/localSearch.svelte";
@@ -47,6 +48,7 @@
   $effect(() => {
     const text = q;
     const kind = type;
+    downloads.offline; // searched anew when the connection comes or goes
     untrack(() => {
       overview = kind === "all" ? openLocalSearch(text, OVERVIEW) : null;
       paged = kind === "all" || kind === "playlists" ? null : openLocalPages(text, apiType[kind]);
@@ -190,7 +192,7 @@
       </section>
     {/if}
   {/if}
-  {#if type !== "playlists"}
+  {#if type !== "playlists" && !downloads.offline}
     <SearchBeyond {q} {type} bind:busy={beyondBusy} bind:count={beyondCount} />
   {/if}
 </div>

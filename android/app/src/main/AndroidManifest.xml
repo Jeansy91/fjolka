@@ -13,6 +13,9 @@
         tools:ignore="RequestInstallPackagesPolicy" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
+    <!-- Downloads started with a tap run as user initiated jobs, see DownloadJob. -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+
     <!-- Android Auto's connection state, see CarEnvironment. -->
     <queries>
         <provider android:authorities="androidx.car.app.connection" />
@@ -84,6 +87,11 @@
 
         <service
             android:name=".update.UpdateJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
+            android:name=".downloads.DownloadJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 

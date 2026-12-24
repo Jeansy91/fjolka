@@ -6,8 +6,8 @@ export type SettingsSection = "profile" | "appearance" | "playback" | "password"
 const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "password", "apps", "spotify"];
 export type AdminSection = "library" | "covers" | "imports" | "cleanup" | "leftovers" | "requests" | "downloads" | "chromecast" | "people";
 const adminSections: AdminSection[] = ["library", "covers", "imports", "cleanup", "leftovers", "requests", "downloads", "chromecast", "people"];
-export type LibraryTab = "albums" | "artists" | "liked" | "history";
-const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history"];
+export type LibraryTab = "albums" | "artists" | "liked" | "history" | "downloads";
+const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history", "downloads"];
 
 /** The tabs of the wishes page: /requests, /requests/wanted, /requests/downloads, … */
 export type RequestsTab = "wishes" | "wanted" | "downloads" | "releases" | "monitored";
