@@ -445,7 +445,8 @@ func (s *Service) waitRetry(ctx context.Context, res answer) error {
 		secs = 1
 	}
 	d := time.Duration(secs) * time.Second
-	if d > maxWait {
+	// A wait that would outlast the deadline of the request is pointless.
+	if until, ok := ctx.Deadline(); d > maxWait || (ok && d > time.Until(until)) {
 		return ErrRateLimited
 	}
 	return s.sleep(ctx, d)
@@ -609,7 +610,9 @@ func (s *Service) refreshStore(ctx context.Context, userID int64, tr tokenRespon
 	if err != nil {
 		return err
 	}
-	_, err = s.pool.Exec(ctx, `
+	// Spotify may have replaced the refresh token: it is kept even if the
+	// request that asked for it has run out of time meanwhile.
+	_, err = s.pool.Exec(context.WithoutCancel(ctx), `
 		UPDATE spotify_accounts SET refresh_token_enc = $2, access_token_enc = $3, key_id = $4, expires_at = $5,
 		       scopes = coalesce(nullif($6, ''), scopes)
 		 WHERE user_id = $1`,

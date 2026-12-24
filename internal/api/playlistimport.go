@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/logsafe"
@@ -22,6 +23,7 @@ func (s *Server) playlistImportRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/playlists/{id}/import", s.authed(s.pimportRoute(s.playlistImportOf)))
 	mux.HandleFunc("GET /api/playlist-import/providers", s.authed(s.pimportRoute(s.importProviders)))
 	mux.HandleFunc("POST /api/playlist-import/preview", s.authed(s.pimportRoute(s.importPreview)))
+	mux.HandleFunc("GET /api/playlist-import/search/{provider}", s.authed(s.pimportRoute(s.searchImport)))
 	mux.HandleFunc("GET /api/playlist-import/library/{provider}", s.authed(s.pimportRoute(s.importLibrary)))
 	mux.HandleFunc("PUT /api/playlist-import/library/{provider}", s.authed(s.pimportRoute(s.setImportProfile)))
 	mux.HandleFunc("DELETE /api/playlist-import/library/{provider}", s.authed(s.pimportRoute(s.forgetImportLibrary)))
@@ -56,6 +58,7 @@ func (s *Server) pimportRoute(next http.HandlerFunc) http.HandlerFunc {
 //	file_too_large       413  the upload is larger than the limit (2 MB for a CSV, 200 MB for an export)
 //	profile_private      403  the Deezer profile shows nothing to others
 //	profile_not_found    404  there is no such profile
+//	search_unsupported   404  there is no such service or it can't be searched
 func (s *Server) importFail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, playlistimport.ErrUnsupported):
@@ -80,6 +83,8 @@ func (s *Server) importFail(w http.ResponseWriter, r *http.Request, err error) {
 		writeCode(w, http.StatusNotFound, "profile_not_found", "there is no such profile")
 	case errors.Is(err, playlistimport.ErrTooLarge):
 		writeCode(w, http.StatusRequestEntityTooLarge, "file_too_large", err.Error())
+	case errors.Is(err, playlistimport.ErrNoSearch):
+		writeCode(w, http.StatusNotFound, "search_unsupported", "this service can't be searched")
 	case errors.Is(err, playlistimport.ErrNoSync):
 		writeCode(w, http.StatusBadRequest, "sync_unsupported", "this import has no source that can be read again")
 	case errors.Is(err, playlistimport.ErrOffline):
@@ -104,12 +109,15 @@ func (s *Server) importFail(w http.ResponseWriter, r *http.Request, err error) {
 // importProviders lists the services playlists can be imported from.
 //
 //	GET /api/playlist-import/providers →
-//	  {"items": [{"id": "spotify", "name": "Spotify", "example": "https://open.spotify.com/playlist/...", "file": false}, ...],
+//	  {"items": [{"id": "spotify", "name": "Spotify", "example": "https://open.spotify.com/playlist/...", "file": false,
+//	              "library": "account", "search": "account"}, ...],
 //	   "canFetch": true, "online": true}
 //
 // canFetch: albums of missing songs are loaded automatically for this person (no
 // request limits and downloads set up). online: MusicBrainz lookups are on;
 // without them songs that are not in the library can't be traced to an album.
+// search: "ready" (playlists can be searched there), "account" (only with a
+// connected account, which this person has not) or "" (no search).
 func (s *Server) importProviders(w http.ResponseWriter, r *http.Request) {
 	type item struct {
 		ID      string `json:"id"`
@@ -118,6 +126,7 @@ func (s *Server) importProviders(w http.ResponseWriter, r *http.Request) {
 		File    bool   `json:"file"`
 		// Library: the provider can list the person's own favorites and playlists, how: account, profile or archive.
 		Library string `json:"library"`
+		Search  string `json:"search"`
 	}
 	items := []item{}
 	for _, p := range s.pimport.Registry().All() {
@@ -125,6 +134,7 @@ func (s *Server) importProviders(w http.ResponseWriter, r *http.Request) {
 		if l, ok := p.(playlistimport.LibraryLister); ok {
 			it.Library = l.LibraryMode()
 		}
+		it.Search = s.pimport.SearchState(r.Context(), currentUser(r).ID, p)
 		items = append(items, it)
 	}
 	can := false
@@ -137,6 +147,29 @@ func (s *Server) importProviders(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, r, map[string]any{"items": items, "canFetch": can, "online": s.pimport.Online()})
+}
+
+// searchImport searches the playlists of one service. Each service is asked
+// by its own request, so that a slow one holds up nothing.
+//
+//	GET /api/playlist-import/search/{provider}?q=... →
+//	  {"items": [{"provider", "providerName", "ref", "name", "owner", "imageUrl", "url", "trackCount", "playlistId"}]}
+//
+// trackCount 0 and owner "" mean unknown; playlistId is the person's playlist
+// of an earlier import of the list, else 0; url is what preview and import take.
+func (s *Server) searchImport(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	if utf8.RuneCountInString(q) > maxSearchQuery {
+		writeError(w, http.StatusBadRequest, "query too long")
+		return
+	}
+	items, err := s.pimport.Search(r.Context(), currentUser(r).ID, r.PathValue("provider"), q)
+	if err != nil {
+		s.importFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
 }
 
 // importPreview reads a link without importing it.
