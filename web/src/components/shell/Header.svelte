@@ -2,12 +2,15 @@
   import LogoMark from "./LogoMark.svelte";
   import { m } from "../../lib/paraglide/messages.js";
   import { router } from "../../lib/router.svelte";
+  import { downloads } from "../../lib/downloads.svelte";
   import { prefs } from "../../lib/prefs.svelte";
   import Icon from "../ui/Icon.svelte";
   import SearchBox from "./SearchBox.svelte";
   import ProfileMenu from "./ProfileMenu.svelte";
 
-  const tabs = $derived([
+  // Offline only what works without the server.
+  const offlineTabs = ["/library", "/playlists"];
+  const allTabs = $derived([
     { href: "/", label: m.nav_discover(), active: router.route.name === "discover" },
     {
       href: "/library",
@@ -18,6 +21,7 @@
     { href: "/playlists", label: m.nav_playlists(), active: router.route.name === "playlists" || router.route.name === "playlist" || router.route.name === "imports" || router.route.name === "importDetail" },
     { href: "/requests", label: m.nav_requests(), active: ["requests", "requestArtist"].includes(router.route.name) },
   ]);
+  const tabs = $derived(downloads.offline ? allTabs.filter((t) => offlineTabs.includes(t.href)) : allTabs);
 
   let searchOpen = $state(false);
 

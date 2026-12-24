@@ -8,6 +8,7 @@ import androidx.media3.test.utils.FakeClock
 import androidx.media3.test.utils.TestExoPlayerBuilder
 import androidx.test.core.app.ApplicationProvider
 import io.github.jeansy91.fjolka.data.Prefs
+import io.github.jeansy91.fjolka.downloads.Jobs
 import io.github.jeansy91.fjolka.net.CookieSource
 import io.github.jeansy91.fjolka.player.PageSink
 import io.github.jeansy91.fjolka.player.PlayerController
@@ -25,6 +26,17 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
 
+class FakeJobs : Jobs {
+    val planned = CopyOnWriteArrayList<String>()
+    override fun download(tapped: Boolean) {
+        planned.add(if (tapped) "tapped" else "download")
+    }
+    override fun daily() = Unit
+    override fun cancel() {
+        planned.add("cancel")
+    }
+}
+
 /** A request the fake server got. */
 data class Seen(val method: String, val path: String, val body: String, val cookie: String?)
 
@@ -37,6 +49,10 @@ class Harness : ExternalResource() {
     /** Path (without query) to JSON answer; a test adds what it needs. */
     val answers = mutableMapOf<String, String>()
     var status = 200
+    /** Answers that need more than a body; null: go on as usual. */
+    var handler: (RecordedRequest) -> MockResponse? = { null }
+    /** What the app asked JobScheduler for. */
+    val jobs = FakeJobs()
     /** The status a stream request gets, by its path and query. */
     var streamStatus: (String) -> Int = { 200 }
     /** What a transcode sends, without a length. */
@@ -62,6 +78,7 @@ class Harness : ExternalResource() {
                     ),
                 )
                 if (status != 200) return MockResponse.Builder().code(status).build()
+                handler(request)?.let { return it }
                 if (path.endsWith("/stream")) {
                     val code = streamStatus(path + "?" + query.orEmpty())
                     if (code != 200) return MockResponse.Builder().code(code).build()
@@ -81,6 +98,9 @@ class Harness : ExternalResource() {
         origin = server.url("/").toString().trimEnd('/')
         prefs.origin = origin
         Fjolka.clock = { time }
+        Fjolka.jobs = { jobs }
+        Fjolka.retryPause = {}
+        answers["/api/health"] = """{"status":"ok"}"""
         Fjolka.http(context).cookies = CookieSource { "fjolka_session=secret" }
         Fjolka.playerFactory = { c, http ->
             TestExoPlayerBuilder(c).setClock(FakeClock(true)).setMediaSourceFactory(PlayerFactory.mediaSources(http)).setLoadControl(PlayerFactory.farAhead(c)).build()
@@ -102,6 +122,8 @@ class Harness : ExternalResource() {
         Fjolka.reset(context)
         Fjolka.clock = { time }
         Fjolka.playerFactory = factory
+        Fjolka.jobs = { jobs }
+        Fjolka.retryPause = {}
         Fjolka.http(context).cookies = cookies
     }
 

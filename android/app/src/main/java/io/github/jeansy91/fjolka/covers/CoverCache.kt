@@ -11,12 +11,21 @@ class CoverCache(
     private val dir: File,
     private val http: ServerHttp,
     private val limit: Long = 50L * 1024 * 1024,
+    /** The covers kept with the downloads; they come first. */
+    private val permanent: (Long, Long) -> File? = { _, _ -> null },
     private val origin: () -> String?,
 ) {
+    /** A cover that is on the phone already, without asking the server. */
+    fun cached(albumId: Long, rev: Long): File? =
+        permanent(albumId, rev) ?: origin()?.let { File(dir, name(it, albumId, rev)) }?.takeIf { it.isFile }
+
+    private fun name(server: String, albumId: Long, rev: Long) = "${Integer.toHexString(server.hashCode())}-$albumId-$rev"
+
     fun get(albumId: Long, rev: Long): File {
+        permanent(albumId, rev)?.let { return it }
         val server = origin() ?: throw FileNotFoundException("no server")
         // Album IDs of different servers mean different albums.
-        val file = File(dir, "${Integer.toHexString(server.hashCode())}-$albumId-$rev")
+        val file = File(dir, name(server, albumId, rev))
         if (file.isFile) {
             file.setLastModified(System.currentTimeMillis())
             return file

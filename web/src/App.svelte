@@ -7,6 +7,8 @@
   import AppHint from "./components/player/AppHint.svelte";
   import PlayerBar from "./components/player/PlayerBar.svelte";
   import Toast from "./components/ui/Toast.svelte";
+  import OfflineBar from "./components/shell/OfflineBar.svelte";
+  import OfflineNotice from "./components/ui/OfflineNotice.svelte";
   import MixView from "./views/MixView.svelte";
   import ThemeView from "./views/ThemeView.svelte";
   import Playlists from "./views/Playlists.svelte";
@@ -31,10 +33,17 @@
   import { player } from "./lib/player.svelte";
   import { cast } from "./lib/cast.svelte";
   import { devices } from "./lib/devices.svelte";
+  import { downloads } from "./lib/downloads.svelte";
 
   const route = $derived(router.route);
+  // Pages that are nothing without the server.
+  const serverOnly = ["radio", "disliked", "requests", "requestArtist", "imports", "importDetail", "admin"];
 
   session.init();
+  // Offline there is nothing to discover: the start page is what is on the phone.
+  $effect(() => {
+    if (session.state === "ready" && downloads.offline && route.name === "discover") router.go("/library/downloads", true);
+  });
   // Without a session the music stops and the queue is forgotten. With one, the
   // Cast receiver setting is read (it needs a session), and what played before a
   // reload comes back.
@@ -62,47 +71,51 @@
     <Login mode={session.state} />
   {:else}
   <Header />
+  {#if downloads.offline}<OfflineBar />{/if}
   <main>
     <AppHint hidden={route.name === "settings" && route.section === "apps"} />
-    {#if route.name === "discover"}
-      <Discover />
-    {:else if route.name === "library"}
-      <Library tab={route.tab} sort={route.sort} />
-    {:else if route.name === "album"}
-      <AlbumView id={route.id} />
-    {:else if route.name === "artist"}
-      <ArtistView id={route.id} />
-    {:else if route.name === "artistAlbums"}
-      <ArtistAlbums id={route.id} />
-    {:else if route.name === "search"}
-      <SearchView q={route.q} type={route.type} />
-    {:else if route.name === "mix"}
-      <MixView id={route.id} />
-    {:else if route.name === "theme"}
-      <ThemeView id={route.id} />
-    {:else if route.name === "radio"}
-      <RadioView />
-    {:else if route.name === "disliked"}
-      <DislikedView />
-    {:else if route.name === "playlists"}
-      <Playlists />
-    {:else if route.name === "imports"}
-      <Imports />
-    {:else if route.name === "importDetail"}
-      <ImportView id={route.id} />
-    {:else if route.name === "playlist"}
-      <PlaylistView id={route.id} />
-    {:else if route.name === "requests"}
-      <Requests q={route.q} tab={route.tab} />
-    {:else if route.name === "requestArtist"}
-      <RequestArtist mbid={route.mbid} />
-    {:else if route.name === "settings"}
-      <Settings section={route.section} />
-    {:else if route.name === "admin" && session.isAdmin}
-      <Admin section={route.section} />
-    {:else}
-      <NotFound />
-    {/if}
+    <!-- Going offline or coming back, the page loads its data again. -->
+    {#key downloads.offline}
+      {#if downloads.offline && serverOnly.includes(route.name)}
+        <OfflineNotice />
+      {:else if route.name === "discover"}
+        <Discover />
+      {:else if route.name === "library"}
+        <Library tab={route.tab} sort={route.sort} />
+      {:else if route.name === "album"}
+        <AlbumView id={route.id} />
+      {:else if route.name === "artist"}
+        <ArtistView id={route.id} />
+      {:else if route.name === "artistAlbums"}
+        <ArtistAlbums id={route.id} />
+      {:else if route.name === "search"}
+        <SearchView q={route.q} type={route.type} />
+      {:else if route.name === "mix"}
+        <MixView id={route.id} />
+      {:else if route.name === "theme"}
+        <ThemeView id={route.id} />
+      {:else if route.name === "radio"}
+        <RadioView />
+      {:else if route.name === "playlists"}
+        <Playlists />
+      {:else if route.name === "imports"}
+        <Imports />
+      {:else if route.name === "importDetail"}
+        <ImportView id={route.id} />
+      {:else if route.name === "playlist"}
+        <PlaylistView id={route.id} />
+      {:else if route.name === "requests"}
+        <Requests q={route.q} tab={route.tab} />
+      {:else if route.name === "requestArtist"}
+        <RequestArtist mbid={route.mbid} />
+      {:else if route.name === "settings"}
+        <Settings section={route.section} />
+      {:else if route.name === "admin" && session.isAdmin}
+        <Admin section={route.section} />
+      {:else}
+        <NotFound />
+      {/if}
+    {/key}
   </main>
   <PlayerBar />
   <Toast />

@@ -46,7 +46,7 @@ The screenshots show a made-up demo library.
 - Subsonic/OpenSubsonic API with per-app passwords
 - Play on Chromecast and AirPlay devices (see [docs/casting.md](docs/casting.md))
 - See what plays on your other devices, continue there or here, and control them from any of your browsers
-- German and English interface, three themes in light and dark
+- German and English interface, three themes in light and dark (or following the system)
 - Images for amd64 and arm64, including Raspberry Pi 5
 
 ## Planned
@@ -197,6 +197,7 @@ by default and each one sends only what it needs:
 |---------|----------|------------|
 | MusicBrainz, Cover Art Archive | IDs and cover art (album titles, artist names) | `FJOLKA_METADATA_ONLINE=false` |
 | Wikidata, Wikipedia | Artist biographies and photos | `FJOLKA_METADATA_ONLINE=false` |
+| Deezer | Search outside the library (search words); playlist import | `FJOLKA_DEEZER_SEARCH=false` (search) |
 | ListenBrainz | Similar artists, popular songs | `FJOLKA_METADATA_ONLINE=false` |
 | LRCLIB | Lyrics (title, artist, album, length) | `FJOLKA_LYRICS_ONLINE=false` |
 | Prowlarr, qBittorrent, SABnzbd | Searches and downloads, only the services you set up (album and artist names) | leave them unconfigured |

@@ -72,6 +72,11 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 | `update` | `action` | `allow`: open Android's setting that lets Fjolka install apps. `check`: look for a new version now. `install`: install the one that is there, now; Android may ask. Playback stops with it. |
 | `sync` | | Send a `state` with `queue`. |
 | `rated` | `id`, `liked`, `disliked` | The page has liked or disliked the song `id`, or taken that back (never both true). The app updates its entries and buttons; it sends no request and skips nothing. The page sends `sync` shortly after, to know what the app holds. |
+| `download` | `kind`, `id`, `on` | Keep a collection on the phone, or delete it. `kind`: `album`, `playlist`, `liked` (`id` 0), `mix`, `theme`. |
+| `downloads` | `action` | `refresh`: compare with the server now. `retry`: try failed songs again. `clear`: delete all downloads of this person. `clearOthers`: delete those of other people and servers. |
+| `downloadSettings` | `quality?`, `wifiOnly?`, `offline?` | Change what is given. `quality` as in `hello`; `offline` is the "Offline mode" switch. |
+| `report` | `body` | A play report (body of `POST /api/plays`) the page couldn't send. The app sends it later. |
+| `check` | | A request of the page got no answer: look whether the server is there. |
 | `theme` | `background`, `dark` | Colour (`#rrggbb`) behind the system bars, and whether it is dark. |
 
 ### App to page
@@ -80,6 +85,8 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 |---|---|---|
 | `state` | `ack`, `key`, `index`, `position`, `duration`, `playing`, `buffering`, `startedAt`, `listenedMs`, `queue?`, `carAutoplay?` | Sent on every change, as the answer to `hello` and `sync`, and twice a second while the app is visible and plays. `ack` is the last `seq` handled. `key` is null without a queue. `playing` is the intent (true while buffering). `carAutoplay` is only in the answer to `hello`. `queue` is `{tracks, keys, context, radio, original}`; it is only there in answers to `hello` and `sync` and when something other than the page changed the queue (the car, a radio refill, the shuffle button). |
 | `app` | `version`, `autoUpdate`, `allowed`, `status`, `newVersion?` | About the app itself: after `hello` and on every change. `allowed`: Android lets Fjolka install apps. `status`: `off` (a debug build, or the server has no app), `current`, `checking`, `downloading`, `ready` (`newVersion` is there to be installed; `install` downloads it first if need be), `failed`. |
+| `downloads` | `items`, `quality`, `wifiOnly`, `forced`, `offline`, `status`, `reason`, `bytes`, `free`, `others` | After `hello` and on changes, at most once a second. Without it (an older app) the page offers no downloads. `items`: `{kind, id, title, subtitle, albums, songs, done, failed, bytes, gone}`; `albums` is `[{id, hasCover, coverRev}]` for the cover, `songs` the number wanted, `gone`: no longer on the server. `forced`: "Offline mode" is on. `offline`: the app answers instead of the server, for whatever reason. `status`: `idle`, `running`, `waiting`. `reason` while waiting: `wifi`, `network`, `space`, `unauthorized`, else null. `bytes`, `free`, `others` (downloads of other people or servers) in bytes. |
+| `downloadedSongs` | `all` or `added`, `removed` | Track IDs that are on the phone. `all` after `hello`, changes later. |
 | `error` | `code`, `title?` | `skipped`: the song `title` can't be played, the next one follows. `unplayable`: it can't be played and playback stopped. `offline`: the server can't be reached, playback is paused; play tries again. `unauthorized`: the sign-in is gone. |
 
 The page ignores a `state` whose `ack` is older than its last `seq`: it was sent before the app knew what the listener wants. If a state names a `key` the page does not have, the page sends `sync`.
@@ -112,6 +119,32 @@ When the phone connects to Android Auto, Fjolka goes on where it stopped, or pla
 - Android Auto connects to the app's media service. If the app sees that the phone is projecting to a car (`androidx.car.app.connection`), it starts by itself, once per drive: not when other audio is playing, and not again after the listener paused.
 
 Settings, "In the car" switches the second one off. The first belongs to Android Auto.
+
+## Offline
+
+The app keeps chosen music on the phone and works without the server: the same interface, limited to what is there, on the phone and in the car.
+
+### Downloads
+
+A download is a collection: an album, a playlist, the liked songs, a mix or a theme. Single songs go through a playlist. A song in several collections is stored once and deleted with the last of them.
+
+- Files are in the app's private storage (`filesDir/downloads`), per server and person. The server says who it is with `serverId` in `GET /api/auth/status`, so a new address of the same server keeps the downloads. Signing out keeps them, but only the same person sees them again; others are only told how much space they take and can delete them.
+- The download quality is a setting of its own (default `max`, Opus at 320 kbit/s; without ffmpeg on the server, or with `original`, the original file). It counts for new downloads. A downloaded song always plays from the phone, also online.
+- They run as Android jobs, so they go on without the app on the screen: by default only on networks without a data limit. An interrupted original goes on where it stopped, a transcode starts over. A file counts only when it is complete.
+- Collections are compared with the server when the app opens, after the page changed one, and once a day. New songs are loaded, songs that left are deleted. A collection that is gone on the server (404) stays on the phone until it is removed there, and is marked.
+- Below 500 MB of free space downloads pause.
+
+### Without the server
+
+The app is offline when there is no network, when `GET /api/health` doesn't answer within four seconds, or when the listener switched on "Offline mode". It looks again when the network changes, when the app is opened, and every 30 seconds while the app is visible or plays.
+
+Then the app answers the page's requests itself (`shouldInterceptRequest`), with the same addresses and JSON as the server, from what is stored:
+
+- the web app: its files are copied from the server when they changed (`GET /api/app/web` lists them),
+- `GET /api/auth/status` (the last answer, plus `"offline": true`), `/api/me`, `/api/stats`, `/api/albums`, `/api/albums/{id}`, `/api/artists`, `/api/artists/{id}`, `/api/artists/{id}/tracks`, `/api/playlists`, `/api/playlists/shared`, `/api/playlists/{id}`, `/api/likes`, `/api/mixes`, `/api/mixes/{id}`, `/api/themes`, `/api/themes/{id}`, `/api/plays`, `/api/search` and the covers. Lists contain only downloaded songs, so there is nothing to grey out.
+- everything else gets 503 with `"code": "offline"`.
+
+The car's browse tree uses the same answers. In a queue that holds both, songs that aren't on the phone are skipped while offline. Plays are kept and sent later.
 
 ## Updates
 
@@ -153,7 +186,7 @@ Debug builds never update themselves. They are signed with the key of the machin
 ## Not there yet
 
 - F-Droid or Play Store.
-- Downloads for listening offline.
+- Lyrics, radios and new likes without the server.
 - While the page is closed the app is not visible as a device to the person's other devices.
 - Connecting a Spotify account leaves the app for the browser; do that step on a computer.
 - Playlists play in the car without the suggestions mixed in.

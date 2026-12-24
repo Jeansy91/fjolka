@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -71,6 +72,8 @@ type Server struct {
 	keys *auth.Keys
 	// settings holds admin settings kept by this package; nil without a pool.
 	settings *settings.Store
+	// serverID caches the ID of this installation; see serverid.go.
+	serverID atomic.Pointer[string]
 	// cast plays on Chromecasts from the server; nil turns it off (404).
 	cast *cast.Manager
 	// castURL, if set, is the address Chromecasts fetch from (FJOLKA_CAST_URL).
@@ -82,6 +85,8 @@ type Server struct {
 	webDir   string
 	// app offers the Android app from a folder; see androidapp.go.
 	app androidApp
+	// web lists the files of the web app; see webapp.go.
+	web webManifestCache
 	log *slog.Logger
 	// baseCtx outlives single requests; scans started over HTTP use it.
 	baseCtx context.Context

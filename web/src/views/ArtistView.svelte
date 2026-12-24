@@ -12,6 +12,8 @@
   import MissingAlbums from "../components/requests/MissingAlbums.svelte";
   import TrackRow from "../components/library/TrackRow.svelte";
   import NotFound from "./NotFound.svelte";
+  import { downloads } from "../lib/downloads.svelte";
+  import OfflineNotice from "../components/ui/OfflineNotice.svelte";
 
   let { id }: { id: number } = $props();
 
@@ -123,7 +125,9 @@
   }
 </script>
 
-{#if status === "missing"}
+{#if downloads.offline && (status === "missing" || status === "error")}
+  <OfflineNotice />
+{:else if status === "missing"}
   <NotFound />
 {:else if status === "error"}
   <div class="page"><p class="muted">{m.load_error()}</p></div>
@@ -151,9 +155,11 @@
           <button type="button" class="btn btn-secondary" disabled={busy} onclick={() => playAll(true)}>
             <Icon name="shuffle" size={16} />{m.shuffle()}
           </button>
-          <button type="button" class="btn btn-secondary" disabled={busy} onclick={artistRadio}>
-            <Icon name="radio" size={16} />{m.artist_radio()}
-          </button>
+          {#if !downloads.offline}
+            <button type="button" class="btn btn-secondary" disabled={busy} onclick={artistRadio}>
+              <Icon name="radio" size={16} />{m.artist_radio()}
+            </button>
+          {/if}
           <button type="button" class="icon-btn" aria-label={m.artist_info()} title={m.artist_info()} onclick={() => (showInfo = true)}>
             <Icon name="info" />
           </button>
@@ -204,7 +210,7 @@
       </section>
     {/if}
 
-    {#if artist.mbid}
+    {#if artist.mbid && !downloads.offline}
       <MissingAlbums artistId={artist.id} name={artist.name} />
     {/if}
 

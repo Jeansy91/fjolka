@@ -1,12 +1,13 @@
 // A tiny History API router. Fjolka has few routes, so a dependency
 // would cost more than it saves.
+import { tick } from "svelte";
 
 export type SettingsSection = "profile" | "appearance" | "playback" | "password" | "apps" | "spotify";
 const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "password", "apps", "spotify"];
 export type AdminSection = "library" | "covers" | "imports" | "cleanup" | "leftovers" | "requests" | "downloads" | "chromecast" | "people";
 const adminSections: AdminSection[] = ["library", "covers", "imports", "cleanup", "leftovers", "requests", "downloads", "chromecast", "people"];
-export type LibraryTab = "albums" | "artists" | "liked" | "history";
-const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history"];
+export type LibraryTab = "albums" | "artists" | "liked" | "history" | "downloads";
+const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history", "downloads"];
 
 /** The tabs of the wishes page: /requests, /requests/wanted, /requests/downloads, … */
 export type RequestsTab = "wishes" | "wanted" | "downloads" | "releases" | "monitored";
@@ -116,11 +117,40 @@ function current(): Route {
   return parse(new URL(location.href));
 }
 
+// The result lists whose scroll position is kept per history entry. Their data
+// is cached, so it is there again right after going back.
+const keepsScroll = (route: Route) => route.name === "search" || route.name === "requests";
+
 class Router {
   route = $state<Route>(current());
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Stops the restore of a scroll position that is under way. */
+  private cancelRestore: (() => void) | null = null;
 
   constructor() {
-    addEventListener("popstate", () => (this.route = current()));
+    this.setRestoration();
+    addEventListener("popstate", () => {
+      clearTimeout(this.saveTimer);
+      this.cancelRestore?.();
+      this.route = current();
+      this.setRestoration();
+      // The browser leaves these pages alone, so one without a position starts at the top.
+      if (keepsScroll(this.route)) this.restore((history.state as { y?: number } | null)?.y ?? 0);
+    });
+    addEventListener("scrollend", () => this.saveScroll());
+    // For browsers without "scrollend".
+    addEventListener(
+      "scroll",
+      () => {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = setTimeout(() => this.saveScroll(), 150);
+      },
+      { passive: true },
+    );
+    // The person scrolling themselves wins over the restore.
+    for (const type of ["wheel", "touchstart", "keydown", "pointerdown"]) {
+      addEventListener(type, () => this.cancelRestore?.(), { passive: true });
+    }
     // Intercept same-origin link clicks so navigation stays client-side
     // and the player keeps playing.
     document.addEventListener("click", (e) => {
@@ -137,10 +167,42 @@ class Router {
   go(path: string, replace = false) {
     path = moved(path);
     if (path === location.pathname + location.search) return;
+    this.cancelRestore?.();
+    clearTimeout(this.saveTimer);
+    if (!replace) this.saveScroll();
     if (replace) history.replaceState(null, "", path);
     else history.pushState(null, "", path);
     this.route = parse(new URL(location.href));
+    this.setRestoration();
     if (!replace) scrollTo({ top: 0 });
+  }
+
+  // Each history entry has its own mode: where we restore, the browser must not.
+  private setRestoration() {
+    history.scrollRestoration = keepsScroll(this.route) ? "manual" : "auto";
+  }
+
+  private saveScroll() {
+    // While restoring, the page is not where the person left it yet.
+    if (!keepsScroll(this.route) || this.cancelRestore) return;
+    history.replaceState({ ...history.state, y: scrollY }, "");
+  }
+
+  // Scrolls once the view is rendered, and again while it is still too short.
+  private restore(y: number) {
+    let cancelled = false;
+    this.cancelRestore = () => {
+      cancelled = true;
+      this.cancelRestore = null;
+    };
+    const until = performance.now() + 1500;
+    const step = () => {
+      if (cancelled) return;
+      scrollTo({ top: y });
+      if (Math.abs(scrollY - y) > 1 && performance.now() < until) requestAnimationFrame(step);
+      else this.cancelRestore = null;
+    };
+    tick().then(step);
   }
 }
 

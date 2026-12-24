@@ -122,3 +122,17 @@ func TestAppDir(t *testing.T) {
 		t.Errorf("app dir: %q, %v", c.AppDir, err)
 	}
 }
+
+func TestDeezerSearchSetting(t *testing.T) {
+	if c, err := Load(); err != nil || !c.DeezerSearch {
+		t.Fatalf("default: %v, %v", c.DeezerSearch, err)
+	}
+	t.Setenv("FJOLKA_DEEZER_SEARCH", "false")
+	if c, err := Load(); err != nil || c.DeezerSearch {
+		t.Fatalf("off: %v, %v", c.DeezerSearch, err)
+	}
+	t.Setenv("FJOLKA_DEEZER_SEARCH", "nein")
+	if _, err := Load(); err == nil {
+		t.Error("a bad value must be refused")
+	}
+}

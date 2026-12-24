@@ -13,8 +13,17 @@ class Toast {
   message = $state("");
   action = $state.raw<ToastAction | undefined>(undefined);
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private held = false;
+
+  /** Like `show`, and what the same failure shows right after it doesn't replace the message. */
+  insist(message: string) {
+    this.show(message);
+    this.held = true;
+    setTimeout(() => (this.held = false), 0);
+  }
 
   show(message: string, action?: ToastAction) {
+    if (this.held) return;
     this.message = message;
     this.action = action;
     this.resume();

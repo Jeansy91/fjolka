@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/deezer"
 	"github.com/jeansy91/fjolka/internal/importer"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/prowlarr"
@@ -57,6 +58,10 @@ var (
 	ErrOffline = errors.New("online lookups are switched off")
 	// ErrUnavailable means MusicBrainz didn't answer and nothing is cached.
 	ErrUnavailable = errors.New("musicbrainz is not reachable")
+	// ErrDeezerUnavailable means Deezer didn't answer a search.
+	ErrDeezerUnavailable = errors.New("deezer is not reachable")
+	// ErrDeezerOff means the Deezer search is switched off (FJOLKA_DEEZER_SEARCH).
+	ErrDeezerOff = errors.New("the deezer search is switched off")
 	// ErrNotFound means the ID is unknown (here or at MusicBrainz).
 	ErrNotFound = errors.New("not found")
 	// ErrBadID means a MusicBrainz ID is malformed.
@@ -103,9 +108,13 @@ type Service struct {
 	settings *settings.Store
 	mb       *musicbrainz.Client
 	online   bool
-	covers   *coverFetcher
-	log      *slog.Logger
-	now      func() time.Time
+	// deezer is the second search source; nil when switched off.
+	deezer *deezer.Client
+	// found keeps search answers of MusicBrainz and Deezer for a while.
+	found  searchCache
+	covers *coverFetcher
+	log    *slog.Logger
+	now    func() time.Time
 
 	// refresh serializes discography refreshes: MusicBrainz is rate limited
 	// anyway, and a second visitor then finds the cache filled.
@@ -158,6 +167,8 @@ type Options struct {
 	// Online false switches all MusicBrainz and Cover Art Archive lookups off;
 	// cached data is still served.
 	Online bool
+	// Deezer searches Deezer too; nil switches that source off.
+	Deezer *deezer.Client
 	// CoverArtURL is the Cover Art Archive; empty means the public one.
 	CoverArtURL string
 	Version     string
@@ -207,7 +218,7 @@ func New(o Options) *Service {
 		o.Now = time.Now
 	}
 	return &Service{
-		pool: o.Pool, settings: o.Settings, mb: o.MB, online: o.Online, log: o.Log, now: o.Now,
+		pool: o.Pool, settings: o.Settings, mb: o.MB, online: o.Online, deezer: o.Deezer, log: o.Log, now: o.Now,
 		covers: newCoverFetcher(o.CoverArtURL, o.Version),
 		keys:   o.Keys, version: o.Version, libraryDir: cleanDir(o.MusicDir), downloadsDirs: cleanDirs(o.DownloadsDirs), scan: o.Scan, coverPick: o.Covers, images: o.Images, lyr: o.Lyrics, lyrInterval: lyricsInterval(o.LyricsInterval), tagPolicy: o.TagPolicy, searchInterval: o.SearchInterval, clientTimeout: o.ClientTimeout,
 		wake: make(chan struct{}, 1), searchWake: make(chan struct{}, 1), releaseWake: make(chan struct{}, 1), radarWake: make(chan struct{}, 1), releasePause: releasePauseFor(o.ReleasePause),
