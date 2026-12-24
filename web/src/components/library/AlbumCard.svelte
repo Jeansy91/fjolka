@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Album } from "../../lib/api";
+  import { prefs } from "../../lib/prefs.svelte";
   import Cover from "./Cover.svelte";
   import LosslessTag from "./LosslessTag.svelte";
 
@@ -12,7 +13,7 @@
   <span class="sub">
     <!-- The artist is shortened first; the year is never cut in the middle. -->
     <span class="by"><span class="artist">{album.artist.name}</span>{#if album.year}<span class="year">{` · ${album.year}`}</span>{/if}</span>
-    {#if album.lossless}<LosslessTag />{/if}
+    {#if prefs.tagged(album)}<LosslessTag />{/if}
   </span>
 </a>
 

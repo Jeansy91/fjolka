@@ -2,6 +2,7 @@
   import type { Track } from "../../lib/api";
   import { duration } from "../../lib/format";
   import { player } from "../../lib/player.svelte";
+  import { prefs } from "../../lib/prefs.svelte";
   import Cover from "./Cover.svelte";
   import LosslessTag from "./LosslessTag.svelte";
   import LikeButton from "./LikeButton.svelte";
@@ -29,9 +30,10 @@
       {#if reason}<span class="why small">{reason}</span>{/if}
     </span>
     <!-- Columns of their own on desktop; on phones one column, length above the tag.
-         The tag's place is also there for lossy songs, so nothing moves from row to row. -->
-    <span class="end" class:with-reason={reason}>
-      <span class="quality">{#if track.lossless}<LosslessTag />{/if}</span>
+         The tag's place is also there for lossy songs, so nothing moves from row to row;
+         with the tags switched off it is gone. -->
+    <span class="end" class:with-reason={reason && prefs.losslessTags}>
+      {#if prefs.losslessTags}<span class="quality">{#if track.lossless}<LosslessTag />{/if}</span>{/if}
       {#if meta}<span class="muted small num meta">{meta}</span>{/if}
       <span class="muted small num length">{duration(track.durationMs)}</span>
     </span>

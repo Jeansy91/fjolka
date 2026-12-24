@@ -7,6 +7,7 @@
   import Icon from "../ui/Icon.svelte";
   import LikeButton from "../library/LikeButton.svelte";
   import LosslessTag from "../library/LosslessTag.svelte";
+  import { prefs } from "../../lib/prefs.svelte";
   import RadioChip from "./RadioChip.svelte";
   import SuggestionChip from "../library/SuggestionChip.svelte";
   import UpNext from "./UpNext.svelte";
@@ -79,7 +80,7 @@
         <span class="by">
           <a class="artist" href={`/artists/${track.artist.id}`}>{track.artist.name}</a>
           <!-- Only while the file itself is what sounds, not a transcode of it. -->
-          {#if track.lossless && player.streamsOriginal}<LosslessTag />{/if}
+          {#if prefs.tagged(track) && player.streamsOriginal}<LosslessTag />{/if}
           {#if player.suggestionAt(player.index)}<SuggestionChip />{/if}
         </span>
       </div>

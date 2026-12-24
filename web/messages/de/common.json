@@ -25,6 +25,8 @@
   "mode_light": "Hell",
   "mode_dark": "Dunkel",
   "language_label": "Sprache",
+  "lossless_tags_label": "Lossless-Schilder",
+  "lossless_tags_hint": "Kennzeichnet Musik, die verlustfrei gespeichert ist.",
   "close": "Schließen",
   "load_more": "Mehr laden",
   "show_all_link": "Alle anzeigen",

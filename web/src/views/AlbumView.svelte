@@ -15,6 +15,7 @@
   import Icon from "../components/ui/Icon.svelte";
   import TrackMenu from "../components/library/TrackMenu.svelte";
   import LosslessTag from "../components/library/LosslessTag.svelte";
+  import { prefs } from "../lib/prefs.svelte";
   import LikeButton from "../components/library/LikeButton.svelte";
   import AlbumCard from "../components/library/AlbumCard.svelte";
   import InfoDialog from "../components/library/InfoDialog.svelte";
@@ -205,7 +206,7 @@
   });
 
   // Only some songs are lossless: the header has no tag, so phones show it in the rows.
-  const partlyLossless = $derived(!!album && !album.lossless && album.tracks.some((t) => t.lossless));
+  const partlyLossless = $derived(!!album && !album.lossless && album.tracks.some((t) => prefs.tagged(t)));
 
   const infoRows = $derived(
     album
@@ -272,7 +273,7 @@
           {#if album.year}<span class="muted"> · {album.year}</span>{/if}
           {#if album.genre}<span class="muted"> · {album.genre}</span>{/if}
           <span class="muted num"> · {m.track_count({ count: String(album.trackCount) })} · {duration(album.durationMs)}</span>
-          {#if album.lossless}<span class="quality"><LosslessTag /></span>{/if}
+          {#if prefs.tagged(album)}<span class="quality"><LosslessTag /></span>{/if}
         </p>
         {#if upgrade?.clean}
           <span class="edition" title={m.album_upgrade_clean()}><StatusChip tone="info" label={upgrade.searching ? m.album_clean_chip_searching() : m.album_clean_chip()} /></span>
@@ -315,7 +316,7 @@
               </span>
             {/if}
           </span>
-          {#if t.lossless}
+          {#if prefs.tagged(t)}
             <span class="fmt"><LosslessTag /></span>
           {:else}
             <span class="fmt muted small">{t.format.toUpperCase()}</span>
