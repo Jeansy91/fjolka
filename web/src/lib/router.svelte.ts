@@ -30,6 +30,7 @@ export type Route =
   | { name: "mix"; id: number }
   | { name: "theme"; id: number }
   | { name: "radio" }
+  | { name: "disliked" }
   | { name: "playlists" }
   | { name: "playlist"; id: number }
   | { name: "imports" }
@@ -78,6 +79,7 @@ function parse(url: URL): Route {
         return { name: "requests", q: url.searchParams.get("q") ?? "", tab: name as RequestsTab };
       }
     case "radio":
+    case "disliked":
       return { name: parts[0] };
     case "playlists":
       if (parts.length === 1) return { name: "playlists" };

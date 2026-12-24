@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/url"
 	"slices"
+
+	"github.com/jeansy91/fjolka/internal/library"
 )
 
 // Limits of the starred lists. getStarred has no paging, and apps read it to
@@ -107,6 +109,15 @@ func (s *Server) star(on bool) handler {
 					return err
 				}
 				continue
+			}
+			// A song is liked or disliked, never both.
+			if k.likes == "likes" {
+				if _, err := library.LockRatedTracks(c.ctx(), tx, ids); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(c.ctx(), `DELETE FROM dislikes WHERE user_id = $1 AND track_id = ANY($2::bigint[])`, c.user.ID, ids); err != nil {
+					return err
+				}
 			}
 			// The CTE finds the ids that exist; the insert runs even though
 			// only the count is read. Already starred items keep their date.

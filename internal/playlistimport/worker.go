@@ -207,22 +207,33 @@ func (s *Service) resolveArrivals(ctx context.Context, deep bool) error {
 
 // likeMatched likes the matched songs of imports that like songs, once each:
 // a song the person unlikes later is not liked again, an existing like is
-// left alone. The date of the like is the date the person added the song at
-// the source, else now (a little earlier for later rows, so the order of the
-// source is kept).
+// left alone, and a disliked song is not liked. The date of the like is the
+// date the person added the song at the source, else now (a little earlier for
+// later rows, so the order of the source is kept).
 func (s *Service) likeMatched(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `
-		WITH t AS (
-			UPDATE playlist_import_tracks r SET liked = true
-			  FROM playlist_imports i
-			 WHERE r.import_id = i.id AND i.like_songs AND r.status = 'matched' AND r.song_id IS NOT NULL AND NOT r.liked
-			RETURNING i.user_id, r.song_id, r.position, r.added_at
-		)
-		INSERT INTO likes (user_id, track_id, created_at)
-		SELECT user_id, song_id, coalesce(min(added_at), $1::timestamptz - min(position) * interval '1 millisecond')
-		  FROM t GROUP BY user_id, song_id
-		ON CONFLICT DO NOTHING`, s.now())
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Serialises with a dislike made at the same moment (library.LockRatedTracks).
+		if _, err := tx.Exec(ctx, `
+			SELECT id FROM tracks
+			 WHERE id IN (SELECT r.song_id FROM playlist_import_tracks r JOIN playlist_imports i ON i.id = r.import_id
+			               WHERE i.like_songs AND r.status = 'matched' AND r.song_id IS NOT NULL AND NOT r.liked)
+			 ORDER BY id FOR NO KEY UPDATE`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			WITH t AS (
+				UPDATE playlist_import_tracks r SET liked = true
+				  FROM playlist_imports i
+				 WHERE r.import_id = i.id AND i.like_songs AND r.status = 'matched' AND r.song_id IS NOT NULL AND NOT r.liked
+				RETURNING i.user_id, r.song_id, r.position, r.added_at
+			)
+			INSERT INTO likes (user_id, track_id, created_at)
+			SELECT user_id, song_id, coalesce(min(added_at), $1::timestamptz - min(position) * interval '1 millisecond')
+			  FROM t WHERE NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.user_id = t.user_id AND d.track_id = t.song_id)
+			 GROUP BY user_id, song_id
+			ON CONFLICT DO NOTHING`, s.now())
+		return err
+	})
 }
 
 // archiveTTL is how long an uploaded export is kept.

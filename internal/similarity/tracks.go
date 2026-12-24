@@ -18,7 +18,8 @@ type trackRow struct {
 }
 
 // dueTracks lists the tracks Last.fm is asked about: tracks that someone
-// played at least minPlays times (skipped plays don't count) or liked, and
+// played at least minPlays times (skipped plays don't count), liked or disliked
+// (discovery pushes down what is similar), and
 // that weren't looked up for RecheckAfter. Never looked up come first; at
 // most maxTracksPerRun.
 func (s *Service) dueTracks(ctx context.Context, lastfm bool) ([]trackRow, error) {
@@ -32,6 +33,7 @@ func (s *Service) dueTracks(ctx context.Context, lastfm bool) ([]trackRow, error
 		  LEFT JOIN track_similarity_checked c ON c.track_id = t.id
 		 WHERE (c.track_id IS NULL OR c.checked_at < now() - make_interval(secs => $1))
 		   AND (EXISTS (SELECT 1 FROM likes l WHERE l.track_id = t.id)
+		        OR EXISTS (SELECT 1 FROM dislikes d WHERE d.track_id = t.id)
 		        OR EXISTS (SELECT 1 FROM plays p WHERE p.track_id = t.id AND NOT p.skipped
 		                    GROUP BY p.user_id HAVING count(*) >= $2))
 		 ORDER BY c.checked_at NULLS FIRST, t.id

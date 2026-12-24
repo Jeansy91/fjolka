@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/jeansy91/fjolka/internal/library"
@@ -15,6 +16,9 @@ func (s *Server) activityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/likes", s.authed(s.likedTracks))
 	mux.HandleFunc("PUT /api/likes/{id}", s.authed(s.like))
 	mux.HandleFunc("DELETE /api/likes/{id}", s.authed(s.unlike))
+	mux.HandleFunc("GET /api/dislikes", s.authed(s.dislikedTracks))
+	mux.HandleFunc("PUT /api/dislikes/{id}", s.authed(s.dislike))
+	mux.HandleFunc("DELETE /api/dislikes/{id}", s.authed(s.undislike))
 }
 
 func (s *Server) recordPlay(w http.ResponseWriter, r *http.Request) {
@@ -85,18 +89,41 @@ func (s *Server) likedTracks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, page)
 }
 
-func (s *Server) setLike(w http.ResponseWriter, r *http.Request, liked bool) {
+func (s *Server) dislikedTracks(w http.ResponseWriter, r *http.Request) {
+	page, err := s.lib.DislikedTracks(r.Context(), currentUser(r).ID, r.URL.Query().Get("cursor"), queryInt(r, "limit"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, r, page)
+}
+
+// setRating runs set (SetLike or SetDislike) for the track in the path.
+func (s *Server) setRating(w http.ResponseWriter, r *http.Request, set func(ctx context.Context, userID, trackID int64, on bool) error, on bool) {
 	id, ok := pathID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	if err := s.lib.SetLike(r.Context(), currentUser(r).ID, id, liked); err != nil {
+	if err := set(r.Context(), currentUser(r).ID, id, on); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) like(w http.ResponseWriter, r *http.Request)   { s.setLike(w, r, true) }
-func (s *Server) unlike(w http.ResponseWriter, r *http.Request) { s.setLike(w, r, false) }
+func (s *Server) like(w http.ResponseWriter, r *http.Request) {
+	s.setRating(w, r, s.lib.SetLike, true)
+}
+
+func (s *Server) unlike(w http.ResponseWriter, r *http.Request) {
+	s.setRating(w, r, s.lib.SetLike, false)
+}
+
+func (s *Server) dislike(w http.ResponseWriter, r *http.Request) {
+	s.setRating(w, r, s.lib.SetDislike, true)
+}
+
+func (s *Server) undislike(w http.ResponseWriter, r *http.Request) {
+	s.setRating(w, r, s.lib.SetDislike, false)
+}

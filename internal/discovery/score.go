@@ -13,6 +13,12 @@ import (
 //	      + wDeep*deepness + wSecond*[reached over a second-degree artist]
 //	      + boostFresh*[unplayed track of an album fetched for the person lately]
 //	      - penalties + jitter
+//
+// wNewArtist is not given to an artist with net dislikes (dislikes minus
+// likes, floor 0). Penalties include the dislikes of the person:
+// dislikeArtistPenalty*(1-exp(-net/3)) for the artist (not for the seed artist
+// of an artist radio) and dislikeSimilarPenalty*(best track_similarity score to
+// a disliked song). Disliked songs themselves are dropped.
 type weights struct{ sim, aff, newTrack, newArtist, deep, second float64 }
 
 // rangeWeights by range: 0 favourites, 1 familiar, 2 close, 3 new, 4 uncharted.
@@ -48,8 +54,17 @@ const (
 )
 
 // score fills in the user's signals for every candidate, drops those that
-// don't belong, and scores the rest.
+// don't belong (disliked songs among them), and scores the rest.
 func (e *Engine) score(ctx context.Context, userID int64, sc *seedCtx, o Options, cands map[int64]*cand) error {
+	if sc.dis == nil {
+		var err error
+		if sc.dis, err = e.loadDislikes(ctx, userID); err != nil {
+			return err
+		}
+	}
+	for id := range sc.dis.tracks {
+		delete(cands, id)
+	}
 	if len(cands) == 0 {
 		return nil
 	}
@@ -194,6 +209,11 @@ func (e *Engine) score(ctx context.Context, userID int64, sc *seedCtx, o Options
 		}
 	}
 
+	disliked, err := e.dislikedNeighbours(ctx, sc.dis)
+	if err != nil {
+		return err
+	}
+
 	w := rangeWeights[o.Range]
 	now := time.Now()
 	for id, c := range cands {
@@ -244,7 +264,7 @@ func (e *Engine) score(ctx context.Context, userID int64, sc *seedCtx, o Options
 		if c.plays == 0 {
 			s += w.newTrack
 		}
-		if c.artistPlays == 0 && c.artistLikes == 0 {
+		if c.artistPlays == 0 && c.artistLikes == 0 && sc.dis.artists[c.artistID] == 0 {
 			s += w.newArtist
 		}
 		if c.second > 0 && c.artSum == 0 && !c.sameArtist {
@@ -267,6 +287,11 @@ func (e *Engine) score(ctx context.Context, userID int64, sc *seedCtx, o Options
 		if radioTrack[c.id] {
 			s -= penaltyRadioRepeat
 		}
+		c.penalty = dislikeSimilarPenalty * disliked[id]
+		if sc.kind != KindArtist || c.artistID != sc.artistID {
+			c.penalty += sc.dis.artistPenalty(c.artistID)
+		}
+		s -= c.penalty
 		if st := radioArtist[c.artistID]; st != nil {
 			s -= penaltyRadioSkip * float64(min(st.skips, 3))
 			s += boostRadioComplete * float64(min(st.done, 3))

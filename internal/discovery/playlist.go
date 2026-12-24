@@ -98,6 +98,10 @@ func (e *Engine) PlaylistSuggestions(ctx context.Context, userID int64, trackIDs
 		sc.genreLabel, sc.genre = *label, strings.ToLower(*label)
 	}
 
+	if sc.dis, err = e.loadDislikes(ctx, userID); err != nil {
+		return nil, err
+	}
+
 	// The songs of the playlist the person plays most (then any): their
 	// neighbours in the song graph are the best hints.
 	srows, err := e.pool.Query(ctx, `
@@ -105,9 +109,10 @@ func (e *Engine) PlaylistSuggestions(ctx context.Context, userID int64, trackIDs
 		  FROM unnest($2::bigint[]) AS w(id)
 		  LEFT JOIN (SELECT track_id, count(*) AS n FROM plays
 		              WHERE user_id = $1 AND NOT skipped AND track_id = ANY($2) GROUP BY track_id) pl ON pl.track_id = w.id
+		 WHERE w.id <> ALL($4)
 		 GROUP BY w.id, pl.n
 		 ORDER BY coalesce(pl.n, 0) DESC, random()
-		 LIMIT $3`, userID, trackIDs, playlistSeedTracks)
+		 LIMIT $3`, userID, trackIDs, playlistSeedTracks, sc.dis.ids)
 	if err != nil {
 		return nil, err
 	}

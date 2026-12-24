@@ -188,7 +188,23 @@ class LibraryTest {
     @Test
     fun likeAndRadioAreOffered() {
         app.await { browser.availableSessionCommands.contains(LibraryCallback.LIKE) }
+        assertTrue(browser.availableSessionCommands.contains(LibraryCallback.DISLIKE))
         assertTrue(browser.availableSessionCommands.contains(LibraryCallback.RADIO))
+    }
+
+    @Test
+    fun theCarDislikesAndGoesOn() {
+        app.hello()
+        app.queue(listOf(1, 2))
+        app.await("the buttons") { browser.mediaButtonPreferences.size == 4 }
+        // The system draws these for the car and the notification.
+        assertTrue(browser.mediaButtonPreferences.all { it.iconResId != 0 })
+        val reply = get(browser.sendCustomCommand(LibraryCallback.DISLIKE, android.os.Bundle.EMPTY))
+        assertEquals(SessionResult.RESULT_SUCCESS, reply.resultCode)
+        app.await("the next song") { app.controller.currentIndex == 1 }
+        assertTrue(app.seen.any { it.method == "PUT" && it.path == "/api/dislikes/1" })
+        app.controller.skipTo(0)
+        app.await("the button") { browser.mediaButtonPreferences[1].icon == CommandButton.ICON_THUMB_DOWN_FILLED }
     }
 
     private fun shuffle() {
@@ -209,8 +225,8 @@ class LibraryTest {
         longList()
         app.hello()
         browser.setMediaItem(MediaItem.Builder().setMediaId("playlist/3/track/5/4").build())
-        app.await("the queue") { app.controller.entries.size == 30 && browser.mediaButtonPreferences.size == 3 }
-        assertEquals(listOf("LIKE", "SHUFFLE", "RADIO"), buttons())
+        app.await("the queue") { app.controller.entries.size == 30 && browser.mediaButtonPreferences.size == 4 }
+        assertEquals(listOf("LIKE", "DISLIKE", "SHUFFLE", "RADIO"), buttons())
         val playing = app.controller.current!!.key
         shuffle()
         assertEquals((1L..5L).toList(), queued().take(5))
@@ -218,7 +234,7 @@ class LibraryTest {
         assertEquals((1L..30L).toList(), queued().sorted())
         assertEquals(playing, app.controller.current!!.key)
         assertEquals(30, app.state().getJSONObject("queue").getJSONArray("original").length())
-        app.await("the button") { browser.mediaButtonPreferences[1].icon == CommandButton.ICON_SHUFFLE_ON }
+        app.await("the button") { browser.mediaButtonPreferences[2].icon == CommandButton.ICON_SHUFFLE_ON }
         // It is kept on disk.
         app.restart()
         assertEquals(true, app.controller.shuffled)
@@ -248,7 +264,7 @@ class LibraryTest {
         app.queue(listOf(1, 2, 3), radio = org.json.JSONObject().put("kind", "track").put("id", 1).put("label", "x"))
         app.await("the buttons") { browser.mediaItemCount == 3 }
         app.idle()
-        assertEquals(listOf("LIKE", "RADIO"), buttons())
+        assertEquals(listOf("LIKE", "DISLIKE", "RADIO"), buttons())
         app.controller.toggleShuffle()
         assertEquals(listOf(1L, 2L, 3L), queued())
     }
