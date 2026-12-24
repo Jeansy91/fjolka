@@ -64,6 +64,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **The same artist no longer comes back right away.** In mixes, radios, theme playlists and playlist suggestions, songs of one artist are now at least 8 places apart (the artist of an artist radio 3), also from one radio batch to the next. With too few artists they are as far apart as possible. In a small library, radios and playlist suggestions settle for 4 places rather than bring in songs that fit poorly.
 - **Importing again could destroy files.** After an upgrade had failed to write, "Check again" treated the old files it had just put back as its own and overwrote them without a backup, and if it failed again they were gone. It could also happen after a crash, and after "a file is already there" (`target_exists`), where the other file was overwritten by the next check. Fjolka now records what it really wrote and replaces nothing else, puts a failed upgrade back completely and checks it from scratch the next time, and finds the old files again in the backup after a crash. Files of an import that was interrupted before this update are not recognised any more: they are reported instead of replaced.
 - **A failed upgrade removed files of others.** Undoing it now removes only files Fjolka wrote, and putting the old files back never overwrites anything.
 - **Lyrics lost when moving a download.** A `.lrc` file that couldn't be copied to the library was deleted from the download anyway; it now stays.
