@@ -1,10 +1,12 @@
 <script lang="ts">
   // Administration → Downloads → Import (admin): how finished downloads go into the library.
+  import { tick } from "svelte";
   import { m } from "../../lib/paraglide/messages.js";
   import { api, ApiError, type ImportCover, type ImportInfo, type ImportMode, type Replacements, type TemplatePreview } from "../../lib/api";
   import Icon from "../ui/Icon.svelte";
   import ReplacementsDialog from "./ReplacementsDialog.svelte";
   import { toast } from "../../lib/toast.svelte";
+  import { insertText } from "../../lib/insertText";
 
   let info = $state<ImportInfo | null>(null);
   let modeTorrent = $state<ImportMode>("copy");
@@ -113,10 +115,21 @@
     both: () => m.imp_cover_both(),
   };
   const lib = $derived(info?.library);
-  // Insert a placeholder before the extension.
-  function add(token: string) {
-    const parts = template.match(/^([\s\S]*?)(\.\{ext\})?$/);
-    template = (parts?.[1] ?? template) + token + (parts?.[2] ?? "");
+  // Insert a placeholder at the cursor; before the extension while the field has not been used.
+  let templateInput: HTMLInputElement;
+  let templateTouched = false;
+  async function add(token: string) {
+    const { selectionStart, selectionEnd } = templateInput;
+    const range = templateTouched ? { start: selectionStart ?? template.length, end: selectionEnd ?? template.length } : undefined;
+    const next = insertText(template, token, range);
+    template = next.text;
+    await tick();
+    templateInput.focus();
+    templateInput.setSelectionRange(next.caret, next.caret);
+  }
+  function useDefaultTemplate() {
+    template = info!.defaultTemplate;
+    templateTouched = false;
   }
   const tokenOf = (p: string) => (p === "track" ? "{track:02}" : `{${p}}`);
 
@@ -189,7 +202,7 @@
 
     <label>
       <span>{m.imp_template()}</span>
-      <input class="mono" bind:value={template} maxlength="300" autocomplete="off" spellcheck="false" aria-invalid={preview?.ok === false} />
+      <input class="mono" bind:this={templateInput} bind:value={template} onfocus={() => (templateTouched = true)} maxlength="300" autocomplete="off" spellcheck="false" aria-invalid={preview?.ok === false} />
       <small class="muted">{m.imp_template_hint()}</small>
     </label>
     {#if info}
@@ -197,7 +210,7 @@
         {#each info.placeholders as p (p)}
           <button type="button" class="holder" onclick={() => add(tokenOf(p))}>{tokenOf(p)}</button>
         {/each}
-        <button type="button" class="btn btn-quiet" disabled={template === info.defaultTemplate} onclick={() => (template = info!.defaultTemplate)}>{m.imp_template_default()}</button>
+        <button type="button" class="btn btn-quiet" disabled={template === info.defaultTemplate} onclick={useDefaultTemplate}>{m.imp_template_default()}</button>
       </div>
     {/if}
     {#if preview}

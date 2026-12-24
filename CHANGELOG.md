@@ -39,6 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Clicking a placeholder for file names (Administration, Downloads, Import) inserts it at the cursor, replacing a selection, instead of at the end.
 - **A new discovery slider.** The range is now a map with you at the left and songs getting rarer further out: tap a zone or drag the edge, and a line below says what the chosen stop plays. The headline now asks "How curious are you today?". The keyboard works as before, plus Home and End.
 - Sideways scrolling rows (mixes, themes, finds, an artist's albums and similar artists, the sections of settings and administration) fade out softly at an edge while more lies beyond it, instead of being cut off hard. On phones, where most rows reach the screen edges, they stay as they were.
 - The player bar on phones has two rows and now has previous and next buttons, the elapsed time and a seek slider. Tablets keep one row, now with previous and next.
