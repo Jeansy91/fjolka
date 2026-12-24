@@ -8,7 +8,7 @@ SABnzbd), the **import** (finished downloads are matched, tagged and filed into 
 
 ## The flow
 
-1. **Search.** The Requests tab (`/requests`) searches MusicBrainz for artists and albums
+1. **Search.** The Requests tab (`/requests`) searches MusicBrainz (or Deezer) for artists and albums
    (release groups). Results show what is already in the library, wanted, or requested.
 2. **Discography.** An artist page (`/requests/artist/<mbid>`) lists their release groups as
    albums, EPs, singles and "others" (anything with a secondary type: live, compilation,
@@ -67,14 +67,16 @@ Migration `0014_downloads.sql` adds the download tables and `0015_import.sql` th
 Everything depends on `FJOLKA_METADATA_ONLINE`. When it is `false` there is no search and no
 covers; the page says so and still lists existing requests and cached discographies.
 Covers of albums outside the library come from the Cover Art Archive through
-`GET /api/acquisition/cover/{mbid}`, so browsers never contact it.
+`GET /api/acquisition/cover/{mbid}`, so browsers never contact it. Pictures of Deezer search
+results are the exception, see [Deezer](#deezer).
 
 ## API
 
 | Endpoint | |
 |----------|-|
 | `GET /api/acquisition/info` | The person's effective rules (override or default), quota usage, `online`, and (admin) `pending` |
-| `GET /api/acquisition/search?q=&limit=&songs=1&type=` | `{artists, albums, songs}` from MusicBrainz with library/wanted/requested/monitored marks. With `type=artists\|albums\|tracks` only that kind is searched (one MusicBrainz request), albums and songs by title alone, and the other lists are empty; `type=tracks` searches songs without `songs=1`. `songs` (recordings) is only searched with `songs=1`, as it costs another MusicBrainz request; each song has the `album` it is best known from (an official studio album if there is one) and `libraryTrackId` when the library has the recording |
+| `GET /api/acquisition/search?q=&limit=&songs=1&type=&broad=1&source=` | `{artists, albums, songs}` with library/wanted/requested/monitored marks, see [Search](#search) |
+| `GET /api/acquisition/resolve?kind=artist\|album&artist=&title=` | The MusicBrainz entry of a Deezer hit: `{artist}` or `{album}`; 404 `not_found` without a confident match |
 | `GET /api/acquisition/artists/{mbid}` | Cached discography `{artist, groups: {albums, eps, singles, others}, fetchedAt, stale, online}`; admins can add `?refresh=1` |
 | `GET /api/artists/{id}/missing` | Same for a library artist, without what the library has; `{available: false}` without an MBID |
 | `GET /api/acquisition/cover/{mbid}?size=250\|500` | Front cover of a release group |
@@ -88,6 +90,37 @@ Covers of albums outside the library come from the Cover Art Archive through
 | `GET`/`PUT /api/settings/requests` | Admin: the defaults `{approval, weeklyQuota}` |
 | `GET /api/settings/requests/users` | Admin: people with overrides, `{items: [{id, approval, weeklyQuota}]}` |
 | `PUT /api/settings/requests/users/{id}` | Admin: `{approval: "always"\|"never"\|null, weeklyQuota: null\|0\|N}`; null = default |
+
+## Search
+
+`GET /api/acquisition/search` asks MusicBrainz, or with `source=deezer` Deezer (other values:
+400). The kinds are searched at the same time.
+
+- With `type=artists|albums|tracks` only that kind is searched (one request) and the other lists
+  are empty; albums and songs then match by title alone, unless `broad=1` (title or artist, as
+  without `type`). `type=tracks` searches songs without `songs=1`.
+- `songs` is only searched with `songs=1`, as it costs another request. Each song has the `album`
+  it is best known from (MusicBrainz: an official studio album if there is one) and
+  `libraryTrackId` when the library has it.
+- Answers of both sources are kept in memory for an hour (at most 300), so repeating a search
+  costs nothing. The library, wanted and requested marks are always read fresh.
+- Requests to MusicBrainz that a person waits for (search, resolve, discography, missing albums,
+  wishing, the gap search and the cover picker) go before background jobs, still at most one per
+  second. They are retried at most twice, wait at most 5 s for a retry and 10 s for an answer.
+
+### Deezer
+
+Deezer is a fast second source (public API, no key; the search words are sent to Deezer). It is
+on unless `FJOLKA_DEEZER_SEARCH=false` or `FJOLKA_METADATA_ONLINE=false`; switched off it answers
+503 `deezer_off`, and 502 `unavailable` when Deezer fails. Cover and artist pictures (`coverUrl`,
+`imageUrl`) are loaded by the browser from Deezer.
+
+Deezer hits have `deezerId` and no MusicBrainz data of their own. `mbid` is only filled when the
+library, the catalog or the wishes know the same artist and title (otherwise `""`), and the marks
+are matched the same way. Of duplicates the explicit edition is kept. To open or wish for a hit,
+the web app asks `GET /api/acquisition/resolve`, which looks in the library and catalog first and
+then searches MusicBrainz once; the artist name (and for albums the title, ignoring notes in
+brackets) has to agree.
 
 ## Downloads
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jeansy91/fjolka/internal/acquisition"
+	"github.com/jeansy91/fjolka/internal/httppace"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/logsafe"
 )
@@ -17,6 +18,7 @@ func (s *Server) acquisitionRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/artists/{id}/missing", s.authed(s.acqRoute(s.missingAlbums)))
 	mux.HandleFunc("GET /api/acquisition/info", s.authed(s.acqRoute(s.acquisitionInfo)))
 	mux.HandleFunc("GET /api/acquisition/search", s.authed(s.acqRoute(s.acquisitionSearch)))
+	mux.HandleFunc("GET /api/acquisition/resolve", s.authed(s.acqRoute(s.acquisitionResolve)))
 	mux.HandleFunc("GET /api/acquisition/artists/{mbid}", s.authed(s.acqRoute(s.acquisitionArtist)))
 	mux.HandleFunc("GET /api/acquisition/counts", s.authed(s.acqRoute(s.acquisitionCounts)))
 	mux.HandleFunc("GET /api/requests", s.authed(s.acqRoute(s.listRequests)))
@@ -59,7 +61,9 @@ func (s *Server) acqFail(w http.ResponseWriter, r *http.Request, err error) {
 			map[string]any{"limit": qe.Limit, "used": qe.Used, "resetsAt": qe.ResetsAt})
 	case errors.Is(err, acquisition.ErrOffline):
 		writeCode(w, http.StatusServiceUnavailable, "offline", err.Error())
-	case errors.Is(err, acquisition.ErrUnavailable):
+	case errors.Is(err, acquisition.ErrDeezerOff):
+		writeCode(w, http.StatusServiceUnavailable, "deezer_off", err.Error())
+	case errors.Is(err, acquisition.ErrUnavailable), errors.Is(err, acquisition.ErrDeezerUnavailable):
 		writeCode(w, http.StatusBadGateway, "unavailable", err.Error())
 	case errors.Is(err, acquisition.ErrNotFound):
 		writeCode(w, http.StatusNotFound, "not_found", "not found")
@@ -154,11 +158,12 @@ func (s *Server) acquisitionInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, in)
 }
 
-// acquisitionSearch searches MusicBrainz for artists and albums, and with
-// songs=1 for songs too. With type (artists, albums, tracks) only that kind is
-// searched, albums and songs by their title only.
+// acquisitionSearch searches MusicBrainz (or with source=deezer Deezer) for
+// artists and albums, and with songs=1 for songs too. With type (artists,
+// albums, tracks) only that kind is searched, albums and songs by their title
+// only unless broad=1.
 //
-//	GET /api/acquisition/search?q=&limit=&songs=1&type=
+//	GET /api/acquisition/search?q=&limit=&songs=1&type=&broad=1&source=
 func (s *Server) acquisitionSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	if len(q) > 200 {
@@ -176,7 +181,35 @@ func (s *Server) acquisitionSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "unknown type")
 		return
 	}
-	res, err := s.acq.Search(r.Context(), q, acquisition.SearchOptions{Limit: limit, Songs: r.URL.Query().Get("songs") == "1", Kind: kind})
+	source := r.URL.Query().Get("source")
+	switch source {
+	case "", acquisition.SourceMusicBrainz, acquisition.SourceDeezer:
+	default:
+		writeError(w, http.StatusBadRequest, "unknown source")
+		return
+	}
+	res, err := s.acq.Search(httppace.Interactive(r.Context()), q, acquisition.SearchOptions{
+		Limit: limit, Songs: r.URL.Query().Get("songs") == "1", Kind: kind, Broad: r.URL.Query().Get("broad") == "1", Source: source,
+	})
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, res)
+}
+
+// acquisitionResolve finds the MusicBrainz entry of a hit of another source.
+//
+//	GET /api/acquisition/resolve?kind=artist|album&artist=&title= → {"artist": {...}} or {"album": {...}}
+func (s *Server) acquisitionResolve(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	kind, artist, title := q.Get("kind"), strings.TrimSpace(q.Get("artist")), strings.TrimSpace(q.Get("title"))
+	if artist == "" || (kind == acquisition.KindAlbum && title == "") || len(artist) > 200 || len(title) > 200 {
+		writeError(w, http.StatusBadRequest, "artist (and for albums title) required, at most 200 bytes each")
+		return
+	}
+	res, err := s.acq.Resolve(httppace.Interactive(r.Context()), kind, artist, title)
 	if err != nil {
 		s.acqFail(w, r, err)
 		return
@@ -190,7 +223,7 @@ func (s *Server) acquisitionSearch(w http.ResponseWriter, r *http.Request) {
 //
 //	GET /api/acquisition/artists/{mbid}
 func (s *Server) acquisitionArtist(w http.ResponseWriter, r *http.Request) {
-	d, err := s.acq.Discography(r.Context(), r.PathValue("mbid"), acquisition.DiscographyOptions{
+	d, err := s.acq.Discography(httppace.Interactive(r.Context()), r.PathValue("mbid"), acquisition.DiscographyOptions{
 		Refresh: r.URL.Query().Get("refresh") == "1" && currentUser(r).IsAdmin(),
 	})
 	if err != nil {
@@ -211,7 +244,7 @@ func (s *Server) missingAlbums(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	d, err := s.acq.Missing(r.Context(), id)
+	d, err := s.acq.Missing(httppace.Interactive(r.Context()), id)
 	w.Header().Set("Cache-Control", "no-store")
 	if errors.Is(err, acquisition.ErrNoMBID) {
 		writeJSON(w, r, map[string]any{"available": false, "reason": "no_mbid"})
@@ -300,7 +333,7 @@ func (s *Server) createRequest(w http.ResponseWriter, r *http.Request) {
 	if !decodeSmall(w, r, &body) {
 		return
 	}
-	req, err := s.acq.CreateRequest(r.Context(), actor(r), strings.TrimSpace(body.Kind), strings.TrimSpace(body.MBID), body.Past)
+	req, err := s.acq.CreateRequest(httppace.Interactive(r.Context()), actor(r), strings.TrimSpace(body.Kind), strings.TrimSpace(body.MBID), body.Past)
 	if err != nil {
 		s.acqFail(w, r, err)
 		return

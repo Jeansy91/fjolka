@@ -65,6 +65,9 @@ type Config struct {
 	MusicBrainzRate float64
 	// CoverArtURL is the Cover Art Archive (a mirror works too).
 	CoverArtURL string
+	// DeezerSearch offers Deezer as a second search source; it only has an
+	// effect while MetadataOnline is on.
+	DeezerSearch bool
 	// AppleMusic switches the Apple Music cover source of the manual cover
 	// picker on; it only has an effect while MetadataOnline is on.
 	AppleMusic bool
@@ -74,7 +77,7 @@ type Config struct {
 	// searched for covers, in order.
 	AppleMusicCountry string
 	// DeezerURL, SpotifyURL and YTMusicURL are the services playlists are
-	// imported from (for mirrors and tests): the Deezer API, the Spotify web
+	// imported from (for mirrors and tests): the Deezer API (also searched), the Spotify web
 	// player (embed pages) and YouTube Music (InnerTube).
 	DeezerURL  string
 	SpotifyURL string
@@ -145,6 +148,7 @@ func Load() (Config, error) {
 		MusicBrainzURL:     env("FJOLKA_MUSICBRAINZ_URL", "https://musicbrainz.org"),
 		MusicBrainzRate:    1,
 		CoverArtURL:        env("FJOLKA_COVERART_URL", "https://coverartarchive.org"),
+		DeezerSearch:       true,
 		AppleMusic:         true,
 		AppleMusicURL:      env("FJOLKA_APPLE_MUSIC_URL", "https://itunes.apple.com"),
 		AppleMusicCountry:  env("FJOLKA_APPLE_MUSIC_COUNTRY", "us,de,gb,fr"),
@@ -206,6 +210,11 @@ func Load() (Config, error) {
 	if v := os.Getenv("FJOLKA_METADATA_ONLINE"); v != "" {
 		if c.MetadataOnline, err = strconv.ParseBool(v); err != nil {
 			return c, fmt.Errorf("FJOLKA_METADATA_ONLINE: %w", err)
+		}
+	}
+	if v := os.Getenv("FJOLKA_DEEZER_SEARCH"); v != "" {
+		if c.DeezerSearch, err = strconv.ParseBool(v); err != nil {
+			return c, fmt.Errorf("FJOLKA_DEEZER_SEARCH: %w", err)
 		}
 	}
 	if v := os.Getenv("FJOLKA_APPLE_MUSIC"); v != "" {

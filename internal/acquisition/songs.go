@@ -21,17 +21,25 @@ type SongHit struct {
 	// Album is the album (release group) the song is best known from; nil
 	// when MusicBrainz lists no release of the recording.
 	Album *Album `json:"album"`
-	// LibraryTrackID is set when a track of the library has the recording's ID.
+	// LibraryTrackID is set when a track of the library has the recording's ID
+	// (Deezer hits: the same title and artist).
 	LibraryTrackID *int64 `json:"libraryTrackId"`
+	// DeezerID is only set in Deezer search results.
+	DeezerID string `json:"deezerId,omitempty"`
 }
 
 // searchSongs looks up recordings for a Lucene query, drops duplicates and
 // marks the albums and the songs that are in the library.
 func (s *Service) searchSongs(ctx context.Context, query string, limit int) ([]SongHit, error) {
-	// Ask for more than needed; duplicates are dropped afterwards.
-	recs, err := s.mb.SearchRecordings(ctx, query, min(limit*2, 25))
-	if err != nil {
-		return nil, s.mbError(ctx, err)
+	key := cacheKey("mb-recording", query, limit)
+	var recs []musicbrainz.Recording
+	hit := s.found.get(key, s.now(), &recs)
+	if !hit {
+		// Ask for more than needed; duplicates are dropped afterwards.
+		var err error
+		if recs, err = s.mb.SearchRecordings(ctx, query, min(limit*2, 25)); err != nil {
+			return nil, s.mbError(ctx, err)
+		}
 	}
 	songs := dedupeSongs(recs)
 	if len(songs) > limit {
@@ -66,8 +74,12 @@ func (s *Service) searchSongs(ctx context.Context, query string, limit int) ([]S
 			FirstReleaseDate: a.FirstReleaseDate, ArtistCredit: creditFor(a),
 		})
 	}
-	if err := s.cacheGroups(ctx, groups); err != nil {
-		return nil, err
+	// An answer from memory was stored when it came.
+	if !hit {
+		if err := s.cacheGroups(ctx, groups); err != nil {
+			return nil, err
+		}
+		s.found.put(key, s.now(), recs)
 	}
 
 	if len(ids) > 0 {
