@@ -26,6 +26,11 @@ class Prefs(context: Context) {
         get() = store.getInt("range", 1)
         set(value) = store.edit { putInt("range", value) }
 
+    /** Whether music starts by itself in Android Auto. */
+    var carAutoplay: Boolean
+        get() = store.getBoolean("carAutoplay", true)
+        set(value) = store.edit { putBoolean("carAutoplay", value) }
+
     var themeBackground: String?
         get() = store.getString("themeBackground", null)
         set(value) = store.edit { putString("themeBackground", value) }

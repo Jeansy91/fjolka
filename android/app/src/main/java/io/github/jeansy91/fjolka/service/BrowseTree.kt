@@ -17,6 +17,7 @@ import io.github.jeansy91.fjolka.net.ApiException
 import io.github.jeansy91.fjolka.player.MediaItems
 import io.github.jeansy91.fjolka.player.QueueSource
 import io.github.jeansy91.fjolka.player.Radio
+import io.github.jeansy91.fjolka.player.Shuffle
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -95,7 +96,10 @@ class BrowseTree(private val context: Context, private val api: Api, private val
             }
             parts.last() == "play" -> list(id.removeSuffix("/play"))?.let { (tracks, context) -> selection(tracks, context) }
             parts.last() == "shuffle" -> list(id.removeSuffix("/shuffle"))?.let { (tracks, context) ->
-                selection(tracks.shuffled(), context)
+                val mixed = Shuffle.of(tracks.indices.toList()) { tracks[it] }
+                // The places in the mixed list, in the list's own order: the way back.
+                val original = IntArray(mixed.size).also { at -> mixed.forEachIndexed { i, from -> at[from] = i } }
+                selection(mixed.map(tracks::get), context)?.copy(source = QueueSource(context, original = original.toList()))
             }
             parts.size >= 4 && parts[parts.size - 3] == "track" -> {
                 val list = list(parts.dropLast(3).joinToString("/")) ?: return null

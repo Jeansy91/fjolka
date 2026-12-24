@@ -54,6 +54,9 @@ class PlayerController(
     var radio: Radio? = null
         private set
 
+    // While shuffled: the keys in the order to go back to.
+    private var original: List<Long>? = null
+
     private val main = Handler(Looper.getMainLooper())
     private val play = PlayTracker(clock)
     private var nextKey = 1L
@@ -80,6 +83,23 @@ class PlayerController(
 
     /** Told before playback starts, i.e. before the player asks for audio focus. */
     var beforePlay: (() -> Unit)? = null
+
+    /** Told when someone paused: the page, the car, a headset... */
+    var onUserPause: (() -> Unit)? = null
+
+    /** Told when someone started playback again. */
+    var onUserPlay: (() -> Unit)? = null
+
+    /** Told when the system paused: audio focus lost or the output gone. */
+    var onInterrupted: ((String) -> Unit)? = null
+
+    /** Told when playback stopped with an error, with its code for the page. */
+    var onHalted: ((String) -> Unit)? = null
+
+    val shuffled: Boolean get() = original != null
+
+    /** A radio has no order of its own to mix. */
+    val canShuffle: Boolean get() = entries.isNotEmpty() && radio == null
 
     private val sendState = Runnable { postState(queueNews) }
     private val saveLater = Runnable { save() }
@@ -131,6 +151,7 @@ class PlayerController(
             is PageMessage.Seek -> seekTo(message.positionMs)
             is PageMessage.Stop -> stop(message.forget)
             is PageMessage.Volume -> player.volume = message.volume
+            is PageMessage.Car -> prefs.carAutoplay = message.autoplay
             PageMessage.Sync -> postState(true)
             is PageMessage.Theme -> {
                 prefs.themeBackground = message.background
@@ -159,7 +180,7 @@ class PlayerController(
         apply(message.settings)
         outbox.flush()
         // Right away: the page waits only a moment for this answer.
-        postState(true)
+        postState(true, answer = true)
     }
 
     private fun apply(settings: Settings) {
@@ -193,7 +214,9 @@ class PlayerController(
         }
         radio = message.radio
         context = message.context
+        original = if (radio == null) message.original else null
         setQueue(queue, target)
+        onCurrentChanged?.invoke()
         val entry = current ?: return
         val start = message.start
         if (start != null) {
@@ -261,8 +284,10 @@ class PlayerController(
 
     // What both the page and the session ask for.
 
-    fun play() {
+    /** `byListener` is false for what the app starts by itself. */
+    fun play(byListener: Boolean = true) {
         val entry = current ?: return
+        if (byListener) onUserPlay?.invoke()
         if (broken) {
             broken = false
             failures = 0
@@ -276,6 +301,7 @@ class PlayerController(
     }
 
     fun pause() {
+        onUserPause?.invoke()
         resumeAfterRefill = false
         player.playWhenReady = false
     }
@@ -339,10 +365,14 @@ class PlayerController(
         context = source.context
         resetRadio()
         radio = source.radio
+        original = null
         radioSeen = window.map { it.id }
         failures = 0
         broken = false
         entries = window.map { build(nextKey++, it) }
+        if (radio == null) {
+            original = source.original?.mapNotNull { entries.getOrNull(it - from)?.key }?.takeIf { it.size == entries.size }
+        }
         val at = (index - from).coerceIn(0, window.lastIndex)
         play.start(entries[at], context)
         player.setMediaItems(entries.map(MediaItems::of), at, 0)
@@ -359,6 +389,12 @@ class PlayerController(
         }
         val at = index.coerceIn(0, entries.size)
         val added = tracks.take(WINDOW).map { build(nextKey++, it) }
+        val playing = current?.key
+        val next = at == currentIndex + 1
+        original = original?.toMutableList()?.also {
+            // "Play next" stays behind the current song in the original order too.
+            it.addAll(if (next) it.indexOf(playing) + 1 else it.size, added.map(Entry::key))
+        }
         entries = entries.toMutableList().also { it.addAll(at, added) }
         player.addMediaItems(at, added.map(MediaItems::of))
         external()
@@ -368,6 +404,8 @@ class PlayerController(
         val end = minOf(to, entries.size)
         if (from < 0 || from >= end) return
         if (currentIndex in from until end) finishPlay(true)
+        val gone = entries.subList(from, end).mapTo(HashSet()) { it.key }
+        original = original?.filterNot { it in gone }
         entries = entries.toMutableList().also { it.subList(from, end).clear() }
         player.removeMediaItems(from, end)
         external()
@@ -381,6 +419,27 @@ class PlayerController(
         list.addAll(newIndex.coerceIn(0, list.size), moved)
         entries = list
         player.moveMediaItems(from, to, newIndex)
+        external()
+    }
+
+    /**
+     * Random order on or off, like in the web app: the current song plays on,
+     * the songs after it are mixed; off brings the original order back.
+     */
+    fun toggleShuffle() {
+        if (!canShuffle) return
+        val at = currentIndex
+        val playing = entries[at]
+        val back = original
+        val order = if (back == null) {
+            original = entries.map { it.key }
+            entries.subList(0, at + 1) + Shuffle.of(entries.subList(at + 1, entries.size), playing.track) { it.track }
+        } else {
+            original = null
+            val byKey = entries.associateBy { it.key }
+            back.mapNotNull(byKey::get)
+        }
+        setQueue(order, order.indexOfFirst { it.key == playing.key })
         external()
     }
 
@@ -398,6 +457,7 @@ class PlayerController(
         entries = emptyList()
         context = ""
         radio = null
+        original = null
         resetRadio()
         broken = false
         failures = 0
@@ -510,7 +570,13 @@ class PlayerController(
         changed()
     }
 
-    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = changed()
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (!playWhenReady) {
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) onInterrupted?.invoke("audio focus lost")
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) onInterrupted?.invoke("output gone")
+        }
+        changed()
+    }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_ENDED && entries.isNotEmpty()) main.post(::ended)
@@ -562,6 +628,7 @@ class PlayerController(
         // A live transcode can only go on by asking for one that starts there.
         if (entry.transcoded) load(currentIndex, entry, at)
         sendError(code)
+        onHalted?.invoke(code)
         changed()
     }
 
@@ -661,7 +728,7 @@ class PlayerController(
         main.postDelayed(saveLater, SAVE_SOON_MS)
     }
 
-    private fun postState(withQueue: Boolean) {
+    private fun postState(withQueue: Boolean, answer: Boolean = false) {
         val sink = page ?: return
         val entry = current
         val state = JSONObject()
@@ -675,6 +742,7 @@ class PlayerController(
             .put("buffering", player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
             .put("startedAt", play.startedAt)
             .put("listenedMs", play.listenedMs)
+        if (answer) state.put("carAutoplay", prefs.carAutoplay)
         if (withQueue && entry != null) {
             state.put("queue", queueJson())
             queueNews = false
@@ -693,6 +761,7 @@ class PlayerController(
         .put("keys", JSONArray(entries.map { it.key }))
         .put("context", context)
         .put("radio", radio?.json() ?: JSONObject.NULL)
+        .put("original", original?.let(::JSONArray) ?: JSONObject.NULL)
 
     private fun sendError(code: String, title: String? = null) {
         page?.send(JSONObject().put("type", "error").put("code", code).putOpt("title", title).toString())
@@ -716,6 +785,9 @@ class PlayerController(
         )
     }
 
+    /** For tests: wait until what was saved is on disk. */
+    fun awaitSaved() = store.drain()
+
     private fun restore() {
         val saved = store.load() ?: return
         if (saved.optString("origin") != prefs.origin || saved.optLong("userId") != prefs.userId) return
@@ -726,6 +798,8 @@ class PlayerController(
         nextKey = entries.maxOf { it.key } + 1
         context = saved.optString("context")
         radio = Radio.from(saved.optJSONObject("radio"))
+        original = saved.optJSONArray("original")?.let { order -> List(order.length()) { order.optLong(it) } }
+            ?.takeIf { radio == null && it.toSet() == entries.mapTo(HashSet()) { e -> e.key } }
         val seen = saved.optJSONArray("radioSeen")
         radioSeen = List(seen?.length() ?: 0) { seen!!.getLong(it) }
         val at = saved.optInt("index").coerceIn(0, entries.lastIndex)

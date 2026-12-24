@@ -52,6 +52,7 @@ class CarLibraryTest {
             val tabs = browse()
             artwork(tabs.getValue("albums"))
             playFromPlaylist(tabs.getValue("playlists"))
+            shuffle()
             search("Fjordlicht")
             radio(tabs.getValue("radios"))
             like()
@@ -124,6 +125,18 @@ class CarLibraryTest {
         } else {
             Log.w(TAG, "only one song: not skipping")
         }
+    }
+
+    // The song that plays goes on, both ways.
+    private fun shuffle() {
+        val title = onMain { currentTitle() }
+        for (icon in listOf(CommandButton.ICON_SHUFFLE_ON, CommandButton.ICON_SHUFFLE_OFF)) {
+            val reply = await(onMain { browser.sendCustomCommand(LibraryCallback.SHUFFLE, Bundle.EMPTY) })
+            assertEquals("shuffle", SessionResult.RESULT_SUCCESS, reply.resultCode)
+            waitFor("the shuffle button") { browser.mediaButtonPreferences.any { it.icon == icon } }
+            waitFor("$title to play on") { browser.isPlaying && currentTitle() == title }
+        }
+        logState("shuffled and back")
     }
 
     private fun search(query: String) {

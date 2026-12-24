@@ -5,6 +5,9 @@ package io.github.jeansy91.fjolka
 import androidx.media3.common.MediaItem
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaBrowser
+import org.junit.Assert.assertNotEquals
+import androidx.media3.session.SessionResult
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.SessionError
 import com.google.common.util.concurrent.ListenableFuture
@@ -186,5 +189,105 @@ class LibraryTest {
     fun likeAndRadioAreOffered() {
         app.await { browser.availableSessionCommands.contains(LibraryCallback.LIKE) }
         assertTrue(browser.availableSessionCommands.contains(LibraryCallback.RADIO))
+    }
+
+    private fun shuffle() {
+        val reply = get(browser.sendCustomCommand(LibraryCallback.SHUFFLE, android.os.Bundle.EMPTY))
+        assertEquals(SessionResult.RESULT_SUCCESS, reply.resultCode)
+    }
+
+    private fun queued() = app.controller.entries.map { it.track.id }
+
+    private fun buttons() = browser.mediaButtonPreferences.map { it.sessionCommand!!.customAction.substringAfterLast('.') }
+
+    private fun longList() {
+        app.answers["/api/playlists/3"] = """{"id":3,"tracks":${Harness.tracks(*LongArray(30) { it + 1L })}}"""
+    }
+
+    @Test
+    fun shuffleMixesWhatComesAndGoesBack() {
+        longList()
+        app.hello()
+        browser.setMediaItem(MediaItem.Builder().setMediaId("playlist/3/track/5/4").build())
+        app.await("the queue") { app.controller.entries.size == 30 && browser.mediaButtonPreferences.size == 3 }
+        assertEquals(listOf("LIKE", "SHUFFLE", "RADIO"), buttons())
+        val playing = app.controller.current!!.key
+        shuffle()
+        assertEquals((1L..5L).toList(), queued().take(5))
+        assertNotEquals((1L..30L).toList(), queued())
+        assertEquals((1L..30L).toList(), queued().sorted())
+        assertEquals(playing, app.controller.current!!.key)
+        assertEquals(30, app.state().getJSONObject("queue").getJSONArray("original").length())
+        app.await("the button") { browser.mediaButtonPreferences[1].icon == CommandButton.ICON_SHUFFLE_ON }
+        // It is kept on disk.
+        app.restart()
+        assertEquals(true, app.controller.shuffled)
+        app.controller.toggleShuffle()
+        assertEquals((1L..30L).toList(), queued())
+        assertEquals(4, app.controller.currentIndex)
+        // A page that opens now learns that nothing is shuffled.
+        app.messages.clear()
+        app.hello()
+        assertEquals(true, app.states().first().getJSONObject("queue").isNull("original"))
+    }
+
+    @Test
+    fun theShuffleRowCanBeSwitchedOff() {
+        longList()
+        browser.setMediaItem(MediaItem.Builder().setMediaId("playlist/3/shuffle").build())
+        app.await("the queue") { app.controller.entries.size == 30 && app.controller.shuffled }
+        val first = app.controller.current!!.track.id
+        app.controller.toggleShuffle()
+        assertEquals((1L..30L).toList(), queued())
+        assertEquals(first, app.controller.current!!.track.id)
+    }
+
+    @Test
+    fun aRadioHasNoShuffle() {
+        app.hello()
+        app.queue(listOf(1, 2, 3), radio = org.json.JSONObject().put("kind", "track").put("id", 1).put("label", "x"))
+        app.await("the buttons") { browser.mediaItemCount == 3 }
+        app.idle()
+        assertEquals(listOf("LIKE", "RADIO"), buttons())
+        app.controller.toggleShuffle()
+        assertEquals(listOf(1L, 2L, 3L), queued())
+    }
+
+    private fun discovery() {
+        app.answers["/api/mixes"] = """{"items":[{"id":2,"kind":"discovery","position":0}]}"""
+        app.answers["/api/mixes/2"] = """{"id":2,"tracks":[{"track":${Harness.track(21)}},{"track":${Harness.track(22)}}]}"""
+    }
+
+    @Test
+    fun playWithNothingStoredStartsTheDiscoveryMix() {
+        discovery()
+        browser.play()
+        app.await("the mix") { app.controller.player.playWhenReady && queued() == listOf(21L, 22L) }
+    }
+
+    @Test
+    fun aSearchForNothingWithNothingStoredStartsTheDiscoveryMix() {
+        discovery()
+        browser.setMediaItem(
+            MediaItem.Builder()
+                .setRequestMetadata(MediaItem.RequestMetadata.Builder().setSearchQuery("").build())
+                .build(),
+        )
+        app.await("the mix") { queued() == listOf(21L, 22L) }
+    }
+
+    // A headset or the car's button when the app wasn't running: MediaButtonReceiver starts the service with it.
+    @Test
+    fun thePlayButtonWithNothingStoredStartsTheDiscoveryMixInTheForeground() {
+        discovery()
+        val intent = android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON)
+            .setClass(app.context, PlaybackService::class.java)
+            .putExtra(
+                android.content.Intent.EXTRA_KEY_EVENT,
+                android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY),
+            )
+        service.get().onStartCommand(intent, 0, 1)
+        app.await("the mix") { app.controller.player.playWhenReady && queued() == listOf(21L, 22L) }
+        assertNotEquals(0, org.robolectric.Shadows.shadowOf(service.get()).lastForegroundNotificationId)
     }
 }

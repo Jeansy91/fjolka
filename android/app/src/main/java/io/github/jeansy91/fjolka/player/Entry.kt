@@ -18,7 +18,12 @@ data class Radio(val kind: String, val id: Long, val label: String) {
 }
 
 /** Where a new queue comes from; reported with its plays. */
-data class QueueSource(val context: String, val radio: Radio? = null)
+data class QueueSource(
+    val context: String,
+    val radio: Radio? = null,
+    /** For a shuffled list: the places its songs have, in the order to go back to. */
+    val original: List<Int>? = null,
+)
 
 /**
  * One queue entry and the stream that is loaded for it. It travels as the tag

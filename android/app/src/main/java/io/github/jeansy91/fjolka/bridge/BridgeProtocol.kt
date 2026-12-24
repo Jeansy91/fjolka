@@ -2,6 +2,7 @@ package io.github.jeansy91.fjolka.bridge
 
 import io.github.jeansy91.fjolka.data.Track
 import io.github.jeansy91.fjolka.player.Radio
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** A play report so far and where to start, as sent with `queue` and `jump`. */
@@ -26,6 +27,8 @@ sealed interface PageMessage {
         val context: String,
         val radio: Radio?,
         val start: Start?,
+        /** While shuffled: the keys in the order to go back to. */
+        val original: List<Long>? = null,
     ) : Command
     data class Jump(override val seq: Long, val key: Long, val start: Start) : Command
     data class Play(override val seq: Long) : Command
@@ -33,6 +36,7 @@ sealed interface PageMessage {
     data class Seek(override val seq: Long, val positionMs: Long) : Command
     data class Stop(override val seq: Long, val forget: Boolean) : Command
     data class Volume(val volume: Float) : PageMessage
+    data class Car(val autoplay: Boolean) : PageMessage
     data object Sync : PageMessage
     data class Theme(val background: String, val dark: Boolean) : PageMessage
 
@@ -69,6 +73,7 @@ sealed interface PageMessage {
                     val volume = json.getDouble("volume")
                     if (volume.isFinite()) Volume(volume.toFloat().coerceIn(0f, 1f)) else null
                 }
+                "car" -> Car(json.getBoolean("autoplay"))
                 "sync" -> Sync
                 "theme" -> {
                     val color = json.getString("background")
@@ -96,6 +101,14 @@ sealed interface PageMessage {
             json.optLong("listenedMs").coerceAtLeast(0),
         )
 
+        // Unless it names every entry there is no order to go back to.
+        private fun original(array: JSONArray?, keys: List<Long>): List<Long>? {
+            if (array == null || array.length() > MAX_QUEUE * 2) return null
+            val known = keys.toHashSet()
+            val order = List(array.length()) { array.optLong(it) }.filter { it in known }.distinct()
+            return order.takeIf { it.size == keys.size }
+        }
+
         private fun queue(json: JSONObject, seq: Long): Queue? {
             val tracks = json.getJSONArray("tracks")
             val keys = json.getJSONArray("keys")
@@ -111,6 +124,7 @@ sealed interface PageMessage {
                 json.optString("context").take(200),
                 Radio.from(json.optJSONObject("radio")),
                 if (json.has("position")) start(json) else null,
+                original(json.optJSONArray("original"), ids),
             )
         }
     }

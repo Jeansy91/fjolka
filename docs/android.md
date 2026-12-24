@@ -61,12 +61,13 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 |---|---|---|
 | `hello` | `v: 1`, `userId`, `quality`, `transcode`, `range` | Someone is signed in. Resets the acknowledged `seq` to 0. A queue of another user is dropped. The app answers with a `state` that contains `queue` if it has one. `quality` is the quality setting (`original`, `max`, `high`, `normal`, `low`), `transcode` says whether the server has ffmpeg, `range` is the discovery range for radios. |
 | `settings` | `quality`, `transcode`, `range` | One of them changed; counts from the next song that loads. |
-| `queue` | `seq`, `tracks`, `keys`, `index`, `context`, `radio`, and to start: `position`, `play`, `startedAt`, `listenedMs` | The queue. With `position`: start the song at `index` there, playing or paused; `startedAt` and `listenedMs` are its play report so far. Without: an edit; the current song (`keys[index]`) goes on without interruption. `radio` is `{kind, id, label}` or null. |
+| `queue` | `seq`, `tracks`, `keys`, `index`, `context`, `radio`, `original`, and to start: `position`, `play`, `startedAt`, `listenedMs` | The queue. With `position`: start the song at `index` there, playing or paused; `startedAt` and `listenedMs` are its play report so far. Without: an edit; the current song (`keys[index]`) goes on without interruption. `radio` is `{kind, id, label}` or null. `original` is null, or, while the queue is shuffled, its `keys` in the order to go back to. |
 | `jump` | `seq`, `key`, `position`, `play`, `startedAt`, `listenedMs` | Go to another song of the queue the app has. |
 | `play`, `pause` | `seq` | |
 | `seek` | `seq`, `position` | |
 | `volume` | `volume` | 0 to 1, on top of the device's volume. |
 | `stop` | `seq`, `forget` | Stop and drop the queue without a report (the page has reported or handed the play on). `forget`: signed out, also delete what is stored. |
+| `car` | `autoplay` | Whether music starts by itself when the phone connects to Android Auto. The app stores it. |
 | `sync` | | Send a `state` with `queue`. |
 | `theme` | `background`, `dark` | Colour (`#rrggbb`) behind the system bars, and whether it is dark. |
 
@@ -74,7 +75,7 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 
 | `type` | Fields | Meaning |
 |---|---|---|
-| `state` | `ack`, `key`, `index`, `position`, `duration`, `playing`, `buffering`, `startedAt`, `listenedMs`, `queue?` | Sent on every change, as the answer to `hello` and `sync`, and twice a second while the app is visible and plays. `ack` is the last `seq` handled. `key` is null without a queue. `playing` is the intent (true while buffering). `queue` is `{tracks, keys, context, radio}`; it is only there in answers to `hello` and `sync` and when something other than the page changed the queue (the car, a radio refill). |
+| `state` | `ack`, `key`, `index`, `position`, `duration`, `playing`, `buffering`, `startedAt`, `listenedMs`, `queue?`, `carAutoplay?` | Sent on every change, as the answer to `hello` and `sync`, and twice a second while the app is visible and plays. `ack` is the last `seq` handled. `key` is null without a queue. `playing` is the intent (true while buffering). `carAutoplay` is only in the answer to `hello`. `queue` is `{tracks, keys, context, radio, original}`; it is only there in answers to `hello` and `sync` and when something other than the page changed the queue (the car, a radio refill, the shuffle button). |
 | `error` | `code`, `title?` | `skipped`: the song `title` can't be played, the next one follows. `unplayable`: it can't be played and playback stopped. `offline`: the server can't be reached, playback is paused; play tries again. `unauthorized`: the sign-in is gone. |
 
 The page ignores a `state` whose `ack` is older than its last `seq`: it was sent before the app knew what the listener wants. If a state names a `key` the page does not have, the page sends `sync`.
@@ -88,6 +89,19 @@ The tree is made for few taps and little reading:
 - **Radios** and **Albums** (the latest hundred).
 
 Inside a playlist, an album or the liked songs come "Play", "Shuffle" and the first hundred songs; playing takes all of them. Search and "play ..." by voice find the rest.
+
+### Shuffle
+
+The car and the notification have a button that shuffles the running queue and puts it back, like the one in the web app: the current song plays on, the songs after it are mixed; switching off restores the original order around the current song. There is none for a radio. Page and app tell each other the original order (`original`), so either can undo what the other shuffled.
+
+### Starting by itself
+
+When the phone connects to Android Auto, Fjolka goes on where it stopped, or plays the discovery mix if nothing is stored. Two ways lead there:
+
+- Android Auto's own setting "Start music automatically" asks the last used media app to play.
+- Android Auto connects to the app's media service. If the app sees that the phone is projecting to a car (`androidx.car.app.connection`), it starts by itself, once per drive: not when other audio is playing, and not again after the listener paused.
+
+Settings, "In the car" switches the second one off. The first belongs to Android Auto.
 
 ## Building
 

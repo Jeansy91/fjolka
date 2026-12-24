@@ -21,6 +21,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaStyleNotificationHelper
+import androidx.media3.session.SessionCommand
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.jeansy91.fjolka.Fjolka
@@ -60,24 +61,27 @@ class PlaybackService : MediaLibraryService() {
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_notification) },
         )
-        val created = MediaLibrarySession.Builder(
-            this, SessionPlayer(controller), LibraryCallback(this, tree, controller),
-        )
+        val autoplay = Fjolka.carAutoplay(this)
+        val callback = LibraryCallback(this, tree, controller, autoplay::connected) { loading ->
+            if (loading) enterForeground() else leaveForeground()
+        }
+        val created = MediaLibrarySession.Builder(this, SessionPlayer(controller), callback)
             .setSessionActivity(open)
-            .setMediaButtonPreferences(buttons(liked = false))
+            .setMediaButtonPreferences(buttons(liked = false, shuffled = false, canShuffle = false))
             .build()
         session = created
-        var liked = false
+        var shown = Triple(false, false, false)
         controller.onCurrentChanged = {
-            val now = controller.current?.track?.liked == true
-            if (now != liked) {
-                liked = now
-                created.setMediaButtonPreferences(buttons(now))
+            val now = Triple(controller.current?.track?.liked == true, controller.shuffled, controller.canShuffle)
+            if (now != shown) {
+                shown = now
+                created.setMediaButtonPreferences(buttons(now.first, now.second, now.third))
             }
         }
         controller.onCurrentChanged?.invoke()
         controller.beforePlay = ::enterForeground
         controller.player.addListener(whenRefused)
+        Fjolka.autoAttached = { created.connectedControllers.any(created::isAutoCompanionController) }
     }
 
     /**
@@ -99,8 +103,15 @@ class PlaybackService : MediaLibraryService() {
             starting = true
         } catch (e: IllegalStateException) {
             // ForegroundServiceStartNotAllowedException: try to play all the same.
-            Log.w("PlaybackService", "could not enter the foreground", e)
+            Log.w(CarAutoplay.TAG, "could not enter the foreground", e)
         }
+    }
+
+    // What was to be played didn't come: let Media3 decide about the foreground.
+    private fun leaveForeground() {
+        if (!starting) return
+        starting = false
+        if (session != null) triggerNotificationUpdate()
     }
 
     private fun placeholder(open: MediaLibrarySession): Notification {
@@ -135,16 +146,20 @@ class PlaybackService : MediaLibraryService() {
         return super.onUpdateNotificationAsync(session, startInForegroundRequired)
     }
 
-    private fun buttons(liked: Boolean): List<CommandButton> = listOf(
-        CommandButton.Builder(if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
-            .setSessionCommand(LibraryCallback.LIKE)
-            .setDisplayName(getString(if (liked) R.string.unlike else R.string.like))
-            .build(),
-        CommandButton.Builder(CommandButton.ICON_RADIO)
-            .setSessionCommand(LibraryCallback.RADIO)
-            .setDisplayName(getString(R.string.start_radio))
-            .build(),
+    private fun buttons(liked: Boolean, shuffled: Boolean, canShuffle: Boolean): List<CommandButton> = listOfNotNull(
+        button(
+            if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED,
+            LibraryCallback.LIKE, if (liked) R.string.unlike else R.string.like,
+        ),
+        button(
+            if (shuffled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF,
+            LibraryCallback.SHUFFLE, if (shuffled) R.string.shuffle_off else R.string.shuffle,
+        ).takeIf { canShuffle },
+        button(CommandButton.ICON_RADIO, LibraryCallback.RADIO, R.string.start_radio),
     )
+
+    private fun button(icon: Int, command: SessionCommand, name: Int): CommandButton =
+        CommandButton.Builder(icon).setSessionCommand(command).setDisplayName(getString(name)).build()
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
@@ -153,6 +168,7 @@ class PlaybackService : MediaLibraryService() {
         controller.closing()
         controller.onCurrentChanged = null
         controller.beforePlay = null
+        Fjolka.autoAttached = { false }
         controller.player.removeListener(whenRefused)
         starting = false
         session?.run {

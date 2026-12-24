@@ -19,6 +19,7 @@
     <string name="recently_played">Recently played</string>
     <string name="your_mixes">Your mixes</string>
     <string name="radio">Radio</string>
+    <string name="shuffle_off">Shuffle off</string>
     <string name="shuffle">Shuffle</string>
     <string name="liked_songs">Liked songs</string>
     <string name="daily_mix">Daily mix %1$d</string>

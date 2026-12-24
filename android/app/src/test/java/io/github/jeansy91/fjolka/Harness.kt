@@ -96,6 +96,7 @@ class Harness : ExternalResource() {
     fun restart() {
         controller.save()
         idle()
+        controller.awaitSaved()
         val cookies = Fjolka.http(context).cookies
         val factory = Fjolka.playerFactory
         Fjolka.reset(context)

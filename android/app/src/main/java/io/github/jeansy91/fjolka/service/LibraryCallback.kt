@@ -33,19 +33,26 @@ class LibraryCallback(
     private val context: Context,
     private val tree: BrowseTree,
     private val controller: PlayerController,
+    /** Android Auto connected. */
+    private val onCar: () -> Unit,
+    /** Something to play is being loaded; false: it came to nothing. */
+    private val onLoading: (Boolean) -> Unit,
 ) : MediaLibrarySession.Callback {
     private val prefs = Prefs(context)
     private val main = Handler(Looper.getMainLooper())
 
     override fun onConnect(session: MediaSession, info: ControllerInfo): MediaSession.ConnectionResult {
+        if (session.isAutoCompanionController(info)) main.post(onCar)
         val builder = MediaSession.ConnectionResult.AcceptedResultBuilder(session, info)
-        val defaults = builder.build()
         // Like and radio change data: not for controllers the system doesn't trust.
         if (!info.isTrusted && !session.isAutoCompanionController(info) && !session.isAutomotiveController(info)) {
-            return defaults
+            return builder.build()
         }
+        // The car may do everything, also where the system doesn't list it as trusted:
+        // by default Media3 would silently drop its play and pause then.
         return builder
-            .setAvailableSessionCommands(defaults.availableSessionCommands.buildUpon().add(LIKE).add(RADIO).build())
+            .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
+            .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(LIKE).add(SHUFFLE).add(RADIO).build())
             .build()
     }
 
@@ -57,6 +64,7 @@ class LibraryCallback(
     ): ListenableFuture<SessionResult> {
         when (command.customAction) {
             LIKE.customAction -> controller.toggleLike()
+            SHUFFLE.customAction -> controller.toggleShuffle()
             RADIO.customAction -> controller.startRadioOfCurrent()
             else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
         }
@@ -155,17 +163,16 @@ class LibraryCallback(
     ): ListenableFuture<MediaItemsWithStartPosition> {
         val first = mediaItems.firstOrNull() ?: return Futures.immediateFailedFuture(IllegalArgumentException("nothing"))
         val query = first.requestMetadata.searchQuery
-        if (query != null && query.isBlank() && controller.entries.isNotEmpty()) return Futures.immediateFuture(queued())
+        // "Play music": spoken without saying what, or a search for nothing.
+        val anything = query?.isBlank() ?: (first.mediaId.isEmpty() && first.requestMetadata.mediaUri == null)
+        if (anything) {
+            return if (controller.entries.isNotEmpty()) Futures.immediateFuture(queued()) else discoveryMix()
+        }
         val result = SettableFuture.create<MediaItemsWithStartPosition>()
         Fjolka.io.execute {
             try {
-                val selection = when {
-                    query == null -> tree.select(first.mediaId.ifEmpty { "-" })
-                    query.isBlank() -> tree.discoveryMix()
-                    else -> tree.spoken(query)
-                } ?: throw IllegalArgumentException("nothing to play")
-                val items = selection.tracks.map { MediaItems.of(controller.build(0, it, queue = selection.source)) }
-                result.set(MediaItemsWithStartPosition(items, selection.index, C.TIME_UNSET))
+                val selection = if (query == null) tree.select(first.mediaId) else tree.spoken(query)
+                result.set(items(selection))
             } catch (e: Exception) {
                 result.setException(e)
             }
@@ -199,11 +206,33 @@ class LibraryCallback(
         controller: ControllerInfo,
         isForPlayback: Boolean,
     ): ListenableFuture<MediaItemsWithStartPosition> =
-        if (this.controller.entries.isEmpty()) {
-            Futures.immediateFailedFuture(UnsupportedOperationException("nothing stored"))
-        } else {
-            Futures.immediateFuture(queued())
+        when {
+            this.controller.entries.isNotEmpty() -> Futures.immediateFuture(queued())
+            // Only asked what there is (after a reboot): not worth a request.
+            !isForPlayback -> Futures.immediateFailedFuture(UnsupportedOperationException("nothing stored"))
+            else -> discoveryMix()
         }
+
+    // "Play" with nothing stored. It takes a moment: the service has to stay.
+    private fun discoveryMix(): ListenableFuture<MediaItemsWithStartPosition> {
+        val result = SettableFuture.create<MediaItemsWithStartPosition>()
+        onLoading(true)
+        Fjolka.io.execute {
+            try {
+                result.set(items(tree.discoveryMix()))
+            } catch (e: Exception) {
+                main.post { onLoading(false) }
+                result.setException(e)
+            }
+        }
+        return result
+    }
+
+    private fun items(selection: Selection?): MediaItemsWithStartPosition {
+        requireNotNull(selection) { "nothing to play" }
+        val items = selection.tracks.map { MediaItems.of(controller.build(0, it, queue = selection.source)) }
+        return MediaItemsWithStartPosition(items, selection.index, C.TIME_UNSET)
+    }
 
     private fun queued() = MediaItemsWithStartPosition(
         controller.entries.map(MediaItems::of), controller.currentIndex, controller.positionMs,
@@ -215,6 +244,7 @@ class LibraryCallback(
 
     companion object {
         val LIKE = SessionCommand("io.github.jeansy91.fjolka.LIKE", Bundle.EMPTY)
+        val SHUFFLE = SessionCommand("io.github.jeansy91.fjolka.SHUFFLE", Bundle.EMPTY)
         val RADIO = SessionCommand("io.github.jeansy91.fjolka.RADIO", Bundle.EMPTY)
         const val MAX_ROWS = 500
     }
