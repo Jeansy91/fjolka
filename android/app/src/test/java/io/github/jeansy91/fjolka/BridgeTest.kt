@@ -226,6 +226,30 @@ class BridgeTest {
         assertEquals(1.0, app.state().getDouble("position"), 0.01)
     }
 
+    // Without a length ExoPlayer takes a stream for a live one: no position, no seek bar.
+    @Test
+    fun theSessionDoesNotShowATranscodeAsLive() {
+        app.transcode = Harness.mp3()
+        app.hello(quality = "normal", transcode = true)
+        app.queue(listOf(1, 2))
+        controller.prepare()
+        val session = SessionPlayer(controller)
+        fun loaded() = controller.player.playbackState == Player.STATE_READY && controller.player.isCurrentMediaItemLive
+        fun check(position: Long) {
+            assertFalse(session.isCurrentMediaItemLive)
+            assertFalse(session.isCurrentMediaItemDynamic)
+            assertEquals(200_000, session.duration)
+            assertEquals(200_000, session.contentDuration)
+            assertEquals(position, session.currentPosition)
+            assertTrue(session.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
+        }
+        app.await("the live stream") { loaded() }
+        check(0)
+        session.seekTo(30_000)
+        app.await("the stream from there") { controller.current?.offsetMs == 30_000L && loaded() }
+        check(30_000)
+    }
+
     @Test
     fun aRadioIsRefilledWithTwoSongsLeft() {
         app.answers["/api/radio"] = JSONObject().put("context", "radio:artist:7")

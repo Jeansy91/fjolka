@@ -40,7 +40,9 @@ class SessionPlayer(private val controller: PlayerController) : ForwardingSimple
             if (index in playlist.indices) {
                 val duration = if (entry.track.durationMs > 0) entry.track.durationMs * 1000 else C.TIME_UNSET
                 val items = ArrayList(playlist)
-                val item = items[index].buildUpon().setIsSeekable(true)
+                // A transcode comes without a length, so ExoPlayer takes it for a live
+                // stream; for those the session tells no position and offers no seek bar.
+                val item = items[index].buildUpon().setIsSeekable(true).setIsDynamic(false).setLiveConfiguration(null)
                 if (duration != C.TIME_UNSET) item.setDurationUs(duration)
                 items[index] = item.build()
                 builder.setPlaylist(items)

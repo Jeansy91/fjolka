@@ -39,6 +39,8 @@ class Harness : ExternalResource() {
     var status = 200
     /** The status a stream request gets, by its path and query. */
     var streamStatus: (String) -> Int = { 200 }
+    /** What a transcode sends, without a length. */
+    var transcode = wav(seconds = 2)
     val messages = mutableListOf<JSONObject>()
     val page = PageSink { messages.add(JSONObject(it)) }
     var time = 1000L
@@ -63,10 +65,11 @@ class Harness : ExternalResource() {
                 if (path.endsWith("/stream")) {
                     val code = streamStatus(path + "?" + query.orEmpty())
                     if (code != 200) return MockResponse.Builder().code(code).build()
-                    val audio = Buffer().write(wav(seconds = 2))
+                    val live = query?.contains("format=") == true
+                    val audio = Buffer().write(if (live) transcode else wav(seconds = 2))
                     // A live transcode has no length.
                     return MockResponse.Builder().addHeader("Content-Type", "audio/wav").let {
-                        if (query?.contains("format=") == true) it.chunkedBody(audio, 4096) else it.body(audio)
+                        if (live) it.chunkedBody(audio, 4096) else it.body(audio)
                     }.build()
                 }
                 if (path == "/api/plays" || path.startsWith("/api/likes/")) return MockResponse.Builder().code(204).build()
@@ -174,6 +177,13 @@ class Harness : ExternalResource() {
             .put("hasCover", true).put("coverRev", 2).put("liked", false)
 
         fun tracks(vararg ids: Long) = JSONArray(ids.map { track(it) })
+
+        /** MP3 frames without a header that tells the length, like a live transcode. */
+        fun mp3(frames: Int = 100): ByteArray {
+            val frame = ByteArray(417)
+            byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0xC4.toByte()).copyInto(frame)
+            return ByteArray(frames * frame.size) { frame[it % frame.size] }
+        }
 
         /** Silence: mono 16 bit at 8 kHz. */
         fun wav(seconds: Int): ByteArray {
