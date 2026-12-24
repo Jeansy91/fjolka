@@ -69,6 +69,7 @@ cd web && npm install && npm run dev
 | `FJOLKA_DOWNLOADS_DIR` | `/downloads` | Where the importer reads finished downloads, as Fjolka sees them. Several folders separated by `:`. Path mappings of download clients must lie inside; empty switches importing off, see [acquisition.md](acquisition.md#folders-containers-and-permissions) |
 | `FJOLKA_LISTEN` | `:8090` | HTTP address |
 | `FJOLKA_WEB_DIR` | `web/dist` | Built web app; empty disables it |
+| `FJOLKA_APP_DIR` | unset (`/app/android` in Docker) | Folder with the Android app the server offers, `fjolka.apk` and `fjolka.json`; without them there is no app, see [android.md](android.md#updates) |
 | `FJOLKA_SCAN_ON_START` | `true` | Scan when the server starts |
 | `FJOLKA_SCAN_INTERVAL` | `1h` | Periodic scan, `0` disables |
 | `FJOLKA_SCAN_WORKERS` | CPU count, max 8 | Files read in parallel |

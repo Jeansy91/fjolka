@@ -71,8 +71,9 @@ func (s *Server) timing(next http.Handler) http.Handler {
 }
 
 // longRunning is true for paths that send audio, which takes as long as the
-// song plays or the transcode runs, and for the playback event stream.
+// song plays or the transcode runs, for the download of the Android app and
+// for the playback event stream.
 func longRunning(p string) bool {
 	// Listing Cast devices waits for the network to answer.
-	return p == playbackEvents || p == "/api/cast/devices" || strings.HasSuffix(p, "/stream") || strings.HasPrefix(p, "/rest/stream") || strings.HasPrefix(p, "/rest/download")
+	return p == playbackEvents || p == androidAPKPath || p == "/api/cast/devices" || strings.HasSuffix(p, "/stream") || strings.HasPrefix(p, "/rest/stream") || strings.HasPrefix(p, "/rest/download")
 }

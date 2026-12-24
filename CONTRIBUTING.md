@@ -77,7 +77,7 @@ pre-commit run --all-files   # optional: check the whole repository once
 
 | Workflow | What it checks |
 | --- | --- |
-| `ci.yml` | gofmt, `go mod tidy`, go vet, golangci-lint, Go tests with coverage against PostgreSQL; frontend type check and build; Docker image build with a Trivy scan; image publishing and releases |
+| `ci.yml` | gofmt, `go mod tidy`, go vet, golangci-lint, Go tests with coverage against PostgreSQL; frontend type check and build; Android debug build, tests and lint, and on `main` and version tags the signed app for the image and the release (see [docs/android.md](docs/android.md#updates)); Docker image build with a Trivy scan; image publishing and releases |
 | `security.yml` | govulncheck, npm audit and gitleaks over the whole Git history, also weekly |
 | `codeql.yml`, `dependency-review.yml`, `scorecard.yml` | CodeQL, vulnerable new dependencies and OpenSSF Scorecard; these need a public repository and are skipped while it is private |
 

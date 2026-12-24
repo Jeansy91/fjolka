@@ -26,6 +26,9 @@ type Config struct {
 	DownloadsDir string
 	// WebDir holds the built frontend. Empty disables static file serving.
 	WebDir string
+	// AppDir holds the Android app the server offers to its users (fjolka.apk
+	// and fjolka.json, see docs/android.md). Empty: no app.
+	AppDir string
 	// ScanOnStart runs an incremental scan when the server starts.
 	ScanOnStart bool
 	// ScanInterval triggers periodic incremental scans; 0 disables them.
@@ -124,6 +127,7 @@ func Load() (Config, error) {
 		MusicDir:      env("FJOLKA_MUSIC_DIR", "/music"),
 		DownloadsDir:  env("FJOLKA_DOWNLOADS_DIR", "/downloads"),
 		WebDir:        env("FJOLKA_WEB_DIR", "web/dist"),
+		AppDir:        os.Getenv("FJOLKA_APP_DIR"),
 		ScanOnStart:   true,
 		ScanInterval:  time.Hour,
 		ScanWorkers:   min(runtime.NumCPU(), 8),

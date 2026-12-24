@@ -40,6 +40,7 @@ func (s *Server) Handler() http.Handler {
 	s.coverCheckRoutes(api)
 	s.artistInfoRoutes(api)
 	s.artistFilesRoutes(api)
+	s.androidAppRoutes(api)
 	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
@@ -50,6 +51,8 @@ func (s *Server) Handler() http.Handler {
 	root.HandleFunc("GET /api/tracks/{id}/stream", s.authed(s.stream))
 	root.HandleFunc("GET /api/albums/{id}/cover", s.authed(s.cover))
 	s.handleCast(root)
+	// The APK is compressed already and downloads resume with Range.
+	root.HandleFunc("GET "+androidAPKPath, s.authed(s.androidAPK))
 	// Server-sent events must not be buffered by the gzip wrapper.
 	root.HandleFunc("GET "+playbackEvents, s.authed(s.playbackRoute(s.playbackStream)))
 	root.HandleFunc("GET /api/albums/{id}/retouch/image", s.admin(s.retouchImage))

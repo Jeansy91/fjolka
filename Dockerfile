@@ -35,8 +35,13 @@ RUN apk upgrade --no-cache \
  && install -d -o fjolka -g fjolka /cache
 COPY --from=server /out/fjolka /usr/local/bin/fjolka
 COPY --from=web /src/web/dist /app/web
+# The Android app the server offers (docs/android.md): CI puts fjolka.apk and
+# fjolka.json here; without them the image has no app. The mode makes them
+# readable for the fjolka user whatever the build machine's umask was.
+COPY --chmod=0755 dist/android/ /app/android/
 ENV FJOLKA_LISTEN=:8090 \
     FJOLKA_WEB_DIR=/app/web \
+    FJOLKA_APP_DIR=/app/android \
     FJOLKA_MUSIC_DIR=/music \
     FJOLKA_DOWNLOADS_DIR=/downloads \
     FJOLKA_CACHE_DIR=/cache
