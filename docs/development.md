@@ -674,7 +674,8 @@ server replaces (missing, in the future or older than a year) never matches.
 | `GET /api/plays/albums?limit=` | Recently played albums |
 | `GET /api/likes?cursor=`, `PUT/DELETE /api/likes/{trackId}` | Liked songs |
 
-Tracks in API responses carry `liked` for the current user.
+Tracks in API responses carry `liked` for the current user. Tracks and albums also carry `lossless`
+(boolean): the file is stored in a lossless format, for albums every one of them.
 
 Starting a scan is admin-only. The last admin can't be removed or demoted.
 

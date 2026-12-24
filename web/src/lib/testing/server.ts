@@ -24,6 +24,7 @@ export function track(id: number, over: Partial<Track> = {}): Track {
     hasCover: true,
     coverRev: 1,
     liked: false,
+    lossless: false,
     ...over,
   };
 }
