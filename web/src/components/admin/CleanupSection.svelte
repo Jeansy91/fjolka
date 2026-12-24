@@ -739,5 +739,12 @@
       flex-direction: column;
       gap: 0;
     }
+    .ba + .ba {
+      margin-top: 6px;
+    }
+    /* The basis is the label's width beside the path; stacked it would be its height. */
+    .tag {
+      flex-basis: auto;
+    }
   }
 </style>
