@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -70,6 +71,9 @@ type Service struct {
 	deepEvery    time.Duration
 	lookupBatch  int
 	syncInterval time.Duration
+
+	searchMu sync.Mutex
+	searches map[string]cachedSearch
 }
 
 // Options configure a Service.
