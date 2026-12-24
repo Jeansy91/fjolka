@@ -125,10 +125,8 @@
         : m.playlist_find_dup_intro_many({ count: String(groups.length), name })}
     </p>
     {#each list.items ?? [] as group (group.entries[0].position)}
-      {@const head = group.entries[0].track}
       <section>
-        <h3>{head.title}</h3>
-        <p class="muted line">{head.artist.name}</p>
+        <h3 class="muted">{m.playlist_find_dup_group({ count: String(group.entries.length) })}</h3>
         <ul>
           {#each group.entries as { position, track } (position)}
             {@const ticked = selected.has(position)}
@@ -137,12 +135,12 @@
                 <input type="checkbox" checked={ticked} disabled={busy} onchange={() => toggle(position)} />
                 <span class="visually-hidden">{m.playlist_find_dup_tick()}</span>
                 <Cover albumId={track.album.id} hasCover={track.hasCover} rev={track.coverRev} size="48px" radius="12px" />
-                <span class="t">
-                  <span class="title">{track.album.name}</span>
-                  {#if track.title !== head.title}<span class="line">{track.title}</span>{/if}
+                <span class="t" class:ticked>
+                  <span class="title">{track.title}</span>
+                  <span class="line">{track.artist.name} · {track.album.name}</span>
                   <span class="muted line num">{details(position, track)}</span>
-                  <span class="chip">{ticked ? m.playlist_find_dup_goes() : m.playlist_find_dup_stays()}</span>
                 </span>
+                <span class="chip">{ticked ? m.playlist_find_dup_goes() : m.playlist_find_dup_stays()}</span>
               </label>
             </li>
           {/each}
@@ -178,26 +176,34 @@
   }
   section {
     flex-shrink: 0;
+    padding: 12px;
+    border-radius: 20px;
+    background: var(--fj-tint);
+  }
+  /* 14px between the cards, the modal body's gap is 16px. */
+  section + section {
+    margin-top: -2px;
+  }
+  section h3 {
+    font-size: 13px;
+    font-weight: 600;
   }
   ul {
     list-style: none;
-    margin: 8px 0 0;
+    margin: 10px 0 0;
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 12px;
   }
   label {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: 12px;
-    padding: 8px;
-    border-radius: 16px;
-    background: var(--fj-tint);
+    column-gap: 12px;
     cursor: pointer;
   }
   input {
-    flex-shrink: 0;
     width: 20px;
     height: 20px;
     margin: 0;
@@ -207,8 +213,14 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    min-width: 0;
     overflow-wrap: anywhere;
+  }
+  .ticked {
+    opacity: 0.65;
+  }
+  /* Faded muted text would be too faint, so it starts from the text colour. */
+  .ticked .muted {
+    color: var(--fj-text);
   }
   .title {
     font-weight: 600;
@@ -217,7 +229,7 @@
     font-size: 13px;
   }
   .chip {
-    margin-top: 4px;
+    white-space: nowrap;
     padding: 2px 10px;
     border-radius: 12px;
     background: var(--fj-surface);
@@ -228,5 +240,15 @@
     margin-top: 8px;
     font-size: 13px;
     font-weight: 600;
+  }
+  @media (max-width: 480px) {
+    label {
+      grid-template-columns: auto auto minmax(0, 1fr);
+    }
+    .chip {
+      grid-column: 3;
+      justify-self: start;
+      margin-top: 4px;
+    }
   }
 </style>
