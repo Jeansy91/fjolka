@@ -238,7 +238,7 @@
 
     <ol class="tracks card" aria-label={m.mix_why()} class:dim={refreshing}>
       {#each theme.tracks as t, i (t.track.id)}
-        <TrackRow track={t.track} reason={reasonText(t.reason)} onplay={() => player.playTracks(tracks, i, context)} />
+        <TrackRow track={t.track} dislike="generated" reason={reasonText(t.reason)} onplay={() => player.playTracks(tracks, i, context)} />
       {/each}
     </ol>
   </div>

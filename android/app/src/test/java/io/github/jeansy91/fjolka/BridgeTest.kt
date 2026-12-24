@@ -28,7 +28,8 @@ class BridgeTest {
             null, "", "nonsense", "[]", "{}", """{"type":"queue"}""", """{"type":"queue","seq":1,"tracks":[],"keys":[],"index":0}""",
             """{"type":"queue","seq":1,"tracks":[{"id":1}],"keys":[1],"index":0}""", """{"type":"jump","seq":1,"key":"x"}""",
             """{"type":"seek","seq":1,"position":"NaN"}""", """{"type":"theme","background":"red","dark":true}""",
-            """{"type":"hello","userId":-1}""", """{"type":"play"}""", "[".repeat(100_000),
+            """{"type":"hello","userId":-1}""", """{"type":"play"}""",
+            """{"type":"rated","id":1,"liked":true}""", """{"type":"rated","id":1,"liked":true,"disliked":true}""", "[".repeat(100_000),
         ).forEach { controller.onPageMessage(it, app.page) }
         app.idle()
         assertTrue(app.messages.isEmpty())
@@ -265,5 +266,138 @@ class BridgeTest {
         assertTrue(request, request.contains("seed=artist:7") && request.contains("after=4") && request.contains("exclude=1,2,3,4"))
         assertEquals(5, controller.entries.map { it.key }.toSet().size)
         app.await { app.states().any { it.has("queue") } }
+    }
+
+    private fun track(index: Int) = controller.entries[index].track
+
+    private fun requests() = app.seen.filter { it.path.startsWith("/api/likes/") || it.path.startsWith("/api/dislikes/") }
+        .map { "${it.method} ${it.path}" }
+
+    @Test
+    fun likeAndDislikeTakeEachOtherBack() {
+        app.hello()
+        app.queue(listOf(1, 2), keys = listOf(1, 2), context = "album:1")
+        controller.toggleLike()
+        app.await("the like") { track(0).liked }
+        controller.toggleDislike()
+        app.await("the dislike") { track(0).disliked }
+        assertFalse(track(0).liked)
+        app.await("the next song") { controller.currentIndex == 1 }
+        controller.skipTo(0)
+        controller.toggleLike()
+        app.await("the like again") { track(0).liked }
+        assertFalse(track(0).disliked)
+        controller.toggleDislike()
+        app.await("the dislike again") { track(0).disliked && controller.currentIndex == 1 }
+        controller.skipTo(0)
+        // Taking it back stays on the song.
+        controller.toggleDislike()
+        app.await("no dislike") { !track(0).disliked }
+        app.idle()
+        assertEquals(0, controller.currentIndex)
+        assertFalse(track(0).liked)
+        assertEquals(
+            listOf("PUT /api/likes/1", "PUT /api/dislikes/1", "PUT /api/likes/1", "PUT /api/dislikes/1", "DELETE /api/dislikes/1"),
+            requests(),
+        )
+    }
+
+    @Test
+    fun aDislikeSkipsOnceTheServerHasIt() {
+        app.hello()
+        app.queue(listOf(1, 2, 1), keys = listOf(1, 2, 3), listenedMs = 5000)
+        app.messages.clear()
+        controller.toggleDislike()
+        assertEquals(0, controller.currentIndex)
+        app.await("the next song") { controller.currentIndex == 1 }
+        val report = app.reports().single()
+        assertEquals(1, report.getLong("trackId"))
+        assertTrue(report.getBoolean("skipped"))
+        assertFalse(controller.player.playWhenReady)
+        // An album keeps its songs.
+        assertEquals(listOf(1L, 2L, 3L), controller.entries.map { it.key })
+        assertTrue(track(2).disliked)
+        val state = app.state()
+        assertEquals(2, state.getLong("key"))
+        assertTrue(state.getJSONObject("queue").getJSONArray("tracks").getJSONObject(0).getBoolean("disliked"))
+    }
+
+    @Test
+    fun aDislikeWhilePlayingGoesOnPlaying() {
+        app.hello()
+        app.queue(listOf(1, 2), play = true)
+        controller.toggleDislike()
+        app.await("the next song") { controller.currentIndex == 1 }
+        assertTrue(controller.player.playWhenReady)
+    }
+
+    @Test
+    fun aSongThatWasLeftAlreadyIsNotSkippedAgain() {
+        app.hello()
+        app.queue(listOf(1, 2, 3))
+        controller.toggleDislike()
+        // Before the answer is handled.
+        controller.skipTo(1)
+        app.await("the dislike") { track(0).disliked }
+        app.idle()
+        assertEquals(1, controller.currentIndex)
+    }
+
+    @Test
+    fun aDislikeOfTheLastSongPauses() {
+        app.hello()
+        app.queue(listOf(1, 2), index = 1, play = true)
+        controller.toggleDislike()
+        app.await("the pause") { track(1).disliked && !controller.player.playWhenReady }
+        assertEquals(1, controller.currentIndex)
+    }
+
+    @Test
+    fun aGeneratedQueueDropsLaterEntriesOfADislikedSong() {
+        app.hello()
+        listOf("mix:2", "theme:4", "radio:artist:7").forEachIndexed { n, context ->
+            val keys = List(5) { n * 10L + it + 1 }
+            app.queue(listOf(1, 2, 1, 3, 1), keys = keys, index = 2, context = context)
+            controller.toggleDislike()
+            app.await("the next song of $context") { controller.current?.track?.id == 3L }
+            // The one before it was heard already and stays.
+            assertEquals(listOf(keys[0], keys[1], keys[2], keys[3]), controller.entries.map { it.key })
+            assertEquals(4, controller.player.mediaItemCount)
+        }
+    }
+
+    @Test
+    fun aRatingThatFailsChangesNothing() {
+        app.hello()
+        app.queue(listOf(1, 2, 1), keys = listOf(1, 2, 3), context = "mix:2")
+        app.status = 503
+        controller.toggleDislike()
+        app.await("the request") { requests().size == 1 }
+        controller.toggleLike()
+        app.await("the other request") { requests().size == 2 }
+        app.idle()
+        assertFalse(track(0).disliked)
+        assertFalse(track(0).liked)
+        assertEquals(0, controller.currentIndex)
+        assertEquals(3, controller.entries.size)
+    }
+
+    @Test
+    fun whatThePageRatedIsTakenOverWithoutRequestOrSkip() {
+        app.hello()
+        app.queue(listOf(1, 2, 1), keys = listOf(1, 2, 3), context = "mix:2")
+        app.messages.clear()
+        app.say(JSONObject().put("type", "rated").put("id", 1).put("liked", false).put("disliked", true))
+        assertTrue(track(0).disliked)
+        assertTrue(track(2).disliked)
+        assertFalse(track(1).disliked)
+        assertEquals(0, controller.currentIndex)
+        assertEquals(3, controller.entries.size)
+        assertTrue(app.states().none { it.has("queue") })
+        app.say(JSONObject().put("type", "rated").put("id", 1).put("liked", true).put("disliked", false))
+        assertTrue(track(0).liked)
+        assertFalse(track(0).disliked)
+        assertTrue(requests().isEmpty())
+        assertTrue(app.reports().isEmpty())
     }
 }

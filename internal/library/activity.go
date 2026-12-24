@@ -146,35 +146,70 @@ func (l *Library) RecentAlbums(ctx context.Context, userID int64, n int) ([]Albu
 	return collectAlbums(rows)
 }
 
-// SetLike likes or unlikes a track for a user.
+// SetLike likes or unlikes a track for a user. Liking removes a dislike.
 func (l *Library) SetLike(ctx context.Context, userID, trackID int64, liked bool) error {
-	if !liked {
-		_, err := l.pool.Exec(ctx, `DELETE FROM likes WHERE user_id = $1 AND track_id = $2`, userID, trackID)
+	return l.setRating(ctx, "likes", "dislikes", userID, trackID, liked)
+}
+
+// SetDislike dislikes a track for a user or takes the dislike back. Disliking
+// removes a like.
+func (l *Library) SetDislike(ctx context.Context, userID, trackID int64, disliked bool) error {
+	return l.setRating(ctx, "dislikes", "likes", userID, trackID, disliked)
+}
+
+// setRating sets or removes the row of a track in table (likes or dislikes);
+// setting it removes the one in the opposite table.
+func (l *Library) setRating(ctx context.Context, table, opposite string, userID, trackID int64, on bool) error {
+	if !on {
+		_, err := l.pool.Exec(ctx, `DELETE FROM `+table+` WHERE user_id = $1 AND track_id = $2`, userID, trackID)
 		return err
 	}
-	tag, err := l.pool.Exec(ctx, `
-		INSERT INTO likes (user_id, track_id)
-		SELECT $1, id FROM tracks WHERE id = $2
-		ON CONFLICT DO NOTHING`, userID, trackID)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		// Either already liked or the track doesn't exist.
-		var exists bool
-		if err := l.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tracks WHERE id = $1)`, trackID).Scan(&exists); err != nil {
+	return pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
+		n, err := LockRatedTracks(ctx, tx, []int64{trackID})
+		if err != nil {
 			return err
 		}
-		if !exists {
+		if n == 0 {
 			return ErrNotFound
 		}
-	}
-	return nil
+		if _, err := tx.Exec(ctx, `DELETE FROM `+opposite+` WHERE user_id = $1 AND track_id = $2`, userID, trackID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO `+table+` (user_id, track_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, userID, trackID)
+		return err
+	})
+}
+
+// LockRatedTracks locks the tracks until the transaction ends, so a like and a
+// dislike of one song made at the same moment can't both stay. It returns how
+// many of the tracks exist. Call it before changing likes or dislikes.
+func LockRatedTracks(ctx context.Context, tx pgx.Tx, ids []int64) (int, error) {
+	tag, err := tx.Exec(ctx, `SELECT id FROM tracks WHERE id = ANY($1::bigint[]) ORDER BY id FOR NO KEY UPDATE`, ids)
+	return int(tag.RowsAffected()), err
+}
+
+// NotDisliked is the condition that a track (trackID, an SQL expression) is
+// not disliked by the user (userParam), neither itself nor as the same song
+// on another release (same artist and title).
+func NotDisliked(userParam, trackID string) string {
+	return `NOT EXISTS (SELECT 1 FROM dislikes nd JOIN tracks ndt ON ndt.id = nd.track_id JOIN tracks nt ON nt.id = ` + trackID + `
+		WHERE nd.user_id = ` + userParam + ` AND (ndt.id = nt.id OR ndt.artist_id = nt.artist_id AND ndt.title_key <> '' AND ndt.title_key = nt.title_key))`
 }
 
 // LikedTracks lists a user's liked tracks, most recently liked first. A non-nil
 // only restricts them to these track ids (an empty one leaves none).
 func (l *Library) LikedTracks(ctx context.Context, userID int64, after string, limit int, only []int64) (Page[Track], error) {
+	return l.ratedTracks(ctx, "likes", userID, after, limit, only)
+}
+
+// DislikedTracks lists a user's disliked tracks, most recently disliked first.
+func (l *Library) DislikedTracks(ctx context.Context, userID int64, after string, limit int) (Page[Track], error) {
+	return l.ratedTracks(ctx, "dislikes", userID, after, limit, nil)
+}
+
+// ratedTracks lists the tracks in table (likes or dislikes), newest first;
+// a non-nil only restricts them to these ids.
+func (l *Library) ratedTracks(ctx context.Context, table string, userID int64, after string, limit int, only []int64) (Page[Track], error) {
 	c, err := decodeCursor(after)
 	if err != nil {
 		return Page[Track]{}, err
@@ -191,7 +226,7 @@ func (l *Library) LikedTracks(ctx context.Context, userID int64, after string, l
 	}
 	rows, err := l.pool.Query(ctx, `
 		SELECT `+trackCols("$1")+`, lk.created_at
-		  FROM likes lk
+		  FROM `+table+` lk
 		  JOIN tracks t ON t.id = lk.track_id`+trackJoins+`
 		 WHERE lk.user_id = $1
 		   AND ($2::timestamptz IS NULL OR (lk.created_at, lk.track_id) < ($2::timestamptz, $3))
@@ -206,8 +241,8 @@ func (l *Library) LikedTracks(ctx context.Context, userID int64, after string, l
 	var lastAt time.Time
 	for rows.Next() {
 		var t Track
-		var likedAt time.Time
-		if err := scanTrack(rows, &t, &likedAt); err != nil {
+		var ratedAt time.Time
+		if err := scanTrack(rows, &t, &ratedAt); err != nil {
 			return page, err
 		}
 		if len(page.Items) == limit {
@@ -215,7 +250,7 @@ func (l *Library) LikedTracks(ctx context.Context, userID int64, after string, l
 			break
 		}
 		page.Items = append(page.Items, t)
-		lastAt = likedAt
+		lastAt = ratedAt
 	}
 	return page, rows.Err()
 }

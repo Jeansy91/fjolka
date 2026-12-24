@@ -6,7 +6,7 @@ list, and AirPlay, use the browser you play from.
 
 ## AirPlay (Safari, iPhone, iPad, Mac)
 
-Nothing to set up. When Safari finds an AirPlay device, an AirPlay icon appears in the player bar. The sound
+Nothing to set up. When Safari finds an AirPlay device, an AirPlay icon appears in the player bar (on phones and tablets an entry in its "⋯" menu). The sound
 still comes from the browser's own audio, so the queue, radio and listening history work as always.
 
 ## Chromecast through the browser: "Other device" (Chrome, Edge, Chrome on Android)
@@ -15,7 +15,7 @@ still comes from the browser's own audio, so the queue, radio and listening hist
    (Caddy, Traefik, nginx) with a certificate, or Tailscale HTTPS. See "Exposing Fjolka" in the README.
 2. **Open Fjolka through that address**, not through `localhost` or an IP address. The Chromecast fetches the
    songs itself, so it must be able to reach the server on your network.
-3. **Put the Chromecast on the same Wi-Fi** as your device and tap "Devices" in the player bar, then **Other device**.
+3. **Put the Chromecast on the same Wi-Fi** as your device and tap "Devices" in the player bar (on phones and tablets in its "⋯" menu), then **Other device**.
 
 In Chromium on an `http://` address, Settings, Playback shows a short guide for these steps.
 

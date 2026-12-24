@@ -60,6 +60,8 @@ export interface Track {
   hasCover: boolean;
   coverRev: number;
   liked: boolean;
+  /** Rated down: left out of mixes and radios. Never together with `liked`. */
+  disliked: boolean;
   /** True when the file is stored in a lossless format. */
   lossless: boolean;
 }
@@ -181,6 +183,9 @@ export default {
     get<Page<Track>>(`/api/likes${qs({ cursor, limit, playlist: unlisted ? "none" : undefined })}`, signal),
   likesSummary: (signal?: AbortSignal) => get<LikesSummary>("/api/likes/summary", signal),
   setLike: (trackId: number, liked: boolean) => request<void>(liked ? "PUT" : "DELETE", `/api/likes/${trackId}`),
+  dislikes: (cursor?: string, limit = 100, signal?: AbortSignal) =>
+    get<Page<Track>>(`/api/dislikes${qs({ cursor, limit })}`, signal),
+  setDislike: (trackId: number, disliked: boolean) => request<void>(disliked ? "PUT" : "DELETE", `/api/dislikes/${trackId}`),
   history: (cursor?: string, limit = 60, signal?: AbortSignal) =>
     get<Page<HistoryItem>>(`/api/plays${qs({ cursor, limit })}`, signal),
   recentlyPlayedAlbums: (limit: number, signal?: AbortSignal) =>

@@ -51,6 +51,7 @@ export type Notice =
   | { type: "app"; autoUpdate: boolean }
   | { type: "update"; action: UpdateAction }
   | { type: "sync" }
+  | { type: "rated"; id: number; liked: boolean; disliked: boolean }
   | { type: "theme"; background: string; dark: boolean }
   | { type: "download"; kind: DownloadKind; id: number; on: boolean }
   | { type: "downloads"; action: DownloadsAction }

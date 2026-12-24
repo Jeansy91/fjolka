@@ -1,12 +1,15 @@
 <script lang="ts">
+  import { MediaQuery } from "svelte/reactivity";
   import { m } from "../../lib/paraglide/messages.js";
   import { devices } from "../../lib/devices.svelte";
+  import { downloads } from "../../lib/downloads.svelte";
   import { player } from "../../lib/player.svelte";
   import { duration } from "../../lib/format";
   import Cover from "../library/Cover.svelte";
   import Icon from "../ui/Icon.svelte";
   import LikeButton from "../library/LikeButton.svelte";
   import LosslessTag from "../library/LosslessTag.svelte";
+  import TrackMenu from "../library/TrackMenu.svelte";
   import { prefs } from "../../lib/prefs.svelte";
   import RadioChip from "./RadioChip.svelte";
   import SuggestionChip from "../library/SuggestionChip.svelte";
@@ -28,13 +31,34 @@
   const elsewhere = $derived(player.playing || player.casting || player.airplayActive ? undefined : devices.elsewhere);
   const devicesOn = $derived(player.casting || !!devices.elsewhere);
 
+  // Small screens have no side column: its panels are entries of the "⋯" menu.
+  // Not rendered on desktop, as hidden entries would break the arrow keys.
+  const small = new MediaQuery("(max-width: 900px)");
+  const extra = $derived(
+    small.current
+      ? [
+          { icon: "lyrics" as const, label: m.lyrics(), onpick: () => toggle("lyrics") },
+          {
+            icon: "devices" as const,
+            label: m.devices(),
+            hint: player.casting ? device : player.airplayActive ? undefined : (elsewhere?.name ?? m.devices_this()),
+            onpick: () => toggle("devices"),
+          },
+          ...(player.airplayAvailable
+            ? [{ icon: "airplay" as const, label: m.airplay_label(), onpick: () => player.showAirplayPicker() }]
+            : []),
+        ]
+      : [],
+  );
+
   // Swipe up on the bar (touch, small screens) opens the queue. A tap never
   // moves far enough, so buttons and links keep working.
   let swipe: { id: number; x: number; y: number } | null = null;
   function swipeDown(e: PointerEvent) {
     swipe = null;
     if (e.pointerType === "mouse" || !matchMedia("(max-width: 900px)").matches) return;
-    if ((e.target as HTMLElement).closest("input")) return;
+    // The "⋯" menu and its dialogs are inside the bar and scroll by themselves.
+    if ((e.target as HTMLElement).closest("input, dialog, [popover]")) return;
     swipe = { id: e.pointerId, x: e.clientX, y: e.clientY };
   }
   function swipeMove(e: PointerEvent) {
@@ -84,11 +108,29 @@
           {#if player.suggestionAt(player.index)}<SuggestionChip />{/if}
         </span>
       </div>
-      <LikeButton {track} />
     {:else}
       <div class="empty-cover" aria-hidden="true"></div>
       <div class="meta"><span class="artist">{m.nothing_playing()}</span></div>
     {/if}
+    <div class="rate">
+      {#if track}<LikeButton {track} />{/if}
+      <button
+        type="button"
+        class="queue-btn mobile-only"
+        class:on={panel === "queue"}
+        aria-label={m.queue()}
+        title={m.queue()}
+        aria-expanded={panel === "queue"}
+        onclick={() => toggle("queue")}
+      >
+        <Icon name="queue" />
+      </button>
+      <!-- One menu for both layouts, so it and its dialogs survive turning a tablet.
+           Offline a wide bar would have nothing to put in it. -->
+      {#if small.current || (track && !downloads.offline)}
+        <TrackMenu current tracks={track ? [track] : []} label={track?.title ?? m.player()} {extra} />
+      {/if}
+    </div>
   </div>
 
   <div class="transport">
@@ -133,52 +175,7 @@
       disabled={!track}
       oninput={(e) => player.seek(Number(e.currentTarget.value))}
     />
-    <span class="time num">{duration(player.duration * 1000)}</span>
-    <button
-      type="button"
-      class="queue-btn mobile-only"
-      class:on={devicesOn || panel === "devices"}
-      aria-label={m.devices()}
-      title={m.devices()}
-      aria-expanded={panel === "devices"}
-      onclick={() => toggle("devices")}
-    >
-      <Icon name="devices" />
-    </button>
-    {#if player.airplayAvailable}
-      <button
-        type="button"
-        class="queue-btn mobile-only"
-        class:on={player.airplayActive}
-        aria-label={m.airplay_label()}
-        title={m.airplay_label()}
-        onclick={() => player.showAirplayPicker()}
-      >
-        <Icon name="airplay" />
-      </button>
-    {/if}
-    <button
-      type="button"
-      class="queue-btn mobile-only"
-      class:on={panel === "lyrics"}
-      aria-label={m.lyrics()}
-      title={m.lyrics()}
-      aria-expanded={panel === "lyrics"}
-      onclick={() => toggle("lyrics")}
-    >
-      <Icon name="mic" />
-    </button>
-    <button
-      type="button"
-      class="queue-btn mobile-only"
-      class:on={panel === "queue"}
-      aria-label={m.queue()}
-      title={m.queue()}
-      aria-expanded={panel === "queue"}
-      onclick={() => toggle("queue")}
-    >
-      <Icon name="queue" />
-    </button>
+    <span class="time num total">{duration(player.duration * 1000)}</span>
   </div>
 
   <div class="side">
@@ -199,7 +196,7 @@
       aria-expanded={panel === "lyrics"}
       onclick={() => toggle("lyrics")}
     >
-      <Icon name="mic" />
+      <Icon name="lyrics" />
     </button>
     <button
       type="button"
@@ -281,7 +278,7 @@
     z-index: 20;
     height: var(--fj-player-h);
     display: grid;
-    grid-template-columns: minmax(0, 280px) minmax(0, 1fr) minmax(0, 520px);
+    grid-template-columns: minmax(0, 340px) minmax(0, 1fr) minmax(0, 520px);
     align-items: center;
     gap: 32px;
     padding: 0 var(--fj-gutter);
@@ -296,10 +293,22 @@
     container-type: inline-size;
   }
   /* No room for the lossless tag beside the artist. */
-  @container (max-width: 219px) {
+  @container (max-width: 263px) {
     .by :global(.lossless) {
       display: none;
     }
+  }
+  /* Small screens have the queue button in there too. */
+  @media (max-width: 900px) {
+    @container (max-width: 303px) {
+      .by :global(.lossless) {
+        display: none;
+      }
+    }
+  }
+  .rate {
+    display: flex;
+    flex-shrink: 0;
   }
   .empty-cover {
     width: 44px;
@@ -536,8 +545,8 @@
   /* Small desktop windows: the seek slider gets its own row below the buttons. */
   @media (min-width: 901px) and (max-width: 1500px) {
     footer {
-      /* Wide enough for an artist and the lossless tag beside cover and like button. */
-      grid-template-columns: minmax(0, 260px) minmax(0, 1fr) auto;
+      /* Wide enough for an artist and the lossless tag beside cover, heart and "⋯". */
+      grid-template-columns: minmax(0, 320px) minmax(0, 1fr) auto;
       gap: 12px;
       padding: 0 16px;
     }
@@ -572,6 +581,9 @@
   }
 
   @media (min-width: 901px) and (max-width: 1100px) {
+    footer {
+      grid-template-columns: minmax(0, 270px) minmax(0, 1fr) auto;
+    }
     /* The radio chip is its icon and the stop button; the title names the seed. */
     .side :global(.chip.compact) {
       flex: none;
@@ -587,6 +599,14 @@
       grid-template-columns: minmax(0, 1fr) auto;
       gap: 12px;
       touch-action: none;
+    }
+    /* An open menu or dialog of the bar scrolls normally. */
+    footer:has(:global(dialog), :global([popover])) {
+      touch-action: auto;
+    }
+    /* Like the queue button next to it. */
+    .rate :global(.dots) {
+      color: var(--fj-text);
     }
     .mobile-only {
       display: flex;
@@ -624,7 +644,23 @@
     }
   }
 
-  /* Phones: two rows. Song and panel buttons on top, transport and seek below. */
+  /* Narrow windows: slimmer buttons leave the song its title next to heart, queue and "⋯". */
+  @media (max-width: 900px) {
+    .now {
+      gap: 8px;
+    }
+    .rate {
+      margin-left: auto;
+    }
+    .ctl,
+    .queue-btn,
+    .rate > :global(button),
+    .rate :global(.dots) {
+      width: 40px;
+    }
+  }
+
+  /* Phones: two rows. Song, heart, queue and "⋯" on top, transport and seek below. */
   @media (max-width: 640px) {
     footer {
       display: flex;
@@ -640,12 +676,8 @@
     .transport > * {
       order: 3;
     }
-    .transport > .mobile-only {
-      order: 1;
-    }
     .now {
       flex: 1 1 0;
-      gap: 8px;
     }
     /* The row break. */
     footer::after {
@@ -653,10 +685,6 @@
       order: 2;
       flex-basis: 100%;
       height: 0;
-    }
-    .queue-btn,
-    .ctl {
-      width: 40px;
     }
     .time {
       display: block;

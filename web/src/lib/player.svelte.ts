@@ -376,6 +376,41 @@ class Player {
     this.station.refill();
   }
 
+  /**
+   * The song was rated down: move on if it is the current one (without starting
+   * a paused player), and take it out of what still comes of a generated queue.
+   */
+  dropDisliked(id: number) {
+    const generated = !!this.radio || /^(radio|mix|theme):/.test(this.context);
+    let removed = false;
+    for (let i = this.queue.length - 1; i > this.index; i--) {
+      if (this.queue[i].id !== id || !(generated || this.suggestionAt(i))) continue;
+      removed = this.list.remove(i) || removed;
+    }
+    // Before the skip, so the app and the server get the queue without it.
+    if (removed) this.edited();
+    if (this.current?.id === id) this.skipPast();
+    else if (removed) this.station.refill();
+  }
+
+  private skipPast() {
+    const play = this.wantPlay;
+    // At the end of the queue "next" stops there.
+    if (this.index + 1 >= this.queue.length) return this.next();
+    if (!this.remote) {
+      this.report(true);
+      return this.load(this.index + 1, play);
+    }
+    if (play) return this.remoteSkip(this.index + 1, "next");
+    // The server's "next" always plays: hand it the queue at the next song, paused.
+    this.takeOver();
+    this.select(this.index + 1);
+    this.currentTime = 0;
+    void this.server.start(0, false);
+    this.store.saveProgress();
+    this.station.refill();
+  }
+
   /** Move an upcoming song to another upcoming position. */
   move(from: number, to: number) {
     if (this.list.move(from, to)) this.edited();

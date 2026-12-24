@@ -22,7 +22,7 @@
   "cast_g2_title": "Fjolka über diese Adresse öffnen",
   "cast_g2_text": "Öffne Fjolka in Chrome oder Edge über die neue https-Adresse, nicht über localhost oder eine IP-Adresse. Der Chromecast muss den Server im selben Netzwerk erreichen.",
   "cast_g3_title": "„Geräte“ antippen",
-  "cast_g3_text": "Der Chromecast muss im selben WLAN sein wie dein Gerät. Tippe in der Wiedergabeleiste auf „Geräte“, dann auf „Anderes Gerät“ und wähle den Chromecast.",
+  "cast_g3_text": "Der Chromecast muss im selben WLAN sein wie dein Gerät. Tippe in der Wiedergabeleiste auf „Geräte“ (auf Handy und Tablet unter „⋯“), dann auf „Anderes Gerät“ und wähle den Chromecast.",
   "cast_g3_hint": "„Anderes Gerät“ erscheint, sobald das Skript von Google geladen ist.",
   "cast_app_label": "Eigener Empfänger-Name (Application-ID)",
   "cast_app_placeholder": "Application-ID, 8 Zeichen",

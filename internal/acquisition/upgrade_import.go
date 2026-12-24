@@ -439,7 +439,7 @@ func (s *Service) removeEmptyDirs(dir string) {
 	}
 }
 
-// remapUserData moves plays, likes, ratings, bookmarks and playlist entries from
+// remapUserData moves plays, likes, dislikes, ratings, bookmarks and playlist entries from
 // the old tracks to the new tracks of the album folder, matching by disc and
 // track number, else by title. Tracks whose file kept its path keep their row and
 // need nothing. Albums with a new ID take their ratings along.
@@ -485,7 +485,11 @@ func (s *Service) remapUserData(ctx context.Context, up *upgradePlan, albumDir s
 		for _, q := range []string{
 			`UPDATE plays SET track_id = $2 WHERE track_id = $1`,
 			`UPDATE playlist_tracks SET track_id = $2 WHERE track_id = $1`,
-			`UPDATE likes SET track_id = $2 WHERE track_id = $1 AND NOT EXISTS (SELECT 1 FROM likes l WHERE l.user_id = likes.user_id AND l.track_id = $2)`,
+			// Likes and dislikes: what the new track has already wins, so it never has both.
+			`UPDATE likes SET track_id = $2 WHERE track_id = $1 AND NOT EXISTS (SELECT 1 FROM likes l WHERE l.user_id = likes.user_id AND l.track_id = $2)
+			   AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.user_id = likes.user_id AND d.track_id = $2)`,
+			`UPDATE dislikes SET track_id = $2 WHERE track_id = $1 AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.user_id = dislikes.user_id AND d.track_id = $2)
+			   AND NOT EXISTS (SELECT 1 FROM likes l WHERE l.user_id = dislikes.user_id AND l.track_id = $2)`,
 			`UPDATE track_ratings SET track_id = $2 WHERE track_id = $1 AND NOT EXISTS (SELECT 1 FROM track_ratings l WHERE l.user_id = track_ratings.user_id AND l.track_id = $2)`,
 			`UPDATE bookmarks SET track_id = $2 WHERE track_id = $1 AND NOT EXISTS (SELECT 1 FROM bookmarks l WHERE l.user_id = bookmarks.user_id AND l.track_id = $2)`,
 		} {

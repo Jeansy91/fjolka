@@ -5,7 +5,7 @@ import (
 )
 
 // TracksByIDs returns the tracks with the given IDs in that order, with the
-// liked flag of the user. Unknown IDs are left out.
+// liked and disliked flags of the user. Unknown IDs are left out.
 func (l *Library) TracksByIDs(ctx context.Context, userID int64, ids []int64) ([]Track, error) {
 	out := make([]Track, 0, len(ids))
 	if len(ids) == 0 {
