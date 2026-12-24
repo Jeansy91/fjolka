@@ -141,7 +141,7 @@ func (e *Engine) PlaylistSuggestions(ctx context.Context, userID int64, trackIDs
 			c.score -= ownArtistPenalty
 		}
 	}
-	order := e.sequence(sc, o, cands, 0)
+	order := e.sequence(sc, o, nil, pool{cands: values(cands), quota: n, raw: true})
 	picks, err := e.picks(ctx, userID, sc, o, order)
 	if err != nil {
 		return nil, err

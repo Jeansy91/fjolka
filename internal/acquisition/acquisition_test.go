@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -270,7 +271,7 @@ func TestSearchMarksWhatIsThere(t *testing.T) {
 		t.Errorf("first album: %+v", res.Albums[0])
 	}
 	// Special characters are escaped, every word has to match.
-	q := e.mb.queries[0]
+	q := e.mb.queries[slices.IndexFunc(e.mb.queries, func(q string) bool { return strings.HasPrefix(q, "(artist:") && strings.Contains(q, "alias:") })]
 	if !strings.Contains(q, `(artist:Radiohead\: OR alias:Radiohead\: OR sortname:Radiohead\:) AND (artist:\"OK\" `) {
 		t.Errorf("query: %s", q)
 	}
@@ -291,9 +292,9 @@ func TestSearchMarksWhatIsThere(t *testing.T) {
 		t.Errorf("albums: %s", got)
 	}
 
-	// MusicBrainz down.
+	// MusicBrainz down (a search that was not asked before).
 	e.mb.setDown(true)
-	if _, err := e.svc.Search(ctx, "radiohead", SearchOptions{Limit: 8}); !errors.Is(err, ErrUnavailable) {
+	if _, err := e.svc.Search(ctx, "portishead", SearchOptions{Limit: 8}); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("down: %v", err)
 	}
 }
@@ -1193,8 +1194,8 @@ func TestSearchSongs(t *testing.T) {
 	if j := res.Songs[2]; j.Album != nil || j.ArtistMBID == nil || *j.ArtistMBID != radiohead {
 		t.Errorf("jam: %+v", j)
 	}
-	if q := e.mb.queries[len(e.mb.queries)-1]; !strings.Contains(q, "recording:karma OR artist:karma") {
-		t.Errorf("query: %s", q)
+	if !slices.ContainsFunc(e.mb.queries, func(q string) bool { return strings.Contains(q, "recording:karma OR artist:karma") }) {
+		t.Errorf("queries: %q", e.mb.queries)
 	}
 	// The album is cached so it can be requested.
 	var n int

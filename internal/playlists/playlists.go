@@ -526,8 +526,9 @@ func currentSongs(ctx context.Context, tx pgx.Tx, id int64) ([]int64, error) {
 
 // AddSongs adds songs at the end or, with position (0-based, counted in the
 // list as read), in front of the song at that position. Positions stay
-// gap-free.
-func (s *Store) AddSongs(ctx context.Context, userID, id int64, songs []int64, position *int) error {
+// gap-free. With unique nothing is added and a *DuplicatesError returned if a
+// song is in the playlist already, also from another album.
+func (s *Store) AddSongs(ctx context.Context, userID, id int64, songs []int64, position *int, unique bool) error {
 	if len(songs) > MaxSongs {
 		return ErrTooLong
 	}
@@ -544,6 +545,12 @@ func (s *Store) AddSongs(ctx context.Context, userID, id int64, songs []int64, p
 	}
 	if err := CheckSongs(ctx, tx, songs); err != nil {
 		return err
+	}
+	// Under the lock, so two adds can't both find the song missing.
+	if unique {
+		if err := checkDuplicates(ctx, tx, id, songs); err != nil {
+			return err
+		}
 	}
 	cur, err := currentSongs(ctx, tx, id)
 	if err != nil {
@@ -593,6 +600,51 @@ func (s *Store) RemoveSong(ctx context.Context, userID, id int64, index int, son
 	}
 	next := slices.Delete(cur, index, index+1)
 	if err := replaceSongs(ctx, tx, id, next); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE playlists SET updated_at = now() WHERE id = $1`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// Entry names an entry of a playlist by its place and song.
+type Entry struct {
+	Position int   `json:"position"` // 0-based, in the list as read
+	TrackID  int64 `json:"trackId"`
+}
+
+// RemoveSongs removes several entries at once, all or nothing: if one of them
+// no longer holds its song the list changed meanwhile (ErrConflict).
+func (s *Store) RemoveSongs(ctx context.Context, userID, id int64, entries []Entry) error {
+	if len(entries) == 0 {
+		return fmt.Errorf("%w: entries is required", library.ErrBadRequest)
+	}
+	remove := make(map[int]bool, len(entries))
+	for _, e := range entries {
+		if e.Position < 0 || remove[e.Position] {
+			return fmt.Errorf("%w: invalid position", library.ErrBadRequest)
+		}
+		remove[e.Position] = true
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	if err := lock(ctx, tx, userID, id); err != nil {
+		return err
+	}
+	cur, err := currentSongs(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Position >= len(cur) || cur[e.Position] != e.TrackID {
+			return ErrConflict
+		}
+	}
+	if err := removeAndAdd(ctx, tx, id, remove, nil); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE playlists SET updated_at = now() WHERE id = $1`, id); err != nil {

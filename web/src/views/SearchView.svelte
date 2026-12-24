@@ -6,7 +6,8 @@
   import { downloads } from "../lib/downloads.svelte";
   import { matchesTitle } from "../lib/match";
   import { player } from "../lib/player.svelte";
-  import { PagedItems } from "../lib/paged.svelte";
+  import { openLocalSearch, openLocalPages } from "../lib/localSearch.svelte";
+  import type { PagedItems } from "../lib/paged.svelte";
   import { searchPath, type SearchType } from "../lib/router.svelte";
   import AlbumCard from "../components/library/AlbumCard.svelte";
   import ArtistAvatar from "../components/library/ArtistAvatar.svelte";
@@ -25,7 +26,9 @@
   const PHONE_TILES = 12;
   const SONGS_SHOWN = 5;
   const ROW_SHOWN = 6;
-  let result = $state<SearchResult | null>(null);
+  // Both come from a cache, so that they are there at once on return.
+  let overview = $state.raw<{ result: SearchResult | null } | null>(null);
+  const result = $derived(overview?.result ?? null);
   let rowWidth = $state(0);
   let windowWidth = $state(window.innerWidth);
   const cols = $derived(Math.max(6, fitColumns(rowWidth)));
@@ -33,9 +36,9 @@
 
   // A single kind is paged with "Mehr laden".
   const apiType = { artists: "artists", albums: "albums", songs: "tracks" } as const;
-  let paged = $state<PagedItems<Artist | Album | Track> | null>(null);
+  let paged = $state.raw<PagedItems<Artist | Album | Track> | null>(null);
 
-  // Hits at MusicBrainz that the library doesn't have, shown below the local ones.
+  // Hits beyond the library that it doesn't have, shown below the local ones.
   let beyondBusy = $state(false);
   let beyondCount = $state(0);
   // The same for the playlists of the overview, own and at other services.
@@ -45,27 +48,11 @@
   $effect(() => {
     const text = q;
     const kind = type;
-    if (kind === "all") {
-      paged = null;
-      const ctrl = new AbortController();
-      result = null;
-      api.search(text, OVERVIEW, ctrl.signal).then((r) => (result = r)).catch(() => {});
-      return () => ctrl.abort();
-    }
-    result = null;
-    if (kind === "playlists") {
-      paged = null;
-      return;
-    }
-    const list = new PagedItems<Artist | Album | Track>(async (limit, cursor) => {
-      const offset = Number(cursor) || 0;
-      const r = await api.searchPage(text, apiType[kind], limit, offset);
-      const items: (Artist | Album | Track)[] = kind === "artists" ? r.artists : kind === "albums" ? r.albums : r.tracks;
-      const done = offset + items.length;
-      return { items, total: r.total ?? done, next: items.length && done < (r.total ?? 0) ? String(done) : "" };
+    downloads.offline; // searched anew when the connection comes or goes
+    untrack(() => {
+      overview = kind === "all" ? openLocalSearch(text, OVERVIEW) : null;
+      paged = kind === "all" || kind === "playlists" ? null : openLocalPages(text, apiType[kind]);
     });
-    paged = list;
-    untrack(() => list.reset());
   });
 
   const chips: { id: SearchType; label: () => string }[] = [

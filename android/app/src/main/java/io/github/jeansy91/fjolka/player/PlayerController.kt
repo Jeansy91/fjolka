@@ -507,7 +507,9 @@ class PlayerController(
         val back = original
         val order = if (back == null) {
             original = entries.map { it.key }
-            entries.subList(0, at + 1) + Shuffle.of(entries.subList(at + 1, entries.size), playing.track) { it.track }
+            val head = entries.subList(0, at + 1)
+            // The songs just heard keep their artists' distance from the mix.
+            head + Shuffle.of(entries.subList(at + 1, entries.size), head.takeLast(Shuffle.ARTIST_GAP - 1).map { it.track }) { it.track }
         } else {
             original = null
             val byKey = entries.associateBy { it.key }

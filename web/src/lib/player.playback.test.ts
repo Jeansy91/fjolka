@@ -15,6 +15,20 @@ test("the original is streamed when the browser can play it, a transcode otherwi
   assert.equal(page.audio.src, "/api/tracks/2/stream?format=mp3&bitrate=320");
 });
 
+test("the player knows whether the original or a transcode sounds", async (t) => {
+  const page = await openPlayer(t);
+  assert.equal(page.player.streamsOriginal, false, "nothing is loaded");
+  page.player.playTracks([track(1), track(2, { format: "flac" })]);
+  assert.equal(page.player.streamsOriginal, true);
+  page.player.next();
+  assert.equal(page.player.streamsOriginal, false);
+  page.player.playAt(0);
+  await page.settle();
+  page.audio.fail();
+  await page.settle();
+  assert.equal(page.player.streamsOriginal, false, "the fallback is a transcode");
+});
+
 test("the quality setting picks the bitrate", async (t) => {
   const page = await openPlayer(t, { before: (local) => local.setItem("fjolka.quality", "low") });
   page.player.playTracks(tracks(1));

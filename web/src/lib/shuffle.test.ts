@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { permutation, shuffleTracks, spread, type Shufflable } from "./shuffle.ts";
+import { ARTIST_GAP, permutation, shuffleTracks, spaceExtras, spread, type Shufflable } from "./shuffle.ts";
 
 // A small seeded generator (mulberry32), so failures can be repeated.
 function seeded(seed: number) {
@@ -75,7 +75,7 @@ test("lately heard songs come later", () => {
 
 test("doesn't start with the artist of the song before", () => {
   const list = songs([3, 3, 3]);
-  for (let seed = 1; seed <= 200; seed++) assert.notEqual(shuffleTracks(list, { after: list[0], random: seeded(seed) })[0].artist.id, 1);
+  for (let seed = 1; seed <= 200; seed++) assert.notEqual(shuffleTracks(list, { after: [list[0]], random: seeded(seed) })[0].artist.id, 1);
 });
 
 test("differs between runs", () => {
@@ -92,6 +92,59 @@ test("10,000 songs are quick", () => {
     const ms = performance.now() - t;
     assert.ok(ms < 100, `${ms} ms`);
   }
+});
+
+/** The closest two songs of each artist (by id) come to each other. */
+function distances(list: Pick<Shufflable, "artist">[]) {
+  const seen = new Map<number, number>();
+  const min = new Map<number, number>();
+  list.forEach((t, i) => {
+    const a = t.artist.id;
+    const j = seen.get(a);
+    if (j !== undefined) min.set(a, Math.min(i - j, min.get(a) ?? Infinity));
+    seen.set(a, i);
+  });
+  return min;
+}
+
+const closest = (list: Pick<Shufflable, "artist">[]) => Math.min(...distances(list).values());
+
+test("20 artists with 5 songs each stay the full gap apart", () => {
+  const list = songs(Array.from({ length: 20 }, () => 5));
+  for (let seed = 1; seed <= 2000; seed++) assert.ok(closest(shuffleTracks(list, { random: seeded(seed) })) >= ARTIST_GAP, `seed ${seed}`);
+});
+
+test("few artists stay as far apart as they can", () => {
+  const list = songs([5, 5, 5, 5, 5]);
+  for (let seed = 1; seed <= 2000; seed++) assert.ok(closest(shuffleTracks(list, { random: seeded(seed) })) >= 4, `seed ${seed}`);
+});
+
+test("a dominating artist doesn't lower the others' gap", () => {
+  const list = songs([20, ...Array.from({ length: 12 }, () => 2), ...Array.from({ length: 16 }, () => 1)]);
+  for (let seed = 1; seed <= 2000; seed++) {
+    const min = distances(shuffleTracks(list, { random: seeded(seed) }));
+    assert.ok(min.get(1)! >= 2, `seed ${seed}: ${min.get(1)}`);
+    for (const [artist, d] of min) if (artist !== 1) assert.ok(d >= ARTIST_GAP, `seed ${seed}: artist ${artist} at ${d}`);
+  }
+});
+
+test("the songs before the list count for the gap", () => {
+  const list = songs(Array.from({ length: 20 }, () => 2));
+  // Seven songs of seven artists, the latest last.
+  const before = [1, 2, 3, 4, 5, 6, 7].map((id) => ({ artist: { id } }));
+  for (let seed = 1; seed <= 500; seed++) {
+    const all = [...before, ...shuffleTracks(list, { after: before, random: seeded(seed) })];
+    assert.ok(closest(all) >= ARTIST_GAP, `seed ${seed}: ${all.map((t) => t.artist.id)}`);
+  }
+});
+
+test("spaceExtras only trades the extras' places", () => {
+  const item = (artist: number, extra = false) => ({ artist: { id: artist }, extra });
+  const list = [item(1), item(2, true), item(2), item(3), item(4, true)];
+  const out = spaceExtras(list, (t) => t.extra, (t) => t.artist.id);
+  assert.deepEqual(out, [list[0], list[4], list[2], list[3], list[1]]);
+  // Artist 2 played just before: the other extra goes first.
+  assert.equal(spaceExtras([item(2, true), item(4, true)], () => true, (t) => t.artist.id, [item(2)])[0].artist.id, 4);
 });
 
 test("spread lays extras evenly between songs", () => {

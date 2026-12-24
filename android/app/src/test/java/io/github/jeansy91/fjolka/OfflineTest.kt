@@ -46,7 +46,7 @@ class OfflineTest {
         val one = song(1).put("title", "Jóga").put("discNo", 1).put("trackNo", 2)
         val two = song(2).put("trackNo", 1).put("discNo", 1)
         val elsewhere = song(4).put("album", JSONObject().put("id", 9).put("name", "Sampler"))
-            .put("artist", JSONObject().put("id", 8).put("name", "Björk")).put("liked", true)
+            .put("artist", JSONObject().put("id", 8).put("name", "Björk")).put("liked", true).put("lossless", true)
         app.album(3, one, two, song(3))
         app.playlist(5, elsewhere, one)
         app.playlist(6, song(3), own = false, name = "Theirs")
@@ -89,6 +89,8 @@ class OfflineTest {
         assertEquals(1999, album.getInt("year"))
         assertEquals(3, album.getInt("trackCount"))
         assertEquals(600_000, album.getLong("durationMs"))
+        assertFalse(album.getBoolean("lossless"))
+        assertTrue(get("/api/albums/9").getBoolean("lossless"))
         assertEquals(listOf(2L, 1L, 3L).toSet(), album.ids("tracks").toSet())
         assertTrue(album.ids("tracks").indexOf(2) < album.ids("tracks").indexOf(1))
         // An album of which only a playlist brought a song.

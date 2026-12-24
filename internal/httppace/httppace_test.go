@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -62,6 +64,92 @@ func TestWaitZeroInterval(t *testing.T) {
 		if err := p.Wait(ctx); !errors.Is(err, context.Canceled) {
 			t.Errorf("interval %v: err = %v, want context.Canceled", interval, err)
 		}
+	}
+}
+
+// queued waits until n callers are waiting at p.
+func queued(t *testing.T, p *Pacer, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		p.mu.Lock()
+		got := len(p.urgent) + len(p.normal)
+		p.mu.Unlock()
+		if got == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d callers waiting, want %d", got, n)
+		}
+	}
+}
+
+func TestWaitInteractiveFirst(t *testing.T) {
+	const interval = 100 * time.Millisecond
+	p := Pacer{Interval: interval}
+	if err := p.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var order []string
+	var times []time.Time
+	var wg sync.WaitGroup
+	for i, name := range []string{"b1", "b2", "i1", "i2"} {
+		ctx := context.Background()
+		if name[0] == 'i' {
+			ctx = Interactive(ctx)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := p.Wait(ctx); err != nil {
+				t.Error(err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			order, times = append(order, name), append(times, time.Now())
+		}()
+		queued(t, &p, i+1)
+	}
+	wg.Wait()
+	if got := strings.Join(order, " "); got != "i1 i2 b1 b2" {
+		t.Errorf("order = %s", got)
+	}
+	for i := 1; i < len(times); i++ {
+		if d := times[i].Sub(times[i-1]); d < interval/2 {
+			t.Errorf("requests %d and %d are only %v apart", i-1, i, d)
+		}
+	}
+}
+
+func TestWaitCancelledKeepsTheSlot(t *testing.T) {
+	const interval = 200 * time.Millisecond
+	p := Pacer{Interval: interval}
+	start := time.Now()
+	if err := p.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- p.Wait(ctx) }()
+	queued(t, &p, 1)
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	queued(t, &p, 0)
+	if err := p.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// The cancelled caller's slot goes to the next one.
+	if d := time.Since(start); d < interval || d >= 2*interval {
+		t.Errorf("second request after %v, want one interval", d)
+	}
+}
+
+func TestInteractive(t *testing.T) {
+	ctx := context.Background()
+	if IsInteractive(ctx) || !IsInteractive(Interactive(ctx)) {
+		t.Error("IsInteractive")
 	}
 }
 

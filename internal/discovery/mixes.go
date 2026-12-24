@@ -229,25 +229,71 @@ func (e *Engine) ensureMixes(ctx context.Context, userID int64, rng int, force b
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM mixes WHERE user_id = $1`, userID); err != nil {
+	if err := e.storeMixes(ctx, tx, userID, rng, gen); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// mixSlot is what a mix keeps its ID by.
+type mixSlot struct {
+	kind     string
+	position int
+}
+
+// storeMixes replaces the stored mixes of the person by the generated ones. A
+// mix keeps its ID while there is one of the same kind and position, so that
+// links, play contexts and copies on a phone stay valid. Of several rows in one
+// slot (no index rules that out) the oldest stays; all others are deleted.
+func (e *Engine) storeMixes(ctx context.Context, tx pgx.Tx, userID int64, rng int, gen []*built) error {
+	rows, err := tx.Query(ctx, `SELECT id, kind, position FROM mixes WHERE user_id = $1 ORDER BY id`, userID)
+	if err != nil {
+		return err
+	}
+	existing := map[mixSlot]int64{}
+	var stale []int64
+	for rows.Next() {
+		var id int64
+		var slot mixSlot
+		if err := rows.Scan(&id, &slot.kind, &slot.position); err != nil {
+			rows.Close()
+			return err
+		}
+		if _, taken := existing[slot]; taken {
+			stale = append(stale, id)
+		} else {
+			existing[slot] = id
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
 		return err
 	}
 	now := e.now()
 	for i, b := range gen {
-		pos := i + 1
+		slot := mixSlot{b.kind, i + 1}
 		if b.kind == MixDiscovery {
-			pos = 0
+			slot.position = 0
 		}
 		var genre *string
 		if b.genre != "" {
 			genre = &b.genre
 		}
-		var id int64
-		err := tx.QueryRow(ctx, `
+		id, ok := existing[slot]
+		if ok {
+			delete(existing, slot)
+			if _, err := tx.Exec(ctx, `
+				UPDATE mixes SET artist_ids = $2, genre = $3, album_ids = $4, range_used = $5, created_at = $6 WHERE id = $1`,
+				id, b.artists, genre, b.albums, rng, now); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM mix_tracks WHERE mix_id = $1`, id); err != nil {
+				return err
+			}
+		} else if err := tx.QueryRow(ctx, `
 			INSERT INTO mixes (user_id, kind, position, artist_ids, genre, album_ids, range_used, created_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-			userID, b.kind, pos, b.artists, genre, b.albums, rng, now).Scan(&id)
-		if err != nil {
+			userID, b.kind, slot.position, b.artists, genre, b.albums, rng, now).Scan(&id); err != nil {
 			return err
 		}
 		tids := make([]int64, len(b.picks))
@@ -264,7 +310,11 @@ func (e *Engine) ensureMixes(ctx context.Context, userID int64, rng int, force b
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	for _, id := range existing {
+		stale = append(stale, id)
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM mixes WHERE id = ANY($1)`, stale)
+	return err
 }
 
 // previousMixes returns the track IDs of the stored mixes by position
@@ -681,26 +731,29 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 		factor = min(factor, float64(len(disc))/float64(nDisc))
 	}
 	pick := func(r *rand.Rand) []*cand {
-		sel := map[int64]*cand{}
+		// The quotas keep the share of the pools and spread them over the mix.
+		var pools []pool
 		for _, p := range []struct {
 			l []*cand
 			n int
-		}{{fam, nFam}, {disc, nDisc}} {
+		}{{fam, nFam}, {disc, nDisc}, {guaranteed, len(guaranteed)}} {
 			take := min(len(p.l), int(math.Round(factor*float64(p.n))))
-			for i := 0; i < take; i++ {
-				c := p.l[i]
-				// The quantile within the pool spreads both over the mix.
+			if p.n == 0 || take == 0 {
+				continue
+			}
+			sel := p.l[:take]
+			for i, c := range sel {
+				// The rank within the pool, with a little noise.
 				c.score = 1 - (float64(i)+0.5)/float64(take)
 				if r != nil {
 					c.score += 0.5 * r.Float64()
 				} else {
 					c.score += 0.04 * e.jitter()
 				}
-				sel[c.id] = c
 			}
+			pools = append(pools, pool{cands: sel, quota: p.n})
 		}
-		order := e.sequence(sc, Options{Limit: nFam + nDisc}, sel, 0)
-		return weave(order, guaranteed)
+		return e.sequence(sc, Options{Limit: nFam + nDisc + len(guaranteed)}, nil, pools...)
 	}
 	order := pick(nil)
 	if sameIDs(order, prevIDs) {
@@ -1046,7 +1099,11 @@ func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCt
 
 // listMixes reads the stored mixes of a person.
 func (e *Engine) listMixes(ctx context.Context, userID int64) ([]Mix, error) {
-	rows, err := e.pool.Query(ctx, `
+	return readMixes(ctx, e.pool, userID)
+}
+
+func readMixes(ctx context.Context, q queryer, userID int64) ([]Mix, error) {
+	rows, err := q.Query(ctx, `
 		SELECT m.id, m.kind, m.position, m.artist_ids, m.genre, m.album_ids, m.range_used, m.created_at,
 		       (SELECT count(*) FROM mix_tracks mt WHERE mt.mix_id = m.id)::int,
 		       coalesce((SELECT sum(t.duration_ms) FROM mix_tracks mt JOIN tracks t ON t.id = mt.track_id WHERE mt.mix_id = m.id), 0)::bigint
@@ -1084,7 +1141,7 @@ func (e *Engine) listMixes(ctx context.Context, userID int64) ([]Mix, error) {
 		return out, nil
 	}
 	names := map[int64]string{}
-	ar, err := e.pool.Query(ctx, `SELECT id, name FROM artists WHERE id = ANY($1)`, artistIDs)
+	ar, err := q.Query(ctx, `SELECT id, name FROM artists WHERE id = ANY($1)`, artistIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -1102,7 +1159,7 @@ func (e *Engine) listMixes(ctx context.Context, userID int64) ([]Mix, error) {
 		return nil, err
 	}
 	covers := map[int64]MixAlbum{}
-	al, err := e.pool.Query(ctx, `SELECT id, (cover_path IS NOT NULL OR art_path IS NOT NULL), art_rev FROM albums WHERE id = ANY($1)`, albumIDs)
+	al, err := q.Query(ctx, `SELECT id, (cover_path IS NOT NULL OR art_path IS NOT NULL), art_rev FROM albums WHERE id = ANY($1)`, albumIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -1137,7 +1194,14 @@ func (e *Engine) listMixes(ctx context.Context, userID int64) ([]Mix, error) {
 
 // Mix returns one mix with its tracks. A mix of another person is not found.
 func (e *Engine) Mix(ctx context.Context, userID, id int64) (MixDetail, error) {
-	all, err := e.listMixes(ctx, userID)
+	// One snapshot: a regeneration keeps the ID, so without it the description
+	// and the tracks could be of two different generations.
+	tx, err := e.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return MixDetail{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // read only
+	all, err := readMixes(ctx, tx, userID)
 	if err != nil {
 		return MixDetail{}, err
 	}
@@ -1151,7 +1215,7 @@ func (e *Engine) Mix(ctx context.Context, userID, id int64) (MixDetail, error) {
 	if !found {
 		return MixDetail{}, library.ErrNotFound
 	}
-	rows, err := e.pool.Query(ctx, `SELECT track_id, reason FROM mix_tracks WHERE mix_id = $1 ORDER BY pos`, id)
+	rows, err := tx.Query(ctx, `SELECT track_id, reason FROM mix_tracks WHERE mix_id = $1 ORDER BY pos`, id)
 	if err != nil {
 		return MixDetail{}, err
 	}
@@ -1174,6 +1238,10 @@ func (e *Engine) Mix(ctx context.Context, userID, id int64) (MixDetail, error) {
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
+		return MixDetail{}, err
+	}
+	// Gives the connection back before the tracks take another one.
+	if err := tx.Rollback(ctx); err != nil {
 		return MixDetail{}, err
 	}
 	tracks, err := e.lib.TracksByIDs(ctx, userID, ids)

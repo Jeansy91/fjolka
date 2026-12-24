@@ -61,6 +61,7 @@ export class ReceiverOutput implements Output {
   async load(track: Track, start: number, play: boolean, force: boolean) {
     const src = streaming.castSource(track, start, force);
     this.transcoded = src.transcoded;
+    this.events.source(src.transcoded);
     this.offset = src.transcoded ? Math.max(0, Math.round(start * 10) / 10) : 0;
     this.events.jumped(start);
     this.lastReportAt = Date.now();
@@ -114,6 +115,7 @@ export class ReceiverOutput implements Output {
     this.gen++;
     this.owned = true;
     this.transcoded = info.transcoded;
+    this.events.source(info.transcoded);
     this.offset = info.transcoded ? info.start : 0;
     this.lastReportAt = Date.now();
     return this.offset + info.time;

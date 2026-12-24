@@ -117,6 +117,8 @@ type Album struct {
 	// group's; from the tags or matched online.
 	MBID             *string `json:"mbid"`
 	ReleaseGroupMBID *string `json:"releaseGroupMbid"`
+	// Lossless is true when every track is stored lossless.
+	Lossless bool `json:"lossless"`
 }
 
 type AlbumDetail struct {
@@ -140,6 +142,8 @@ type Track struct {
 	CoverRev   int    `json:"coverRev"`
 	// Liked is true when the current user likes the track.
 	Liked bool `json:"liked"`
+	// Lossless is true when the file is stored in a lossless format.
+	Lossless bool `json:"lossless"`
 }
 
 type Page[T any] struct {
@@ -199,11 +203,12 @@ func clampLimit(n int) int {
 }
 
 const albumCols = `al.id, al.title, ar.id, ar.name, al.year, al.genre, al.track_count, al.duration_ms, (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL),
-	al.mbid::text, al.release_group_mbid::text, al.art_rev, al.art_source IS NOT DISTINCT FROM 'retouch'`
+	al.mbid::text, al.release_group_mbid::text, al.art_rev, al.art_source IS NOT DISTINCT FROM 'retouch',
+	al.lossless`
 
 func scanAlbum(row pgx.Row, a *Album, extra ...any) error {
 	return row.Scan(append([]any{&a.ID, &a.Title, &a.Artist.ID, &a.Artist.Name, &a.Year, &a.Genre,
-		&a.TrackCount, &a.DurationMS, &a.HasCover, &a.MBID, &a.ReleaseGroupMBID, &a.CoverRev, &a.CoverRetouched}, extra...)...)
+		&a.TrackCount, &a.DurationMS, &a.HasCover, &a.MBID, &a.ReleaseGroupMBID, &a.CoverRev, &a.CoverRetouched, &a.Lossless}, extra...)...)
 }
 
 const artistCols = `ar.id, ar.name,
@@ -225,7 +230,8 @@ func scanArtist(row pgx.Row, a *Artist, extra ...any) error {
 func trackCols(userParam string) string {
 	return `t.id, t.title, ar.id, ar.name, al.id, al.title, t.disc_no, t.track_no,
 	t.duration_ms, t.format, t.bitrate, (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL),
-	EXISTS (SELECT 1 FROM likes lk WHERE lk.user_id = ` + userParam + ` AND lk.track_id = t.id), al.art_rev`
+	EXISTS (SELECT 1 FROM likes lk WHERE lk.user_id = ` + userParam + ` AND lk.track_id = t.id), al.art_rev,
+	t.lossless`
 }
 
 // trackJoins joins the artist and album of t.
@@ -235,7 +241,7 @@ const trackJoins = `
 
 func scanTrack(row pgx.Row, t *Track, extra ...any) error {
 	return row.Scan(append([]any{&t.ID, &t.Title, &t.Artist.ID, &t.Artist.Name, &t.Album.ID, &t.Album.Name,
-		&t.DiscNo, &t.TrackNo, &t.DurationMS, &t.Format, &t.Bitrate, &t.HasCover, &t.Liked, &t.CoverRev}, extra...)...)
+		&t.DiscNo, &t.TrackNo, &t.DurationMS, &t.Format, &t.Bitrate, &t.HasCover, &t.Liked, &t.CoverRev, &t.Lossless}, extra...)...)
 }
 
 // Artists lists album artists alphabetically.

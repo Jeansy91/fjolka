@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/jeansy91/fjolka/internal/artwork"
+	"github.com/jeansy91/fjolka/internal/httppace"
 	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
@@ -146,10 +147,11 @@ func (s *Server) coverCandidates(w http.ResponseWriter, r *http.Request) {
 	}
 	var l artwork.List
 	var err error
+	ctx := httppace.Interactive(r.Context())
 	if src := r.URL.Query().Get("source"); src != "" {
-		l, err = s.art.SourceCandidates(r.Context(), id, src)
+		l, err = s.art.SourceCandidates(ctx, id, src)
 	} else {
-		l, err = s.art.Candidates(r.Context(), id)
+		l, err = s.art.Candidates(ctx, id)
 	}
 	if err != nil {
 		s.artFail(w, r, err)

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,8 +15,9 @@ import (
 )
 
 // maxPlaylistBody bounds the body of a request that sends song ids: 10,000
-// ids with separators.
-const maxPlaylistBody = 256 << 10
+// ids with separators, or as many entries to remove (position and id, up to
+// about 50 bytes each).
+const maxPlaylistBody = 512 << 10
 
 // maxSearchQuery is the longest search text for playlists, in characters.
 const maxSearchQuery = 200
@@ -31,6 +33,8 @@ func (s *Server) playlistRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/playlists/{id}", s.authed(s.playlistRoute(s.deletePlaylist)))
 	mux.HandleFunc("POST /api/playlists/{id}/tracks", s.authed(s.playlistRoute(s.addPlaylistTracks)))
 	mux.HandleFunc("DELETE /api/playlists/{id}/tracks/{position}", s.authed(s.playlistRoute(s.removePlaylistTrack)))
+	mux.HandleFunc("GET /api/playlists/{id}/duplicates", s.authed(s.playlistRoute(s.playlistDuplicates)))
+	mux.HandleFunc("POST /api/playlists/{id}/tracks/remove", s.authed(s.playlistRoute(s.removePlaylistTracks)))
 	mux.HandleFunc("GET /api/playlists/{id}/suggestions", s.authed(s.playlistRoute(s.playlistSuggestions)))
 }
 
@@ -223,7 +227,11 @@ func (s *Server) deletePlaylist(w http.ResponseWriter, r *http.Request) {
 
 // addPlaylistTracks adds songs at the end or in front of a position (0-based).
 //
-//	POST /api/playlists/{id}/tracks {"trackIds": [1, 2], "position": 3} → the playlist
+//	POST /api/playlists/{id}/tracks {"trackIds": [1, 2], "position": 3, "checkDuplicates": true} → the playlist
+//
+// With checkDuplicates nothing is added if a song is in the playlist already,
+// also from another album; the answer is then 409 {"error", "code":
+// "duplicates", "duplicates": [{"trackId", "existing": track}]}.
 func (s *Server) addPlaylistTracks(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
@@ -231,8 +239,9 @@ func (s *Server) addPlaylistTracks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		TrackIDs []int64 `json:"trackIds"`
-		Position *int    `json:"position"`
+		TrackIDs        []int64 `json:"trackIds"`
+		Position        *int    `json:"position"`
+		CheckDuplicates bool    `json:"checkDuplicates"`
 	}
 	if !readPlaylistJSON(w, r, &body) {
 		return
@@ -242,7 +251,12 @@ func (s *Server) addPlaylistTracks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := currentUser(r)
-	if err := s.playlists.AddSongs(r.Context(), u.ID, id, body.TrackIDs, body.Position); err != nil {
+	if err := s.playlists.AddSongs(r.Context(), u.ID, id, body.TrackIDs, body.Position, body.CheckDuplicates); err != nil {
+		var dup *playlists.DuplicatesError
+		if errors.As(err, &dup) {
+			s.writeDuplicates(w, r, dup)
+			return
+		}
 		s.playlistFail(w, r, err)
 		return
 	}
@@ -253,6 +267,38 @@ func (s *Server) addPlaylistTracks(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, r, p)
+}
+
+// duplicateSong is a song that was not added because the playlist has it.
+type duplicateSong struct {
+	TrackID  int64         `json:"trackId"`
+	Existing library.Track `json:"existing"`
+}
+
+// writeDuplicates answers 409 with the entries of the playlist that the songs
+// match, so the client can show them and ask.
+func (s *Server) writeDuplicates(w http.ResponseWriter, r *http.Request, dup *playlists.DuplicatesError) {
+	ids := make([]int64, len(dup.Duplicates))
+	for i, d := range dup.Duplicates {
+		ids[i] = d.Existing
+	}
+	tracks, err := s.lib.TracksByIDs(r.Context(), currentUser(r).ID, ids)
+	if err != nil {
+		s.fail(w, r, fmt.Errorf("load duplicate songs: %w", err))
+		return
+	}
+	byID := make(map[int64]library.Track, len(tracks))
+	for _, t := range tracks {
+		byID[t.ID] = t
+	}
+	items := make([]duplicateSong, 0, len(dup.Duplicates))
+	for _, d := range dup.Duplicates {
+		// A song can leave the library between the check and this read.
+		if t, ok := byID[d.Existing]; ok {
+			items = append(items, duplicateSong{TrackID: d.TrackID, Existing: t})
+		}
+	}
+	writeCodeExtra(w, http.StatusConflict, "duplicates", dup.Error(), map[string]any{"duplicates": items})
 }
 
 // removePlaylistTrack removes the entry at a position (0-based, as listed).
@@ -278,6 +324,55 @@ func (s *Server) removePlaylistTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// playlistDuplicates returns the songs the playlist has more than once, also
+// from other albums, with the position suggested to keep. Owner only.
+//
+//	GET /api/playlists/{id}/duplicates → {"items": [{"keep": 0, "entries": [{"position": 0, "track": {...}}]}]}
+func (s *Server) playlistDuplicates(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	items, err := s.playlists.Duplicates(r.Context(), currentUser(r).ID, id)
+	if err != nil {
+		s.playlistFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
+
+// removePlaylistTracks removes several entries at once. If one of them no
+// longer holds its song, nothing is removed and the answer is 409.
+//
+//	POST /api/playlists/{id}/tracks/remove {"entries": [{"position": 3, "trackId": 5}]} → the playlist
+func (s *Server) removePlaylistTracks(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var body struct {
+		Entries []playlists.Entry `json:"entries"`
+	}
+	if !readPlaylistJSON(w, r, &body) {
+		return
+	}
+	u := currentUser(r)
+	if err := s.playlists.RemoveSongs(r.Context(), u.ID, id, body.Entries); err != nil {
+		s.playlistFail(w, r, err)
+		return
+	}
+	p, err := s.playlists.Get(r.Context(), u.ID, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, p)
 }
 
 // playlistSuggestions returns songs that fit a playlist and are not in it,

@@ -4,8 +4,9 @@
   // "+" makes one a real entry at its place, "×" drops it. Suggestions are never saved by themselves.
   import { untrack } from "svelte";
   import { m } from "../lib/paraglide/messages.js";
-  import { api, ApiError, type ImportGap, type Playlist, type PlaylistImport, type Suggestion, type Track } from "../lib/api";
+  import { api, ApiError, type ImportGap, type Playlist, type PlaylistDuplicate, type PlaylistEntry, type PlaylistImport, type Suggestion, type Track } from "../lib/api";
   import { duration } from "../lib/format";
+  import { duplicatesOf, placedAfterRemoval } from "../lib/playlistDuplicates";
   import { blendEvery, insertGaps, interleave, playBlended, playEntries, suggestionCount, type Entry, type Placed } from "../lib/playlists";
   import { importErrorText } from "../lib/playlistImport";
   import { reasonText } from "../lib/reasons";
@@ -13,6 +14,8 @@
   import { session } from "../lib/session.svelte";
   import { requests } from "../lib/requests.svelte";
   import { toast } from "../lib/toast.svelte";
+  import DuplicateDialog from "../components/playlists/DuplicateDialog.svelte";
+  import FindDuplicatesDialog from "../components/playlists/FindDuplicatesDialog.svelte";
   import GapRow from "../components/playlists/GapRow.svelte";
   import GapSearchDialog from "../components/playlists/GapSearchDialog.svelte";
   import Icon from "../components/ui/Icon.svelte";
@@ -38,6 +41,7 @@
   let tip = $state<"blend" | "share" | null>(null);
   let renaming = $state(false);
   let deleting = $state(false);
+  let finding = $state(false);
   let menuRoot = $state<HTMLDivElement>();
 
   // The import this playlist came from (only the owner gets it), kept fresh while it works.
@@ -46,6 +50,8 @@
 
   $effect(() => {
     reload;
+    duplicate = null;
+    finding = false;
     const ctrl = new AbortController();
     status = "loading";
     api
@@ -238,6 +244,8 @@
   let adding = $state<number | null>(null);
   let gen = 0;
   let loading = false;
+  /** An accepted suggestion that is already in the playlist: ask before adding it. */
+  let duplicate = $state<{ placed: Placed; playlistId: number; found: PlaylistDuplicate[] } | null>(null);
 
   // The spots for suggestions: after every `every` songs, the last one after the final songs.
   function freeSpots(songs: number): number[] {
@@ -302,24 +310,48 @@
     fill();
   }
 
-  /** Makes a suggestion a real entry at the spot where it is shown. */
+  /** Adds a suggestion to the playlist at the spot where it is shown and updates the page. */
+  async function insert(pl: Playlist, p: Placed, checkDuplicates: boolean) {
+    const at = Math.min(p.after, tracks.length);
+    const updated = await api.addToPlaylist(pl.id, [p.suggestion.track.id], at, checkDuplicates || undefined);
+    playlist = updated;
+    tracks.splice(at, 0, p.suggestion.track);
+    // The others keep their place between the same songs.
+    placed = placed.filter((q) => q.suggestion !== p.suggestion).map((q) => (q.after > at ? { ...q, after: q.after + 1 } : q));
+    toast.show(m.playlist_added_one({ name: pl.name, title: p.suggestion.track.title }));
+    fill();
+  }
+
+  /** Makes a suggestion a real entry, after asking if the song is already there. */
   async function accept(p: Placed) {
     const pl = playlist;
     if (!pl || adding !== null) return;
     adding = p.suggestion.track.id;
-    const at = Math.min(p.after, tracks.length);
     try {
-      const updated = await api.addToPlaylist(pl.id, [p.suggestion.track.id], at);
-      playlist = updated;
-      tracks.splice(at, 0, p.suggestion.track);
-      // The others keep their place between the same songs.
-      placed = placed.filter((q) => q !== p).map((q) => (q.after > at ? { ...q, after: q.after + 1 } : q));
-      toast.show(m.playlist_added_one({ name: pl.name, title: p.suggestion.track.title }));
-      fill();
+      await insert(pl, p, true);
+    } catch (e) {
+      const found = duplicatesOf(e);
+      if (!found) toast.show(m.playlist_failed());
+      else if (pl.id === id) duplicate = { placed: p, playlistId: pl.id, found };
+    } finally {
+      adding = null;
+    }
+  }
+
+  async function acceptAnyway() {
+    const d = duplicate;
+    const pl = playlist;
+    if (!d || !pl || pl.id !== d.playlistId || adding !== null) return;
+    adding = d.placed.suggestion.track.id;
+    // The list may have changed while asking: take the spot the suggestion has now.
+    const p = placed.find((q) => q.suggestion === d.placed.suggestion) ?? d.placed;
+    try {
+      await insert(pl, p, false);
     } catch {
       toast.show(m.playlist_failed());
     } finally {
       adding = null;
+      duplicate = null;
     }
   }
 
@@ -339,6 +371,24 @@
         reload++;
       } else toast.show(m.playlist_failed());
     }
+  }
+
+  /** The duplicates dialog removed these entries; `meta` is the playlist without them. */
+  async function removedEntries(meta: Playlist, entries: PlaylistEntry[]) {
+    if (meta.id !== id) return;
+    const gone = new Map(entries.map((e) => [e.position, e.trackId]));
+    placed = placedAfterRemoval(placed, [...gone.keys()]);
+    tracks = tracks.filter((t, i) => gone.get(i) !== t.id);
+    playlist = meta;
+    await refreshTracks();
+    await refreshGaps();
+  }
+
+  /** The list changed under the duplicates dialog: show it as it is now. */
+  async function changedElsewhere() {
+    await refreshTracks();
+    placed = placed.map((p) => (p.after > tracks.length ? { ...p, after: tracks.length } : p));
+    await refreshGaps();
   }
 
   async function toggleBlend() {
@@ -500,6 +550,15 @@
                       menuOpen = false;
                       renaming = true;
                     }}><Icon name="pencil" />{m.playlist_rename()}</button
+                  >
+                  <button
+                    role="menuitem"
+                    type="button"
+                    disabled={tracks.length < 2}
+                    onclick={() => {
+                      menuOpen = false;
+                      finding = true;
+                    }}><Icon name="copy" />{m.playlist_find_dup_menu()}</button
                   >
                   <button
                     role="menuitem"
@@ -671,6 +730,26 @@
   <div class="page" aria-busy="true"></div>
 {/if}
 
+{#if duplicate && playlist}
+  <DuplicateDialog
+    name={playlist.name}
+    tracks={[duplicate.placed.suggestion.track]}
+    duplicates={duplicate.found}
+    onclose={() => (duplicate = null)}
+    onadd={acceptAnyway}
+  />
+{/if}
+
+{#if finding && playlist}
+  <FindDuplicatesDialog
+    playlistId={playlist.id}
+    name={playlist.name}
+    onclose={() => (finding = false)}
+    onremoved={removedEntries}
+    onchanged={changedElsewhere}
+  />
+{/if}
+
 {#if searchGap && importId}
   <GapSearchDialog {importId} gap={searchGap} onclose={() => (searchGap = null)} onchosen={gapChosen} />
 {/if}
@@ -730,6 +809,20 @@
     flex-direction: column;
     z-index: 20;
     box-shadow: 0 16px 40px -16px rgb(0 0 0 / 0.35);
+  }
+  /* The button is near the right edge on phones, so the menu lines up with the whole row instead. */
+  @media (max-width: 640px) {
+    .actions {
+      position: relative;
+    }
+    .menu-root {
+      position: static;
+    }
+    .menu {
+      left: auto;
+      right: 0;
+      top: calc(100% + 4px);
+    }
   }
   .menu button {
     height: 44px;

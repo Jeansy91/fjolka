@@ -172,7 +172,7 @@ class BrowseTree(private val context: Context, private val api: Api, private val
         val title = if (mix.optString("kind") == "discovery") {
             context.getString(R.string.discovery_mix)
         } else {
-            context.getString(R.string.daily_mix, mix.optInt("position") + 1)
+            context.getString(R.string.daily_mix, mix.optInt("position"))
         }
         val artists = objects(mix.optJSONArray("artists")).joinToString(", ") { it.optString("name") }
         return row("mix/${mix.optLong("id")}", title, artists, collage(mix))

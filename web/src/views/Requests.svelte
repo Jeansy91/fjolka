@@ -1,19 +1,18 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
-  import { api, ApiError, type AcqCounts, type AcqRequest, type AcqSearch } from "../lib/api";
+  import { api, type AcqAlbum, type AcqCounts } from "../lib/api";
+  import { openBeyondSearch, type BeyondSearch } from "../lib/beyondSearch.svelte";
   import { requests } from "../lib/requests.svelte";
   import { requestsTabPath, router, type RequestsTab } from "../lib/router.svelte";
   import { session } from "../lib/session.svelte";
   import Icon from "../components/ui/Icon.svelte";
-  import MonitorDialog from "../components/requests/MonitorDialog.svelte";
-  import NameTile from "../components/library/NameTile.svelte";
+  import ArtistHitRows from "../components/requests/ArtistHitRows.svelte";
   import ReleaseCard from "../components/requests/ReleaseCard.svelte";
   import RequestsDownloads from "../components/requests/RequestsDownloads.svelte";
   import RequestsMonitored from "../components/requests/RequestsMonitored.svelte";
   import RequestsReleases from "../components/requests/RequestsReleases.svelte";
   import RequestsWanted from "../components/requests/RequestsWanted.svelte";
   import RequestsWishes from "../components/requests/RequestsWishes.svelte";
-  import StatusChip from "../components/ui/StatusChip.svelte";
   import Tabs, { type TabItem } from "../components/ui/Tabs.svelte";
   import "../components/requests/requests.css";
 
@@ -25,33 +24,15 @@
 
   // Search
   let query = $state("");
-  let result = $state<AcqSearch | null>(null);
-  let searchState = $state<"idle" | "loading" | "ok" | "failed">("idle");
+  let search = $state.raw<BeyondSearch | null>(null);
 
   $effect(() => {
     query = q;
     const text = q.trim();
-    if (!text) {
-      result = null;
-      searchState = "idle";
-      return;
-    }
-    const ctrl = new AbortController();
-    searchState = "loading";
-    api
-      .acqSearch(text, 8, { signal: ctrl.signal })
-      .then((r) => {
-        result = r;
-        searchState = "ok";
-      })
-      .catch((e) => {
-        if (e.name === "AbortError") return;
-        result = null;
-        // An offline server is explained by the notice above.
-        searchState = e instanceof ApiError && e.code === "offline" ? "idle" : "failed";
-      });
-    return () => ctrl.abort();
+    search = text ? openBeyondSearch(text) : null;
   });
+  // Unlike the search page this one also shows what is in the library.
+  const found = $derived((search?.artists.length ?? 0) + (search?.albums.length ?? 0));
 
   // The tab links keep the search, so its results stay above the tabs.
   const suffix = $derived(q.trim() ? `?q=${encodeURIComponent(q.trim())}` : "");
@@ -104,16 +85,13 @@
 
   // Bumped after a wish from a search result, so the open tab loads again.
   let refresh = $state(0);
-  let asking = $state<AcqSearch["artists"][number] | null>(null);
-  function monitored(hit: AcqSearch["artists"][number], req: AcqRequest) {
-    if (req.status === "approved") hit.monitored = true;
-    else hit.requested = true;
+  function monitored() {
     refresh++;
     loadCounts();
   }
 
-  function markAlbum(a: AcqSearch["albums"][number], status: "wanted" | "requested") {
-    a.status = status;
+  function markAlbum(a: AcqAlbum, status: "wanted" | "requested") {
+    search?.markAlbum(a, status);
     refresh++;
     loadCounts();
   }
@@ -141,7 +119,7 @@
     <p class="note">{m.req_offline()}</p>
   {/if}
 
-  {#if searchState === "loading"}
+  {#if search?.pending && !found}
     <section aria-busy="true" aria-live="polite">
       <p class="muted">{m.req_searching()}</p>
       <div class="album-grid skeleton" aria-hidden="true">
@@ -150,52 +128,30 @@
         {/each}
       </div>
     </section>
-  {:else if searchState === "failed"}
-    <p class="note">{m.req_search_failed()}</p>
-  {:else if result}
-    {#if !result.artists.length && !result.albums.length}
+  {:else if search?.failed}
+    <p class="note">{m.req_search_all_failed()}</p>
+  {:else if search}
+    <!-- When no source could be asked, the notice about being offline explains it. -->
+    {#if !found && !search.pending && search.delivered}
       <p class="muted">{m.req_no_results({ query: q })}</p>
     {/if}
-    {#if result.artists.length}
+    {#if search.artists.length}
       <section>
         <h2 class="section-title">{m.req_artists()}</h2>
-        <ul class="card rows">
-          {#each result.artists as hit (hit.mbid)}
-            <li class="row">
-              <NameTile name={hit.name} size="48px" />
-              <div class="main">
-                <a class="title" href={`/requests/artist/${hit.mbid}`}>{hit.name}</a>
-                <span class="meta">{[hit.type, hit.disambiguation].filter(Boolean).join(" · ")}</span>
-              </div>
-              <div class="side">
-                {#if hit.libraryId !== null}
-                  <a class="chip-link" href={`/artists/${hit.libraryId}`}><StatusChip tone="ok" label={m.req_in_library()} /></a>
-                {/if}
-                {#if hit.monitored}
-                  <StatusChip tone="info" label={m.req_monitoring()} />
-                {:else if hit.requested}
-                  <StatusChip tone="wait" label={m.req_monitor_pending()} />
-                {/if}
-                <a class="btn btn-secondary" href={`/requests/artist/${hit.mbid}`} aria-label={m.req_open_discography_aria({ name: hit.name })}>{m.req_open_discography()}</a>
-                {#if !hit.monitored && !hit.requested}
-                  <button type="button" class="btn btn-quiet" onclick={() => (asking = hit)}>{admin ? m.req_monitor() : m.req_monitor_request()}</button>
-                {/if}
-              </div>
-            </li>
-          {/each}
-        </ul>
+        <ArtistHitRows hits={search.artists} discography onmonitored={monitored} />
       </section>
     {/if}
-    {#if result.albums.length}
+    {#if search.albums.length}
       <section>
         <h2 class="section-title">{m.req_albums()}</h2>
         <div class="album-grid">
-          {#each result.albums as album (album.mbid)}
+          {#each search.albums as album (album.key)}
             <ReleaseCard {album} showArtist {online} onchange={(s) => markAlbum(album, s)} />
           {/each}
         </div>
       </section>
     {/if}
+    <p class="muted still" aria-live="polite">{search.pending && found ? (search.pendingMusicBrainz ? m.search_still_musicbrainz() : m.search_still_searching()) : ""}</p>
   {/if}
 
   <Tabs {tabs} active={tab} label={m.req_tabs_label()} />
@@ -214,11 +170,6 @@
     {/if}
   {/key}
 </div>
-
-{#if asking}
-  {@const hit = asking}
-  <MonitorDialog mbid={hit.mbid} name={hit.name} onclose={() => (asking = null)} ondone={(req) => monitored(hit, req)} />
-{/if}
 
 <style>
   .head {
@@ -267,6 +218,13 @@
     height: 52px;
     border-radius: 26px;
     padding: 0 26px;
+  }
+  .still {
+    margin: 12px 0 0;
+    font-size: 14px;
+  }
+  .still:empty {
+    margin: 0;
   }
   .skeleton {
     pointer-events: none;

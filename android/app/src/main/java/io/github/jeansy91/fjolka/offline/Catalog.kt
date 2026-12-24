@@ -56,6 +56,7 @@ class Catalog(store: DownloadStore, private val owner: Long) {
             .put("genre", known?.opt("genre") ?: JSONObject.NULL)
             .put("trackCount", tracks.size)
             .put("durationMs", tracks.sumOf { it.durationMs })
+            .put("lossless", tracks.all { it.json.optBoolean("lossless") })
             .put("hasCover", cover != null)
             .put("coverRev", cover?.coverRev ?: 0)
             .put("coverRetouched", false)
