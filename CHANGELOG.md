@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Covers no longer load again and again.** In the web app, covers and artist photos seen before appear at once when you come back to a page, without placeholder and fade. Covers from the music folder are shown from the browser's cache after a day too and checked in the background (not in Safari, which asks first). Songs loaded ahead no longer push covers out of the browser's cache. The Android app keeps the page's images in a store of its own (up to 200 MB, the least recently used go first), because the WebView's cache is small. See [docs/android.md](docs/android.md#images-of-the-page).
 
+### Fixed
+
+- **The queue is no longer cut off on phones.** With the browser's address bar showing, the top of the queue with its title and buttons ended up outside the visible page.
+
 ## [0.4.0] - 2026-12-24
 
 This release brings Fjolka to more places: an Android app with downloads for offline listening and Android Auto (still a prototype), playback on Chromecast and AirPlay, and your browsers as devices that continue each other's music. Dislikes, a better shuffle, more distance between songs of one artist and a new discovery slider improve what you hear. For the library there are cover uploads, an import history, `artist.nfo` files, older albums of monitored artists and a search for old music in the downloads folder. Several bugs that could destroy or remove files during an import are fixed.
