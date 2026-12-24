@@ -727,18 +727,20 @@ func (e *Engine) buildTheme(ctx context.Context, userID int64, th theme, gm *gen
 		return nil, nil
 	}
 
-	// The pools are spread evenly over the playlist (each by its quantile),
-	// then the sequencer keeps the artists apart.
-	sel := map[int64]*cand{}
+	// The sequencer spreads both pools evenly over the playlist and keeps the
+	// artists apart.
 	byID := map[int64]*tcand{}
-	for _, pool := range [][]*tcand{chosen.known, chosen.disc} {
-		for i, c := range pool {
-			c.score = 1 - (float64(i)+0.5)/float64(len(pool)) + 0.04*e.jitter()
-			sel[c.id] = c.cand
+	var pools []pool
+	for _, l := range [][]*tcand{chosen.known, chosen.disc} {
+		p := pool{quota: len(l)}
+		for i, c := range l {
+			c.score = 1 - (float64(i)+0.5)/float64(len(l)) + 0.04*e.jitter()
+			p.cands = append(p.cands, c.cand)
 			byID[c.id] = c
 		}
+		pools = append(pools, p)
 	}
-	order := e.sequence(&seedCtx{kind: KindCluster}, Options{Limit: len(sel)}, sel, 0)
+	order := e.sequence(&seedCtx{kind: KindCluster}, Options{Limit: chosen.len()}, nil, pools...)
 
 	ids := make([]int64, len(order))
 	for i, c := range order {

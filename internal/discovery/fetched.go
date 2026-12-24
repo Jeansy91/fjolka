@@ -109,28 +109,3 @@ func freshSample(cands map[int64]*cand) []*cand {
 	}
 	return out
 }
-
-// weave puts the tracks into an ordered mix, spread evenly and never next to
-// a track of the same artist (as far as the mix allows).
-func weave(order, ins []*cand) []*cand {
-	out := append([]*cand(nil), order...)
-	n := len(ins)
-	for k, c := range ins {
-		total := len(out) + n - k
-		pos := min(len(out), (k+1)*total/(n+1))
-		at := -1
-		for d := 0; d <= len(out) && at < 0; d++ {
-			p := (pos + d) % (len(out) + 1)
-			if (p == 0 || out[p-1].artistID != c.artistID) && (p == len(out) || out[p].artistID != c.artistID) {
-				at = p
-			}
-		}
-		if at < 0 {
-			at = pos
-		}
-		out = append(out, nil)
-		copy(out[at+1:], out[at:])
-		out[at] = c
-	}
-	return out
-}

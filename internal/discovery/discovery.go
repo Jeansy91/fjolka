@@ -9,11 +9,14 @@ package discovery
 
 import (
 	"context"
+	"maps"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/library"
@@ -61,12 +64,12 @@ type Seed struct {
 type Options struct {
 	// Range is the discovery range, 0 (favourites) to 4 (uncharted).
 	Range int
-	// Exclude are tracks that were already queued or played.
+	// Exclude are tracks that were already queued or played, oldest first.
 	Exclude []int64
 	// Limit is the number of tracks, default 20, at most 50.
 	Limit int
-	// After is the track the batch continues after (optional); it only
-	// serves to avoid repeating its artist at the start.
+	// After is the track the batch continues after (optional); together with
+	// the end of Exclude it keeps artists apart across batches.
 	After int64
 }
 
@@ -160,12 +163,38 @@ func (e *Engine) Radio(ctx context.Context, userID int64, seed Seed, o Options) 
 	if err := e.score(ctx, userID, sc, o, cands); err != nil {
 		return nil, err
 	}
-	var prev int64
-	if o.After > 0 {
-		_ = e.pool.QueryRow(ctx, `SELECT artist_id FROM tracks WHERE id = $1`, o.After).Scan(&prev)
+	hist, err := e.recentArtists(ctx, o)
+	if err != nil {
+		return nil, err
 	}
-	order := e.sequence(sc, o, cands, prev)
+	order := e.sequence(sc, o, hist, pool{cands: values(cands), quota: o.Limit, raw: true})
 	return e.picks(ctx, userID, sc, o, order)
+}
+
+// recentArtists returns the artists of the last tracks before the batch,
+// oldest first: the end of o.Exclude, which clients send in playback order,
+// and o.After.
+func (e *Engine) recentArtists(ctx context.Context, o Options) ([]int64, error) {
+	ids := slices.Clone(o.Exclude[max(0, len(o.Exclude)-(artistGap-1)):])
+	if o.After > 0 && (len(ids) == 0 || ids[len(ids)-1] != o.After) {
+		ids = append(ids, o.After)
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := e.pool.Query(ctx, `
+		SELECT t.artist_id
+		  FROM unnest($1::bigint[]) WITH ORDINALITY AS u(id, ord)
+		  JOIN tracks t ON t.id = u.id
+		 ORDER BY u.ord`, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+func values(cands map[int64]*cand) []*cand {
+	return slices.Collect(maps.Values(cands))
 }
 
 // picks loads the tracks and builds the reasons.
