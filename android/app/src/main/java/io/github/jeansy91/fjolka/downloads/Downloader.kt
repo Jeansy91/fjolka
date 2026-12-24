@@ -9,9 +9,7 @@ import io.github.jeansy91.fjolka.net.ServerHttp
 import io.github.jeansy91.fjolka.player.StreamSource
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
-import java.io.InputStream
 import java.net.HttpURLConnection
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -47,16 +45,17 @@ class Downloader(
     private val store: DownloadStore,
     private val http: ServerHttp,
     private val prefs: Prefs,
-    private val check: AudioCheck,
+    check: AudioCheck,
     private val free: () -> Long,
     /** Asks whether the server still answers, after a transfer failed. */
     private val reachable: () -> Boolean,
     private val pause: (Long) -> Unit = Thread::sleep,
+    /** What can give way when the phone gets full. */
+    makeRoom: (Long) -> Unit = {},
 ) {
     enum class Outcome { DONE, STOPPED, NO_SPACE, UNAUTHORIZED, NETWORK }
 
-    private class Stopped : IOException("stopped")
-    private class NoSpace : IOException("no space")
+    private val files = FileFetch(http, check, free, makeRoom = makeRoom)
 
     /** Works until nothing is wanted any more or something stops it. */
     fun run(owner: Long, stop: () -> Boolean, changed: () -> Unit): Outcome {
@@ -104,9 +103,9 @@ class Downloader(
                 fetch(owner, song, track, source.url, source.transcoded, halted)
                 cover(owner, track)
                 return null
-            } catch (_: Stopped) {
+            } catch (_: FileFetch.Stopped) {
                 break
-            } catch (_: NoSpace) {
+            } catch (_: FileFetch.NoSpace) {
                 return Outcome.NO_SPACE
             } catch (e: ApiException) {
                 if (e.status == 401) return Outcome.UNAUTHORIZED
@@ -131,7 +130,7 @@ class Downloader(
         transcoded: Boolean,
         halted: () -> Boolean,
     ) {
-        if (free() < MIN_FREE) throw NoSpace()
+        files.need()
         val dir = store.audioDir(owner)
         val part = File(dir, "${song.track}.part")
         val note = File(dir, "${song.track}.note")
@@ -150,49 +149,11 @@ class Downloader(
             headers["Range"] = "bytes=$have-"
             headers["If-Range"] = validator
         }
-        val connection = http.open(url, headers = headers)
-        try {
-            val status = connection.responseCode
-            var total = connection.contentLengthLong
-            if (status == 206) {
-                val range = RANGE.matchEntire(connection.getHeaderField("Content-Range").orEmpty())
-                if (!resume || range?.groupValues?.get(1)?.toLongOrNull() != have) {
-                    discard(part, note)
-                    throw IOException("unexpected range")
-                }
-                total = range.groupValues[2].toLong()
-            } else if (status == 416) {
-                discard(part, note)
-                throw IOException("range refused")
-            } else if (status != 200) {
-                throw ApiException(status)
-            }
-            val type = connection.contentType.orEmpty()
-            // A login page of a hotel's network, for one.
-            if (type.startsWith("text/") || type.startsWith("application/json")) throw IOException("not audio")
-            val append = status == 206
-            if (total > 0 && free() - (total - if (append) have else 0) < MIN_FREE) throw NoSpace()
+        files.load(url, part, track.durationMs, halted, headers, discard = { discard(part, note) }) { connection, _ ->
             note.writeText(
                 JSONObject().put("url", url).put("signature", song.signature)
                     .put("validator", validator(connection)).toString(),
             )
-            connection.inputStream.use { input -> FileOutputStream(part, append).use { copy(input, it, halted) } }
-            val length = part.length()
-            if (total >= 0 && length != total) {
-                if (length > total) discard(part, note)
-                throw IOException("incomplete")
-            }
-            // Without a length only the audio itself tells whether it is all there.
-            if (total < 0) {
-                val duration = check.durationMs(part)
-                if (duration == null || duration < track.durationMs * 0.9) {
-                    discard(part, note)
-                    throw IOException("incomplete")
-                }
-            }
-            if (length == 0L) throw IOException("empty")
-        } finally {
-            connection.disconnect()
         }
         note.delete()
         val extension = if (transcoded) "opus" else track.format.filter { it.isLetterOrDigit() }.take(5).ifEmpty { "audio" }
@@ -208,23 +169,6 @@ class Downloader(
     private fun validator(connection: HttpURLConnection): String =
         connection.getHeaderField("ETag")?.takeIf { !it.startsWith("W/") }
             ?: connection.getHeaderField("Last-Modified").orEmpty()
-
-    private fun copy(input: InputStream, out: FileOutputStream, halted: () -> Boolean) {
-        val buffer = ByteArray(64 * 1024)
-        var since = 0L
-        while (true) {
-            if (halted()) throw Stopped()
-            val n = input.read(buffer)
-            if (n < 0) break
-            out.write(buffer, 0, n)
-            since += n
-            if (since > CHECK_SPACE_EVERY) {
-                since = 0
-                if (free() < MIN_FREE) throw NoSpace()
-            }
-        }
-        out.fd.sync()
-    }
 
     // Covers that are missing, e.g. because the artwork changed.
     private fun covers(owner: Long, halted: () -> Boolean) {
@@ -260,8 +204,6 @@ class Downloader(
         const val MIN_FREE = 500L * 1024 * 1024
         private const val PARALLEL = 2
         private const val RETRY_MS = 2000L
-        private const val CHECK_SPACE_EVERY = 4L * 1024 * 1024
         private const val MAX_COVER = 10L * 1024 * 1024
-        private val RANGE = Regex("bytes (\\d+)-\\d+/(\\d+)")
     }
 }

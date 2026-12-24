@@ -24,6 +24,9 @@ interface Jobs {
     fun download(tapped: Boolean)
     fun daily()
     fun cancel()
+    /** Plans filling the song cache from the lists listened to: now and once a day. */
+    fun lists()
+    fun cancelLists()
 }
 
 /**
@@ -43,6 +46,8 @@ class Downloads(
     private val jobs: Jobs,
     private val main: Handler,
     private val free: () -> Long,
+    /** What would be freed for a download if need be. */
+    private val reclaimable: () -> Long,
     private val metered: () -> Boolean,
     private val visible: () -> Boolean,
     private val playing: () -> File?,
@@ -60,6 +65,9 @@ class Downloads(
 
     @Volatile
     private var unauthorized = false
+
+    /** A download run is under way. */
+    val busy: Boolean get() = working.get()
 
     // Main thread only.
     private var sink: PageSink? = null
@@ -399,7 +407,7 @@ class Downloads(
             running || !pending && !unauthorized -> null
             unauthorized -> "unauthorized"
             reach.offline -> "network"
-            space < Downloader.MIN_FREE -> "space"
+            space + reclaimable() < Downloader.MIN_FREE -> "space"
             prefs.wifiOnly && metered() -> "wifi"
             else -> null
         }

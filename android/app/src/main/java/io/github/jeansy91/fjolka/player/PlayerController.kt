@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import io.github.jeansy91.fjolka.bridge.PageMessage
 import io.github.jeansy91.fjolka.bridge.Settings
 import io.github.jeansy91.fjolka.bridge.Start
+import io.github.jeansy91.fjolka.cache.SongCache
 import io.github.jeansy91.fjolka.data.Prefs
 import io.github.jeansy91.fjolka.data.Track
 import io.github.jeansy91.fjolka.net.Api
@@ -49,6 +50,7 @@ class PlayerController(
     val outbox: ReportOutbox,
     private val clock: () -> Long,
     private val local: LocalFiles = LocalFiles.None,
+    private val cache: SongCache? = null,
 ) : Player.Listener {
     /** The queue, parallel to the player's playlist. */
     var entries: List<Entry> = emptyList()
@@ -90,6 +92,8 @@ class PlayerController(
     private var failures = 0
     // The current stream failed; play loads it again.
     private var broken = false
+    // The entry whose cached file failed last: it is streamed anew only once.
+    private var recached = 0L
 
     /** Told when the current song or its data changed; the service updates its buttons. */
     var onCurrentChanged: (() -> Unit)? = null
@@ -198,8 +202,8 @@ class PlayerController(
             PageMessage.Sync -> postState(true)
             is PageMessage.Rated -> rated(message.id, message.liked, message.disliked)
             is PageMessage.Report -> if (prefs.userId != 0L) outbox.add(message.body)
-            // Downloads and offline mode: see onPage.
-            is PageMessage.Download, is PageMessage.DownloadsAction, is PageMessage.DownloadSettings,
+            // Downloads, offline mode and the song cache: see onPage.
+            is PageMessage.Download, is PageMessage.DownloadsAction, is PageMessage.DownloadSettings, is PageMessage.Cache,
             PageMessage.Check,
             -> Unit
             is PageMessage.Theme -> {
@@ -343,8 +347,10 @@ class PlayerController(
         if (byListener) onUserPlay?.invoke()
         // Nothing loaded yet or given up: a song that isn't on the phone can't start offline.
         val idle = broken || player.playbackState == Player.STATE_IDLE
-        if (idle && !entry.local && offline() && skipToLocal()) entry = current ?: return
-        if (broken || idle && !entry.local && local.file(entry.track.id) != null) {
+        if (idle && !playable(entry) && offline() && skipToLocal()) entry = current ?: return
+        val stored = idle && !entry.local &&
+            (local.file(entry.track.id) != null || entry.offsetMs > 0 && cached(entry))
+        if (broken || stored) {
             broken = false
             failures = 0
             load(currentIndex, entry.copy(forced = false), positionMs)
@@ -384,16 +390,27 @@ class PlayerController(
     // Replaces the stream of the current entry and goes to `positionMs` of the song.
     private fun load(at: Int, entry: Entry, positionMs: Long) {
         val offset = if (positionMs < SAME_MS) 0 else positionMs
-        val file = local.file(entry.track.id)
-        val next = if (file != null) {
-            build(entry.key, entry.track)
-        } else {
-            val source = source(entry.track, entry.forced, offset)
-            entry.copy(url = source.url, transcoded = source.transcoded, offsetMs = if (source.transcoded) offset else 0, local = false)
+        val whole = build(entry.key, entry.track, entry.forced)
+        val stored = !whole.local && whole.cacheKey?.let { cache?.has(it) } == true
+        val next = when {
+            whole.local -> whole
+            // All of it is here: that one can be sought.
+            stored -> whole.copy(source = entry.source)
+            else -> {
+                val source = source(entry.track, entry.forced, offset)
+                entry.copy(
+                    url = source.url, transcoded = source.transcoded, offsetMs = if (source.transcoded) offset else 0,
+                    local = false, cacheKey = cacheKey(entry.track, source.url),
+                )
+            }
         }
+        // The player keeps a source whose address stays: stopped, it opens it anew.
+        val reopen = stored && entries[at].url == next.url && player.playbackState != Player.STATE_IDLE
         entries = entries.toMutableList().also { it[at] = next }
+        if (reopen) player.stop()
         player.replaceMediaItem(at, MediaItems.of(next))
-        player.seekTo(at, if (next.transcoded) 0 else positionMs)
+        player.seekTo(at, positionMs - next.offsetMs)
+        if (reopen) player.prepare()
         pin()
     }
 
@@ -646,6 +663,7 @@ class PlayerController(
             play.start(entry, context)
             play.count(player.isPlaying)
             broken = false
+            recached = 0
             tidy()
         }
         refill()
@@ -657,14 +675,23 @@ class PlayerController(
     // Offline, a song that isn't on the phone is passed over.
     private fun avoidStream() {
         val entry = current ?: return
-        if (offline() && !entry.local && player.playWhenReady) skipToLocal()
+        if (offline() && !playable(entry) && player.playWhenReady) skipToLocal()
     }
+
+    // The whole song is in the cache, in the stream that would be asked for.
+    private fun cached(entry: Entry): Boolean {
+        val whole = build(entry.key, entry.track, entry.forced)
+        return !whole.local && whole.cacheKey?.let { cache?.has(it) } == true
+    }
+
+    private fun playable(entry: Entry) = entry.local || cached(entry)
 
     /** Goes to the next song of the queue that is on the phone; false if there is none. */
     private fun skipToLocal(): Boolean {
         val at = currentIndex
         if (at < 0) return false
-        val next = (at + 1..entries.lastIndex).firstOrNull { local.file(entries[it].track.id) != null } ?: return false
+        val next = (at + 1..entries.lastIndex).firstOrNull { local.file(entries[it].track.id) != null || cached(entries[it]) }
+            ?: return false
         val target = build(entries[next].key, entries[next].track, entries[next].forced)
         if (target.url != entries[next].url) {
             entries = entries.toMutableList().also { it[next] = target }
@@ -773,7 +800,8 @@ class PlayerController(
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        if (current == null) return
+        val entry = current ?: return
+        if (fromCache(entry, error)) return cacheFailed(entry)
         // The device's audio output failing says nothing against the file.
         if (current?.local == true) return if (error.errorCode in FILE_ERRORS) localFailed() else giveUp()
         val status = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
@@ -786,6 +814,18 @@ class PlayerController(
         }
     }
 
+    // Network errors can't come from a file.
+    private fun fromCache(entry: Entry, error: PlaybackException) =
+        !entry.local && entry.offsetMs == 0L && entry.key != recached && error.errorCode in FILE_ERRORS &&
+            error.cause !is HttpDataSource.HttpDataSourceException && entry.cacheKey?.let { cache?.has(it) } == true
+
+    private fun cacheFailed(entry: Entry) {
+        val at = positionMs
+        recached = entry.key
+        entry.cacheKey?.let { cache?.broken(it) }
+        reload(entry, at)
+    }
+
     private fun lostStream() {
         onStreamFailed?.invoke()
         if (!skipToLocal()) halt("offline")
@@ -796,7 +836,11 @@ class PlayerController(
         val entry = current ?: return
         val at = positionMs
         local.broken(entry.track.id)
-        load(currentIndex, entry.copy(local = false, forced = false), at)
+        reload(entry.copy(local = false, forced = false), at)
+    }
+
+    private fun reload(entry: Entry, at: Long) {
+        load(currentIndex, entry, at)
         if (offline()) {
             if (!skipToLocal()) halt("offline")
         } else {
@@ -1015,8 +1059,10 @@ class PlayerController(
             return Entry(key, track, Uri.fromFile(it).toString(), transcoded = false, source = queue, local = true)
         }
         val stream = source(track, forced, 0)
-        return Entry(key, track, stream.url, stream.transcoded, forced, source = queue)
+        return Entry(key, track, stream.url, stream.transcoded, forced, source = queue, cacheKey = cacheKey(track, stream.url))
     }
+
+    private fun cacheKey(track: Track, url: String) = SongCache.key(prefs.serverKey.orEmpty(), track, url)
 
     private companion object {
         const val WINDOW = 1000

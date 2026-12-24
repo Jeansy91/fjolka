@@ -5,18 +5,24 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.media3.exoplayer.ExoPlayer
+import io.github.jeansy91.fjolka.cache.Caching
+import io.github.jeansy91.fjolka.cache.Prefetcher
+import io.github.jeansy91.fjolka.cache.SongCache
 import io.github.jeansy91.fjolka.covers.CoverCache
 import io.github.jeansy91.fjolka.data.Prefs
 import io.github.jeansy91.fjolka.downloads.AudioCheck
+import io.github.jeansy91.fjolka.downloads.Collections
 import io.github.jeansy91.fjolka.downloads.DownloadJob
 import io.github.jeansy91.fjolka.downloads.DownloadStore
 import io.github.jeansy91.fjolka.downloads.Downloader
 import io.github.jeansy91.fjolka.downloads.Downloads
+import io.github.jeansy91.fjolka.downloads.FileFetch
 import io.github.jeansy91.fjolka.downloads.Jobs
 import io.github.jeansy91.fjolka.downloads.Sync
 import io.github.jeansy91.fjolka.net.Api
@@ -73,11 +79,18 @@ object Fjolka {
     var audioCheck: AudioCheck = AudioCheck.EXTRACTOR
     var freeSpace: (File) -> Long = ::usableSpace
     var retryPause: (Long) -> Unit = Thread::sleep
+    var metered: (Context) -> Boolean = ::onMetered
 
     // What clearing other apps' caches would free isn't counted on: there is a reserve.
     @SuppressLint("UsableSpace")
     private fun usableSpace(dir: File): Long = dir.apply { mkdirs() }.usableSpace
 
+    private fun onMetered(context: Context): Boolean =
+        context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+
+    private var songCache: SongCache? = null
+    private var prefetcher: Prefetcher? = null
+    private var caching: Caching? = null
     private var store: DownloadStore? = null
     private var reach: Reach? = null
     private var reachWorker: ExecutorService? = null
@@ -112,6 +125,13 @@ object Fjolka {
             it.select(prefs.serverKey, prefs.userId)
             store = it
         }
+    }
+
+    @Synchronized
+    fun songCache(context: Context): SongCache = songCache ?: run {
+        val app = context.applicationContext
+        val dir = File(app.filesDir, "songcache")
+        SongCache(dir, Prefs(app), { freeSpace(dir) }, { audioCheck.durationMs(it) }).also { songCache = it }
     }
 
     @Synchronized
@@ -169,6 +189,12 @@ object Fjolka {
         downloads ?: createDownloads(app, controller)
     }
 
+    /** Main thread only. */
+    fun prefetcher(context: Context): Prefetcher {
+        controller(context)
+        return prefetcher!!
+    }
+
     private fun createDownloads(app: Context, controller: PlayerController): Downloads {
         val prefs = Prefs(app)
         val api = api(app)
@@ -177,14 +203,15 @@ object Fjolka {
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
         val dir = File(app.filesDir, "downloads")
         val free = { freeSpace(dir) }
+        val cache = songCache(app)
         val downloader = Downloader(
             library, http(app), prefs, audioCheck, free,
             reachable = { prefs.origin?.let { HealthCheck.answers(it, HEALTH_MS) } == true },
-            pause = retryPause,
+            pause = retryPause, makeRoom = cache::makeRoom,
         )
         val created = Downloads(
             library, Sync(app, api, library, prefs), downloader, reach, prefs, status(app), shell(app), api,
-            jobs(app), main, free,
+            jobs(app), main, free, reclaimable = { cache.bytes },
             metered = { connectivity?.isActiveNetworkMetered != false },
             visible = { controller.visible },
             playing = { controller.playingFile },
@@ -192,11 +219,29 @@ object Fjolka {
             onBack = { controller.outbox.flush() },
         )
         downloads = created
-        controller.onPage = created::onPage
-        controller.onDetached = created::detach
+        val prefetch = Prefetcher(
+            controller, cache, prefs, FileFetch(
+                http(app), audioCheck, { freeSpace(File(app.filesDir, "songcache")) }, reserve = SongCache.RESERVE,
+            ),
+            api, Collections(app, api), library::tracksOnPhone,
+            offline = { reach.offline }, metered = { metered(app) }, busy = { created.busy }, main,
+        )
+        val page = Caching(cache, prefetch, prefs, jobs(app), main)
+        prefetcher = prefetch
+        caching = page
+        reach.listen { prefetch.retry() }
+        controller.onPage = { message, sink ->
+            created.onPage(message, sink)
+            page.onPage(message, sink)
+        }
+        controller.onDetached = { sink ->
+            created.detach(sink)
+            page.detach(sink)
+        }
         controller.onReset = {
             status(app).delete()
             prefs.offlineMode = false
+            page.forget()
             created.signedOut()
         }
         return created
@@ -210,7 +255,7 @@ object Fjolka {
         val outbox = ReportOutbox(File(app.filesDir, "reports.json"), prefs, api)
         val created = PlayerController(
             playerFactory(app, http(app)), prefs, api, io,
-            PlaybackStore(File(app.filesDir, "playback.json")), outbox, clock, store(app),
+            PlaybackStore(File(app.filesDir, "playback.json")), outbox, clock, store(app), songCache(app),
         )
         controller = created
         val reach = reach(app)
@@ -223,12 +268,18 @@ object Fjolka {
         // Reports made offline go out when the network is back.
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                prefetcher?.retry()
                 outbox.flush()
                 reach.check()
                 main.post { autoplay?.online() }
             }
 
             override fun onLost(network: Network) = reach.check()
+
+            // Whether there is a data limit.
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                prefetcher?.changed()
+            }
         }
         app.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(callback)
         network = callback
@@ -326,8 +377,15 @@ object Fjolka {
         carConnection = CarEnvironment::connection
         otherAudio = CarEnvironment::otherAudio
         autoAttached = { false }
+        caching?.close()
+        caching = null
+        prefetcher?.close()
+        prefetcher = null
         controller?.player?.release()
         controller = null
+        songCache?.close()
+        songCache = null
+        metered = ::onMetered
         downloads?.close()
         downloads = null
         reachWorker?.shutdownNow()

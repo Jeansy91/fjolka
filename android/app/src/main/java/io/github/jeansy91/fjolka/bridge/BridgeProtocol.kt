@@ -56,12 +56,15 @@ sealed interface PageMessage {
     /** A play report the page couldn't send, with the fields the server knows. */
     data class Report(val body: JSONObject) : PageMessage
     data object Check : PageMessage
+    /** Settings of the song cache; only what is given changes. */
+    data class Cache(val limit: Long?, val mobile: Boolean?, val playlists: Boolean?, val clear: Boolean) : PageMessage
     data class Theme(val background: String, val dark: Boolean) : PageMessage
 
     companion object {
         private const val MAX_LENGTH = 8_000_000
         private const val MAX_QUEUE = 2000
         private const val MAX_REPORT = 2000
+        private const val MAX_CACHE = 1e12
         private val qualities = setOf("original", "max", "high", "normal", "low")
         private val kinds = setOf("album", "playlist", "liked", "mix", "theme")
 
@@ -109,6 +112,12 @@ sealed interface PageMessage {
                 )
                 "report" -> report(json.getJSONObject("body"))
                 "check" -> Check
+                "cache" -> Cache(
+                    (json.opt("limit") as? Number)?.toDouble()?.coerceIn(0.0, MAX_CACHE)?.toLong(),
+                    json.opt("mobile") as? Boolean,
+                    json.opt("playlists") as? Boolean,
+                    json.optString("action") == "clear",
+                )
                 "theme" -> {
                     val color = json.getString("background")
                     if (Regex("#[0-9a-fA-F]{6}").matches(color)) Theme(color, json.getBoolean("dark")) else null

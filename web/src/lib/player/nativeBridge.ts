@@ -56,6 +56,7 @@ export type Notice =
   | { type: "download"; kind: DownloadKind; id: number; on: boolean }
   | { type: "downloads"; action: DownloadsAction }
   | { type: "downloadSettings"; quality?: Quality; wifiOnly?: boolean; offline?: boolean }
+  | { type: "cache"; limit?: number; mobile?: boolean; playlists?: boolean; action?: "clear" }
   | { type: "report"; body: PlayReport }
   | { type: "check" };
 
@@ -153,7 +154,18 @@ export interface NativeDownloadedSongs {
   removed: number[];
 }
 
-export type FromApp = NativeState | NativeError | NativeAppInfo | NativeDownloads | NativeDownloadedSongs;
+/** The song cache: how much room it may take and what is in it. */
+export interface NativeCache {
+  type: "cache";
+  /** In bytes; 0 is off. */
+  limit: number;
+  bytes: number;
+  songs: number;
+  mobile: boolean;
+  playlists: boolean;
+}
+
+export type FromApp = NativeState | NativeError | NativeAppInfo | NativeDownloads | NativeDownloadedSongs | NativeCache;
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -248,6 +260,11 @@ export function parseMessage(data: unknown): FromApp | null {
     if (v.all !== undefined) return Array.isArray(v.all) ? { type: "downloadedSongs", all: ids(v.all), added: [], removed: [] } : null;
     if (!Array.isArray(v.added) && !Array.isArray(v.removed)) return null;
     return { type: "downloadedSongs", added: ids(v.added), removed: ids(v.removed) };
+  }
+  if (v.type === "cache") {
+    // Without a size it isn't clear whether the cache is on.
+    if (typeof v.limit !== "number" || !Number.isFinite(v.limit) || v.limit < 0) return null;
+    return { type: "cache", limit: v.limit, bytes: amount(v.bytes), songs: amount(v.songs), mobile: v.mobile === true, playlists: v.playlists === true };
   }
   if (v.type === "app") {
     const status = updateStatuses.find((s) => s === v.status);

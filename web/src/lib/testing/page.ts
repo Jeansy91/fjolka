@@ -114,6 +114,7 @@ async function load(t: TestContext, shared: Shared, options: PageOptions) {
   const { likes } = (await app("likes.svelte")) as typeof import("../likes.svelte.ts");
   const { toggleDislike } = (await app("ratings")) as typeof import("../ratings.ts");
   const { downloads } = (await app("downloads.svelte")) as typeof import("../downloads.svelte.ts");
+  const { songCache } = (await app("songCache.svelte")) as typeof import("../songCache.svelte.ts");
   const { api } = (await app("api/index")) as typeof import("../api/index.ts");
   streaming.available = options.transcoding ?? true;
   if (options.castSdk) {
@@ -132,6 +133,7 @@ async function load(t: TestContext, shared: Shared, options: PageOptions) {
     likes,
     toggleDislike,
     downloads,
+    songCache,
     api,
     audio,
     server,

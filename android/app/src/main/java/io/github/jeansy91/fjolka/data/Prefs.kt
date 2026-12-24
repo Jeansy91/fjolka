@@ -76,6 +76,18 @@ class Prefs(context: Context) {
     /** What downloads are kept under: the server's ID, or its address if it has none. */
     val serverKey: String? get() = origin?.let { serverId(it) ?: it }
 
+    // The song cache, see SongCache.
+    /** Bytes; 0: none. */
+    var cacheLimit: Long
+        get() = store.getLong("cacheLimit", 2_000_000_000)
+        set(value) = store.edit { putLong("cacheLimit", value) }
+    var cacheMobile: Boolean
+        get() = store.getBoolean("cacheMobile", false)
+        set(value) = store.edit { putBoolean("cacheMobile", value) }
+    var cachePlaylists: Boolean
+        get() = store.getBoolean("cachePlaylists", true)
+        set(value) = store.edit { putBoolean("cachePlaylists", value) }
+
     var themeBackground: String?
         get() = store.getString("themeBackground", null)
         set(value) = store.edit { putString("themeBackground", value) }

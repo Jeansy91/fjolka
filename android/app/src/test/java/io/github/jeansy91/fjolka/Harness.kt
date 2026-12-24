@@ -35,6 +35,13 @@ class FakeJobs : Jobs {
     override fun cancel() {
         planned.add("cancel")
     }
+    val lists = CopyOnWriteArrayList<String>()
+    override fun lists() {
+        lists.add("plan")
+    }
+    override fun cancelLists() {
+        lists.add("cancel")
+    }
 }
 
 /** A request the fake server got. */
@@ -103,7 +110,7 @@ class Harness : ExternalResource() {
         answers["/api/health"] = """{"status":"ok"}"""
         Fjolka.http(context).cookies = CookieSource { "fjolka_session=secret" }
         Fjolka.playerFactory = { c, http ->
-            TestExoPlayerBuilder(c).setClock(FakeClock(true)).setMediaSourceFactory(PlayerFactory.mediaSources(http)).setLoadControl(PlayerFactory.farAhead(c)).build()
+            TestExoPlayerBuilder(c).setClock(FakeClock(true)).setMediaSourceFactory(PlayerFactory.mediaSources(http, Fjolka.songCache(c))).setLoadControl(PlayerFactory.farAhead(c)).build()
         }
     }
 

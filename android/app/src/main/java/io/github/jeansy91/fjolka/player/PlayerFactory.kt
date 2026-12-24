@@ -11,6 +11,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import io.github.jeansy91.fjolka.Fjolka
+import io.github.jeansy91.fjolka.cache.CachingDataSource
+import io.github.jeansy91.fjolka.cache.SongCache
 import io.github.jeansy91.fjolka.net.ServerHttp
 
 /** The ExoPlayer as the app uses it. */
@@ -31,7 +34,7 @@ object PlayerFactory {
         }
 
     private fun configure(builder: ExoPlayer.Builder, context: Context, http: ServerHttp): ExoPlayer.Builder =
-        builder.setMediaSourceFactory(mediaSources(http)).setLoadControl(farAhead(context))
+        builder.setMediaSourceFactory(mediaSources(http, Fjolka.songCache(context))).setLoadControl(farAhead(context))
 
     /**
      * Loads far ahead, about the next three songs, so that neither a dead zone on
@@ -54,8 +57,10 @@ object PlayerFactory {
         return minOf(MAX_BUFFER_MB, memoryMb / 3) * 1024 * 1024
     }
 
-    fun mediaSources(http: ServerHttp): DefaultMediaSourceFactory =
-        DefaultMediaSourceFactory(LocalOrOriginDataSource.Factory(OriginDataSource.Factory(http))).setLoadErrorHandlingPolicy(NoRestartPolicy())
+    fun mediaSources(http: ServerHttp, cache: SongCache): DefaultMediaSourceFactory {
+        val remote = CachingDataSource.Factory(OriginDataSource.Factory(http), cache)
+        return DefaultMediaSourceFactory(LocalOrOriginDataSource.Factory(remote)).setLoadErrorHandlingPolicy(NoRestartPolicy())
+    }
 
     /**
      * A live transcode can't be continued where it broke off: ExoPlayer's retry

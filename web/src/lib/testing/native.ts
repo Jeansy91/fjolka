@@ -2,7 +2,7 @@
 // docs/android.md describes it. It owns the queue and reports the plays it
 // ends by itself; messages reach the page in a later microtask.
 import type { Track } from "../api/index.ts";
-import type { DownloadItem, NativeDownloads } from "../player/nativeBridge.ts";
+import type { DownloadItem, NativeCache, NativeDownloads } from "../player/nativeBridge.ts";
 
 /** A downloaded collection; `over` sets what a test is about. */
 export function downloadItem(over: Partial<DownloadItem> = {}): DownloadItem {
@@ -55,6 +55,8 @@ export class FakeNativeApp {
     free: 1_000_000,
     others: 0,
   };
+  /** Its song cache; null: an older app that has none. */
+  cache: Omit<NativeCache, "type"> | null = { limit: 0, bytes: 0, songs: 0, mobile: false, playlists: true };
   /** The songs on the phone. */
   songs: number[] = [];
   private observers: (() => void)[] = [];
@@ -118,10 +120,15 @@ export class FakeNativeApp {
       this.emit(true, this.carAutoplay === null ? {} : { carAutoplay: this.carAutoplay });
       this.sendAbout();
       this.sendDownloads();
+      this.sendCache();
       if (this.downloads && this.answering) this.send({ type: "downloadedSongs", all: this.songs });
       return;
     }
     if (this.downloads && this.handleDownloads(m)) return;
+    if (m.type === "cache" && this.cache) {
+      const { type: _, action, ...settings } = m;
+      return this.sendCache({ ...settings, ...(action === "clear" || settings.limit === 0 ? { bytes: 0, songs: 0 } : {}) });
+    }
     if (m.type === "app") {
       this.about = { ...this.about, autoUpdate: m.autoUpdate };
       return this.sendAbout();
@@ -156,6 +163,13 @@ export class FakeNativeApp {
     if (!this.downloads || !this.answering) return;
     this.downloads = { ...this.downloads, ...change };
     this.send({ type: "downloads", ...this.downloads });
+  }
+
+  /** The `cache` message, with `change` applied. */
+  sendCache(change: Partial<Omit<NativeCache, "type">> = {}) {
+    if (!this.cache || !this.answering) return;
+    this.cache = { ...this.cache, ...change };
+    this.send({ type: "cache", ...this.cache });
   }
 
   private handleDownloads(m: any): boolean {

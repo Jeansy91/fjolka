@@ -43,4 +43,6 @@ data class Entry(
     val source: QueueSource? = null,
     /** The stream is the downloaded file. */
     val local: Boolean = false,
+    /** Names the stream in the song cache. */
+    val cacheKey: String? = null,
 )

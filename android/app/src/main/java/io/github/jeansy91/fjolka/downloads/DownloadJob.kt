@@ -38,10 +38,13 @@ class DownloadJob : JobService() {
         val tapped = Build.VERSION.SDK_INT >= 34 && params.isUserInitiatedJob
         if (tapped) notify(params, 0, 0)
         val downloads = Fjolka.downloads(this)
+        val prefetcher = Fjolka.prefetcher(this)
         Thread {
             var again = false
             try {
-                if (id == DAILY) {
+                if (id == LISTS || id == LISTS_DAILY) {
+                    again = prefetcher.lists(stop::get)
+                } else if (id == DAILY) {
                     downloads.daily()
                 } else {
                     again = downloads.work(stop::get) { done, total ->
@@ -124,11 +127,26 @@ class DownloadJob : JobService() {
         override fun cancel() {
             scheduler?.cancel(DOWNLOAD)
         }
+
+        override fun lists() {
+            val jobs = scheduler ?: return
+            fun job(id: Int) = JobInfo.Builder(id, ComponentName(app, DownloadJob::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+            if (jobs.getPendingJob(LISTS) == null) jobs.schedule(job(LISTS).build())
+            if (jobs.getPendingJob(LISTS_DAILY) == null) jobs.schedule(job(LISTS_DAILY).setPeriodic(DAY_MS).build())
+        }
+
+        override fun cancelLists() {
+            scheduler?.cancel(LISTS)
+            scheduler?.cancel(LISTS_DAILY)
+        }
     }
 
     companion object {
         const val DOWNLOAD = 10
         const val DAILY = 11
+        const val LISTS = 12
+        const val LISTS_DAILY = 13
         private const val NOTIFICATION = 2001
         private const val CHANNEL = "downloads"
         private const val DAY_MS = 24 * 3_600_000L

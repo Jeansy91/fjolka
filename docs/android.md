@@ -75,6 +75,7 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 | `download` | `kind`, `id`, `on` | Keep a collection on the phone, or delete it. `kind`: `album`, `playlist`, `liked` (`id` 0), `mix`, `theme`. |
 | `downloads` | `action` | `refresh`: compare with the server now. `retry`: try failed songs again. `clear`: delete all downloads of this person. `clearOthers`: delete those of other people and servers. |
 | `downloadSettings` | `quality?`, `wifiOnly?`, `offline?` | Change what is given. `quality` as in `hello`; `offline` is the "Offline mode" switch. |
+| `cache` | `limit?`, `mobile?`, `playlists?`, `action?` | The song cache. `limit`: bytes, 0 switches it off. `mobile`: load more of the next songs on mobile data too. `playlists`: load songs of recently played playlists. `action`: `clear` empties it. |
 | `report` | `body` | A play report (body of `POST /api/plays`) the page couldn't send. The app sends it later. |
 | `check` | | A request of the page got no answer: look whether the server is there. |
 | `theme` | `background`, `dark` | Colour (`#rrggbb`) behind the system bars, and whether it is dark. |
@@ -87,6 +88,7 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 | `app` | `version`, `autoUpdate`, `allowed`, `status`, `newVersion?` | About the app itself: after `hello` and on every change. `allowed`: Android lets Fjolka install apps. `status`: `off` (a debug build, or the server has no app), `current`, `checking`, `downloading`, `ready` (`newVersion` is there to be installed; `install` downloads it first if need be), `failed`. |
 | `downloads` | `items`, `quality`, `wifiOnly`, `forced`, `offline`, `status`, `reason`, `bytes`, `free`, `others` | After `hello` and on changes, at most once a second. Without it (an older app) the page offers no downloads. `items`: `{kind, id, title, subtitle, albums, songs, done, failed, bytes, gone}`; `albums` is `[{id, hasCover, coverRev}]` for the cover, `songs` the number wanted, `gone`: no longer on the server. `forced`: "Offline mode" is on. `offline`: the app answers instead of the server, for whatever reason. `status`: `idle`, `running`, `waiting`. `reason` while waiting: `wifi`, `network`, `space`, `unauthorized`, else null. `bytes`, `free`, `others` (downloads of other people or servers) in bytes. |
 | `downloadedSongs` | `all` or `added`, `removed` | Track IDs that are on the phone. `all` after `hello`, changes later. |
+| `cache` | `limit`, `bytes`, `songs`, `mobile`, `playlists` | The song cache: its settings and how much is in it. After `hello` and on every change, at most once a second. |
 | `error` | `code`, `title?` | `skipped`: the song `title` can't be played, the next one follows. `unplayable`: it can't be played and playback stopped. `offline`: the server can't be reached, playback is paused; play tries again. `unauthorized`: the sign-in is gone. |
 
 The page ignores a `state` whose `ack` is older than its last `seq`: it was sent before the app knew what the listener wants. If a state names a `key` the page does not have, the page sends `sync`.
@@ -133,6 +135,16 @@ A download is a collection: an album, a playlist, the liked songs, a mix or a th
 - They run as Android jobs, so they go on without the app on the screen: by default only on networks without a data limit. An interrupted original goes on where it stopped, a transcode starts over. A file counts only when it is complete.
 - Collections are compared with the server when the app opens, after the page changed one, and once a day. New songs are loaded, songs that left are deleted. A collection that is gone on the server (404) stays on the phone until it is removed there, and is marked.
 - Below 500 MB of free space downloads pause.
+
+### The cache
+
+Beside the downloads the app keeps a cache of songs, up to a size the listener sets (2 GB unless changed, or off). It is not a download: it shows up in no list, and the app decides what is in it.
+
+- What goes in: songs that were played, the next songs of the queue, and up to half of it songs from recently played playlists, mixes and albums. The player loads some of the next songs on any network; more of them, and the playlists, only without a data limit. Loading more on mobile data can be switched on.
+- What goes out: when the limit is reached, the song that wasn't heard for the longest time. Songs loaded ahead for playlists never push out the next songs of the queue.
+- Files are whole streams in the quality that is set for playback, in `filesDir/songcache`, not in Android's cache folder, which the system may empty at any time. They are found by server, song, version of the file and quality, so a replaced song or another quality is loaded anew. The cache leaves 1 GB of the phone's storage free. Downloads go first: when space runs short for them, cached songs are deleted.
+- A cached song needs no network, also in a queue that plays offline. Lists offline still show only downloads.
+- Signing out or changing the server empties it.
 
 ### Without the server
 
