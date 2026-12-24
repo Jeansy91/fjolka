@@ -731,26 +731,29 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 		factor = min(factor, float64(len(disc))/float64(nDisc))
 	}
 	pick := func(r *rand.Rand) []*cand {
-		sel := map[int64]*cand{}
+		// The quotas keep the share of the pools and spread them over the mix.
+		var pools []pool
 		for _, p := range []struct {
 			l []*cand
 			n int
-		}{{fam, nFam}, {disc, nDisc}} {
+		}{{fam, nFam}, {disc, nDisc}, {guaranteed, len(guaranteed)}} {
 			take := min(len(p.l), int(math.Round(factor*float64(p.n))))
-			for i := 0; i < take; i++ {
-				c := p.l[i]
-				// The quantile within the pool spreads both over the mix.
+			if p.n == 0 || take == 0 {
+				continue
+			}
+			sel := p.l[:take]
+			for i, c := range sel {
+				// The rank within the pool, with a little noise.
 				c.score = 1 - (float64(i)+0.5)/float64(take)
 				if r != nil {
 					c.score += 0.5 * r.Float64()
 				} else {
 					c.score += 0.04 * e.jitter()
 				}
-				sel[c.id] = c
 			}
+			pools = append(pools, pool{cands: sel, quota: p.n})
 		}
-		order := e.sequence(sc, Options{Limit: nFam + nDisc}, sel, 0)
-		return weave(order, guaranteed)
+		return e.sequence(sc, Options{Limit: nFam + nDisc + len(guaranteed)}, nil, pools...)
 	}
 	order := pick(nil)
 	if sameIDs(order, prevIDs) {

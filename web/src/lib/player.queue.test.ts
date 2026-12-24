@@ -273,6 +273,42 @@ test("playlist suggestions stay marked and spread out when shuffled", async (t) 
   assert.ok(page.player.suggestionAt(5), "the last suggestion comes after the last song");
 });
 
+// One song per id; `artist` says whose it is.
+const by = (artist: (id: number) => number, n: number) =>
+  Array.from({ length: n }, (_, i) => track(i + 1, { artist: { id: artist(i + 1), name: "A" } }));
+
+// Every place where an artist comes again within 8 places.
+const tooClose = (artists: number[]) => artists.filter((a, i) => artists.slice(Math.max(i - 7, 0), i).includes(a));
+
+test("shuffle keeps the artists just played away from the mix", async (t) => {
+  const page = await openPlayer(t);
+  // 20 artists with two songs each; the first seven songs are played.
+  page.player.playTracks(by((id) => ((id - 1) % 20) + 1, 40));
+  for (let i = 1; i < 7; i++) page.player.next();
+  for (let run = 0; run < 50; run++) {
+    page.player.toggleShuffle();
+    assert.deepEqual(tooClose(page.player.queue.map((x) => x.artist.id)), []);
+    page.player.toggleShuffle();
+  }
+});
+
+test("shuffle keeps artists apart across songs and suggestions", async (t) => {
+  const page = await openPlayer(t);
+  // 40 songs and 8 suggestions (every sixth) by 24 artists, two of each.
+  const suggestion = (i: number) => i % 6 === 5;
+  const list = by((id) => ((id - 1) % 24) + 1, 48);
+  const why = { code: "genre" as const, genre: "Jazz" };
+  page.player.playTracks(list, 0, "playlist:1", list.map((_, i) => (suggestion(i) ? why : undefined)));
+  for (let run = 0; run < 50; run++) {
+    page.player.toggleShuffle();
+    assert.deepEqual(tooClose(page.player.queue.map((x) => x.artist.id)), [], `run ${run}`);
+    const marked = page.ids.flatMap((_, i) => (page.player.suggestionAt(i) ? [i] : []));
+    assert.equal(marked.length, 8);
+    assert.ok(marked.every((at, i) => i === 0 || at - marked[i - 1] <= 8), `${marked}`);
+    page.player.toggleShuffle();
+  }
+});
+
 test("volume is clamped and kept for the next visit; 0 mutes, there is no separate mute", async (t) => {
   const page = await openPlayer(t);
   page.player.setVolume(1.5);

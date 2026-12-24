@@ -102,7 +102,7 @@ Inside a playlist, an album or the liked songs come "Play", "Shuffle" and the fi
 
 ### Shuffle
 
-The car and the notification have a button that shuffles the running queue and puts it back, like the one in the web app: the current song plays on, the songs after it are mixed; switching off restores the original order around the current song. There is none for a radio. Page and app tell each other the original order (`original`), so either can undo what the other shuffled.
+The car and the notification have a button that shuffles the running queue and puts it back, like the one in the web app: the current song plays on, the songs after it are mixed, with the songs of one artist at least eight places apart where the list allows it; switching off restores the original order around the current song. There is none for a radio. Page and app tell each other the original order (`original`), so either can undo what the other shuffled.
 
 ### Starting by itself
 

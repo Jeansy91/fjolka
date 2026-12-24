@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"testing"
 
@@ -128,32 +129,39 @@ func ids(p []Pick) []int64 {
 	return out
 }
 
-// checkDiversity verifies the sequencing rules: no repeats, no artist twice
-// in a row, at most max tracks per artist in any window of 8.
-func checkDiversity(t *testing.T, p []Pick, prevArtist int64, maxFor func(artist int64) int) {
+// checkDiversity verifies the sequencing rules: no repeats and the tracks of
+// an artist at least gap(artist) positions apart. prevArtist (0 if none) is
+// the artist of the track before p.
+func checkDiversity(t *testing.T, p []Pick, prevArtist int64, gap func(artist int64) int) {
 	t.Helper()
 	seen := map[int64]bool{}
+	last := map[int64]int{}
+	if prevArtist != 0 {
+		last[prevArtist] = -1
+	}
 	for i, x := range p {
 		if seen[x.Track.ID] {
 			t.Errorf("track %d twice", x.Track.ID)
 		}
 		seen[x.Track.ID] = true
-		last := prevArtist
-		if i > 0 {
-			last = p[i-1].Track.Artist.ID
+		a := x.Track.Artist
+		if j, ok := last[a.ID]; ok && i-j < gap(a.ID) {
+			t.Errorf("position %d: %q again after %d, want at least %d", i, a.Name, i-j, gap(a.ID))
 		}
-		if x.Track.Artist.ID == last {
-			t.Errorf("position %d: artist %q twice in a row", i, x.Track.Artist.Name)
+		last[a.ID] = i
+	}
+}
+
+func atLeast(n int) func(int64) int { return func(int64) int { return n } }
+
+// sceneGap: the artist radio of the scene. Six artists (and only eight songs
+// of each) don't allow artistGap; the seed artist comes more often.
+func sceneGap(seed int64) func(int64) int {
+	return func(a int64) int {
+		if a == seed {
+			return seedArtistGap
 		}
-		count := 0
-		for j := max(0, i-7); j <= i; j++ {
-			if p[j].Track.Artist.ID == x.Track.Artist.ID {
-				count++
-			}
-		}
-		if limit := maxFor(x.Track.Artist.ID); count > limit {
-			t.Errorf("position %d: %d tracks of %q in a window of 8 (max %d)", i, count, x.Track.Artist.Name, limit)
-		}
+		return 5
 	}
 }
 
@@ -188,8 +196,8 @@ func TestSongRadioStartsWithSeedAndIsDiverse(t *testing.T) {
 	if p[0].Track.ID != s.seedTr[2] || p[0].Reason.Code != ReasonSeed {
 		t.Errorf("first pick %+v", p[0])
 	}
-	checkDiversity(t, p, 0, func(int64) int { return 2 })
-	// The seed artist's other songs are in, but not more than the window allows.
+	checkDiversity(t, p, 0, atLeast(6)) // six artists
+	// The seed artist's other songs are in, but no more often than the others.
 	same := 0
 	for _, x := range p {
 		if x.Track.Artist.ID == s.seed {
@@ -211,12 +219,7 @@ func TestArtistRadioStartsWithBestKnownTrack(t *testing.T) {
 	if p[0].Track.ID != s.seedTr[5] || p[0].Reason.Code != ReasonSameArtist || p[0].Reason.ArtistID != s.seed {
 		t.Errorf("start: %+v", p[0])
 	}
-	checkDiversity(t, p, 0, func(a int64) int {
-		if a == s.seed {
-			return 3
-		}
-		return 2
-	})
+	checkDiversity(t, p, 0, sceneGap(s.seed))
 	// The seed artist gets up to three per window in an artist radio.
 	maxC := 0
 	for i := range p {
@@ -256,6 +259,46 @@ func TestAfterAvoidsRepeatingArtistAtTheStart(t *testing.T) {
 	}
 }
 
+// A radio continued batch by batch keeps artists apart across the borders:
+// clients send what was queued as Exclude, in playback order.
+func TestArtistsStayApartAcrossBatches(t *testing.T) {
+	f := newFx(t)
+	seed := f.artist("Seed", "", 0)
+	seedTr := f.tracks(seed, "Seed", 1)
+	for i := range 12 {
+		name := fmt.Sprintf("Near %d", i)
+		a := f.artist(name, "", 0)
+		f.tracks(a, name, 8)
+		f.simArtist(seed, a, "listenbrainz", 1-float64(i)*0.05)
+	}
+	var all []Pick
+	for range 6 {
+		o := Options{Limit: 5, Exclude: ids(all)}
+		if len(all) > 0 {
+			o.After = all[len(all)-1].Track.ID
+		}
+		all = append(all, f.radio(Seed{KindTrack, seedTr[0]}, o)...)
+	}
+	if len(all) != 30 {
+		t.Fatalf("got %d picks", len(all))
+	}
+	checkDiversity(t, all, 0, atLeast(artistGap))
+
+	// Without After the end of Exclude says the same; an After that Exclude
+	// doesn't end with counts as the latest track.
+	hist, err := f.eng.recentArtists(context.Background(), Options{Exclude: ids(all[:10]), After: all[0].Track.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []int64
+	for _, x := range append(slices.Clone(all[3:10]), all[0]) {
+		want = append(want, x.Track.Artist.ID)
+	}
+	if !slices.Equal(hist, want) {
+		t.Errorf("history %v, want %v", hist, want)
+	}
+}
+
 func TestRangeZeroPrefersLikedAndFourUnplayed(t *testing.T) {
 	f := newFx(t)
 	s := newScene(f)
@@ -268,6 +311,16 @@ func TestRangeZeroPrefersLikedAndFourUnplayed(t *testing.T) {
 		f.plays(s.tr[a][1], 2)
 	}
 	_ = known
+
+	// Enough unplayed artists that keeping artists apart needs no known one.
+	unplayed := map[int64]bool{s.seed: true, s.similar[3]: true, s.similar[4]: true}
+	for i := range 3 {
+		name := fmt.Sprintf("Unplayed %d", i)
+		a := f.artist(name, "", 0)
+		f.tracks(a, name, 8)
+		f.simArtist(s.seed, a, "listenbrainz", 0.7)
+		unplayed[a] = true
+	}
 
 	liked := map[int64]bool{}
 	for _, a := range s.similar[:3] {
@@ -282,8 +335,7 @@ func TestRangeZeroPrefersLikedAndFourUnplayed(t *testing.T) {
 
 	p = f.radio(Seed{KindTrack, s.seedTr[0]}, Options{Range: 4, Limit: 5})
 	for _, x := range p[1:] {
-		a := x.Track.Artist.ID
-		if a != s.similar[3] && a != s.similar[4] && a != s.seed {
+		if !unplayed[x.Track.Artist.ID] {
 			t.Errorf("range 4 pick %q by an artist the person plays", x.Track.Title)
 		}
 		if x.Track.Liked {
@@ -422,7 +474,7 @@ func TestFallbackWithoutSimilarityData(t *testing.T) {
 			}
 		}
 	}
-	checkDiversity(t, p, 0, func(int64) int { return 2 })
+	checkDiversity(t, p, 0, atLeast(4))
 
 	// An artist radio on the same data works too.
 	if p := f.radio(Seed{KindArtist, rock2}, Options{Limit: 6}); len(p) != 6 {
@@ -737,13 +789,8 @@ func TestDiversityHoldsWithRandomJitter(t *testing.T) {
 	s := newScene(f)
 	f.eng.SetJitter(rand.Float64)
 	for range 10 {
-		checkDiversity(t, f.radio(Seed{KindTrack, s.seedTr[0]}, Options{Limit: 30}), 0, func(int64) int { return 2 })
-		checkDiversity(t, f.radio(Seed{KindArtist, s.seed}, Options{Limit: 30}), 0, func(a int64) int {
-			if a == s.seed {
-				return 3
-			}
-			return 2
-		})
+		checkDiversity(t, f.radio(Seed{KindTrack, s.seedTr[0]}, Options{Limit: 30}), 0, atLeast(5))
+		checkDiversity(t, f.radio(Seed{KindArtist, s.seed}, Options{Limit: 30}), 0, sceneGap(s.seed))
 	}
 	// With jitter the batches differ.
 	a := ids(f.radio(Seed{KindTrack, s.seedTr[0]}, Options{Limit: 30}))

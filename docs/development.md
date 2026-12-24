@@ -436,10 +436,17 @@ the track's and the artist's play counts (saturating). Then
 +0.25 per song of the artist played to the end (at most 3). The web player reports that context with
 every play. Jitter up to 0.12 makes refreshes differ.
 
-**Sequencing.** Best score first, but never the same artist twice in a row and at most two tracks per
-artist in any window of 8 (three for the seed artist of an artist radio). Too few artists relax the
-window rule, then the back-to-back rule. Song radios start with the seed song, artist radios with one
-of the artist's three best known songs.
+**Sequencing.** Best score first, but the tracks of one artist are at least 8 positions apart (7
+other songs in between; the seed artist of an artist radio 3). If the candidates can't fill the
+batch like that, the largest distance that does is used, down to "not back to back"; only when even
+that is impossible, one artist follows itself, in runs spread over the batch. An artist with many
+songs left goes early enough not to pile up at the end. In radios and playlist suggestions a
+distance above 4 is only kept with songs that fit well (the seed artist or related by more than the
+decade, and a score of at least half the mean of the best ones, as many as the batch has; if that
+mean is zero or less, at most 0.5 below it), so a just skipped or recently heard song isn't pulled
+in for it; up to 4 every candidate takes part. A radio keeps the distance across batches: the last
+songs of `exclude` (sent in playback order) and `after` count as heard. Song radios start with the
+seed song, artist radios with one of the artist's three best known songs.
 
 **Reasons** (`reason.code`): `seed`, `similar_track`, `similar_artist`, `same_artist`, `co_listened`,
 `liked`, `often_played`, `new_to_you`, `deep_cut`, `genre`, `fetched` (new music loaded for the person, `artistName` is the artist it is similar to, if known), `library` (filler). Own history comes
@@ -471,8 +478,9 @@ recent plays and skips sink). *Discovery:* songs of similar library artists, nei
 songs in `track_similarity`, unplayed songs of the group's artists, and with a thin graph its genre; the
 candidates and the score are those of the radio, with the group as the seed (relation of an artist is
 the weighted sum over the group). The discovery share depends on the range: 10 %, 22 %, 35 %, 52 %, 70 %
-(0 to 4); a short pool gives its place to the other. Songs of both pools are spread over the mix and
-sequenced like a radio (no artist back to back, at most two per window of 8). Songs of the previous mixes
+(0 to 4); a short pool gives its place to the other. The sequencer of the radios orders them: each pool
+(familiar, discovery, and in the discovery mix the guaranteed fetched songs) gets exactly its number of
+places, spread over the mix, with the same distance between songs of an artist. Songs of the previous mixes
 count slightly less, and an order identical to the previous day's is shuffled again.
 
 **Reasons** are those of the radio (`same_artist` for a known artist, `liked`, `often_played`,
@@ -532,7 +540,7 @@ artists of the theme, from the similarity graph), a lift for artists the person 
 never played artists (high ranges). Skipped songs and songs played in the last two hours sink, tracks of the
 previous playlist lose a little, and jitter changes the choice every day. At most 3 songs per artist and 2 per
 album (relaxed to 6 and 4 for small themes, a pool that is too small gives its places to the other), then
-the radio's sequencer keeps an artist from appearing twice in a row. Reasons: `liked`, `often_played`,
+the radio's sequencer spreads the known and the new songs and keeps artists apart as in a radio. Reasons: `liked`, `often_played`,
 `similar_artist`, `genre` (with the matched genre), `new_to_you`.
 
 **Ready-made playlists.** The candidates are the catalogue themes (without occasions and moods) with at least

@@ -105,7 +105,7 @@ func TestDiscoveryMixHoldsFreshFetchedTracks(t *testing.T) {
 			t.Errorf("album %d has %d tracks", id, c)
 		}
 	}
-	checkDiversity(t, d.Tracks, 0, func(int64) int { return 2 })
+	checkDiversity(t, d.Tracks, 0, atLeast(artistGap))
 	// They are spread over the mix, not stacked at the start.
 	first := 0
 	for _, p := range d.Tracks[:freshMixTracks] {
@@ -184,20 +184,6 @@ func TestFetchedTracksNeedARelationInRadios(t *testing.T) {
 	for _, p := range f.radio(Seed{Kind: KindArtist, ID: s.seed}, Options{Range: 3, Limit: 30}) {
 		if p.Track.ID == relTr[0] && p.Reason.Code == ReasonFetched {
 			t.Errorf("played track still fetched")
-		}
-	}
-}
-
-func TestWeave(t *testing.T) {
-	mk := func(artist int64) *cand { return &cand{id: artist * 100, artistID: artist} }
-	order := []*cand{mk(1), mk(2), mk(1), mk(2), mk(3), mk(1)}
-	got := weave(order, []*cand{mk(1), mk(4)})
-	if len(got) != 8 {
-		t.Fatalf("len %d", len(got))
-	}
-	for i := 1; i < len(got); i++ {
-		if got[i].artistID == got[i-1].artistID {
-			t.Errorf("same artist twice in a row at %d", i)
 		}
 	}
 }
