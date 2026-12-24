@@ -3,6 +3,8 @@ package io.github.jeansy91.fjolka.net
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** Whether a Fjolka answers at an address. No cookie is involved. */
 object HealthCheck {
@@ -38,6 +40,31 @@ object HealthCheck {
     } catch (_: Exception) {
         null
     }
+
+    /** Whether the stored server answers right now; blocking, at most about `timeoutMs`. */
+    fun answers(origin: String, timeoutMs: Int): Boolean {
+        val asked = askers.submit<Boolean> {
+            val connection = URL("$origin$PATH").openConnection() as HttpURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = timeoutMs
+                connection.readTimeout = timeoutMs
+                connection.responseCode == 200 &&
+                    JSONObject(connection.inputStream.use { it.readBytes() }.decodeToString()).optString("status") == "ok"
+            } finally {
+                connection.disconnect()
+            }
+        }
+        // Looking up a name has no timeout of its own.
+        return try {
+            asked.get(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            asked.cancel(true)
+            false
+        }
+    }
+
+    private val askers = Executors.newCachedThreadPool()
 
     private const val PATH = "/api/health"
 }

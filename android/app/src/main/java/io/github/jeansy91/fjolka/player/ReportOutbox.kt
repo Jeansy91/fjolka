@@ -35,6 +35,11 @@ class ReportOutbox(private val file: File, private val prefs: Prefs, private val
 
     fun clear() = worker.execute { file.delete() }
 
+    /** The reports of this person that wait, oldest first. */
+    fun pending(): List<JSONObject> = peek()
+        .filter { it.optString("origin") == prefs.origin && it.optLong("userId") == prefs.userId }
+        .mapNotNull { it.optJSONObject("body") }
+
     /** For tests: wait until what was asked for is done. */
     fun drain() {
         worker.submit {}.get()
@@ -63,6 +68,14 @@ class ReportOutbox(private val file: File, private val prefs: Prefs, private val
             }
         }
         if (changed) write(all)
+    }
+
+    // Without AtomicFile: reading with it would disturb a write on the other thread.
+    private fun peek(): List<JSONObject> = try {
+        val array = JSONArray(file.readText())
+        List(array.length()) { array.getJSONObject(it) }
+    } catch (_: Exception) {
+        emptyList()
     }
 
     private fun read(): MutableList<JSONObject> = try {

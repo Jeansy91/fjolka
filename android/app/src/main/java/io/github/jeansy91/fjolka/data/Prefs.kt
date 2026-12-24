@@ -50,6 +50,32 @@ class Prefs(context: Context) {
         get() = store.getBoolean("updateNone", false)
         set(value) = store.edit { putBoolean("updateNone", value) }
 
+    // Downloads and offline operation.
+    var downloadQuality: String
+        get() = store.getString("downloadQuality", "max")!!
+        set(value) = store.edit { putString("downloadQuality", value) }
+    var wifiOnly: Boolean
+        get() = store.getBoolean("wifiOnly", true)
+        set(value) = store.edit { putBoolean("wifiOnly", value) }
+    var offlineMode: Boolean
+        get() = store.getBoolean("offlineMode", false)
+        set(value) = store.edit { putBoolean("offlineMode", value) }
+    var downloadsSyncedAt: Long
+        get() = store.getLong("downloadsSyncedAt", 0)
+        set(value) = store.edit { putLong("downloadsSyncedAt", value) }
+
+    /** The ID the server at `origin` said it has; null if it said none. */
+    fun serverId(origin: String): String? =
+        store.getString("serverId", null)?.takeIf { store.getString("serverIdOrigin", null) == origin }
+
+    fun setServerId(origin: String, id: String) = store.edit {
+        putString("serverIdOrigin", origin)
+        putString("serverId", id)
+    }
+
+    /** What downloads are kept under: the server's ID, or its address if it has none. */
+    val serverKey: String? get() = origin?.let { serverId(it) ?: it }
+
     var themeBackground: String?
         get() = store.getString("themeBackground", null)
         set(value) = store.edit { putString("themeBackground", value) }

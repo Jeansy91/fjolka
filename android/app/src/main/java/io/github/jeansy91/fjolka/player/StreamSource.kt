@@ -12,6 +12,8 @@ object StreamSource {
     // kbit/s of Opus per quality, the same as the web app's.
     private val opusBitrates = mapOf("max" to 320, "high" to 192, "normal" to 128, "low" to 64)
 
+    fun playable(format: String): Boolean = format in playable
+
     /**
      * The original if that is what the listener wants and ExoPlayer plays the
      * format, otherwise an Opus transcode (every supported Android decodes it).

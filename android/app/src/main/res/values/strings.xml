@@ -34,4 +34,10 @@
     <string name="start_radio">Start radio</string>
     <string name="car_sign_in" tools:ignore="Typos">Sign in in the Fjolka app on your phone</string>
     <string name="car_offline">The Fjolka server can\'t be reached</string>
+    <string name="downloads">Downloads</string>
+    <string name="downloading">Downloading music</string>
+    <plurals name="downloading_count">
+        <item quantity="one">%1$d of %2$d song</item>
+        <item quantity="other">%1$d of %2$d songs</item>
+    </plurals>
 </resources>

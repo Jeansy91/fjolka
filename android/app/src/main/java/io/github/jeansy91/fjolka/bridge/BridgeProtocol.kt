@@ -42,12 +42,26 @@ sealed interface PageMessage {
         enum class Action { ALLOW, CHECK, INSTALL }
     }
     data object Sync : PageMessage
+
+    /** Keep a collection on the phone, or delete it. */
+    data class Download(val kind: String, val id: Long, val on: Boolean) : PageMessage
+    data class DownloadsAction(val action: Action) : PageMessage {
+        enum class Action(val wire: String) {
+            REFRESH("refresh"), RETRY("retry"), CLEAR("clear"), CLEAR_OTHERS("clearOthers")
+        }
+    }
+    data class DownloadSettings(val quality: String?, val wifiOnly: Boolean?, val offline: Boolean?) : PageMessage
+    /** A play report the page couldn't send, with the fields the server knows. */
+    data class Report(val body: JSONObject) : PageMessage
+    data object Check : PageMessage
     data class Theme(val background: String, val dark: Boolean) : PageMessage
 
     companion object {
         private const val MAX_LENGTH = 8_000_000
         private const val MAX_QUEUE = 2000
+        private const val MAX_REPORT = 2000
         private val qualities = setOf("original", "max", "high", "normal", "low")
+        private val kinds = setOf("album", "playlist", "liked", "mix", "theme")
 
         /** Null for anything that isn't a well-formed message: it is ignored. */
         fun parse(text: String?): PageMessage? {
@@ -81,6 +95,16 @@ sealed interface PageMessage {
                 "app" -> App(json.getBoolean("autoUpdate"))
                 "update" -> Update.Action.entries.firstOrNull { it.name.lowercase() == json.getString("action") }?.let(::Update)
                 "sync" -> Sync
+                "download" -> download(json)
+                "downloads" -> DownloadsAction.Action.entries.firstOrNull { it.wire == json.getString("action") }
+                    ?.let(::DownloadsAction)
+                "downloadSettings" -> DownloadSettings(
+                    json.optString("quality").takeIf { it in qualities },
+                    json.opt("wifiOnly") as? Boolean,
+                    json.opt("offline") as? Boolean,
+                )
+                "report" -> report(json.getJSONObject("body"))
+                "check" -> Check
                 "theme" -> {
                     val color = json.getString("background")
                     if (Regex("#[0-9a-fA-F]{6}").matches(color)) Theme(color, json.getBoolean("dark")) else null
@@ -94,6 +118,34 @@ sealed interface PageMessage {
             json.optBoolean("transcode"),
             json.optInt("range", 1).coerceIn(0, 100),
         )
+
+        private fun download(json: JSONObject): Download? {
+            val kind = json.getString("kind")
+            if (kind !in kinds) return null
+            val id = json.getLong("id")
+            if (if (kind == "liked") id != 0L else id <= 0) return null
+            return Download(kind, id, json.getBoolean("on"))
+        }
+
+        // The body of POST /api/plays, rebuilt so that nothing else travels with it.
+        private fun report(body: JSONObject): Report? {
+            if (body.toString().length > MAX_REPORT) return null
+            fun number(name: String): Long? = (body.opt(name) as? Number)?.toLong()?.takeIf { it >= 0 }
+            val track = number("trackId")?.takeIf { it > 0 } ?: return null
+            val startedAt = body.opt("startedAt") as? String ?: return null
+            java.time.OffsetDateTime.parse(startedAt)
+            val context = body.optString("context")
+            if (context.length > 200) return null
+            return Report(
+                JSONObject()
+                    .put("trackId", track)
+                    .put("startedAt", startedAt)
+                    .put("playedMs", number("playedMs") ?: return null)
+                    .put("durationMs", number("durationMs") ?: return null)
+                    .put("skipped", body.opt("skipped") as? Boolean ?: false)
+                    .put("context", context),
+            )
+        }
 
         private fun millis(seconds: Double): Long {
             require(seconds.isFinite())

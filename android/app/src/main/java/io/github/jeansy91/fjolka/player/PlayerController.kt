@@ -2,8 +2,10 @@
 
 package io.github.jeansy91.fjolka.player
 
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -19,6 +21,7 @@ import io.github.jeansy91.fjolka.data.Track
 import io.github.jeansy91.fjolka.net.Api
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executor
 import kotlin.math.abs
@@ -45,6 +48,7 @@ class PlayerController(
     private val store: PlaybackStore,
     val outbox: ReportOutbox,
     private val clock: () -> Long,
+    private val local: LocalFiles = LocalFiles.None,
 ) : Player.Listener {
     /** The queue, parallel to the player's playlist. */
     var entries: List<Entry> = emptyList()
@@ -108,6 +112,29 @@ class PlayerController(
     /** Told when playback stopped with an error, with its code for the page. */
     var onHalted: ((String) -> Unit)? = null
 
+    /** Whether the server can't be reached: then only songs on the phone play. */
+    var offline: () -> Boolean = { false }
+
+    /** Told when a stream failed for want of the server. */
+    var onStreamFailed: (() -> Unit)? = null
+
+    /** Told of every message of the page, after it was handled. */
+    var onPage: ((PageMessage, PageSink) -> Unit)? = null
+
+    /** Told when the page is gone. */
+    var onDetached: ((PageSink) -> Unit)? = null
+
+    /** Told when the server changed. */
+    var onReset: (() -> Unit)? = null
+
+    /** Told when the app came to the screen or playback started or stopped. */
+    var onActivity: (() -> Unit)? = null
+
+    /** The downloaded file of the current entry: it must not be deleted now. */
+    @Volatile
+    var playingFile: File? = null
+        private set
+
     val shuffled: Boolean get() = original != null
 
     /** A radio has no order of its own to mix. */
@@ -115,6 +142,7 @@ class PlayerController(
 
     private val sendState = Runnable { postState(queueNews) }
     private val saveLater = Runnable { save() }
+    private val renewLater = Runnable { renew() }
     private val tick = object : Runnable {
         override fun run() {
             if (!visible || !player.isPlaying) return
@@ -132,6 +160,7 @@ class PlayerController(
 
     init {
         restore()
+        pin()
         player.addListener(this)
         outbox.flush()
     }
@@ -167,17 +196,24 @@ class PlayerController(
             // About the app, not about playing: see the activity.
             is PageMessage.App, is PageMessage.Update -> Unit
             PageMessage.Sync -> postState(true)
+            is PageMessage.Report -> if (prefs.userId != 0L) outbox.add(message.body)
+            // Downloads and offline mode: see onPage.
+            is PageMessage.Download, is PageMessage.DownloadsAction, is PageMessage.DownloadSettings,
+            PageMessage.Check,
+            -> Unit
             is PageMessage.Theme -> {
                 prefs.themeBackground = message.background
                 prefs.themeDark = message.dark
             }
         }
         if (message is PageMessage.Command) changed()
+        onPage?.invoke(message, sink)
     }
 
     /** The page is gone (activity destroyed). */
     fun detach(sink: PageSink) {
         if (page === sink) page = null
+        onDetached?.invoke(sink)
     }
 
     /** Whether the app is on screen; only then positions are sent continuously. */
@@ -186,6 +222,7 @@ class PlayerController(
         this.visible = visible
         main.removeCallbacks(tick)
         if (visible) main.post(tick) else save()
+        onActivity?.invoke()
     }
 
     private fun hello(message: PageMessage.Hello) {
@@ -301,9 +338,12 @@ class PlayerController(
 
     /** `byListener` is false for what the app starts by itself. */
     fun play(byListener: Boolean = true) {
-        val entry = current ?: return
+        var entry = current ?: return
         if (byListener) onUserPlay?.invoke()
-        if (broken) {
+        // Nothing loaded yet or given up: a song that isn't on the phone can't start offline.
+        val idle = broken || player.playbackState == Player.STATE_IDLE
+        if (idle && !entry.local && offline() && skipToLocal()) entry = current ?: return
+        if (broken || idle && !entry.local && local.file(entry.track.id) != null) {
             broken = false
             failures = 0
             load(currentIndex, entry.copy(forced = false), positionMs)
@@ -343,15 +383,17 @@ class PlayerController(
     // Replaces the stream of the current entry and goes to `positionMs` of the song.
     private fun load(at: Int, entry: Entry, positionMs: Long) {
         val offset = if (positionMs < SAME_MS) 0 else positionMs
-        val source = source(entry.track, entry.forced, offset)
-        val next = if (source.transcoded) {
-            entry.copy(url = source.url, transcoded = true, offsetMs = offset)
+        val file = local.file(entry.track.id)
+        val next = if (file != null) {
+            build(entry.key, entry.track)
         } else {
-            entry.copy(url = source.url, transcoded = false, offsetMs = 0)
+            val source = source(entry.track, entry.forced, offset)
+            entry.copy(url = source.url, transcoded = source.transcoded, offsetMs = if (source.transcoded) offset else 0, local = false)
         }
         entries = entries.toMutableList().also { it[at] = next }
         player.replaceMediaItem(at, MediaItems.of(next))
-        player.seekTo(at, if (source.transcoded) 0 else positionMs)
+        player.seekTo(at, if (next.transcoded) 0 else positionMs)
+        pin()
     }
 
     /** Lock screen, headset or car go to another song; the app reports the one it leaves. */
@@ -490,6 +532,7 @@ class PlayerController(
         page = null
         ack = 0
         prefs.userId = 0
+        onReset?.invoke()
     }
 
     /** The app is being closed: report what was heard, but the play may go on later. */
@@ -560,6 +603,59 @@ class PlayerController(
         refill()
         onCurrentChanged?.invoke()
         changed()
+        if (offline()) main.post(::avoidStream)
+    }
+
+    // Offline, a song that isn't on the phone is passed over.
+    private fun avoidStream() {
+        val entry = current ?: return
+        if (offline() && !entry.local && player.playWhenReady) skipToLocal()
+    }
+
+    /** Goes to the next song of the queue that is on the phone; false if there is none. */
+    private fun skipToLocal(): Boolean {
+        val at = currentIndex
+        if (at < 0) return false
+        val next = (at + 1..entries.lastIndex).firstOrNull { local.file(entries[it].track.id) != null } ?: return false
+        val target = build(entries[next].key, entries[next].track, entries[next].forced)
+        if (target.url != entries[next].url) {
+            entries = entries.toMutableList().also { it[next] = target }
+            player.replaceMediaItem(next, MediaItems.of(target))
+        }
+        // What was heard of the song that is left is a play; a song passed over isn't.
+        finishPlay(false)
+        play.start(target, context)
+        failures = 0
+        broken = false
+        player.seekTo(next, 0)
+        tidy()
+        player.prepare()
+        changed()
+        return true
+    }
+
+    /** The downloaded songs changed: the entries that aren't playing follow, shortly. */
+    fun localChanged() {
+        main.removeCallbacks(renewLater)
+        main.postDelayed(renewLater, RENEW_MS)
+    }
+
+    private fun renew() {
+        val at = currentIndex
+        if (at < 0) return
+        val next = entries.mapIndexed { i, e ->
+            if (i == at) e else build(e.key, e.track, e.forced).takeIf { it.url != e.url } ?: e
+        }
+        val old = entries
+        entries = next
+        // Runs of changed entries, so that the others keep what is buffered.
+        var from = 0
+        while (from < next.size) {
+            var to = from
+            while (to < next.size && next[to] !== old[to]) to++
+            if (to > from) player.replaceMediaItems(from, to, next.subList(from, to).map(MediaItems::of))
+            from = to + 1
+        }
     }
 
     // A stream that started in the middle must start at the beginning when the song comes up again.
@@ -580,6 +676,7 @@ class PlayerController(
             onQuiet?.invoke()
         }
         play.count(isPlaying)
+        onActivity?.invoke()
         main.removeCallbacks(tick)
         main.removeCallbacks(autosave)
         if (isPlaying) {
@@ -629,14 +726,35 @@ class PlayerController(
 
     override fun onPlayerError(error: PlaybackException) {
         if (current == null) return
+        // The device's audio output failing says nothing against the file.
+        if (current?.local == true) return if (error.errorCode in FILE_ERRORS) localFailed() else giveUp()
         val status = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
         when {
             status == 401 -> halt("unauthorized")
-            status != null && (status >= 500 || status == 408 || status == 429) -> halt("offline")
+            status != null && (status >= 500 || status == 408 || status == 429) -> lostStream()
             status != null -> unreadable()
-            error.errorCode in OFFLINE_ERRORS -> halt("offline")
+            error.errorCode in OFFLINE_ERRORS -> lostStream()
             else -> unreadable()
         }
+    }
+
+    private fun lostStream() {
+        onStreamFailed?.invoke()
+        if (!skipToLocal()) halt("offline")
+    }
+
+    // The file is missing or doesn't play: the stream, once; the song is loaded again.
+    private fun localFailed() {
+        val entry = current ?: return
+        val at = positionMs
+        local.broken(entry.track.id)
+        load(currentIndex, entry.copy(local = false, forced = false), at)
+        if (offline()) {
+            if (!skipToLocal()) halt("offline")
+        } else {
+            player.prepare()
+        }
+        changed()
     }
 
     // Pause where we are; play prepares again.
@@ -654,25 +772,29 @@ class PlayerController(
     // This stream doesn't play: once as a transcode, then give the song up.
     private fun unreadable() {
         val entry = current ?: return
+        if (entry.local) return localFailed()
         val at = currentIndex
         if (!entry.transcoded && !entry.forced && prefs.transcode) {
             load(at, entry.copy(forced = true), positionMs)
             player.prepare()
             return
         }
-        if (++failures >= MAX_FAILURES || at >= entries.lastIndex) {
-            broken = true
-            player.playWhenReady = false
-            player.stop()
-            sendError("unplayable", entry.track.title)
-        } else {
-            sendError("skipped", entry.track.title)
-            finishPlay(false)
-            play.start(entries[at + 1], context)
-            player.seekTo(at + 1, 0)
-            tidy()
-            player.prepare()
-        }
+        if (++failures >= MAX_FAILURES || at >= entries.lastIndex) return giveUp()
+        sendError("skipped", entry.track.title)
+        finishPlay(false)
+        play.start(entries[at + 1], context)
+        player.seekTo(at + 1, 0)
+        tidy()
+        player.prepare()
+        changed()
+    }
+
+    private fun giveUp() {
+        val entry = current ?: return
+        broken = true
+        player.playWhenReady = false
+        player.stop()
+        sendError("unplayable", entry.track.title)
         changed()
     }
 
@@ -740,7 +862,12 @@ class PlayerController(
         changed()
     }
 
+    private fun pin() {
+        playingFile = current?.takeIf { it.local }?.let { entry -> entry.url.toUri().path?.let(::File) }
+    }
+
     private fun changed() {
+        pin()
         main.removeCallbacks(sendState)
         main.post(sendState)
         main.removeCallbacks(saveLater)
@@ -836,6 +963,9 @@ class PlayerController(
 
     /** An entry with the stream the current settings give. */
     fun build(key: Long, track: Track, forced: Boolean = false, queue: QueueSource? = null): Entry {
+        local.file(track.id)?.let {
+            return Entry(key, track, Uri.fromFile(it).toString(), transcoded = false, source = queue, local = true)
+        }
         val stream = source(track, forced, 0)
         return Entry(key, track, stream.url, stream.transcoded, forced, source = queue)
     }
@@ -850,6 +980,9 @@ class PlayerController(
         const val SAVE_MS = 5000L
         const val SAVE_SOON_MS = 1000L
         const val SAME_MS = 100L
+        const val RENEW_MS = 500L
+        /** Reading, parsing and decoding. */
+        val FILE_ERRORS = 2000 until 5000
         val OFFLINE_ERRORS = setOf(
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
