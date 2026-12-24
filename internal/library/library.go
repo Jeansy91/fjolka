@@ -140,6 +140,8 @@ type Track struct {
 	CoverRev   int    `json:"coverRev"`
 	// Liked is true when the current user likes the track.
 	Liked bool `json:"liked"`
+	// Disliked is true when the current user dislikes the track.
+	Disliked bool `json:"disliked"`
 }
 
 type Page[T any] struct {
@@ -221,11 +223,12 @@ func scanArtist(row pgx.Row, a *Artist, extra ...any) error {
 }
 
 // trackCols selects a Track; userParam is the query placeholder holding the
-// current user's id, used for the "liked" flag.
+// current user's id, used for the "liked" and "disliked" flags.
 func trackCols(userParam string) string {
 	return `t.id, t.title, ar.id, ar.name, al.id, al.title, t.disc_no, t.track_no,
 	t.duration_ms, t.format, t.bitrate, (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL),
-	EXISTS (SELECT 1 FROM likes lk WHERE lk.user_id = ` + userParam + ` AND lk.track_id = t.id), al.art_rev`
+	EXISTS (SELECT 1 FROM likes lk WHERE lk.user_id = ` + userParam + ` AND lk.track_id = t.id),
+	EXISTS (SELECT 1 FROM dislikes dl WHERE dl.user_id = ` + userParam + ` AND dl.track_id = t.id), al.art_rev`
 }
 
 // trackJoins joins the artist and album of t.
@@ -235,7 +238,7 @@ const trackJoins = `
 
 func scanTrack(row pgx.Row, t *Track, extra ...any) error {
 	return row.Scan(append([]any{&t.ID, &t.Title, &t.Artist.ID, &t.Artist.Name, &t.Album.ID, &t.Album.Name,
-		&t.DiscNo, &t.TrackNo, &t.DurationMS, &t.Format, &t.Bitrate, &t.HasCover, &t.Liked, &t.CoverRev}, extra...)...)
+		&t.DiscNo, &t.TrackNo, &t.DurationMS, &t.Format, &t.Bitrate, &t.HasCover, &t.Liked, &t.Disliked, &t.CoverRev}, extra...)...)
 }
 
 // Artists lists album artists alphabetically.

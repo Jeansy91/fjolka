@@ -2,6 +2,7 @@ package subsonic
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,21 @@ func songIDs(items []obj) []string {
 		out[i] = it.str("id")
 	}
 	return out
+}
+
+func TestSimilarSongsLeaveOutDislikes(t *testing.T) {
+	e := newEnv(t)
+	hunter, crying := ids("tr", e.ids["Hunter"]), e.ids["Crying"]
+	e.exec(`INSERT INTO dislikes (user_id, track_id) VALUES ($1, $2)`, e.user.ID, crying)
+	list := songIDs(e.ok("getSimilarSongs", "id", hunter).obj("similarSongs").list("song"))
+	if len(list) != 8 || slices.Contains(list, ids("tr", crying)) {
+		t.Errorf("similar songs = %v", list)
+	}
+	// A radio started from the disliked song still plays it.
+	list = songIDs(e.ok("getSimilarSongs", "id", ids("tr", crying)).obj("similarSongs").list("song"))
+	if len(list) == 0 || list[0] != ids("tr", crying) {
+		t.Errorf("radio of the disliked song = %v", list)
+	}
 }
 
 func TestSimilarSongs(t *testing.T) {
