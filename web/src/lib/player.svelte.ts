@@ -150,6 +150,7 @@ class Player {
       this.local = new LocalOutput({
         ...sound,
         muted: () => this.casting,
+        upcoming: (count) => this.queue.slice(this.index + 1, this.index + 1 + count),
         paused: (fromOutside) => {
           if (this.store.unloading) return;
           this.playing = false;
