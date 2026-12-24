@@ -15,6 +15,7 @@
   import ImportView from "./views/ImportView.svelte";
   import RadioView from "./views/RadioView.svelte";
   import Discover from "./views/Discover.svelte";
+  import DislikedView from "./views/DislikedView.svelte";
   import Requests from "./views/Requests.svelte";
   import RequestArtist from "./views/RequestArtist.svelte";
   import Library from "./views/Library.svelte";
@@ -81,6 +82,8 @@
       <ThemeView id={route.id} />
     {:else if route.name === "radio"}
       <RadioView />
+    {:else if route.name === "disliked"}
+      <DislikedView />
     {:else if route.name === "playlists"}
       <Playlists />
     {:else if route.name === "imports"}

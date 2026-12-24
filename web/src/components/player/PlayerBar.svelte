@@ -5,6 +5,7 @@
   import { duration } from "../../lib/format";
   import Cover from "../library/Cover.svelte";
   import Icon from "../ui/Icon.svelte";
+  import DislikeButton from "../library/DislikeButton.svelte";
   import LikeButton from "../library/LikeButton.svelte";
   import RadioChip from "./RadioChip.svelte";
   import SuggestionChip from "../library/SuggestionChip.svelte";
@@ -80,7 +81,10 @@
           {#if player.suggestionAt(player.index)}<SuggestionChip />{/if}
         </span>
       </div>
-      <LikeButton {track} />
+      <div class="rate">
+        <LikeButton {track} />
+        <DislikeButton {track} />
+      </div>
     {:else}
       <div class="empty-cover" aria-hidden="true"></div>
       <div class="meta"><span class="artist">{m.nothing_playing()}</span></div>
@@ -129,7 +133,7 @@
       disabled={!track}
       oninput={(e) => player.seek(Number(e.currentTarget.value))}
     />
-    <span class="time num">{duration(player.duration * 1000)}</span>
+    <span class="time num total">{duration(player.duration * 1000)}</span>
     <button
       type="button"
       class="queue-btn mobile-only"
@@ -155,7 +159,7 @@
     {/if}
     <button
       type="button"
-      class="queue-btn mobile-only"
+      class="queue-btn mobile-only lyrics-btn"
       class:on={panel === "lyrics"}
       aria-label={m.lyrics()}
       title={m.lyrics()}
@@ -277,7 +281,7 @@
     z-index: 20;
     height: var(--fj-player-h);
     display: grid;
-    grid-template-columns: minmax(0, 280px) minmax(0, 1fr) minmax(0, 520px);
+    grid-template-columns: minmax(0, 340px) minmax(0, 1fr) minmax(0, 520px);
     align-items: center;
     gap: 32px;
     padding: 0 var(--fj-gutter);
@@ -289,6 +293,10 @@
     align-items: center;
     gap: 12px;
     min-width: 0;
+  }
+  .rate {
+    display: flex;
+    flex-shrink: 0;
   }
   .empty-cover {
     width: 44px;
@@ -525,7 +533,7 @@
   /* Small desktop windows: the seek slider gets its own row below the buttons. */
   @media (min-width: 901px) and (max-width: 1500px) {
     footer {
-      grid-template-columns: minmax(0, 220px) minmax(0, 1fr) auto;
+      grid-template-columns: minmax(0, 320px) minmax(0, 1fr) auto;
       gap: 12px;
       padding: 0 16px;
     }
@@ -560,6 +568,9 @@
   }
 
   @media (min-width: 901px) and (max-width: 1100px) {
+    footer {
+      grid-template-columns: minmax(0, 270px) minmax(0, 1fr) auto;
+    }
     /* The radio chip is its icon and the stop button; the title names the seed. */
     .side :global(.chip.compact) {
       flex: none;
@@ -612,6 +623,18 @@
     }
   }
 
+  /* Narrow windows: slimmer buttons leave the song its title next to heart and thumb. */
+  @media (max-width: 900px) {
+    .now {
+      gap: 8px;
+    }
+    .ctl,
+    .queue-btn,
+    .rate > :global(button) {
+      width: 40px;
+    }
+  }
+
   /* Phones: two rows. Song and panel buttons on top, transport and seek below. */
   @media (max-width: 640px) {
     footer {
@@ -633,7 +656,6 @@
     }
     .now {
       flex: 1 1 0;
-      gap: 8px;
     }
     /* The row break. */
     footer::after {
@@ -642,9 +664,12 @@
       flex-basis: 100%;
       height: 0;
     }
-    .queue-btn,
-    .ctl {
-      width: 40px;
+    /* Lyrics end the second row, where the total length was. */
+    .transport > .lyrics-btn {
+      order: 3;
+    }
+    .transport > .total {
+      display: none;
     }
     .time {
       display: block;

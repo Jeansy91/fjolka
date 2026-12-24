@@ -24,6 +24,7 @@ export function track(id: number, over: Partial<Track> = {}): Track {
     hasCover: true,
     coverRev: 1,
     liked: false,
+    disliked: false,
     ...over,
   };
 }
@@ -101,6 +102,7 @@ export class FakeServer {
     const route = `${r.method} ${r.path}`;
     const override = this.overrides.get(route);
     if (override) return override(r);
+    if (/^(PUT|DELETE) \/api\/(likes|dislikes)\/\d+$/.test(route)) return undefined;
     switch (route) {
       case "GET /api/plays":
         return { items: this.history };

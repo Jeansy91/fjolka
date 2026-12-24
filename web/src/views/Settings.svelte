@@ -317,6 +317,13 @@
             </fieldset>
           </section>
           <section class="card">
+            <h2><Icon name="thumbdown" size={20} /> {m.disliked_title()}</h2>
+            <p class="muted note">{m.disliked_lead()}</p>
+            <div class="row">
+              <a class="btn btn-secondary" href="/disliked">{m.disliked_show()}</a>
+            </div>
+          </section>
+          <section class="card">
             <h2>{m.nav_discover()}</h2>
             <label class="option" class:on={canFetch && session.user.discoveryFetch}>
               <input
