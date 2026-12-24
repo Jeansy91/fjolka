@@ -3,6 +3,7 @@
   import { m } from "../lib/paraglide/messages.js";
   import { api, type SearchResult, type Album, type Artist, type Track } from "../lib/api";
   import { duration } from "../lib/format";
+  import { downloads } from "../lib/downloads.svelte";
   import { matchesTitle } from "../lib/match";
   import { player } from "../lib/player.svelte";
   import { PagedItems } from "../lib/paged.svelte";
@@ -204,7 +205,7 @@
       </section>
     {/if}
   {/if}
-  {#if type !== "playlists"}
+  {#if type !== "playlists" && !downloads.offline}
     <SearchBeyond {q} {type} bind:busy={beyondBusy} bind:count={beyondCount} />
   {/if}
 </div>

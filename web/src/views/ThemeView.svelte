@@ -13,6 +13,9 @@
   import MixCover from "../components/discover/MixCover.svelte";
   import Modal from "../components/ui/Modal.svelte";
   import TrackRow from "../components/library/TrackRow.svelte";
+  import { downloads } from "../lib/downloads.svelte";
+  import DownloadButton from "../components/library/DownloadButton.svelte";
+  import OfflineNotice from "../components/ui/OfflineNotice.svelte";
 
   let { id }: { id: number } = $props();
 
@@ -113,7 +116,9 @@
   }
 </script>
 
-{#if status === "missing"}
+{#if downloads.offline && (status === "missing" || status === "error")}
+  <OfflineNotice />
+{:else if status === "missing"}
   <div class="page gone">
     <h1 class="page-title">{m.theme_gone_title()}</h1>
     <p class="muted">{m.theme_gone_body()}</p>
@@ -153,10 +158,15 @@
             <Icon name="shuffle" size={16} />
             {m.shuffle()}
           </button>
-          <button type="button" class="btn btn-secondary" disabled={refreshing} onclick={refresh}>
-            <Icon name="restore" size={16} />
-            {m.theme_refresh()}
-          </button>
+          {#if !downloads.offline}
+            <button type="button" class="btn btn-secondary" disabled={refreshing} onclick={refresh}>
+              <Icon name="restore" size={16} />
+              {m.theme_refresh()}
+            </button>
+          {/if}
+          <div class="icons">
+          <DownloadButton kind="theme" {id} name={theme.name} tint disabled={tracks.length === 0} />
+          {#if !downloads.offline}
           <!-- svelte-ignore a11y_no_static_element_interactions (focus tracking only) -->
           <div class="menu-root" bind:this={menuRoot} {onfocusout} onkeydown={(e) => e.key === "Escape" && (menuOpen = false)}>
             <button
@@ -212,6 +222,8 @@
                 {/if}
               </div>
             {/if}
+          </div>
+          {/if}
           </div>
         </div>
         {#if savedPlaylist !== null}
@@ -318,6 +330,13 @@
     align-items: center;
     margin-top: 6px;
   }
+  .icons:empty {
+    display: none;
+  }
+  .icons {
+    display: flex;
+    gap: 8px;
+  }
   .menu-root {
     position: relative;
   }
@@ -379,6 +398,15 @@
     flex-direction: column;
     gap: 12px;
     align-items: flex-start;
+  }
+  /* Phones: as much as possible in one line. */
+  @media (max-width: 440px) {
+    .head .actions {
+      gap: 6px;
+    }
+    .head .actions .btn {
+      padding: 0 12px;
+    }
   }
   @media (max-width: 720px) {
     .head {

@@ -5,6 +5,7 @@
   import { m } from "../../lib/paraglide/messages.js";
   import { api, type Lyrics } from "../../lib/api";
   import { player } from "../../lib/player.svelte";
+  import { downloads } from "../../lib/downloads.svelte";
   import Icon from "../ui/Icon.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
@@ -100,7 +101,7 @@
       {#if !track}
         <p class="note">{m.lyrics_nothing_playing()}</p>
       {:else if failed}
-        <p class="note">{m.load_error()}</p>
+        <p class="note">{downloads.offline ? m.off_needs_server() : m.load_error()}</p>
       {:else if !lyrics}
         <p class="note">{m.lyrics_loading()}</p>
       {:else if lyrics.lines}

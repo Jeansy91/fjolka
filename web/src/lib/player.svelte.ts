@@ -1,8 +1,9 @@
 // The audio player. The <audio> element lives outside the component tree,
 // so playback survives navigation and language switches.
-import { api, coverUrl, type CastLast, type CastSession, type RadioKind, type RadioReason, type Track } from "./api";
+import { api, coverUrl, type CastLast, type CastSession, type PlayReport, type RadioKind, type RadioReason, type Track } from "./api";
 import { cast, type CastRunning } from "./cast.svelte";
 import { covers } from "./covers.svelte";
+import { downloads } from "./downloads.svelte";
 import { streaming } from "./stream.svelte";
 import { toast } from "./toast.svelte";
 import { m } from "./paraglide/messages.js";
@@ -927,8 +928,13 @@ class Player {
     if (unloading && navigator.sendBeacon) {
       navigator.sendBeacon("/api/plays", new Blob([JSON.stringify(play)], { type: "application/json" }));
     } else {
-      api.recordPlay(play).catch(() => {});
+      this.sendPlay(play);
     }
+  }
+
+  // In the app a play that couldn't be sent is handed to it.
+  private sendPlay(play: PlayReport) {
+    api.recordPlay(play).catch((e: unknown) => downloads.unsent(play, e));
   }
 
   private load(index: number, play = true) {
@@ -1014,9 +1020,7 @@ class Player {
   private reportLast({ trackId, startedAt, listenedMs }: CastLast) {
     const track = this.queue.find((t) => t.id === trackId);
     if (!track || listenedMs < MIN_REPORT_MS) return;
-    api
-      .recordPlay({ trackId, startedAt, playedMs: listenedMs, durationMs: track.durationMs, skipped: listenedMs < track.durationMs * 0.9, context: this.context })
-      .catch(() => {});
+    this.sendPlay({ trackId, startedAt, playedMs: listenedMs, durationMs: track.durationMs, skipped: listenedMs < track.durationMs * 0.9, context: this.context });
   }
 
   private enterRemote() {

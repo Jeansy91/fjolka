@@ -2,6 +2,7 @@
 // set up effects, so they are called while a component is set up.
 import { m } from "./paraglide/messages.js";
 import { api, ApiError, type ExternalPlaylist, type Playlist } from "./api";
+import { downloads } from "./downloads.svelte";
 import { playPlaylist } from "./playlists";
 import { toast } from "./toast.svelte";
 
@@ -15,8 +16,14 @@ export function localPlaylistSearch(query: () => string, limit: number, delay = 
     if (!q) return;
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
-      api
-        .searchPlaylists(q, limit, ctrl.signal)
+      // Offline the app has the lists but no search over them.
+      const found = downloads.offline
+        ? Promise.all([api.playlists(ctrl.signal), api.sharedPlaylists(ctrl.signal)]).then((lists) => {
+            const items = lists.flat().filter((p) => p.name.toLocaleLowerCase().includes(q.toLocaleLowerCase()));
+            return { items: items.slice(0, limit), total: items.length };
+          })
+        : api.searchPlaylists(q, limit, ctrl.signal);
+      found
         .then((r) => {
           if (!ctrl.signal.aborted) answer = { q, items: r.items, total: r.total, failed: false };
         })
@@ -84,7 +91,7 @@ export function servicePlaylistSearch(query: () => string) {
     groups = null;
     ctrl = new AbortController();
     const current = ctrl;
-    if (!text) {
+    if (!text || downloads.offline) {
       groups = [];
       return;
     }

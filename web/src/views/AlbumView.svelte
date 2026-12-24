@@ -18,6 +18,10 @@
   import AlbumCard from "../components/library/AlbumCard.svelte";
   import InfoDialog from "../components/library/InfoDialog.svelte";
   import NotFound from "./NotFound.svelte";
+  import { downloads } from "../lib/downloads.svelte";
+  import DownloadButton from "../components/library/DownloadButton.svelte";
+  import OfflineNotice from "../components/ui/OfflineNotice.svelte";
+  import OnDevice from "../components/library/OnDevice.svelte";
 
   let { id }: { id: number } = $props();
 
@@ -84,7 +88,7 @@
 
   // Cover actions (admins): one action is a direct button, several open a menu.
   const coverActions = $derived.by(() => {
-    if (!album || !session.isAdmin) return [];
+    if (!album || !session.isAdmin || downloads.offline) return [];
     const list: { icon: "image" | "wand" | "restore"; label: string; run: () => void }[] = [
       { icon: "image", label: m.cover_change(), run: () => (picking = true) },
     ];
@@ -223,7 +227,9 @@
 
 <svelte:window bind:innerHeight={vh} />
 
-{#if status === "missing"}
+{#if downloads.offline && (status === "missing" || status === "error")}
+  <OfflineNotice />
+{:else if status === "missing"}
   <NotFound />
 {:else if status === "error"}
   <div class="page"><p class="muted">{m.load_error()}</p></div>
@@ -285,6 +291,7 @@
               <span class="up-label" class:off={!upgradeSearching} aria-hidden={upgradeSearching ? undefined : "true"}><span class="pulse" aria-hidden="true"></span>{m.album_upgrade_active()}</span>
             </button>
           {/if}
+          <DownloadButton kind="album" id={album.id} name={album.title} />
           <TrackMenu tracks={album.tracks} label={album.title} oninfo={() => (showInfo = true)} />
         </div>
       </div>
@@ -299,7 +306,10 @@
             {#if t.artist.id !== album!.artist.id}<span class="muted small">{t.artist.name}</span>{/if}
           </span>
           <span class="fmt muted small">{t.format.toUpperCase()}</span>
-          <span class="num muted small">{duration(t.durationMs)}</span>
+          <span class="num muted small len">
+            {#if downloads.has(t.id)}<span class="kept"><OnDevice size={14} /></span>{/if}
+            {duration(t.durationMs)}
+          </span>
         </button>
         <LikeButton track={t} />
         <TrackMenu tracks={[t]} label={t.title} />
@@ -508,6 +518,7 @@
   .actions {
     margin-top: 8px;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
   }
@@ -738,6 +749,17 @@
   }
   .num.small {
     text-align: right;
+  }
+  /* In the free room left of the length, so nothing moves. */
+  .len {
+    position: relative;
+  }
+  .kept {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    display: flex;
+    transform: translateY(-50%);
   }
   @media (max-width: 720px) {
     .cover-menu {
