@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - The "Lossless" tag on the album page is flush with the text above when it wraps onto its own line.
+- **The queue is no longer cut off on phones.** With the browser's address bar showing, the top of the queue with its title and buttons ended up outside the visible page.
 
 ## [0.4.0] - 2026-12-24
 
