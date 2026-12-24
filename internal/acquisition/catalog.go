@@ -3,11 +3,13 @@ package acquisition
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
@@ -48,6 +50,9 @@ type Album struct {
 	ArtistLibraryID *int64 `json:"artistLibraryId,omitempty"`
 	// Score is the search ranking, 0 to 100; only set in search results.
 	Score int `json:"score,omitempty"`
+	// DeezerID and CoverURL are only set in Deezer search results.
+	DeezerID string `json:"deezerId,omitempty"`
+	CoverURL string `json:"coverUrl,omitempty"`
 }
 
 // ArtistHit is an artist from a MusicBrainz search.
@@ -62,6 +67,9 @@ type ArtistHit struct {
 	Monitored bool   `json:"monitored"`
 	// Requested is true while a request to monitor the artist waits for approval.
 	Requested bool `json:"requested"`
+	// DeezerID and ImageURL are only set in Deezer search results.
+	DeezerID string `json:"deezerId,omitempty"`
+	ImageURL string `json:"imageUrl,omitempty"`
 }
 
 // SearchResult is the answer to a search.
@@ -76,13 +84,23 @@ type SearchResult struct {
 type SearchOptions struct {
 	// Limit is the number of hits per kind; 1 to 25.
 	Limit int
-	// Songs also searches recordings. It costs one more MusicBrainz request.
+	// Songs also searches recordings. It costs one more request.
 	Songs bool
 	// Kind limits the search to one kind (library.SearchArtists, SearchAlbums
 	// or SearchTracks; empty means all): only that one request is made, and
 	// albums and songs match by their title only. SearchTracks implies Songs.
 	Kind string
+	// Broad makes a search of one Kind match like the search without one.
+	Broad bool
+	// Source is SourceMusicBrainz (also when empty) or SourceDeezer.
+	Source string
 }
+
+// Search sources.
+const (
+	SourceMusicBrainz = "musicbrainz"
+	SourceDeezer      = "deezer"
+)
 
 // luceneSpecial are the characters that mean something in a Lucene query.
 var luceneSpecial = strings.NewReplacer(
@@ -106,7 +124,9 @@ func searchQuery(text string, fields ...string) string {
 }
 
 // Search looks up artists and release groups (and, if asked, recordings) at
-// MusicBrainz and marks which are already in the library, wanted, requested or monitored.
+// MusicBrainz or Deezer and marks which are already in the library, wanted,
+// requested or monitored. The kinds are searched at the same time; the
+// MusicBrainz client spaces its requests.
 func (s *Service) Search(ctx context.Context, q string, opt SearchOptions) (SearchResult, error) {
 	res := SearchResult{Artists: []ArtistHit{}, Albums: []Album{}, Songs: []SongHit{}}
 	q = strings.TrimSpace(q)
@@ -117,43 +137,63 @@ func (s *Service) Search(ctx context.Context, q string, opt SearchOptions) (Sear
 		return res, ErrOffline
 	}
 	limit := min(max(opt.Limit, 1), 25)
-	if opt.Kind == "" || opt.Kind == library.SearchArtists {
-		var err error
-		if res.Artists, err = s.searchArtists(ctx, q, limit); err != nil {
-			return res, err
+	artists := opt.Kind == "" || opt.Kind == library.SearchArtists
+	albums := opt.Kind == "" || opt.Kind == library.SearchAlbums
+	songs := (opt.Kind == "" && opt.Songs) || opt.Kind == library.SearchTracks
+	// Without a kind, or when asked to, albums and songs match by artist too.
+	broad := opt.Kind == "" || opt.Broad
+	fields := func(title string) []string {
+		if broad {
+			return []string{title, "artist"}
 		}
+		return []string{title}
 	}
-	if opt.Kind == "" || opt.Kind == library.SearchAlbums {
-		fields := []string{"releasegroup", "artist"}
-		if opt.Kind != "" {
-			fields = fields[:1]
-		}
-		albums, err := s.searchAlbums(ctx, searchQuery(q, fields...), limit)
-		if err != nil {
-			return res, err
-		}
-		res.Albums = albums
+	deezerSource := opt.Source == SourceDeezer
+	if deezerSource && s.deezer == nil {
+		return res, ErrDeezerOff
 	}
-	if (opt.Kind == "" && opt.Songs) || opt.Kind == library.SearchTracks {
-		fields := []string{"recording", "artist"}
-		if opt.Kind != "" {
-			fields = fields[:1]
-		}
-		songs, err := s.searchSongs(ctx, searchQuery(q, fields...), limit)
-		if err != nil {
-			return res, err
-		}
-		res.Songs = songs
+
+	g, gctx := errgroup.WithContext(ctx)
+	if artists {
+		g.Go(func() (err error) {
+			if deezerSource {
+				res.Artists, err = s.deezerArtists(gctx, q, limit, broad)
+			} else {
+				res.Artists, err = s.searchArtists(gctx, q, limit)
+			}
+			return err
+		})
 	}
-	return res, nil
+	if albums {
+		g.Go(func() (err error) {
+			if deezerSource {
+				res.Albums, err = s.deezerAlbums(gctx, q, limit, broad)
+			} else {
+				res.Albums, err = s.searchAlbums(gctx, searchQuery(q, fields("releasegroup")...), limit)
+			}
+			return err
+		})
+	}
+	if songs {
+		g.Go(func() (err error) {
+			if deezerSource {
+				res.Songs, err = s.deezerSongs(gctx, q, limit, broad)
+			} else {
+				res.Songs, err = s.searchSongs(gctx, searchQuery(q, fields("recording")...), limit)
+			}
+			return err
+		})
+	}
+	err := g.Wait()
+	return res, err
 }
 
 // searchArtists looks up artists and marks which are in the library,
 // monitored or requested.
 func (s *Service) searchArtists(ctx context.Context, q string, limit int) ([]ArtistHit, error) {
-	artists, err := s.mb.SearchArtists(ctx, searchQuery(q, "artist", "alias", "sortname"), limit)
+	artists, err := s.fetchArtists(ctx, searchQuery(q, "artist", "alias", "sortname"), limit)
 	if err != nil {
-		return nil, s.mbError(ctx, err)
+		return nil, err
 	}
 	ids := make([]string, 0, len(artists))
 	for _, a := range artists {
@@ -173,26 +213,57 @@ func (s *Service) searchArtists(ctx context.Context, q string, limit int) ([]Art
 		}
 		hits = append(hits, h)
 	}
+	return hits, nil
+}
+
+// fetchArtists is the artist search of MusicBrainz, from memory when it was
+// asked lately. New answers are stored in the catalog.
+func (s *Service) fetchArtists(ctx context.Context, query string, limit int) ([]musicbrainz.Artist, error) {
+	key := cacheKey("mb-artist", query, limit)
+	var artists []musicbrainz.Artist
+	if s.found.get(key, s.now(), &artists) {
+		return artists, nil
+	}
+	artists, err := s.mb.SearchArtists(ctx, query, limit)
+	if err != nil {
+		return nil, s.mbError(ctx, err)
+	}
 	if err := s.cacheArtists(ctx, artists); err != nil {
 		return nil, err
 	}
-	return hits, nil
+	s.found.put(key, s.now(), artists)
+	return artists, nil
+}
+
+// fetchGroups is fetchArtists for release groups.
+func (s *Service) fetchGroups(ctx context.Context, query string, limit int) ([]musicbrainz.ReleaseGroup, error) {
+	key := cacheKey("mb-group", query, limit)
+	var groups []musicbrainz.ReleaseGroup
+	if s.found.get(key, s.now(), &groups) {
+		return groups, nil
+	}
+	groups, err := s.mb.SearchReleaseGroups(ctx, query, limit)
+	if err != nil {
+		return nil, s.mbError(ctx, err)
+	}
+	if err := s.cacheGroups(ctx, groups); err != nil {
+		return nil, err
+	}
+	s.found.put(key, s.now(), groups)
+	return groups, nil
 }
 
 // searchAlbums looks up release groups for a Lucene query and marks their status.
 func (s *Service) searchAlbums(ctx context.Context, query string, limit int) ([]Album, error) {
-	groups, err := s.mb.SearchReleaseGroups(ctx, query, limit)
+	groups, err := s.fetchGroups(ctx, query, limit)
 	if err != nil {
-		return nil, s.mbError(ctx, err)
+		return nil, err
 	}
 	albums := make([]Album, 0, len(groups))
 	for _, g := range groups {
 		albums = append(albums, albumFromGroup(g))
 	}
 	if err := s.markAlbums(ctx, albums, nil); err != nil {
-		return nil, err
-	}
-	if err := s.cacheGroups(ctx, groups); err != nil {
 		return nil, err
 	}
 	return albums, nil
@@ -408,6 +479,11 @@ func (s *Service) cacheArtists(ctx context.Context, artists []musicbrainz.Artist
 	if len(artists) == 0 {
 		return nil
 	}
+	// Same order everywhere, so concurrent upserts can't deadlock.
+	artists = slices.Clone(artists)
+	slices.SortStableFunc(artists, func(a, b musicbrainz.Artist) int {
+		return strings.Compare(strings.ToLower(a.ID), strings.ToLower(b.ID))
+	})
 	b := &pgx.Batch{}
 	for _, a := range artists {
 		b.Queue(`
@@ -424,6 +500,11 @@ func (s *Service) cacheGroups(ctx context.Context, groups []musicbrainz.ReleaseG
 	if len(groups) == 0 {
 		return nil
 	}
+	// Same order everywhere, so concurrent upserts can't deadlock.
+	groups = slices.Clone(groups)
+	slices.SortStableFunc(groups, func(a, b musicbrainz.ReleaseGroup) int {
+		return strings.Compare(strings.ToLower(a.ID), strings.ToLower(b.ID))
+	})
 	b := &pgx.Batch{}
 	for _, g := range groups {
 		// Only a browse by artist carries ratings; a search must not erase them.

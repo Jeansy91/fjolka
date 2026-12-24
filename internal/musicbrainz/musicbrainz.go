@@ -63,12 +63,22 @@ type Client struct {
 	http    *http.Client
 	retries int
 	backoff time.Duration
+	// interactiveTimeout limits one attempt of an interactive request.
+	interactiveTimeout time.Duration
 
 	pacer httppace.Pacer
 }
 
 // maxRetryWait caps a Retry-After header so a bad value can't stall a job.
 const maxRetryWait = 2 * time.Minute
+
+// The limits for requests a person waits for (httppace.Interactive).
+const (
+	interactiveRetries   = 2
+	interactiveBackoff   = time.Second
+	interactiveRetryWait = 5 * time.Second
+	interactiveTimeout   = 10 * time.Second
+)
 
 func New(o Options) *Client {
 	if o.BaseURL == "" {
@@ -93,6 +103,8 @@ func New(o Options) *Client {
 		retries: o.Retries,
 		backoff: o.Backoff,
 		pacer:   httppace.Pacer{Interval: o.Interval},
+
+		interactiveTimeout: interactiveTimeout,
 	}
 }
 
@@ -539,57 +551,41 @@ func Quote(s string) string {
 	return `"` + strings.ToValidUTF8(s, "") + `"`
 }
 
+// get requests path and decodes the answer into out. Interactive requests
+// (httppace.Interactive) give up sooner than background ones.
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
 	q.Set("fmt", "json")
 	// "inc" uses + as a separator; Encode would turn it into %2B.
 	raw := strings.ReplaceAll(q.Encode(), "%2B", "+")
 	u := c.base + path + "?" + raw
 
-	wait := c.backoff
+	retries, wait, maxWait := c.retries, c.backoff, maxRetryWait
+	var timeout time.Duration
+	if httppace.IsInteractive(ctx) {
+		retries, wait, maxWait = min(retries, interactiveRetries), min(wait, interactiveBackoff), interactiveRetryWait
+		timeout = c.interactiveTimeout
+	}
 	for attempt := 0; ; attempt++ {
 		if err := c.pacer.Wait(ctx); err != nil {
 			return err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		if err != nil {
+		status, text, after, err := c.attempt(ctx, u, timeout, out)
+		if err != nil || status == http.StatusOK {
 			return err
 		}
-		req.Header.Set("User-Agent", c.ua)
-		req.Header.Set("Accept", "application/json")
-		res, err := c.http.Do(req)
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return fmt.Errorf("musicbrainz: %w", err)
-		}
-		status := res.StatusCode
-		retry := status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests
-		after := httppace.RetryAfter(res.Header.Get("Retry-After"))
 		switch status {
-		case http.StatusOK:
-			err = json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(out)
-			res.Body.Close()
-			if err != nil {
-				return fmt.Errorf("musicbrainz: decode answer: %w", err)
-			}
-			return nil
 		case http.StatusNotFound:
-			_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
-			res.Body.Close()
 			return ErrNotFound
+		case http.StatusServiceUnavailable, http.StatusTooManyRequests:
+		default:
+			return fmt.Errorf("musicbrainz: %s", text)
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
-		res.Body.Close()
-		if !retry {
-			return fmt.Errorf("musicbrainz: %s", res.Status)
-		}
-		if attempt >= c.retries {
-			return fmt.Errorf("%w: %s", ErrUnavailable, res.Status)
+		if attempt >= retries {
+			return fmt.Errorf("%w: %s", ErrUnavailable, text)
 		}
 		d := wait
 		if after > 0 {
-			d = min(after, maxRetryWait)
+			d = min(after, maxWait)
 		}
 		wait *= 2
 		select {
@@ -598,4 +594,44 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 			return ctx.Err()
 		}
 	}
+}
+
+// attempt sends one request and decodes a 200 answer into out. timeout, if
+// positive, limits this attempt alone.
+func (c *Client) attempt(ctx context.Context, u string, timeout time.Duration, out any) (status int, text string, after time.Duration, err error) {
+	actx := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		actx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	// failed keeps the attempt's own deadline from looking like the caller's.
+	failed := func(what string, err error) error {
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case actx.Err() != nil:
+			return fmt.Errorf("musicbrainz: no answer within %s", timeout)
+		}
+		return fmt.Errorf("musicbrainz: %s%w", what, err)
+	}
+	req, err := http.NewRequestWithContext(actx, http.MethodGet, u, nil)
+	if err != nil {
+		return 0, "", 0, err
+	}
+	req.Header.Set("User-Agent", c.ua)
+	req.Header.Set("Accept", "application/json")
+	res, err := c.http.Do(req)
+	if err != nil {
+		return 0, "", 0, failed("", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusOK {
+		if err := json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(out); err != nil {
+			return 0, "", 0, failed("decode answer: ", err)
+		}
+	} else {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
+	}
+	return res.StatusCode, res.Status, httppace.RetryAfter(res.Header.Get("Retry-After")), nil
 }

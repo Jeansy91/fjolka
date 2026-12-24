@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jeansy91/fjolka/internal/httppace"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/playlistimport"
@@ -382,7 +383,7 @@ func (s *Server) gapCandidates(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := s.pimport.Candidates(r.Context(), currentUser(r).ID, id, pos, r.URL.Query().Get("q"))
+	res, err := s.pimport.Candidates(httppace.Interactive(r.Context()), currentUser(r).ID, id, pos, r.URL.Query().Get("q"))
 	if err != nil {
 		s.importFail(w, r, err)
 		return
