@@ -460,3 +460,68 @@ func TestPlaylistDuplicates(t *testing.T) {
 		t.Errorf("playlist %v", l)
 	}
 }
+
+func TestPlaylistsSearch(t *testing.T) {
+	srv, pool := setup(t)
+	base := srv.URL + "/api/playlists"
+	if res := send(t, newClient(t), "GET", base+"/search?q=x", nil); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("anonymous: %d", res.StatusCode)
+	}
+	loginAdmin(t, srv)
+	ids := trackIDsOf(t, pool, 2)
+	mk := func(name string, public bool) {
+		var p playlists.Playlist
+		decodeBody(t, send(t, client, "POST", base, map[string]any{"name": name, "trackIds": ids}), &p)
+		if public {
+			send(t, client, "PATCH", fmt.Sprintf("%s/%d", base, p.ID), map[string]any{"public": true})
+		}
+	}
+	mk("Weihnachten geheim", false)
+	mk("Fröhliche Weihnachten", true)
+
+	send(t, client, "POST", srv.URL+"/api/users", map[string]string{"username": "anna", "password": "anna-password"})
+	main := client
+	client = newClient(t)
+	defer func() { client = main }()
+	send(t, client, "POST", srv.URL+"/api/auth/login", map[string]string{"username": "anna", "password": "anna-password"})
+	mk("Weihnachten bei Anna", false)
+	mk("Sommer", false)
+
+	var l struct {
+		playlistItems
+		Total int `json:"total"`
+	}
+	search := func(query string) string {
+		t.Helper()
+		getJSON(t, base+"/search?"+query, &l)
+		names := make([]string, len(l.Items))
+		for i, p := range l.Items {
+			names[i] = p.Name
+		}
+		return strings.Join(names, ",")
+	}
+	// Own first; the private playlist of the other person never shows up.
+	if got := search("q=weihnacht"); got != "Weihnachten bei Anna,Fröhliche Weihnachten" || l.Total != 2 {
+		t.Errorf("%q %d", got, l.Total)
+	}
+	if p := l.Items[1]; p.Own || p.Owner != "jens" || p.SongCount != 2 {
+		t.Errorf("shared hit %+v", p)
+	}
+	// Every word, without accents.
+	if got := search("q=WEIHNACHT+frohlich"); got != "Fröhliche Weihnachten" || l.Total != 1 {
+		t.Errorf("%q %d", got, l.Total)
+	}
+	if got := search("q=weihnacht&limit=1"); got != "Weihnachten bei Anna" || l.Total != 2 {
+		t.Errorf("limit: %q %d", got, l.Total)
+	}
+	for _, q := range []string{"q=geheim", "q=", "q=%20", "q=%25"} {
+		if got := search(q); got != "" || l.Total != 0 || l.Items == nil {
+			t.Errorf("%s: %q %d", q, got, l.Total)
+		}
+	}
+	for _, q := range []string{"q=a&limit=0", "q=a&limit=x", "q=" + strings.Repeat("a", 201)} {
+		if res := get(t, base+"/search?"+q, nil); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d", q, res.StatusCode)
+		}
+	}
+}

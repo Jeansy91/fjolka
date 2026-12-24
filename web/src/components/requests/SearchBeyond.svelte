@@ -25,7 +25,7 @@
   }: {
     q: string;
     /** The chip of the search page: all is a short overview, a kind shows more of it. */
-    type?: SearchType;
+    type?: Exclude<SearchType, "playlists">;
     /** True until it is clear whether there is something to show. */
     busy?: boolean;
     /** Number of hits shown. */

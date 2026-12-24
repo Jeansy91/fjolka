@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/playlistimport"
@@ -17,10 +18,14 @@ import (
 // ids with separators.
 const maxPlaylistBody = 256 << 10
 
+// maxSearchQuery is the longest search text for playlists, in characters.
+const maxSearchQuery = 200
+
 // playlistRoutes registers the routes of this file.
 func (s *Server) playlistRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/playlists", s.authed(s.playlistRoute(s.listPlaylists)))
 	mux.HandleFunc("GET /api/playlists/shared", s.authed(s.playlistRoute(s.sharedPlaylists)))
+	mux.HandleFunc("GET /api/playlists/search", s.authed(s.playlistRoute(s.searchPlaylists)))
 	mux.HandleFunc("POST /api/playlists", s.authed(s.playlistRoute(s.createPlaylist)))
 	mux.HandleFunc("GET /api/playlists/{id}", s.authed(s.playlistRoute(s.playlist)))
 	mux.HandleFunc("PATCH /api/playlists/{id}", s.authed(s.playlistRoute(s.updatePlaylist)))
@@ -73,6 +78,33 @@ func (s *Server) sharedPlaylists(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, r, map[string]any{"items": items})
+}
+
+// searchPlaylists finds the own and the public playlists by name.
+//
+//	GET /api/playlists/search?q=...&limit=50 → {"items": [...], "total": n}
+func (s *Server) searchPlaylists(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	if utf8.RuneCountInString(q) > maxSearchQuery {
+		writeError(w, http.StatusBadRequest, "query too long")
+		return
+	}
+	limit := 50
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "invalid limit")
+			return
+		}
+		limit = min(n, 200)
+	}
+	items, total, err := s.playlists.Search(r.Context(), currentUser(r).ID, q, limit)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items, "total": total})
 }
 
 // createPlaylist makes a playlist, optionally with songs.

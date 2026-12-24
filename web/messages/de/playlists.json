@@ -67,5 +67,11 @@
   "playlist_dup_skip": "Nicht hinzufügen",
   "playlist_dup_add_anyway": "Trotzdem hinzufügen",
   "playlist_dup_add_all": "Alle hinzufügen",
-  "playlist_dup_add_new": "Nur neue hinzufügen ({count})"
+  "playlist_dup_add_new": "Nur neue hinzufügen ({count})",
+  "search_services_title": "Playlists von anderen Diensten",
+  "search_provider_failed": "{name} antwortet gerade nicht.",
+  "search_spotify_connect": "Verbinde dein Spotify-Konto, um auch dort zu suchen.",
+  "search_playlists_empty": "Keine Playlists gefunden für „{query}“.",
+  "search_external_take": "Playlist {name} von {service} übernehmen",
+  "search_external_imported": "Übernommen"
 }

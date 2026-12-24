@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/library"
+	"github.com/jeansy91/fjolka/internal/textnorm"
 )
 
 // Limits of what one person can store.
@@ -194,6 +196,69 @@ func (s *Store) List(ctx context.Context, userID int64) ([]Playlist, error) {
 // Shared returns the public playlists of the other people, by name.
 func (s *Store) Shared(ctx context.Context, viewer int64) ([]Playlist, error) {
 	return s.query(ctx, viewer, `p.public AND p.user_id <> $1`)
+}
+
+// maxSearchTokens is how many words of a query count, as in the library search.
+const maxSearchTokens = 8
+
+// Search returns the playlists the person may see (their own and the public
+// ones) whose name contains every word of q, their own first, then by name, at
+// most limit of them, and the number of all matches.
+//
+// Only ids and names are read to find them, so that songs and covers are looked
+// at for the hits alone.
+func (s *Store) Search(ctx context.Context, viewer int64, q string, limit int) ([]Playlist, int, error) {
+	tokens := textnorm.Tokens(q)
+	if len(tokens) == 0 {
+		return []Playlist{}, 0, nil
+	}
+	if len(tokens) > maxSearchTokens {
+		tokens = tokens[:maxSearchTokens]
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id, name FROM playlists WHERE user_id = $1 OR public ORDER BY (user_id <> $1), lower(name), id`, viewer)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	ids := []int64{}
+	total := 0
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, 0, err
+		}
+		folded := textnorm.Fold(name)
+		if slices.ContainsFunc(tokens, func(t string) bool { return !strings.Contains(folded, t) }) {
+			continue
+		}
+		total++
+		if len(ids) < limit {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	rows.Close()
+	if len(ids) == 0 {
+		return []Playlist{}, total, nil
+	}
+	// The visibility is checked again: a playlist may have changed meanwhile.
+	out, err := s.query(ctx, viewer, `p.id = ANY($2::bigint[]) AND (p.user_id = $1 OR p.public)`, ids)
+	if err != nil {
+		return nil, 0, err
+	}
+	slices.SortStableFunc(out, func(a, b Playlist) int {
+		switch {
+		case a.Own == b.Own:
+			return 0
+		case a.Own:
+			return -1
+		}
+		return 1
+	})
+	return out, total, nil
 }
 
 // Get returns one playlist: the person's own or a public one. Others are not found.

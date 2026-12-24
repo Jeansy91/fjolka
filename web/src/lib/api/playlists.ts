@@ -47,6 +47,9 @@ export default {
   playlists: (signal?: AbortSignal) => get<{ items: Playlist[] }>("/api/playlists", signal).then((r) => r.items),
   /** Public playlists of the other people on this server. */
   sharedPlaylists: (signal?: AbortSignal) => get<{ items: Playlist[] }>("/api/playlists/shared", signal).then((r) => r.items),
+  /** Own playlists first, then public ones of others whose name matches. */
+  searchPlaylists: (q: string, limit: number, signal?: AbortSignal) =>
+    get<{ items: Playlist[]; total: number }>(`/api/playlists/search${qs({ q, limit })}`, signal),
   playlist: (id: number, signal?: AbortSignal) => get<PlaylistDetail>(`/api/playlists/${id}`, signal),
   createPlaylist: (name: string, trackIds?: number[]) => request<Playlist>("POST", "/api/playlists", { name, trackIds }),
   updatePlaylist: (id: number, changes: { name?: string; comment?: string; public?: boolean; blend?: boolean }) =>
