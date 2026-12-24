@@ -191,8 +191,14 @@ func TestArtworkEndpoints(t *testing.T) {
 	}
 	local := get(t, base+"/cover?v=0", nil)
 	localETag := local.Header.Get("ETag")
-	if local.StatusCode != 200 || strings.Contains(local.Header.Get("Cache-Control"), "immutable") {
+	// With the revision it may be shown stale while it is checked.
+	if local.StatusCode != 200 || local.Header.Get("Cache-Control") != "private, max-age=86400, stale-while-revalidate=31536000" {
 		t.Errorf("local cover: %d %s", local.StatusCode, local.Header.Get("Cache-Control"))
+	}
+	for _, url := range []string{base + "/cover", base + "/cover/candidates/local/preview"} {
+		if res := get(t, url, nil); res.StatusCode != 200 || res.Header.Get("Cache-Control") != "private, max-age=86400" {
+			t.Errorf("unrevisioned %s: %d %s", url, res.StatusCode, res.Header.Get("Cache-Control"))
+		}
 	}
 
 	// Pick the clean edition: the cover endpoint serves it, the revision changes.

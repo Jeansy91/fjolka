@@ -187,7 +187,7 @@ func TestSubsonicOverHTTP(t *testing.T) {
 	}
 	defer res.Body.Close()
 	img, _ := io.ReadAll(res.Body)
-	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/webp" || len(img) < 100 || res.Header.Get("ETag") == "" || res.Header.Get("Cache-Control") == "" {
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/webp" || len(img) < 100 || res.Header.Get("ETag") == "" || res.Header.Get("Cache-Control") != "private, max-age=86400" { // "v" is the protocol version here
 		t.Errorf("thumbnail: %d %s %d bytes etag=%q", res.StatusCode, res.Header.Get("Content-Type"), len(img), res.Header.Get("ETag"))
 	}
 	req, _ := http.NewRequest("GET", srv.URL+"/rest/getCoverArt?"+mergeQ(q, "id", sigur, "size", "100").Encode(), nil)

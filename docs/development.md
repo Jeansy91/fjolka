@@ -149,7 +149,7 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/albums?sort=title\|recent&cursor=&limit=` | Albums |
 | `GET /api/albums/random?limit=` | Random albums |
 | `GET /api/albums/{id}` | Album with tracks and more albums by the same artist |
-| `GET /api/albums/{id}/cover?size=&v=` | Cover image (a chosen online cover, else the local one); with `size` 64, 128, 256 or 512 a square WebP thumbnail. `v` is the album's `coverRev`: a new value busts caches, and with online art the answer is cached as immutable |
+| `GET /api/albums/{id}/cover?size=&v=` | Cover image (a chosen online cover, else the local one); with `size` 64, 128, 256 or 512 a square WebP thumbnail. `v` is the album's `coverRev`: a new value busts caches, and with online art the answer is cached as immutable. A cover from the music folder or embedded art is cached for a day and then, with `v`, still shown at once while the browser checks it in the background (`stale-while-revalidate`) |
 | `GET /api/albums/{id}/cover/candidates` | Covers the album could have, live: the local one and online ones, see below |
 | `PUT /api/albums/{id}/cover` | Admin: `{"candidate": "<id>"}`, `{"source": "local"}` or `{"source": "auto"}` |
 | `POST /api/albums/{id}/cover/upload` | Admin: multipart with `file` (JPEG, PNG or WebP, 20 MB), answers like `PUT`; errors `unsupported_image` (415) and `image_too_large` (413) |

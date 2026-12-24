@@ -1,6 +1,7 @@
 <script lang="ts">
   import { coverSrcset, coverUrl } from "../../lib/api";
   import { covers } from "../../lib/covers.svelte";
+  import { forgetShown, rememberShown, wasShown } from "../../lib/shownImages";
 
   // Shows album art, with a geometric placeholder in theme colours until
   // (or instead of, if missing) the real image is loaded.
@@ -44,14 +45,30 @@
   const imgSrc = $derived(src ?? coverUrl(albumId, 256, version));
   const imgSrcset = $derived(src ? srcset : coverSrcset(albumId, version));
 
-  let loaded = $state(false);
-  let failed = $state(false);
-  // Reset when the component is reused for another album.
-  $effect(() => {
-    imgSrc;
+  // A new object per image, so what follows starts over when the component is
+  // reused for another album. An image shown before is there at once: no
+  // placeholder, no fade, no blank frame.
+  // The size belongs to it, as the browser picks another file for another one.
+  const key = $derived(`${imgSrc} ${shownSizes}`);
+  const image = $derived({ key, shown: wasShown(key), failed: false });
+  let loaded = $derived(image.shown);
+  let failed = $derived(image.failed);
+
+  function show() {
+    rememberShown(image.key);
+    loaded = true;
+  }
+
+  function fail() {
+    forgetShown(image.key);
     loaded = false;
-    failed = false;
-  });
+    failed = true;
+  }
+
+  // For an image that is complete before its load event.
+  function adopt(img: HTMLImageElement) {
+    if (img.complete && img.naturalWidth > 0) show();
+  }
 </script>
 
 <div class="cover" style:width={size} style:border-radius={radius} style:background={v.bg}>
@@ -59,16 +76,19 @@
     <div class="shape" style:border-radius={v.shape} style:background={v.fg} aria-hidden="true"></div>
   {/if}
   {#if hasCover && !failed}
+    <!-- loading and decoding go before the URLs: they must be set first. -->
     <img
-      src={imgSrc}
-      srcset={imgSrcset}
+      loading={image.shown ? "eager" : "lazy"}
+      decoding={image.shown ? "sync" : "async"}
       sizes={shownSizes}
+      srcset={imgSrcset}
+      src={imgSrc}
       {alt}
-      loading="lazy"
-      decoding="async"
       class:loaded
-      onload={() => (loaded = true)}
-      onerror={() => (failed = true)}
+      class:instant={image.shown}
+      use:adopt
+      onload={show}
+      onerror={fail}
     />
   {/if}
 </div>
@@ -98,5 +118,8 @@
   }
   img.loaded {
     opacity: 1;
+  }
+  img.instant {
+    transition: none;
   }
 </style>

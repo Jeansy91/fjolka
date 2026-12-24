@@ -25,7 +25,7 @@ func (m subsonicMedia) ServeAlbumCover(w http.ResponseWriter, r *http.Request, a
 		}
 		return false
 	}
-	m.s.serveImageSized(w, r, imageSource(f), false, px)
+	m.s.serveImageSized(w, r, imageSource(f), false, false, px)
 	return true
 }
 
@@ -42,6 +42,6 @@ func (m subsonicMedia) ServeArtistImage(w http.ResponseWriter, r *http.Request, 
 	if p == "" || err != nil || !fi.Mode().IsRegular() {
 		return false
 	}
-	m.s.serveImageSized(w, r, imaging.Source{Path: p, ModTime: fi.ModTime(), Size: fi.Size()}, false, px)
+	m.s.serveImageSized(w, r, imaging.Source{Path: p, ModTime: fi.ModTime(), Size: fi.Size()}, false, false, px)
 	return true
 }

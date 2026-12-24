@@ -156,7 +156,8 @@ export class Preloader {
   private async download(song: Wanted, signal: AbortSignal) {
     const calm = () => this.calm();
     await untilCalm(signal, calm);
-    const res = await fetch(song.url, { priority: "low", signal });
+    // The Blob is the copy: in the HTTP cache the song would only push the covers out.
+    const res = await fetch(song.url, { priority: "low", cache: "no-store", signal });
     const length = Number(res.headers.get("Content-Length"));
     if (!res.ok || length > MAX_BYTES) {
       song.refused = true;

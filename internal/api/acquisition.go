@@ -284,7 +284,7 @@ func (s *Server) acquisitionCover(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", typ)
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cache-Control", "private, max-age=86400")
+	h.Set("Cache-Control", "private, max-age=86400, stale-while-revalidate=2592000")
 	h.Set("Content-Length", strconv.Itoa(len(data)))
 	_, _ = w.Write(data)
 }

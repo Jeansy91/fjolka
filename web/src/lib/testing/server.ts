@@ -9,6 +9,7 @@ export interface Request {
   body: any;
   signal?: AbortSignal;
   priority?: string;
+  cache?: string;
 }
 
 /** A song; ids are also used for the artist and album unless given. */
@@ -201,6 +202,7 @@ export class FakeServer {
       body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
       signal: init.signal ?? undefined,
       priority: init.priority,
+      cache: init.cache,
     };
     this.requests.push(request);
     let result: unknown;

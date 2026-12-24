@@ -182,11 +182,14 @@ func (s *Server) serveImage(w http.ResponseWriter, r *http.Request, src imaging.
 		writeError(w, http.StatusBadRequest, "size must be one of 64, 128, 256, 512")
 		return
 	}
-	s.serveImageSized(w, r, src, immutable, px)
+	s.serveImageSized(w, r, src, immutable, r.URL.Query().Get("v") != "", px)
 }
 
 // serveImageSized is serveImage with the size (0 = original) already checked.
-func (s *Server) serveImageSized(w http.ResponseWriter, r *http.Request, src imaging.Source, immutable bool, px int) {
+// revisioned says the URL carries the revision in "v": a stored image that is
+// not immutable then shows at once and is checked in the background. Subsonic
+// passes false, its "v" is the protocol version.
+func (s *Server) serveImageSized(w http.ResponseWriter, r *http.Request, src imaging.Source, immutable, revisioned bool, px int) {
 	// Thumbnails are made (or found in the cache) before the ETag check,
 	// because the ETag says which of the two variants is sent.
 	scaled := ""
@@ -195,9 +198,12 @@ func (s *Server) serveImageSized(w http.ResponseWriter, r *http.Request, src ima
 			scaled = p
 		}
 	}
-	if immutable {
+	switch {
+	case immutable:
 		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
-	} else {
+	case revisioned:
+		w.Header().Set("Cache-Control", "private, max-age=86400, stale-while-revalidate=31536000")
+	default:
 		w.Header().Set("Cache-Control", "private, max-age=86400")
 	}
 	path := src.Path
