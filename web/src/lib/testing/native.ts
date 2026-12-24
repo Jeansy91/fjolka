@@ -28,6 +28,8 @@ export class FakeNativeApp {
   answering = true;
   /** Null: an older app that knows nothing about the car. */
   carAutoplay: boolean | null = true;
+  /** What it says about itself; null: an older app that doesn't. */
+  about: Record<string, unknown> | null = { version: "0.3.0", autoUpdate: true, allowed: true, status: "current" };
 
   /** What the page looks like to it. */
   root = { dataset: { mode: "dark" } as Record<string, string>, lang: "en" };
@@ -90,7 +92,12 @@ export class FakeNativeApp {
       this.ack = 0;
       if (this.userId !== m.userId) this.queue = null;
       this.userId = m.userId;
-      return this.emit(true, this.carAutoplay === null ? {} : { carAutoplay: this.carAutoplay });
+      this.emit(true, this.carAutoplay === null ? {} : { carAutoplay: this.carAutoplay });
+      return this.sendAbout();
+    }
+    if (m.type === "app") {
+      this.about = { ...this.about, autoUpdate: m.autoUpdate };
+      return this.sendAbout();
     }
     if (m.type === "car") this.carAutoplay = m.autoplay;
     if (m.type === "sync") return this.emit(true);
@@ -137,6 +144,13 @@ export class FakeNativeApp {
       listenedMs: this.listenedMs,
       ...(withQueue && this.queue ? { queue: structuredClone(this.queue) } : {}),
     };
+  }
+
+  /** The `app` message, with `change` applied. */
+  sendAbout(change: Record<string, unknown> = {}) {
+    if (!this.about || !this.answering) return;
+    this.about = { ...this.about, ...change };
+    this.send({ type: "app", ...this.about });
   }
 
   emit(withQueue = false, more: object = {}) {

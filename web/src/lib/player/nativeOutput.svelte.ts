@@ -6,7 +6,7 @@ import { untrack } from "svelte";
 import type { Track } from "../api";
 import { discoveryRange } from "../discoveryRange.svelte";
 import { streaming } from "../stream.svelte";
-import { NativeBridge, type FromApp, type NativeApp, type NativeError, type NativePlay, type NativeRadio, type NativeSettings, type NativeState } from "./nativeBridge";
+import { NativeBridge, type FromApp, type NativeApp, type NativeAppInfo, type NativeError, type NativePlay, type NativeRadio, type NativeSettings, type NativeState, type UpdateAction } from "./nativeBridge";
 import { pageTheme, watchTheme } from "./nativeTheme";
 import { nearWindowEnd, windowStart, type DeviceOutput } from "./output";
 import type { PlayQueue } from "./queue.svelte";
@@ -39,6 +39,8 @@ export class NativeOutput implements DeviceOutput {
   deviceVolume = 1;
   /** Whether music starts by itself in the car; null until the app has said (an older one never does). */
   carAutoplay = $state<boolean | null>(null);
+  /** The app and its updates; null until it has said (an older one never does). */
+  appInfo = $state<NativeAppInfo | null>(null);
 
   private bridge: NativeBridge;
   private host: NativeHost;
@@ -92,6 +94,7 @@ export class NativeOutput implements DeviceOutput {
     this.greeted = false;
     this.answered = null;
     this.carAutoplay = null;
+    this.appInfo = null;
     clearTimeout(this.helloTimer);
     clearTimeout(this.queueTimer);
   }
@@ -106,6 +109,10 @@ export class NativeOutput implements DeviceOutput {
   private receive(message: FromApp) {
     if (!this.greeted) return;
     if (message.type === "error") return this.host.failed(message);
+    if (message.type === "app") {
+      this.appInfo = message;
+      return;
+    }
     // Not about the queue, so it counts even from an outdated state.
     if (message.carAutoplay !== undefined) this.carAutoplay = message.carAutoplay;
     if (!this.bridge.isCurrent(message.ack)) return;
@@ -131,6 +138,15 @@ export class NativeOutput implements DeviceOutput {
   }
 
   // What the listener does.
+
+  setAutoUpdate(autoUpdate: boolean) {
+    if (this.appInfo) this.appInfo = { ...this.appInfo, autoUpdate };
+    this.bridge.send({ type: "app", autoUpdate });
+  }
+
+  update(action: UpdateAction) {
+    this.bridge.send({ type: "update", action });
+  }
 
   setCarAutoplay(autoplay: boolean) {
     this.carAutoplay = autoplay;

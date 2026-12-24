@@ -12,7 +12,7 @@ import { permutation, shuffleTracks } from "./shuffle";
 import { PLAYBACK_VERSION, type PlaybackState, type ProgressState, type QueueState } from "./playbackState";
 import { findSongs, PlaybackStore, setSteering, steering } from "./player/persistence";
 import type { DeviceOutput, Output, SoundEvents } from "./player/output";
-import { findNativeApp, type NativeError, type NativeQueue, type NativeState } from "./player/nativeBridge";
+import { findNativeApp, type NativeAppInfo, type NativeError, type NativeQueue, type NativeState, type UpdateAction } from "./player/nativeBridge";
 import { NativeOutput } from "./player/nativeOutput.svelte";
 import { LocalOutput, onClickOutsidePlayer } from "./player/localOutput.svelte";
 import { ReceiverOutput } from "./player/receiverOutput";
@@ -441,6 +441,19 @@ class Player {
 
   setCarAutoplay(autoplay: boolean) {
     this.native?.setCarAutoplay(autoplay);
+  }
+
+  /** The Android app and its updates; null while unknown or without it. */
+  get appInfo(): NativeAppInfo | null {
+    return this.native?.appInfo ?? null;
+  }
+
+  setAutoUpdate(on: boolean) {
+    this.native?.setAutoUpdate(on);
+  }
+
+  appUpdate(action: UpdateAction) {
+    this.native?.update(action);
   }
 
   /** Call inside a click whose song only starts after a request: Safari then lets the element play. */

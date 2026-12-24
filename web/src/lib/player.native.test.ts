@@ -431,6 +431,31 @@ test("an older app has no autoplay switch", async (t) => {
   assert.equal(page.player.carAutoplay, null);
 });
 
+test("what the app says about itself and its updates is shown, and the buttons reach it", async (t) => {
+  const { app, page } = await inApp(t);
+  assert.deepEqual([page.player.appInfo?.version, page.player.appInfo?.status, page.player.appInfo?.autoUpdate], ["0.3.0", "current", true]);
+  app.sendAbout({ status: "ready", newVersion: "0.4.0", allowed: false });
+  await page.settle();
+  assert.deepEqual([page.player.appInfo?.status, page.player.appInfo?.newVersion, page.player.appInfo?.allowed], ["ready", "0.4.0", false]);
+  app.send({ type: "app", version: "0.3.0", status: "someday" });
+  await page.settle();
+  assert.equal(page.player.appInfo?.status, "ready", "an unknown status changes nothing");
+  page.player.setAutoUpdate(false);
+  assert.equal(page.player.appInfo?.autoUpdate, false);
+  page.player.appUpdate("allow");
+  page.player.appUpdate("check");
+  page.player.appUpdate("install");
+  assert.deepEqual(app.got("app"), [{ type: "app", autoUpdate: false }]);
+  assert.deepEqual(app.got("update").map((m) => m.action), ["allow", "check", "install"]);
+});
+
+test("an older app says nothing about itself", async (t) => {
+  const app = new FakeNativeApp();
+  app.about = null;
+  const page = await openPlayer(t, { native: app });
+  assert.equal(page.player.appInfo, null);
+});
+
 test("the app's errors show up as messages; a lost sign-in is checked", async (t) => {
   const { app, page } = await playing(t);
   app.send({ type: "error", code: "skipped", title: "Song 1" });

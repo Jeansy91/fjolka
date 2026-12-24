@@ -48,6 +48,8 @@ export type Notice =
   | ({ type: "settings" } & NativeSettings)
   | { type: "volume"; volume: number }
   | { type: "car"; autoplay: boolean }
+  | { type: "app"; autoUpdate: boolean }
+  | { type: "update"; action: UpdateAction }
   | { type: "sync" }
   | { type: "theme"; background: string; dark: boolean };
 
@@ -78,7 +80,23 @@ export interface NativeError {
   title?: string;
 }
 
-export type FromApp = NativeState | NativeError;
+export type UpdateAction = "allow" | "check" | "install";
+
+const updateStatuses = ["off", "current", "checking", "downloading", "ready", "failed"] as const;
+
+/** About the app itself and its updates. */
+export interface NativeAppInfo {
+  type: "app";
+  version: string;
+  autoUpdate: boolean;
+  /** Android lets Fjolka install apps. */
+  allowed: boolean;
+  status: (typeof updateStatuses)[number];
+  /** The version being fetched or waiting to be installed. */
+  newVersion?: string;
+}
+
+export type FromApp = NativeState | NativeError | NativeAppInfo;
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -126,6 +144,18 @@ export function parseMessage(data: unknown): FromApp | null {
     const code = v.code;
     if (code !== "skipped" && code !== "unplayable" && code !== "offline" && code !== "unauthorized") return null;
     return { type: "error", code, title: typeof v.title === "string" ? v.title : undefined };
+  }
+  if (v.type === "app") {
+    const status = updateStatuses.find((s) => s === v.status);
+    if (!status || typeof v.version !== "string") return null;
+    return {
+      type: "app",
+      version: v.version,
+      autoUpdate: v.autoUpdate === true,
+      allowed: v.allowed === true,
+      status,
+      newVersion: typeof v.newVersion === "string" && v.newVersion ? v.newVersion : undefined,
+    };
   }
   if (v.type !== "state" || !Number.isSafeInteger(v.ack) || (v.key !== null && !isId(v.key))) return null;
   return {

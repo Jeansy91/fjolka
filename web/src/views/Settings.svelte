@@ -11,6 +11,7 @@
   import { qualities, streaming, type Quality } from "../lib/stream.svelte";
   import Icon, { type IconName } from "../components/ui/Icon.svelte";
   import GuideWizard, { type Step } from "../components/ui/GuideWizard.svelte";
+  import AndroidApp from "../components/player/AndroidApp.svelte";
   import CarSettings from "../components/player/CarSettings.svelte";
   import SpotifySettings from "../components/playlists/SpotifySettings.svelte";
   import SectionShell from "../components/ui/SectionShell.svelte";
@@ -350,6 +351,7 @@
       {:else if active === "spotify"}
         <SpotifySettings />
       {:else if active === "apps" && session.user}
+        <AndroidApp />
         <section class="card">
           <h2>{m.apps_section()}</h2>
           <p class="muted">{m.apps_intro()}</p>
