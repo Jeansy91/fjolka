@@ -20,6 +20,8 @@ class AppUpdater(
     private val config: Config,
     private val worker: Executor,
     private val main: (() -> Unit) -> Unit,
+    /** Plans another [installIfQuiet]. */
+    private val later: () -> Unit,
     private val log: (String) -> Unit,
 ) {
     /** `enabled` is false for debug builds: they are never updated. */
@@ -177,11 +179,17 @@ class AppUpdater(
             newVersion == null -> return done()
             // Android will ask; that waits for the app to be opened.
             prefs.updateAsk -> "waiting to ask"
-            else -> UpdateRules.againstInstalling(situation())
+            else -> null
         }
         if (against != null) {
             log("not installing: $against")
             return done()
+        }
+        val rule = UpdateRules.againstInstalling(situation())
+        if (rule != null) {
+            log("not installing: ${rule.why}")
+            done()
+            return again(rule)
         }
         install(asked = false, ask = false, automatic = true, done = done)
     }
@@ -208,8 +216,10 @@ class AppUpdater(
                     // Once more: writing took a while.
                     val against = if (automatic) UpdateRules.againstInstalling(situation()) else null
                     if (against != null) {
-                        log("not installing after all: $against")
-                        return@secure end()
+                        log("not installing after all: ${against.why}")
+                        end()
+                        again(against)
+                        return@secure
                     }
                     try {
                         log("installing")
@@ -222,6 +232,11 @@ class AppUpdater(
                 }
             }
         }
+    }
+
+    // Only after `done`, and posted behind it: planning the job that still runs would stop it.
+    private fun again(against: UpdateRules.Against) {
+        if (against.again) main(later)
     }
 
     // Everything up to the commit; null if there is nothing to install.

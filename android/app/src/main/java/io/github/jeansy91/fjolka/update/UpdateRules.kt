@@ -18,16 +18,28 @@ object UpdateRules {
         val heldBack: Boolean,
     )
 
+    /** `again`: it passes without any event to say so, so another try has to be planned. */
+    enum class Against(val why: String, val again: Boolean = false) {
+        OFF("automatic updates are off"),
+        NOT_ALLOWED("Android doesn't allow it yet"),
+        HELD_BACK("declined or failed lately"),
+        PLAYING("music plays"),
+        PLAYED("music played a moment ago", again = true),
+        VISIBLE("the app is on the screen"),
+        SHOWN("the app was on the screen a moment ago", again = true),
+        CAR("connected to a car", again = true),
+    }
+
     /** Why the app may not install by itself now; null if it may. */
-    fun againstInstalling(now: Situation): String? = when {
-        !now.autoUpdate -> "automatic updates are off"
-        !now.allowed -> "Android doesn't allow it yet"
-        now.heldBack -> "declined or failed lately"
-        now.playing -> "music plays"
-        now.playedAgoMs != null && now.playedAgoMs < QUIET_MS -> "music played a moment ago"
-        now.visible -> "the app is on the screen"
-        now.hiddenAgoMs != null && now.hiddenAgoMs < QUIET_MS -> "the app was on the screen a moment ago"
-        now.car -> "connected to a car"
+    fun againstInstalling(now: Situation): Against? = when {
+        !now.autoUpdate -> Against.OFF
+        !now.allowed -> Against.NOT_ALLOWED
+        now.heldBack -> Against.HELD_BACK
+        now.playing -> Against.PLAYING
+        now.playedAgoMs != null && now.playedAgoMs < QUIET_MS -> Against.PLAYED
+        now.visible -> Against.VISIBLE
+        now.hiddenAgoMs != null && now.hiddenAgoMs < QUIET_MS -> Against.SHOWN
+        now.car -> Against.CAR
         else -> null
     }
 

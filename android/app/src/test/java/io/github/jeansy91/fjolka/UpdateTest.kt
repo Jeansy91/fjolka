@@ -52,12 +52,13 @@ class UpdateTest {
     }
 
     private var now = 100_000_000L
+    private val events = mutableListOf<String>()
     private val content = "the new app".repeat(100)
     private val dir get() = File(app.context.cacheDir, "update")
 
     private fun updater(enabled: Boolean = true) = AppUpdater(
         app.prefs, Fjolka.api(app.context), UpdateStore(dir), phone,
-        AppUpdater.Config(enabled, 1, "1.0") { now }, { it.run() }, { it() },
+        AppUpdater.Config(enabled, 1, "1.0") { now }, { it.run() }, { it() }, { events.add("later") },
     ) { println(it) }
 
     private fun sha(text: String) =
@@ -82,6 +83,10 @@ class UpdateTest {
             quiet.copy(playedAgoMs = 1000), quiet.copy(visible = true), quiet.copy(hiddenAgoMs = 1000),
             quiet.copy(car = true), quiet.copy(heldBack = true),
         ).forEach { assertNotNull("$it", UpdateRules.againstInstalling(it)) }
+        assertEquals(
+            listOf(UpdateRules.Against.PLAYED, UpdateRules.Against.SHOWN, UpdateRules.Against.CAR),
+            UpdateRules.Against.entries.filter { it.again },
+        )
         assertTrue(UpdateRules.mayDownload(asked = true, autoUpdate = false, metered = true))
         assertFalse(UpdateRules.mayDownload(asked = false, autoUpdate = true, metered = true))
         assertFalse(UpdateRules.mayDownload(asked = false, autoUpdate = false, metered = false))
@@ -116,6 +121,60 @@ class UpdateTest {
         // Asked for, it goes ahead.
         updater.install()
         assertEquals(1, phone.commits)
+    }
+
+    private val passing = listOf(quiet.copy(playedAgoMs = 1000), quiet.copy(hiddenAgoMs = 1000), quiet.copy(car = true))
+
+    private fun AppUpdater.tryQuietly() = installIfQuiet { events.add("done") }
+
+    @Test
+    fun aPassingReasonPlansAnotherTry() {
+        offer()
+        val updater = updater()
+        updater.check(AppUpdater.Why.OPENED)
+        for (situation in passing) {
+            // Before preparing, and again right before the commit.
+            for (whileWriting in listOf(false, true)) {
+                events.clear()
+                phone.situation = if (whileWriting) quiet else situation
+                phone.beforeCommit = { phone.situation = situation }
+                updater.tryQuietly()
+                assertEquals("$situation", listOf("done", "later"), events)
+            }
+        }
+        assertEquals(0, phone.commits)
+    }
+
+    @Test
+    fun otherReasonsPlanNothing() {
+        offer()
+        val updater = updater()
+        updater.check(AppUpdater.Why.OPENED)
+        fun nothingPlanned(of: AppUpdater = updater) {
+            events.clear()
+            of.tryQuietly()
+            assertEquals(listOf("done"), events)
+        }
+        for (situation in listOf(quiet.copy(allowed = false), quiet.copy(playing = true), quiet.copy(visible = true))) {
+            phone.situation = situation
+            nothingPlanned()
+            phone.situation = quiet
+            phone.beforeCommit = { phone.situation = situation }
+            nothingPlanned()
+            phone.beforeCommit = {}
+        }
+        phone.situation = quiet.copy(car = true)
+        app.prefs.autoUpdate = false
+        nothingPlanned()
+        app.prefs.autoUpdate = true
+        app.prefs.updateHoldUntil = now + 1
+        nothingPlanned()
+        app.prefs.updateHoldUntil = 0
+        app.prefs.updateAsk = true
+        nothingPlanned()
+        app.prefs.updateAsk = false
+        nothingPlanned(updater(enabled = false))
+        assertEquals(0, phone.commits)
     }
 
     @Test

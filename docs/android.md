@@ -112,7 +112,7 @@ The Fjolka server brings the app that fits to it: the published container image 
 
 - `GET /api/app/android` (signed in) answers `{versionCode, versionName, size, sha256}`, or 404 when the server has no app, such as one built by hand. `GET /api/app/android/apk` is the file.
 - The first installation: open Fjolka in the phone's browser. On Android a hint offers the app until it is closed; later it is under Settings, Apps, "Download".
-- Once a day and when it is opened, the app asks its server. A higher `versionCode` is downloaded (in the background only on a network without a data limit), checked against `sha256` and installed when nothing plays, the app is not on the screen and the phone is not connected to a car.
+- Once a day and when it is opened, the app asks its server. A higher `versionCode` is downloaded (in the background only on a network without a data limit), checked against `sha256` and installed when nothing plays, the app is not on the screen and the phone is not connected to a car. If music or the app on the screen stopped only a moment ago, or a car is connected, it tries again a few minutes later.
 - Android has to allow Fjolka once to install apps; Settings, Apps has the button. From Android 12 on an update then needs no question. Before that, or when Android insists, the question comes the next time the app is opened.
 - Android only accepts an update signed with the key of the installed app. A server can therefore withhold an update, but not slip in a foreign app.
 - `versionCode` is the number of commits, so it grows along `main` and its tags.

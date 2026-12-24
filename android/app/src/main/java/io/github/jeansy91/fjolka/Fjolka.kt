@@ -162,7 +162,7 @@ object Fjolka {
         val created = AppUpdater(
             Prefs(app), api(app), UpdateStore(File(app.cacheDir, "update")), SystemPhone(app, worker, post),
             AppUpdater.Config(updates, BuildConfig.VERSION_CODE.toLong(), BuildConfig.VERSION_NAME, System::currentTimeMillis),
-            worker, post,
+            worker, post, { UpdateJob.soon(app) },
         ) { Log.i(AppUpdater.TAG, it) }
         updater = created
         controller.onQuiet = { if (created.waiting()) UpdateJob.soon(app) }
