@@ -263,7 +263,7 @@
     align-self: start;
     position: sticky;
     top: calc(var(--fj-header-h) + 28px);
-    max-height: calc(100vh - var(--fj-header-h) - var(--fj-player-h) - 56px);
+    max-height: calc(100dvh - var(--fj-header-h) - var(--fj-player-h) - 56px);
     overflow: hidden;
   }
   .top {
@@ -353,7 +353,7 @@
     right: 16px;
     bottom: calc(var(--fj-player-h) + 12px);
     width: min(420px, calc(100vw - 32px));
-    max-height: min(640px, calc(100vh - var(--fj-player-h) - var(--fj-header-h) - 24px));
+    max-height: min(640px, calc(100dvh - var(--fj-player-h) - var(--fj-header-h) - 24px));
     z-index: 40;
     box-shadow: 0 24px 60px -20px rgb(0 0 0 / 0.4);
   }
@@ -370,7 +370,8 @@
       right: 0;
       bottom: calc(var(--fj-player-h) + var(--strip, 0px));
       width: auto;
-      max-height: 75vh;
+      /* dvh, not vh: vh ignores the phone browser's own bars, which cut off the top. */
+      max-height: min(75dvh, calc(100dvh - var(--fj-player-h) - var(--strip, 0px) - 12px));
       border-radius: 24px 24px 0 0;
       box-shadow: none;
       padding: 8px 10px 12px 16px;

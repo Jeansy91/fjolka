@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **The queue is no longer cut off on phones.** With the browser's address bar showing, the top of the queue with its title and buttons ended up outside the visible page.
+
 ## [0.4.0] - 2026-12-24
 
 This release brings Fjolka to more places: an Android app with downloads for offline listening and Android Auto (still a prototype), playback on Chromecast and AirPlay, and your browsers as devices that continue each other's music. Dislikes, a better shuffle, more distance between songs of one artist and a new discovery slider improve what you hear. For the library there are cover uploads, an import history, `artist.nfo` files, older albums of monitored artists and a search for old music in the downloads folder. Several bugs that could destroy or remove files during an import are fixed.
