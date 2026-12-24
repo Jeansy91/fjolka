@@ -96,6 +96,8 @@
   "andapp_guide_title": "Install the app",
   "andapp_g1_title": "Download and open",
   "andapp_g1_text": "Open this page on your Android phone, tap “Download” and open the file.",
+  "andapp_g1_started_title": "Open the file",
+  "andapp_g1_started_text": "The download is running. Open the file after it, for example from the notification.",
   "andapp_g2_title": "Allow the installation",
   "andapp_g2_text": "Android asks once whether your browser may install apps. Allow it and tap “Install”.",
   "andapp_g3_title": "Sign in",
@@ -119,5 +121,8 @@
   "andapp_failed": "The update failed.",
   "andapp_check": "Check for updates",
   "andapp_install": "Install now",
-  "andapp_install_hint": "Playback stops with it."
+  "andapp_install_hint": "Playback stops with it.",
+  "andapp_hint_title": "Fjolka as an app",
+  "andapp_hint_text": "Music goes on with the screen off, also in the car.",
+  "andapp_hint_close": "Close hint"
 }

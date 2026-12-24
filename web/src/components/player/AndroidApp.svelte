@@ -9,9 +9,9 @@
   import { player } from "../../lib/player.svelte";
   import { findNativeApp } from "../../lib/player/nativeBridge";
   import { prefs } from "../../lib/prefs.svelte";
-  import GuideWizard, { type Step } from "../ui/GuideWizard.svelte";
   import Icon from "../ui/Icon.svelte";
   import Switch from "../ui/Switch.svelte";
+  import AppInstallGuide from "./AppInstallGuide.svelte";
 
   const inApp = !!findNativeApp();
   // What a browser can download; null where the server has no app.
@@ -33,12 +33,6 @@
     if (view.state === "waiting") return version ? m.andapp_ready_auto({ version }) : m.andapp_ready_auto_any();
     return version ? m.andapp_ready({ version }) : m.andapp_ready_any();
   });
-
-  const steps = $derived<Step[]>([
-    { title: m.andapp_g1_title(), text: m.andapp_g1_text() },
-    { title: m.andapp_g2_title(), text: m.andapp_g2_text() },
-    { title: m.andapp_g3_title(), items: [m.andapp_g3_a({ address: location.origin }), m.andapp_g3_b(), m.andapp_g3_c()] },
-  ]);
 </script>
 
 {#if inApp && player.appInfo}
@@ -85,7 +79,7 @@
 {/if}
 
 {#if guide}
-  <GuideWizard title={m.andapp_guide_title()} {steps} onclose={() => (guide = false)} />
+  <AppInstallGuide onclose={() => (guide = false)} />
 {/if}
 
 <style>

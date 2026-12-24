@@ -4,6 +4,7 @@
   import { router } from "./lib/router.svelte";
   import { prefs } from "./lib/prefs.svelte";
   import Header from "./components/shell/Header.svelte";
+  import AppHint from "./components/player/AppHint.svelte";
   import PlayerBar from "./components/player/PlayerBar.svelte";
   import Toast from "./components/ui/Toast.svelte";
   import MixView from "./views/MixView.svelte";
@@ -61,6 +62,7 @@
   {:else}
   <Header />
   <main>
+    <AppHint hidden={route.name === "settings" && route.section === "apps"} />
     {#if route.name === "discover"}
       <Discover />
     {:else if route.name === "library"}
