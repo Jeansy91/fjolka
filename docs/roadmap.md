@@ -2,7 +2,7 @@
 
 Milestones in planned order. Each one ships as a set of small pull requests.
 
-Release v0.1.0 contains milestones 1 to 5. Release v0.2.0 contains milestone 6. Release v0.3.0 adds playlists (web app, sharing, import from Spotify, Deezer and YouTube Music), theme playlists and more discovery ahead of milestone 7.
+Release v0.1.0 contains milestones 1 to 5. Release v0.2.0 contains milestone 6. Release v0.3.0 adds playlists (web app, sharing, import from Spotify, Deezer and YouTube Music), theme playlists and more discovery ahead of milestone 7. Release v0.4.0 adds the Android app (prototype), casting, playback across devices and library upkeep.
 
 1. **Foundation** *(done)*: Go server, PostgreSQL migrations, incremental library
    scanner, browse and search API, streaming with range requests, web app shell

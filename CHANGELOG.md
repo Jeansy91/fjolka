@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
+This release brings Fjolka to more places: an Android app with downloads for offline listening and Android Auto (still a prototype), playback on Chromecast and AirPlay, and your browsers as devices that continue each other's music. Dislikes, a better shuffle, more distance between songs of one artist and a new discovery slider improve what you hear. For the library there are cover uploads, an import history, `artist.nfo` files, older albums of monitored artists and a search for old music in the downloads folder. Several bugs that could destroy or remove files during an import are fixed.
+
+### Upgrade notes
+
+- **Database migrations 0026 to 0040 run automatically on start** (0033 and 0039 don't exist). There is no automatic way back, so back up the database before upgrading (`docker compose exec postgres pg_dump -U fjolka fjolka > fjolka.sql`).
+- **Album folders now use the year of the first release.** Migration `0030` changes a stored file name template that equals the old default to the new one (own templates stay), and adds the new entries to a stored tag removal list. The next library check may propose renaming albums filed under the year of a reissue; nothing is renamed without your confirmation.
+- **Waiting imports are checked again.** Migration `0028` puts imports that wait for a decision back in line. If a release doesn't fit, Fjolka now downloads the next best one by itself, at most five per album.
+- **Your own copy of `compose.yaml` needs new lines** to use `FJOLKA_FANARTTV_KEY`, `FJOLKA_LYRICS_ONLINE`, `FJOLKA_TRANSCODE_CACHE_SIZE` and `FJOLKA_CAST_URL` from `.env`. The retouch service now uses the published image `ghcr.io/jeansy91/fjolka-retouch` instead of building it.
+- **Chromecasts found by the server** need a network where the container sees them (host networking), or a device entered by IP address; see [docs/casting.md](docs/casting.md#devices-found-by-the-server). Casting from the browser needs HTTPS.
+- **Administration is a separate page.** Library, cover check, cleanup, requests, downloads and people moved there from Settings; old links still work.
+- **Prototype of the Android app:** if you installed the first test APK (debug build), remove it before installing the app from your server, because the two are signed differently.
+- More goes out to the internet by default: the search outside the library also asks Deezer (`FJOLKA_DEEZER_SEARCH=false` switches it off), and the playlist search sends the search text to Deezer, YouTube Music and, with a connected account, Spotify (`FJOLKA_METADATA_ONLINE=false` switches online lookups off). With Chromecast switched on (Settings, Playback), browsers load Google's sender script from `www.gstatic.com`.
+
 ### Added
 
 - **A song cache in the Android app.** Set how much storage it may use (Library, Downloads, Cache; 2 GB unless changed, or off), and the app keeps played songs, the next songs of the queue and, over Wi-Fi, songs from recently played playlists, mixes and albums there. It removes what wasn't heard for the longest time by itself and never touches your downloads. See [docs/android.md](docs/android.md#the-cache).
@@ -63,7 +78,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Administration has its own page.** Library, cover check, cleanup, requests, downloads and people moved from Settings to "Administration", a separate entry for admins in the profile menu; Settings holds only your own settings. Old links such as `/settings/downloads` lead to the new address.
 - The retouch service uses Python 3.14, and `compose.yaml` pulls the published image (`FJOLKA_RETOUCH_TAG`, default `latest`) instead of building it.
 - CI builds and tests the retouch image on every pull request and scans it with Trivy.
-- **Upgrade note:** database migration `0030` changes a stored file name template that equals the old default to the new one (own templates stay), and adds the new entries to a stored tag removal list. The next library check may propose renaming albums filed under the year of a reissue.
 - Text tags holding technical values (`BITDEPTH`, `SAMPLERATE`, `SAMPLINGRATE`, `BITRATE`, `CHANNELS`, `CODEC` and their spellings) are removed by default; the true values are read from the audio stream.
 - **The app uses the full window width.** Pages are no longer capped at 1600 px, and the cover rows on Discover and in search show as many tiles as fit. The mix and theme rows have previous and next buttons, and on Discover the range card is compact and leaves room for the three finds beside it.
 - **Own scrollbars.** Slim bars in the theme colours replace the native ones with a mouse; phones keep their overlay bars.
@@ -254,7 +268,8 @@ First public release. Fjolka is a self-hosted music server for your own library 
 - A warning is logged at startup while no account exists, because the first visitor can create the admin account.
 - `compose.yaml` requires `POSTGRES_PASSWORD` and runs Fjolka with `no-new-privileges` and no capabilities. **If you used the repository's compose file before without setting a password, put `POSTGRES_PASSWORD=fjolka` in your `.env`**, since the database was created with that default.
 
-[Unreleased]: https://github.com/Jeansy91/fjolka/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Jeansy91/fjolka/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Jeansy91/fjolka/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Jeansy91/fjolka/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Jeansy91/fjolka/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Jeansy91/fjolka/releases/tag/v0.1.0
