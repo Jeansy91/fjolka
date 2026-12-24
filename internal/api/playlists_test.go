@@ -396,6 +396,71 @@ func TestPlaylistSuggestions(t *testing.T) {
 	}
 }
 
+func TestPlaylistsSearch(t *testing.T) {
+	srv, pool := setup(t)
+	base := srv.URL + "/api/playlists"
+	if res := send(t, newClient(t), "GET", base+"/search?q=x", nil); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("anonymous: %d", res.StatusCode)
+	}
+	loginAdmin(t, srv)
+	ids := trackIDsOf(t, pool, 2)
+	mk := func(name string, public bool) {
+		var p playlists.Playlist
+		decodeBody(t, send(t, client, "POST", base, map[string]any{"name": name, "trackIds": ids}), &p)
+		if public {
+			send(t, client, "PATCH", fmt.Sprintf("%s/%d", base, p.ID), map[string]any{"public": true})
+		}
+	}
+	mk("Weihnachten geheim", false)
+	mk("Fröhliche Weihnachten", true)
+
+	send(t, client, "POST", srv.URL+"/api/users", map[string]string{"username": "anna", "password": "anna-password"})
+	main := client
+	client = newClient(t)
+	defer func() { client = main }()
+	send(t, client, "POST", srv.URL+"/api/auth/login", map[string]string{"username": "anna", "password": "anna-password"})
+	mk("Weihnachten bei Anna", false)
+	mk("Sommer", false)
+
+	var l struct {
+		playlistItems
+		Total int `json:"total"`
+	}
+	search := func(query string) string {
+		t.Helper()
+		getJSON(t, base+"/search?"+query, &l)
+		names := make([]string, len(l.Items))
+		for i, p := range l.Items {
+			names[i] = p.Name
+		}
+		return strings.Join(names, ",")
+	}
+	// Own first; the private playlist of the other person never shows up.
+	if got := search("q=weihnacht"); got != "Weihnachten bei Anna,Fröhliche Weihnachten" || l.Total != 2 {
+		t.Errorf("%q %d", got, l.Total)
+	}
+	if p := l.Items[1]; p.Own || p.Owner != "jens" || p.SongCount != 2 {
+		t.Errorf("shared hit %+v", p)
+	}
+	// Every word, without accents.
+	if got := search("q=WEIHNACHT+frohlich"); got != "Fröhliche Weihnachten" || l.Total != 1 {
+		t.Errorf("%q %d", got, l.Total)
+	}
+	if got := search("q=weihnacht&limit=1"); got != "Weihnachten bei Anna" || l.Total != 2 {
+		t.Errorf("limit: %q %d", got, l.Total)
+	}
+	for _, q := range []string{"q=geheim", "q=", "q=%20", "q=%25"} {
+		if got := search(q); got != "" || l.Total != 0 || l.Items == nil {
+			t.Errorf("%s: %q %d", q, got, l.Total)
+		}
+	}
+	for _, q := range []string{"q=a&limit=0", "q=a&limit=x", "q=" + strings.Repeat("a", 201)} {
+		if res := get(t, base+"/search?"+q, nil); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d", q, res.StatusCode)
+		}
+	}
+}
+
 func TestPlaylistDuplicates(t *testing.T) {
 	srv, pool := setup(t)
 	loginAdmin(t, srv)
@@ -461,67 +526,113 @@ func TestPlaylistDuplicates(t *testing.T) {
 	}
 }
 
-func TestPlaylistsSearch(t *testing.T) {
+func TestFindPlaylistDuplicates(t *testing.T) {
 	srv, pool := setup(t)
-	base := srv.URL + "/api/playlists"
-	if res := send(t, newClient(t), "GET", base+"/search?q=x", nil); res.StatusCode != http.StatusUnauthorized {
-		t.Errorf("anonymous: %d", res.StatusCode)
-	}
 	loginAdmin(t, srv)
-	ids := trackIDsOf(t, pool, 2)
-	mk := func(name string, public bool) {
-		var p playlists.Playlist
-		decodeBody(t, send(t, client, "POST", base, map[string]any{"name": name, "trackIds": ids}), &p)
-		if public {
-			send(t, client, "PATCH", fmt.Sprintf("%s/%d", base, p.ID), map[string]any{"public": true})
+	ids := trackIDsOf(t, pool, 4)
+	listedID, otherAlbum, single, clean := ids[0], ids[1], ids[2], ids[3]
+	// Make two songs the same one as the first, on other albums.
+	for _, id := range []int64{otherAlbum, clean} {
+		if _, err := pool.Exec(context.Background(), `
+			UPDATE tracks SET title = o.title, artist_id = o.artist_id, duration_ms = o.duration_ms
+			  FROM tracks o WHERE o.id = $1 AND tracks.id = $2`, listedID, id); err != nil {
+			t.Fatal(err)
 		}
 	}
-	mk("Weihnachten geheim", false)
-	mk("Fröhliche Weihnachten", true)
+	if _, err := pool.Exec(context.Background(), `
+		UPDATE albums SET title = title || ' (Clean Version)' WHERE id = (SELECT album_id FROM tracks WHERE id = $1)`, clean); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(name string, songs ...int64) string {
+		var p playlists.Playlist
+		decodeBody(t, send(t, client, "POST", srv.URL+"/api/playlists", map[string]any{"name": name, "trackIds": songs}), &p)
+		return fmt.Sprintf("%s/api/playlists/%d", srv.URL, p.ID)
+	}
+	type groups struct {
+		Items []playlists.DuplicateGroup `json:"items"`
+	}
+	find := func(url string) []string {
+		t.Helper()
+		var g groups
+		getJSON(t, url+"/duplicates", &g)
+		if g.Items == nil {
+			t.Fatal("items is null")
+		}
+		out := []string{}
+		for _, it := range g.Items {
+			s := fmt.Sprintf("keep %d:", it.Keep)
+			for _, e := range it.Entries {
+				s += fmt.Sprintf(" %d=%d", e.Position, e.Track.ID)
+			}
+			out = append(out, s)
+		}
+		return out
+	}
 
+	if got := find(mk("Empty")); len(got) != 0 {
+		t.Errorf("empty: %v", got)
+	}
+	// The clean edition comes first but is not the one to keep.
+	one := mk("Mix", clean, single, listedID, otherAlbum, single)
+	want := []string{
+		fmt.Sprintf("keep 2: 0=%d 2=%d 3=%d", clean, listedID, otherAlbum),
+		fmt.Sprintf("keep 1: 1=%d 4=%d", single, single),
+	}
+	if got := find(one); !slices.Equal(got, want) {
+		t.Fatalf("found %v, want %v", got, want)
+	}
+
+	remove := func(url string, entries ...playlists.Entry) int {
+		return send(t, client, "POST", url+"/tracks/remove", map[string]any{"entries": entries}).StatusCode
+	}
+	before := []int64{clean, single, listedID, otherAlbum, single}
+	for _, c := range []struct {
+		entries []playlists.Entry
+		want    int
+	}{
+		{nil, http.StatusBadRequest},
+		{[]playlists.Entry{{Position: -1, TrackID: clean}}, http.StatusBadRequest},
+		{[]playlists.Entry{{Position: 0, TrackID: clean}, {Position: 0, TrackID: clean}}, http.StatusBadRequest},
+		{[]playlists.Entry{{Position: 0, TrackID: clean}, {Position: 4, TrackID: listedID}}, http.StatusConflict},
+		{[]playlists.Entry{{Position: 0, TrackID: clean}, {Position: 5, TrackID: single}}, http.StatusConflict},
+	} {
+		if got := remove(one, c.entries...); got != c.want {
+			t.Errorf("remove %v: %d, want %d", c.entries, got, c.want)
+		}
+		if l := listed(t, one); !slices.Equal(l, before) {
+			t.Fatalf("remove %v changed the playlist: %v", c.entries, l)
+		}
+	}
+
+	res := send(t, client, "POST", one+"/tracks/remove", map[string]any{"entries": []playlists.Entry{
+		{Position: 4, TrackID: single}, {Position: 0, TrackID: clean}, {Position: 3, TrackID: otherAlbum},
+	}})
+	var p playlists.Playlist
+	decodeBody(t, res, &p)
+	if res.StatusCode != http.StatusOK || p.SongCount != 2 {
+		t.Fatalf("remove: %d %+v", res.StatusCode, p)
+	}
+	if l := listed(t, one); !slices.Equal(l, []int64{single, listedID}) {
+		t.Errorf("playlist %v", l)
+	}
+	if got := find(one); len(got) != 0 {
+		t.Errorf("after: %v", got)
+	}
+
+	// Only the owner may look or remove.
+	private, public := mk("Private", single, single), mk("Shared", single, single)
+	send(t, client, "PATCH", public, map[string]any{"public": true})
 	send(t, client, "POST", srv.URL+"/api/users", map[string]string{"username": "anna", "password": "anna-password"})
 	main := client
 	client = newClient(t)
 	defer func() { client = main }()
 	send(t, client, "POST", srv.URL+"/api/auth/login", map[string]string{"username": "anna", "password": "anna-password"})
-	mk("Weihnachten bei Anna", false)
-	mk("Sommer", false)
-
-	var l struct {
-		playlistItems
-		Total int `json:"total"`
-	}
-	search := func(query string) string {
-		t.Helper()
-		getJSON(t, base+"/search?"+query, &l)
-		names := make([]string, len(l.Items))
-		for i, p := range l.Items {
-			names[i] = p.Name
+	for url, status := range map[string]int{private: http.StatusNotFound, public: http.StatusForbidden} {
+		if res := get(t, url+"/duplicates", nil); res.StatusCode != status {
+			t.Errorf("find %s: %d, want %d", url, res.StatusCode, status)
 		}
-		return strings.Join(names, ",")
-	}
-	// Own first; the private playlist of the other person never shows up.
-	if got := search("q=weihnacht"); got != "Weihnachten bei Anna,Fröhliche Weihnachten" || l.Total != 2 {
-		t.Errorf("%q %d", got, l.Total)
-	}
-	if p := l.Items[1]; p.Own || p.Owner != "jens" || p.SongCount != 2 {
-		t.Errorf("shared hit %+v", p)
-	}
-	// Every word, without accents.
-	if got := search("q=WEIHNACHT+frohlich"); got != "Fröhliche Weihnachten" || l.Total != 1 {
-		t.Errorf("%q %d", got, l.Total)
-	}
-	if got := search("q=weihnacht&limit=1"); got != "Weihnachten bei Anna" || l.Total != 2 {
-		t.Errorf("limit: %q %d", got, l.Total)
-	}
-	for _, q := range []string{"q=geheim", "q=", "q=%20", "q=%25"} {
-		if got := search(q); got != "" || l.Total != 0 || l.Items == nil {
-			t.Errorf("%s: %q %d", q, got, l.Total)
-		}
-	}
-	for _, q := range []string{"q=a&limit=0", "q=a&limit=x", "q=" + strings.Repeat("a", 201)} {
-		if res := get(t, base+"/search?"+q, nil); res.StatusCode != http.StatusBadRequest {
-			t.Errorf("%s: %d", q, res.StatusCode)
+		if got := remove(url, playlists.Entry{Position: 0, TrackID: single}); got != status {
+			t.Errorf("remove %s: %d, want %d", url, got, status)
 		}
 	}
 }

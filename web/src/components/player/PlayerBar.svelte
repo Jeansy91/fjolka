@@ -7,6 +7,8 @@
   import Icon from "../ui/Icon.svelte";
   import DislikeButton from "../library/DislikeButton.svelte";
   import LikeButton from "../library/LikeButton.svelte";
+  import LosslessTag from "../library/LosslessTag.svelte";
+  import { prefs } from "../../lib/prefs.svelte";
   import RadioChip from "./RadioChip.svelte";
   import SuggestionChip from "../library/SuggestionChip.svelte";
   import UpNext from "./UpNext.svelte";
@@ -78,6 +80,8 @@
         <a class="title" href={`/albums/${track.album.id}`}>{track.title}</a>
         <span class="by">
           <a class="artist" href={`/artists/${track.artist.id}`}>{track.artist.name}</a>
+          <!-- Only while the file itself is what sounds, not a transcode of it. -->
+          {#if prefs.tagged(track) && player.streamsOriginal}<LosslessTag />{/if}
           {#if player.suggestionAt(player.index)}<SuggestionChip />{/if}
         </span>
       </div>
@@ -293,6 +297,13 @@
     align-items: center;
     gap: 12px;
     min-width: 0;
+    container-type: inline-size;
+  }
+  /* No room for the lossless tag beside the artist. */
+  @container (max-width: 263px) {
+    .by :global(.lossless) {
+      display: none;
+    }
   }
   .rate {
     display: flex;
@@ -533,6 +544,7 @@
   /* Small desktop windows: the seek slider gets its own row below the buttons. */
   @media (min-width: 901px) and (max-width: 1500px) {
     footer {
+      /* Wide enough for an artist and the lossless tag beside cover, heart and thumb. */
       grid-template-columns: minmax(0, 320px) minmax(0, 1fr) auto;
       gap: 12px;
       padding: 0 16px;

@@ -1,8 +1,21 @@
 // This device's own <audio> element: the stream it plays, where a transcode
-// begins, seeking in it, the device's volume and AirPlay.
+// begins, seeking in it, the next songs fetched ahead, the device's volume and
+// AirPlay.
 import type { Track } from "../api";
 import { streaming } from "../stream.svelte";
 import type { DeviceOutput, SoundEvents } from "./output";
+import { Preloader } from "./preloader";
+
+// So many songs after the current one are fetched ahead.
+const PRELOAD_SONGS = 3;
+// This much of the song that plays must be there for the next ones to be fetched.
+// What is on its way when the download is held still arrives and slows the
+// current song down, so there has to be some reserve.
+const AHEAD_SECONDS = 15;
+// So long a song has to play first where the browser only says it has enough.
+const PLAYED_SECONDS = 5;
+// HTMLMediaElement.NETWORK_IDLE.
+const HAVE_ALL_IT_WANTS = 1;
 
 export interface LocalEvents extends SoundEvents {
   /** While casting the local element is silent and its events don't count. */
@@ -14,6 +27,8 @@ export interface LocalEvents extends SoundEvents {
   generation(): number;
   /** The browser didn't start the song; `name` is the error's. */
   refused(name: string | undefined): void;
+  /** Up to `count` songs that come after the current one. */
+  upcoming(count: number): Track[];
 }
 
 export class LocalOutput implements DeviceOutput {
@@ -30,6 +45,11 @@ export class LocalOutput implements DeviceOutput {
   // there restarts the stream at the new position.
   private offset = 0;
   private transcoded = false;
+  private preloader = new Preloader();
+  // The song's length by the library, and what played of the current source.
+  private length = 0;
+  private played = 0;
+  private lastTime = 0;
   private events: LocalEvents;
 
   constructor(events: LocalEvents) {
@@ -60,6 +80,10 @@ export class LocalOutput implements DeviceOutput {
     this.audio.addEventListener("timeupdate", () => {
       if (events.muted() || !this.audio.getAttribute("src")) return;
       events.heard(this.offset + this.audio.currentTime, (delta) => delta < 2);
+      const delta = this.audio.currentTime - this.lastTime;
+      if (delta > 0 && delta < 2) this.played += delta;
+      this.lastTime = this.audio.currentTime;
+      this.preload();
     });
     this.audio.addEventListener("seeking", () => !events.muted() && events.jumped(this.offset + this.audio.currentTime));
     this.audio.addEventListener("durationchange", () => {
@@ -68,6 +92,11 @@ export class LocalOutput implements DeviceOutput {
     });
     this.audio.addEventListener("error", () => {
       if (events.muted() || !this.audio.getAttribute("src")) return;
+      // A broken copy: the song is streamed normally before it counts as failing.
+      if (this.preloader.playing) {
+        this.preloader.dropCurrent();
+        return this.restartHere();
+      }
       events.failed(this.transcoded);
     });
     this.audio.addEventListener("ended", () => events.ended());
@@ -77,18 +106,57 @@ export class LocalOutput implements DeviceOutput {
     });
     this.audio.addEventListener("webkitcurrentplaybacktargetiswirelesschanged", () => {
       this.airplayActive = !!(this.audio as HTMLAudioElement & { webkitCurrentPlaybackTargetIsWireless?: boolean }).webkitCurrentPlaybackTargetIsWireless;
+      if (!this.airplayActive) return;
+      // AirPlay receivers can't load blob: URLs.
+      if (this.preloader.playing) this.restartHere();
+      else this.preloader.clear();
     });
+  }
+
+  private restartHere() {
+    this.events.restart(this.offset + this.audio.currentTime, !this.audio.paused);
+  }
+
+  // Fetch the next songs while this one plays.
+  private preload() {
+    const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+    if (this.audio.paused || this.airplayActive || saveData) return;
+    const urls = this.events.upcoming(PRELOAD_SONGS).map((track) => streaming.source(track).url);
+    this.preloader.want(urls, () => this.calm());
+  }
+
+  // Whether the song that plays can spare the bandwidth.
+  private calm(): boolean {
+    const audio = this.audio;
+    if (audio.paused || this.preloader.playing) return true;
+    if (audio.readyState < 3) return false;
+    const t = audio.currentTime;
+    const r = audio.buffered;
+    const end = !this.transcoded && Number.isFinite(audio.duration) ? audio.duration : this.length - this.offset;
+    for (let i = 0; i < r.length; i++) {
+      if (t >= r.start(i) && t <= r.end(i) && (r.end(i) >= t + AHEAD_SECONDS || r.end(i) >= end - 0.5)) return true;
+    }
+    // A live transcode is only buffered a little ahead: the browser being idle tells that it has what it wants.
+    return audio.networkState === HAVE_ALL_IT_WANTS && this.played >= PLAYED_SECONDS;
   }
 
   load(track: Track, start: number, play: boolean, force: boolean) {
     const src = streaming.source(track, start, force);
+    // A copy is the whole song, asked for without a start.
+    const copy = this.preloader.take(this.airplayActive ? null : streaming.source(track, 0, force).url);
     this.transcoded = src.transcoded;
-    // Originals are seekable, so they always start at 0 and seek locally.
-    this.offset = src.transcoded ? Math.max(0, Math.round(start * 10) / 10) : 0;
+    this.events.source(src.transcoded);
+    // Originals and copies are seekable, so they always start at 0 and seek locally.
+    const seekLocally = !!copy || !src.transcoded;
+    this.offset = seekLocally ? 0 : Math.max(0, Math.round(start * 10) / 10);
+    this.length = track.durationMs / 1000;
+    this.played = 0;
+    this.lastTime = seekLocally ? start : 0;
     this.events.jumped(start);
-    this.audio.src = src.url;
+    this.audio.src = copy ?? src.url;
+    this.preloader.release();
     // Before the metadata is there this becomes the position playback starts at.
-    if (!src.transcoded && start > 0) this.audio.currentTime = start;
+    if (seekLocally && start > 0) this.audio.currentTime = start;
     if (play) this.play();
     else this.events.idle();
   }
@@ -109,7 +177,7 @@ export class LocalOutput implements DeviceOutput {
 
   seek(seconds: number) {
     const local = seconds - this.offset;
-    if (this.transcoded && (local < 0 || !this.isSeekable(local))) {
+    if (this.transcoded && !this.preloader.playing && (local < 0 || !this.isSeekable(local))) {
       this.events.restart(seconds, !this.audio.paused);
       return;
     }
@@ -143,12 +211,14 @@ export class LocalOutput implements DeviceOutput {
     this.audio.pause();
     this.audio.removeAttribute("src");
     this.audio.load();
+    this.preloader.clear();
   }
 
   /** Forget the source's offset, when the player is emptied. */
   reset() {
     this.offset = 0;
     this.transcoded = false;
+    this.preloader.clear();
   }
 
   /** Call inside a click whose song only starts after a request: Safari then lets the element play. */

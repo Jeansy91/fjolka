@@ -43,6 +43,8 @@ export interface Album {
   /** MusicBrainz release ID and release group ID. */
   mbid: string | null;
   releaseGroupMbid: string | null;
+  /** True when every track is lossless. */
+  lossless: boolean;
 }
 
 export interface Track {
@@ -60,6 +62,8 @@ export interface Track {
   liked: boolean;
   /** Rated down: left out of mixes and radios. Never together with `liked`. */
   disliked: boolean;
+  /** True when the file is stored in a lossless format. */
+  lossless: boolean;
 }
 
 export interface LyricsLine {

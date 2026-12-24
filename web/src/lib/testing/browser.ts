@@ -32,6 +32,10 @@ export class FakeAudio extends EventTarget {
   error: { code: number } | null = null;
   currentTime = 0;
   duration = NaN;
+  /** 0 with a new source; 3 and up once it can play on. */
+  readyState = 0;
+  /** 2 while it loads, 1 once it has buffered all it wants. */
+  networkState = 2;
   /** Ranges of a live transcode that have arrived, as [start, end]. */
   buffered_: [number, number][] = [];
   /** Name of the error play() rejects with, e.g. "NotAllowedError". */
@@ -64,6 +68,9 @@ export class FakeAudio extends EventTarget {
     this.setAttribute("src", url);
     this.reset();
   }
+  get buffered() {
+    return this.seekable;
+  }
   get seekable() {
     const ranges = this.buffered_;
     return { length: ranges.length, start: (i: number) => ranges[i][0], end: (i: number) => ranges[i][1] };
@@ -78,6 +85,8 @@ export class FakeAudio extends EventTarget {
     this.error = null;
     this.currentTime = 0;
     this.duration = NaN;
+    this.readyState = 0;
+    this.networkState = 2;
     this.buffered_ = [];
   }
   play(): Promise<void> {

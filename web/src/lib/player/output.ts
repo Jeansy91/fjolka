@@ -55,6 +55,8 @@ export interface SoundEvents {
   playing(): void;
   /** Playback moved on to `position`; `counts` says whether that much was listened to. */
   heard(position: number, counts: (delta: number) => boolean): void;
+  /** A source was loaded or taken over; `transcoded` says it is not the original file. */
+  source(transcoded: boolean): void;
   /** A jump to `position`: nothing was listened to. */
   jumped(position: number): void;
   /** Nothing plays after a load that wasn't meant to start. */

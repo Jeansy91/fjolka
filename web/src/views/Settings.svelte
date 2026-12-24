@@ -15,6 +15,7 @@
   import CarSettings from "../components/player/CarSettings.svelte";
   import SpotifySettings from "../components/playlists/SpotifySettings.svelte";
   import SectionShell from "../components/ui/SectionShell.svelte";
+  import Switch from "../components/ui/Switch.svelte";
   import UserAvatar from "../components/shell/UserAvatar.svelte";
   import AvatarDialog from "../components/shell/AvatarDialog.svelte";
 
@@ -247,6 +248,13 @@
               <button type="button" class="choice" aria-pressed={prefs.locale === "en"} onclick={() => prefs.setLocale("en")}>English</button>
             </div>
           </fieldset>
+          <div class="setting">
+            <div class="text">
+              <strong id="lossless-tags">{m.lossless_tags_label()}</strong>
+              <small class="muted">{m.lossless_tags_hint()}</small>
+            </div>
+            <Switch checked={prefs.losslessTags} labelledby="lossless-tags" onchange={(on) => prefs.setLosslessTags(on)} />
+          </div>
         </section>
       {:else if active === "playback"}
         <section class="card">
@@ -445,6 +453,18 @@
     display: flex;
     align-items: center;
     gap: 18px;
+  }
+  .setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
   }
   .swatch {
     width: 18px;

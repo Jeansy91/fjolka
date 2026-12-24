@@ -7,6 +7,8 @@ export interface Request {
   path: string;
   query: URLSearchParams;
   body: any;
+  signal?: AbortSignal;
+  priority?: string;
 }
 
 /** A song; ids are also used for the artist and album unless given. */
@@ -25,6 +27,7 @@ export function track(id: number, over: Partial<Track> = {}): Track {
     coverRev: 1,
     liked: false,
     disliked: false,
+    lossless: false,
     ...over,
   };
 }
@@ -41,6 +44,18 @@ export class Failure {
     this.status = status;
     this.code = code;
   }
+}
+
+/** A stream whose bytes the test sends when it likes. */
+export function slowStream(headers: Record<string, string> = {}) {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) }, { highWaterMark: 0 });
+  return {
+    response: new Response(body, { headers: { "Content-Type": "audio/mpeg", ...headers } }),
+    send: (bytes = 1000) => controller.enqueue(new Uint8Array(bytes)),
+    end: () => controller.close(),
+    break: () => controller.error(new TypeError("network error")),
+  };
 }
 
 const refuse = ({ status, code }: Failure) => new Response(JSON.stringify({ error: "failed", code }), { status });
@@ -103,6 +118,9 @@ export class FakeServer {
     const override = this.overrides.get(route);
     if (override) return override(r);
     if (/^(PUT|DELETE) \/api\/(likes|dislikes)\/\d+$/.test(route)) return undefined;
+    if (r.method === "GET" && /^\/api\/tracks\/\d+\/stream$/.test(r.path)) {
+      return new Response(new Uint8Array(1000), { headers: { "Content-Type": r.query.has("format") ? "audio/mpeg" : "audio/flac" } });
+    }
     switch (route) {
       case "GET /api/plays":
         return { items: this.history };
@@ -181,6 +199,8 @@ export class FakeServer {
       path: url.pathname,
       query: url.searchParams,
       body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+      signal: init.signal ?? undefined,
+      priority: init.priority,
     };
     this.requests.push(request);
     let result: unknown;
@@ -191,6 +211,7 @@ export class FakeServer {
       throw e;
     }
     if (result instanceof Failure) return refuse(result);
+    if (result instanceof Response) return result;
     if (result === undefined) return new Response(null, { status: 204 });
     return new Response(JSON.stringify(result), { status: 200 });
   };
