@@ -11,10 +11,12 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.media3.exoplayer.ExoPlayer
+import io.github.jeansy91.fjolka.bridge.PageMessage
 import io.github.jeansy91.fjolka.cache.Caching
 import io.github.jeansy91.fjolka.cache.Prefetcher
 import io.github.jeansy91.fjolka.cache.SongCache
 import io.github.jeansy91.fjolka.covers.CoverCache
+import io.github.jeansy91.fjolka.covers.PageImages
 import io.github.jeansy91.fjolka.data.Prefs
 import io.github.jeansy91.fjolka.downloads.AudioCheck
 import io.github.jeansy91.fjolka.downloads.Collections
@@ -97,6 +99,8 @@ object Fjolka {
     private var status: StatusStore? = null
     private var shell: WebShell? = null
     private var offlineServer: OfflineServer? = null
+    private var pageImages: PageImages? = null
+    private var imageWorker: ExecutorService? = null
     private var downloads: Downloads? = null
     private var updater: AppUpdater? = null
     private var http: ServerHttp? = null
@@ -161,13 +165,25 @@ object Fjolka {
     }
 
     @Synchronized
+    fun pageImages(context: Context): PageImages = pageImages ?: run {
+        val app = context.applicationContext
+        val prefs = Prefs(app)
+        val reach = reach(app)
+        val worker = Executors.newSingleThreadExecutor().also { imageWorker = it }
+        PageImages(File(app.cacheDir, "pageimages"), http(app), { prefs.origin }, { reach.offline }, worker)
+            .also { pageImages = it }
+    }
+
+    @Synchronized
     fun offlineServer(context: Context): OfflineServer = offlineServer ?: run {
         val app = context.applicationContext
         val prefs = Prefs(app)
         val downloads = store(app)
         val covers = CoverCache(File(app.cacheDir, "covers"), http(app), permanent = downloads::cover) { prefs.origin }
         val outbox = ReportOutbox(File(app.filesDir, "reports.json"), prefs, api(app))
-        OfflineServer(downloads, status(app), outbox::pending, covers::cached, shell(app)::csp)
+        val images = pageImages(app)
+        val cover = { album: Long, rev: Long -> covers.cached(album, rev) ?: images.stored(album, rev) }
+        OfflineServer(downloads, status(app), outbox::pending, cover, shell(app)::csp)
             .also { offlineServer = it }
     }
 
@@ -233,6 +249,8 @@ object Fjolka {
         controller.onPage = { message, sink ->
             created.onPage(message, sink)
             page.onPage(message, sink)
+            // Signed out.
+            if (message is PageMessage.Stop && message.forget) pageImages(app).clear()
         }
         controller.onDetached = { sink ->
             created.detach(sink)
@@ -240,6 +258,7 @@ object Fjolka {
         }
         controller.onReset = {
             status(app).delete()
+            pageImages(app).clear()
             prefs.offlineMode = false
             page.forget()
             created.signedOut()
@@ -392,6 +411,9 @@ object Fjolka {
         reachWorker = null
         reach = null
         offlineServer = null
+        imageWorker?.shutdownNow()
+        imageWorker = null
+        pageImages = null
         shell = null
         status = null
         store?.close()

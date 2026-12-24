@@ -86,6 +86,7 @@ test("the next song is fetched completely while the current one plays, and start
   await buffered(page);
   assert.equal(stream(page, 2).length, 1);
   assert.equal(stream(page, 2)[0].priority, "low");
+  assert.equal(stream(page, 2)[0].cache, "no-store");
   assert.equal(page.audio.src, "/api/tracks/1/stream");
   page.audio.finish();
   await page.settle();

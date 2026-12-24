@@ -241,7 +241,7 @@ func TestAcquisitionSearchAndDiscography(t *testing.T) {
 	// Covers come through the server; none is a 404.
 	res2 := send(t, anna, "GET", srv.URL+"/api/acquisition/cover/"+acqOKC+"?size=250", nil)
 	if b, _ := io.ReadAll(res2.Body); res2.StatusCode != 200 || res2.Header.Get("Content-Type") != "image/png" || !strings.HasPrefix(string(b), "\x89PNG") ||
-		!strings.Contains(res2.Header.Get("Cache-Control"), "max-age") {
+		res2.Header.Get("Cache-Control") != "private, max-age=86400, stale-while-revalidate=2592000" {
 		t.Errorf("cover: %d %s %q", res2.StatusCode, res2.Header.Get("Content-Type"), b)
 	}
 	if res := send(t, anna, "GET", srv.URL+"/api/acquisition/cover/"+acqKidA, nil); res.StatusCode != 404 {

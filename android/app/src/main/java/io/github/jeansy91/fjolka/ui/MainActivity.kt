@@ -43,6 +43,7 @@ import io.github.jeansy91.fjolka.Fjolka
 import io.github.jeansy91.fjolka.R
 import io.github.jeansy91.fjolka.bridge.PageMessage
 import io.github.jeansy91.fjolka.bridge.WebBridge
+import io.github.jeansy91.fjolka.covers.PageImages
 import io.github.jeansy91.fjolka.data.Prefs
 import io.github.jeansy91.fjolka.net.ServerAddress
 import io.github.jeansy91.fjolka.offline.OfflineWeb
@@ -63,6 +64,7 @@ class MainActivity : ComponentActivity() {
     private var origin = ""
     private var failed = false
     private lateinit var offlineWeb: OfflineWeb
+    private lateinit var images: PageImages
     private lateinit var reach: Reach
     /** The page on screen came from the phone's copy, not from the server. */
     @Volatile
@@ -105,6 +107,7 @@ class MainActivity : ComponentActivity() {
         Fjolka.controller(this)
         reach = Fjolka.reach(this)
         offlineWeb = Fjolka.offlineWeb(this)
+        images = Fjolka.pageImages(this)
         reach.listen(reachChanged)
         Fjolka.updater(this).onChanged = ::sendApp
         // Binding the service lets Media3 bring it to the foreground once something plays.
@@ -253,13 +256,16 @@ class MainActivity : ComponentActivity() {
             return true
         }
 
-        // A background thread. Online nothing is touched.
+        // A background thread. Online only images come from the app, see PageImages.
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val answer = offlineWeb.intercept(request.method, request.url.toString())
             if (request.isForMainFrame && ServerAddress.sameOrigin(request.url.toString(), origin)) {
                 fromShell = answer != null
             }
-            if (answer == null) return null
+            if (answer == null) {
+                if (request.isForMainFrame) return null
+                return images.intercept(request.method, request.url.toString(), request.requestHeaders)
+            }
             val type = answer.type.substringBefore(';')
             val charset = if (answer.type.contains("charset=")) answer.type.substringAfter("charset=") else null
             return WebResourceResponse(

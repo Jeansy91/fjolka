@@ -304,11 +304,15 @@ class CacheTest {
     fun onAMeteredNetworkOnlyIfWanted() {
         still()
         metered = true
+        // So long that the player stops in it: once a song is loaded whole, it goes on to the next one itself.
+        app.handler = { request ->
+            if (request.url.encodedPath != "/api/tracks/1/stream") null
+            else MockResponse.Builder().addHeader("Content-Type", "audio/wav").body(Buffer().write(Harness.wav(seconds = 200))).build()
+        }
         app.hello()
-        // The fourth song is beyond what the player itself reaches for.
         app.queue(listOf(1, 2, 3, 4), play = true)
         repeat(20) { app.idle(); Thread.sleep(10) }
-        assertFalse(cache.has(key(4)))
+        assertEquals(listOf(1L), songs().distinct())
         app.say(JSONObject().put("type", "cache").put("mobile", true))
         app.await("the queue") { cache.has(key(4)) }
     }
