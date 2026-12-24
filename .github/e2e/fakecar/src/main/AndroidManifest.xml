@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <queries><package android:name="io.github.jeansy91.fjolka" /></queries>
+  <application android:label="FakeCar">
+    <provider android:name=".Connection" android:authorities="androidx.car.app.connection" android:exported="true" />
+    <activity android:name=".Screen" android:exported="true" android:launchMode="singleTop" />
+    <receiver android:name=".Cmd" android:exported="true" />
+  </application>
+</manifest>
