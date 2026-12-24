@@ -24,6 +24,9 @@ interface Jobs {
     fun download(tapped: Boolean)
     fun daily()
     fun cancel()
+    /** Plans filling the song cache from the lists listened to: now and once a day. */
+    fun lists()
+    fun cancelLists()
 }
 
 /**
@@ -60,6 +63,9 @@ class Downloads(
 
     @Volatile
     private var unauthorized = false
+
+    /** A download run is under way. */
+    val busy: Boolean get() = working.get()
 
     // Main thread only.
     private var sink: PageSink? = null

@@ -53,5 +53,21 @@
   "off_notice_title": "Needs a connection",
   "off_notice_body": "This works again as soon as the server can be reached.",
   "off_notice_link": "To your downloads",
-  "off_needs_server": "Only works with a connection to the server"
+  "off_needs_server": "Only works with a connection to the server",
+  "off_cache_title": "Cache",
+  "off_cache_body": "Songs you play or might play soon are kept ready here. The app tidies up by itself and leaves your downloads alone.",
+  "off_cache_limit": "Size",
+  "off_cache_off": "Off",
+  "off_cache_reserve": "That much isn't free right now. The app always keeps 500 MB of storage free.",
+  "off_cache_usage": "{size} of {limit}, {songs} songs",
+  "off_cache_usage_one": "{size} of {limit}, 1 song",
+  "off_cache_used": "{size} cache",
+  "off_cache_playlists": "Load playlists ahead",
+  "off_cache_playlists_hint": "On Wi-Fi, from recently played playlists and mixes.",
+  "off_cache_mobile": "Load ahead over mobile data too",
+  "off_cache_mobile_hint": "Loads more of the next songs, even without Wi-Fi.",
+  "off_cache_clear": "Clear cache",
+  "off_cache_clear_title": "Clear the cache?",
+  "off_cache_clear_body": "The cached songs are deleted. Your downloads and your library stay as they are.",
+  "off_cache_clear_confirm": "Clear"
 }

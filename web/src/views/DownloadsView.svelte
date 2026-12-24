@@ -3,9 +3,10 @@
   // takes, and how downloading works (docs/android.md, "Offline").
   import { m } from "../lib/paraglide/messages.js";
   import { downloads, downloadState } from "../lib/downloads.svelte";
-  import { fileSize } from "../lib/format";
+  import { fileSize, number } from "../lib/format";
   import type { DownloadItem, DownloadKind } from "../lib/player/nativeBridge";
   import { prefs } from "../lib/prefs.svelte";
+  import { songCache } from "../lib/songCache.svelte";
   import { qualities, streaming, type Quality } from "../lib/stream.svelte";
   import { toast } from "../lib/toast.svelte";
   import MixCover from "../components/discover/MixCover.svelte";
@@ -54,11 +55,23 @@
     return m.off_state_loading({ done: sum((i) => i.done), songs: sum((i) => i.songs) });
   });
 
-  const total = $derived(downloads.bytes + downloads.others + downloads.free);
+  // The sizes to choose from, and whatever else the app may report.
+  const GB = 1000 ** 3; // as `fileSize` counts
+  const limits = $derived(
+    [...new Set([...[0, 1, 2, 5, 10, 20, 50].map((n) => n * GB), songCache.limit])]
+      .sort((a, b) => a - b)
+      .map((bytes) => ({ value: String(bytes), label: bytes ? size(bytes) : m.off_cache_off() })),
+  );
+  const usage = $derived.by(() => {
+    const used = { size: size(songCache.bytes), limit: size(songCache.limit) };
+    return songCache.songs === 1 ? m.off_cache_usage_one(used) : m.off_cache_usage({ ...used, songs: number(songCache.songs, prefs.locale) });
+  });
+
+  const total = $derived(downloads.bytes + songCache.bytes + downloads.others + downloads.free);
   const share = (bytes: number) => (total ? (bytes / total) * 100 : 0);
 
   let removing = $state<DownloadItem | null>(null);
-  let confirm = $state<"all" | "others" | null>(null);
+  let confirm = $state<"all" | "others" | "cache" | null>(null);
 
   function remove() {
     if (removing) downloads.set(removing.kind, removing.id, false);
@@ -67,7 +80,8 @@
 
   function clear() {
     if (confirm === "all") downloads.clear();
-    else downloads.clearOthers();
+    else if (confirm === "others") downloads.clearOthers();
+    else songCache.clear();
     confirm = null;
   }
 
@@ -79,9 +93,16 @@
 
 <div class="downloads">
   <section class="storage">
-    <p class="num"><strong>{m.off_used({ size: size(downloads.bytes) })}</strong><span class="muted">{m.off_free({ size: size(downloads.free) })}</span></p>
+    <p class="num">
+      <span class="used" class:legend={songCache.bytes > 0}>
+        <strong class="downloaded">{m.off_used({ size: size(downloads.bytes) })}</strong>
+        {#if songCache.bytes > 0}<span class="cached">{m.off_cache_used({ size: size(songCache.bytes) })}</span>{/if}
+      </span>
+      <span class="muted">{m.off_free({ size: size(downloads.free) })}</span>
+    </p>
     <div class="track" aria-hidden="true">
       <span class="own" class:some={downloads.bytes > 0} style:width="{share(downloads.bytes)}%"></span>
+      <span class="cache" class:some={songCache.bytes > 0} style:width="{share(songCache.bytes)}%"></span>
       <span class="others" style:width="{share(downloads.others)}%"></span>
     </div>
     {#if stateText}<p class="state" role="status">{stateText}</p>{/if}
@@ -127,6 +148,42 @@
     <section class="card pad">
       <h2>{m.off_empty_title()}</h2>
       <p class="muted">{m.off_empty_body()}</p>
+    </section>
+  {/if}
+
+  {#if songCache.available}
+    <section class="card pad settings">
+      <div class="intro">
+        <h2>{m.off_cache_title()}</h2>
+        <p class="muted">{m.off_cache_body()}</p>
+      </div>
+      <div class="field">
+        <span class="label">{m.off_cache_limit()}</span>
+        <Select value={String(songCache.limit)} options={limits} label={m.off_cache_limit()} onchange={(v) => songCache.setSettings({ limit: Number(v) })} />
+        {#if songCache.limit > downloads.free + songCache.bytes}
+          <small class="muted">{m.off_cache_reserve()}</small>
+        {/if}
+        {#if songCache.limit > 0}<p class="num">{usage}</p>{/if}
+      </div>
+      <div class="toggle">
+        <div class="text">
+          <strong id="off-cache-playlists">{m.off_cache_playlists()}</strong>
+          <small class="muted">{m.off_cache_playlists_hint()}</small>
+        </div>
+        <Switch checked={songCache.playlists} disabled={!songCache.limit} labelledby="off-cache-playlists" onchange={(on) => songCache.setSettings({ playlists: on })} />
+      </div>
+      <div class="toggle">
+        <div class="text">
+          <strong id="off-cache-mobile">{m.off_cache_mobile()}</strong>
+          <small class="muted">{m.off_cache_mobile_hint()}</small>
+        </div>
+        <Switch checked={songCache.mobile} disabled={!songCache.limit} labelledby="off-cache-mobile" onchange={(on) => songCache.setSettings({ mobile: on })} />
+      </div>
+      <div class="buttons">
+        <button type="button" class="btn btn-secondary" disabled={!songCache.bytes && !songCache.songs} onclick={() => (confirm = "cache")}>
+          <Icon name="trash" size={16} />{m.off_cache_clear()}
+        </button>
+      </div>
     </section>
   {/if}
 
@@ -179,11 +236,16 @@
 {/if}
 
 {#if confirm}
-  <Modal title={confirm === "all" ? m.off_clear_title() : m.off_others_title()} width={440} onclose={() => (confirm = null)}>
-    <p class="muted body">{confirm === "all" ? m.off_clear_body() : m.off_others_body()}</p>
+  {@const ask = {
+    all: { title: m.off_clear_title(), body: m.off_clear_body(), yes: m.off_remove() },
+    others: { title: m.off_others_title(), body: m.off_others_body(), yes: m.off_remove() },
+    cache: { title: m.off_cache_clear_title(), body: m.off_cache_clear_body(), yes: m.off_cache_clear_confirm() },
+  }[confirm]}
+  <Modal title={ask.title} width={440} onclose={() => (confirm = null)}>
+    <p class="muted body">{ask.body}</p>
     {#snippet footer()}
       <button type="button" class="btn btn-secondary" onclick={() => (confirm = null)}>{m.cancel()}</button>
-      <button type="button" class="btn btn-primary" onclick={clear}>{m.off_remove()}</button>
+      <button type="button" class="btn btn-primary" onclick={clear}>{ask.yes}</button>
     {/snippet}
   </Modal>
 {/if}
@@ -209,6 +271,27 @@
     justify-content: space-between;
     gap: 4px 16px;
   }
+  .used {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+  }
+  /* The dots say which part of the bar is which. */
+  .legend > ::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 6px;
+    border-radius: 4px;
+    vertical-align: 1px;
+  }
+  .legend .downloaded::before {
+    background: var(--fj-block);
+  }
+  .legend .cached::before {
+    background: var(--fj-muted);
+  }
   .track {
     display: flex;
     height: 8px;
@@ -217,11 +300,15 @@
     background: var(--fj-track);
   }
   /* Even a few songs on a big disk show. */
-  .own.some {
+  .own.some,
+  .cache.some {
     min-width: 6px;
   }
   .own {
     background: var(--fj-block);
+  }
+  .cache {
+    background: var(--fj-muted);
   }
   .others {
     background: var(--fj-alt);
@@ -337,6 +424,11 @@
   }
   .settings {
     gap: 18px;
+  }
+  .intro {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
   .field {
     display: flex;

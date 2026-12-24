@@ -1,3 +1,5 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package io.github.jeansy91.fjolka.player
 
 import androidx.core.net.toUri
@@ -23,6 +25,8 @@ object MediaItems {
         .setMediaId("track/${entry.track.id}")
         .setUri(entry.url.toUri())
         .setTag(entry)
+        // Only a stream of the whole song is kept, see CachingDataSource.
+        .setCustomCacheKey(entry.cacheKey.takeIf { !entry.local && entry.offsetMs == 0L })
         .setMediaMetadata(metadata(entry.track).build())
         .build()
 

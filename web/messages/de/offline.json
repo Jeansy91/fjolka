@@ -53,5 +53,21 @@
   "off_notice_title": "Braucht eine Verbindung",
   "off_notice_body": "Das geht wieder, sobald der Server erreichbar ist.",
   "off_notice_link": "Zu deinen Downloads",
-  "off_needs_server": "Geht nur mit Verbindung zum Server"
+  "off_needs_server": "Geht nur mit Verbindung zum Server",
+  "off_cache_title": "Zwischenspeicher",
+  "off_cache_body": "Songs, die du hörst oder bald hören könntest, liegen hier bereit. Die App räumt selbst auf, deine Downloads bleiben davon unberührt.",
+  "off_cache_limit": "Größe",
+  "off_cache_off": "Aus",
+  "off_cache_reserve": "So viel ist gerade nicht frei. Die App lässt immer 500 MB Speicher frei.",
+  "off_cache_usage": "{size} von {limit}, {songs} Songs",
+  "off_cache_usage_one": "{size} von {limit}, 1 Song",
+  "off_cache_used": "{size} Zwischenspeicher",
+  "off_cache_playlists": "Playlists im Voraus laden",
+  "off_cache_playlists_hint": "Im WLAN, aus zuletzt gehörten Playlists und Mixen.",
+  "off_cache_mobile": "Auch über mobile Daten vorladen",
+  "off_cache_mobile_hint": "Lädt mehr der nächsten Songs, auch ohne WLAN.",
+  "off_cache_clear": "Zwischenspeicher leeren",
+  "off_cache_clear_title": "Zwischenspeicher leeren?",
+  "off_cache_clear_body": "Die zwischengespeicherten Songs werden gelöscht. Deine Downloads und deine Bibliothek bleiben, wie sie sind.",
+  "off_cache_clear_confirm": "Leeren"
 }
