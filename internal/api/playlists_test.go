@@ -460,3 +460,68 @@ func TestPlaylistsSearch(t *testing.T) {
 		}
 	}
 }
+
+func TestPlaylistDuplicates(t *testing.T) {
+	srv, pool := setup(t)
+	loginAdmin(t, srv)
+	ids := trackIDsOf(t, pool, 4)
+	listedID, otherAlbum, fresh := ids[0], ids[1], ids[2]
+	// Make the second song the same one as the first, on another album.
+	if _, err := pool.Exec(context.Background(), `
+		UPDATE tracks SET title = o.title || ' - Remastered 2011', artist_id = o.artist_id, duration_ms = o.duration_ms + 1000,
+		       album_id = (SELECT id FROM albums WHERE id <> o.album_id ORDER BY id LIMIT 1)
+		  FROM tracks o WHERE o.id = $1 AND tracks.id = $2`, listedID, otherAlbum); err != nil {
+		t.Fatal(err)
+	}
+	var p playlists.Playlist
+	decodeBody(t, send(t, client, "POST", srv.URL+"/api/playlists", map[string]any{"name": "Mix", "trackIds": []int64{listedID}}), &p)
+	one := fmt.Sprintf("%s/api/playlists/%d", srv.URL, p.ID)
+	add := func(check bool, songs ...int64) *http.Response {
+		return send(t, client, "POST", one+"/tracks", map[string]any{"trackIds": songs, "checkDuplicates": check})
+	}
+
+	for _, c := range []struct {
+		songs, dups []int64
+	}{
+		{[]int64{listedID}, []int64{listedID}},
+		{[]int64{otherAlbum}, []int64{otherAlbum}},
+		{[]int64{fresh, otherAlbum, listedID}, []int64{otherAlbum, listedID}},
+	} {
+		res := add(true, c.songs...)
+		var e struct {
+			Error      string `json:"error"`
+			Code       string `json:"code"`
+			Duplicates []struct {
+				TrackID  int64         `json:"trackId"`
+				Existing library.Track `json:"existing"`
+			} `json:"duplicates"`
+		}
+		decodeBody(t, res, &e)
+		if res.StatusCode != http.StatusConflict || e.Code != "duplicates" || e.Error != "some songs are in the playlist already" {
+			t.Fatalf("add %v: %d %+v", c.songs, res.StatusCode, e)
+		}
+		var got []int64
+		for _, d := range e.Duplicates {
+			got = append(got, d.TrackID)
+			if d.Existing.ID != listedID || d.Existing.Title == "" || d.Existing.Artist.Name == "" {
+				t.Errorf("add %v: existing %+v", c.songs, d.Existing)
+			}
+		}
+		if !slices.Equal(got, c.dups) {
+			t.Errorf("add %v: duplicates %v, want %v", c.songs, got, c.dups)
+		}
+		if l := listed(t, one); !slices.Equal(l, []int64{listedID}) {
+			t.Fatalf("add %v changed the playlist: %v", c.songs, l)
+		}
+	}
+
+	if res := add(true, fresh); res.StatusCode != http.StatusOK {
+		t.Fatalf("new song: %d", res.StatusCode)
+	}
+	if res := add(false, otherAlbum, listedID); res.StatusCode != http.StatusOK {
+		t.Fatalf("without the check: %d", res.StatusCode)
+	}
+	if l := listed(t, one); !slices.Equal(l, []int64{listedID, fresh, otherAlbum, listedID}) {
+		t.Errorf("playlist %v", l)
+	}
+}
