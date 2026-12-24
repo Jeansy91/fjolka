@@ -81,13 +81,14 @@ func (y *YTMusic) context() map[string]any {
 	}}
 }
 
-func (y *YTMusic) post(ctx context.Context, body map[string]any) (map[string]any, error) {
+// post sends a request to an InnerTube endpoint ("browse", "search").
+func (y *YTMusic) post(ctx context.Context, endpoint string, body map[string]any) (map[string]any, error) {
 	body["context"] = y.context()
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, y.base+"/youtubei/v1/browse?prettyPrint=false", bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, y.base+"/youtubei/v1/"+endpoint+"?prettyPrint=false", bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +115,7 @@ func (y *YTMusic) Fetch(ctx context.Context, ref string) (Source, error) {
 	if !ytListID.MatchString(ref) {
 		return Source{}, ErrUnsupported
 	}
-	doc, err := y.post(ctx, map[string]any{"browseId": "VL" + ref})
+	doc, err := y.post(ctx, "browse", map[string]any{"browseId": "VL" + ref})
 	if err != nil {
 		return Source{}, err
 	}
@@ -125,7 +126,7 @@ func (y *YTMusic) Fetch(ctx context.Context, ref string) (Source, error) {
 	src.URL = "https://music.youtube.com/playlist?list=" + url.QueryEscape(ref)
 	src.Tracks = appendYTItems(src.Tracks, items)
 	for page := 0; token != "" && page < maxPages && len(src.Tracks) < MaxTracks; page++ {
-		doc, err := y.post(ctx, map[string]any{"continuation": token})
+		doc, err := y.post(ctx, "browse", map[string]any{"continuation": token})
 		if err != nil {
 			return Source{}, err
 		}

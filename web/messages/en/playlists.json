@@ -55,5 +55,11 @@
   "add_to_playlist_none": "No playlists yet",
   "add_to_playlist_loading": "Loading…",
   "add_to_playlist_filter": "Filter playlists",
-  "add_to_playlist_no_match": "No matching playlist"
+  "add_to_playlist_no_match": "No matching playlist",
+  "search_services_title": "Playlists from other services",
+  "search_provider_failed": "{name} isn't answering right now.",
+  "search_spotify_connect": "Connect your Spotify account to search there too.",
+  "search_playlists_empty": "No playlists found for “{query}”.",
+  "search_external_take": "Import playlist {name} from {service}",
+  "search_external_imported": "Imported"
 }
