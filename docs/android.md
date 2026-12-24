@@ -158,6 +158,17 @@ Then the app answers the page's requests itself (`shouldInterceptRequest`), with
 
 The car's browse tree uses the same answers. In a queue that holds both, songs that aren't on the phone are skipped while offline. Plays are kept and sent later.
 
+## Images of the page
+
+The WebView's own cache is small and shared with everything else, so covers would be downloaded again and again. The app therefore answers the page's image requests itself (`covers/PageImages.kt`): `/api/albums/{id}/cover` and `/api/artists/{id}/image` with `size` and `v`, of the server's origin. Everything else goes through the WebView as usual.
+
+- Files are in `cacheDir/pageimages`, at most 200 MB; the least recently used go first. The system may empty the folder. Signing out or changing the server does.
+- A stored image comes without a request. One that is missing is fetched while the WebView reads it, and kept if it arrives whole with status 200; otherwise the page sees a failed image.
+- `v` is the revision, so a new image has a new address. Only a cover in the music folder can change in place; the server doesn't call that one `immutable`. It is shown from the store and, when older than a day, asked for again with its `ETag` in the background.
+- Offline, a stored cover also stands in for a download's missing one.
+
+This is apart from the 512 px covers of the car and the notification (`covers/CoverCache.kt`).
+
 ## Updates
 
 The Fjolka server brings the app that fits to it: the published container image contains the signed APK built from the same commit. Nothing else is asked, neither GitHub nor a store.
