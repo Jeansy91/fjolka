@@ -9,7 +9,7 @@ Status: agreed baseline (2026-12). This document describes the target architectu
 - **Multi-user:** one shared library, separate profiles (plays, likes, mixes, radios) per user.
 - **Replaces Lidarr:** Fjolka monitors artists, searches via Prowlarr, downloads, imports and tags on its own.
 - **Runs on modest hardware:** must work on a Raspberry Pi 5; heavier features (audio analysis, planned) are optional.
-- **Mobile via Subsonic:** an OpenSubsonic-compatible API lets existing apps (e.g. Symfonium) connect.
+- **Mobile via Subsonic:** an OpenSubsonic-compatible API lets existing apps (e.g. Symfonium) connect. An own Android app with Android Auto is a prototype, see [android.md](android.md).
 - **Bilingual UI:** German and English from day one. Documentation is in English.
 
 ## Spotify API limits

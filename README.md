@@ -181,6 +181,9 @@ Apps such as Symfonium, DSub, Substreamer and Feishin connect through the Subson
 `/rest`. Create an app password for each app under Settings, Apps. See
 [docs/subsonic.md](docs/subsonic.md).
 
+Fjolka's own Android app with background playback and Android Auto is a prototype, see
+[docs/android.md](docs/android.md).
+
 <p align="center">
   <img src="docs/screenshots/settings-apps.png" alt="Settings, Apps: app passwords for Subsonic clients" width="60%">
 </p>
@@ -216,6 +219,7 @@ Details are in the [configuration table](docs/development.md#configuration).
 - [Roadmap](docs/roadmap.md)
 - [Development](docs/development.md)
 - [Subsonic API](docs/subsonic.md) (connect Symfonium, DSub and other apps)
+- [Android app](docs/android.md) (prototype)
 - [Chromecast and AirPlay](docs/casting.md)
 - [Cover retouch](docs/retouch.md)
 - [Requests, downloads and import](docs/acquisition.md)

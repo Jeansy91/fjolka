@@ -33,6 +33,7 @@ jobs:
       web: ${{ steps.detect.outputs.web }}
       image: ${{ steps.detect.outputs.image }}
       retouch: ${{ steps.detect.outputs.retouch }}
+      android: ${{ steps.detect.outputs.android }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,6 +46,7 @@ jobs:
             echo "web=$(has web/package-lock.json)"
             echo "image=$(has Dockerfile)"
             echo "retouch=$(has retouch/Dockerfile)"
+            echo "android=$(has android/gradlew)"
           } >> "$GITHUB_OUTPUT"
 
   backend:
@@ -151,6 +153,35 @@ jobs:
             du -ah dist | sort -h | tail -15
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The Android app (docs/android.md). The debug APK can be downloaded from the
+  # run's summary page; releases don't contain it yet.
+  android:
+    needs: detect
+    if: needs.detect.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      # Also checks the Gradle wrapper's checksum.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Build, test and lint
+        run: ./gradlew assembleDebug assembleDebugAndroidTest testDebugUnitTest lintDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fjolka-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
 
   # Container image. Pull requests and pushes build an amd64 image and scan it
   # with Trivy; only pushes to main or a version tag (v1.2.3) publish the

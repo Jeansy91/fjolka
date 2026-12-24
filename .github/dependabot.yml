@@ -51,6 +51,22 @@ updates:
       web-minor-and-patch:
         update-types: [minor, patch]
 
+  - package-ecosystem: gradle
+    directory: /android
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      android-minor-and-patch:
+        update-types: [minor, patch]
+
   - package-ecosystem: docker
     directories: [/, /retouch]
     schedule:
