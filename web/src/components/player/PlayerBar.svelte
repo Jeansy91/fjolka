@@ -162,7 +162,7 @@
       aria-expanded={panel === "lyrics"}
       onclick={() => toggle("lyrics")}
     >
-      <Icon name="mic" />
+      <Icon name="lyrics" />
     </button>
     <button
       type="button"
@@ -195,7 +195,7 @@
       aria-expanded={panel === "lyrics"}
       onclick={() => toggle("lyrics")}
     >
-      <Icon name="mic" />
+      <Icon name="lyrics" />
     </button>
     <button
       type="button"
