@@ -50,10 +50,12 @@ class Downloader(
     /** Asks whether the server still answers, after a transfer failed. */
     private val reachable: () -> Boolean,
     private val pause: (Long) -> Unit = Thread::sleep,
+    /** What can give way when the phone gets full. */
+    makeRoom: (Long) -> Unit = {},
 ) {
     enum class Outcome { DONE, STOPPED, NO_SPACE, UNAUTHORIZED, NETWORK }
 
-    private val files = FileFetch(http, check, free)
+    private val files = FileFetch(http, check, free, makeRoom = makeRoom)
 
     /** Works until nothing is wanted any more or something stops it. */
     fun run(owner: Long, stop: () -> Boolean, changed: () -> Unit): Outcome {
@@ -128,7 +130,7 @@ class Downloader(
         transcoded: Boolean,
         halted: () -> Boolean,
     ) {
-        if (free() < MIN_FREE) throw FileFetch.NoSpace()
+        files.need()
         val dir = store.audioDir(owner)
         val part = File(dir, "${song.track}.part")
         val note = File(dir, "${song.track}.note")

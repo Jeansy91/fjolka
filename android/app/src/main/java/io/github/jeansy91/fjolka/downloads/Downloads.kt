@@ -46,6 +46,8 @@ class Downloads(
     private val jobs: Jobs,
     private val main: Handler,
     private val free: () -> Long,
+    /** What would be freed for a download if need be. */
+    private val reclaimable: () -> Long,
     private val metered: () -> Boolean,
     private val visible: () -> Boolean,
     private val playing: () -> File?,
@@ -405,7 +407,7 @@ class Downloads(
             running || !pending && !unauthorized -> null
             unauthorized -> "unauthorized"
             reach.offline -> "network"
-            space < Downloader.MIN_FREE -> "space"
+            space + reclaimable() < Downloader.MIN_FREE -> "space"
             prefs.wifiOnly && metered() -> "wifi"
             else -> null
         }

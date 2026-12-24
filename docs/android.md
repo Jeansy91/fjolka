@@ -135,7 +135,7 @@ Beside the downloads the app keeps a cache of songs, up to a size the listener s
 
 - What goes in: songs that were played, the next songs of the queue, and up to half of it songs from recently played playlists, mixes and albums. The player loads some of the next songs on any network; more of them, and the playlists, only without a data limit. Loading more on mobile data can be switched on.
 - What goes out: when the limit is reached, the song that wasn't heard for the longest time. Songs loaded ahead for playlists never push out the next songs of the queue.
-- Files are whole streams in the quality that is set for playback, in `filesDir/songcache`, not in Android's cache folder, which the system may empty at any time. They are found by server, song, version of the file and quality, so a replaced song or another quality is loaded anew. 500 MB of the phone's storage always stay free.
+- Files are whole streams in the quality that is set for playback, in `filesDir/songcache`, not in Android's cache folder, which the system may empty at any time. They are found by server, song, version of the file and quality, so a replaced song or another quality is loaded anew. The cache leaves 1 GB of the phone's storage free. Downloads go first: when space runs short for them, cached songs are deleted.
 - A cached song needs no network, also in a queue that plays offline. Lists offline still show only downloads.
 - Signing out or changing the server empties it.
 

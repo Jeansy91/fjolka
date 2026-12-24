@@ -3,7 +3,6 @@ package io.github.jeansy91.fjolka.cache
 import io.github.jeansy91.fjolka.data.Prefs
 import io.github.jeansy91.fjolka.data.Track
 import io.github.jeansy91.fjolka.downloads.AudioCheck
-import io.github.jeansy91.fjolka.downloads.Downloader
 import io.github.jeansy91.fjolka.downloads.SongRow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -122,7 +121,21 @@ class SongCache(
     fun fits(key: String, size: Long): Boolean = victims(key, size, written = false) != null
 
     /** Whether there is too little space to go on writing. */
-    fun full(): Boolean = free() < Downloader.MIN_FREE
+    fun full(): Boolean = free() < RESERVE
+
+    /** Downloads come first: gives up songs until `bytes` are free, or nothing is left to give. */
+    fun makeRoom(bytes: Long) {
+        val deleted = synchronized(this) {
+            var any = false
+            for (name in evictable()) {
+                if (free() >= bytes) break
+                delete(name)
+                any = true
+            }
+            any
+        }
+        if (deleted) changed()
+    }
 
     /** The part is complete: stores it, if there is room for it. */
     fun commit(writer: Writer): Boolean {
@@ -234,14 +247,10 @@ class SongCache(
      */
     private fun victims(key: String, size: Long, written: Boolean): List<String>? {
         if (size > limit) return null
-        var need = maxOf(files.values.sumOf { it.size } + size - limit, Downloader.MIN_FREE + (if (written) 0 else size) - free())
+        var need = maxOf(files.values.sumOf { it.size } + size - limit, RESERVE + (if (written) 0 else size) - free())
         if (need <= 0) return emptyList()
-        val free = files.keys.filter { it != key && it !in pins }
-        val own = rank[key] ?: -1
-        val order = free.filter { it !in rank }.sortedBy { files.getValue(it).used } +
-            free.filter { (rank[it] ?: -1) > own }.sortedByDescending { rank.getValue(it) }
         val out = mutableListOf<String>()
-        for (name in order) {
+        for (name in evictable(above = rank[key] ?: -1).filter { it != key }) {
             out.add(name)
             need -= files.getValue(name).size
             if (need <= 0) return out
@@ -257,14 +266,19 @@ class SongCache(
         }
         var total = files.values.sumOf { it.size }
         if (total <= limit) return
-        val order = files.keys.filter { it !in rank }.sortedBy { files.getValue(it).used } +
-            files.keys.filter { it in rank }.sortedByDescending { rank.getValue(it) }
-        for (name in order) {
+        for (name in evictable()) {
             if (total <= limit) break
-            if (name in pins) continue
             total -= files.getValue(name).size
             delete(name)
         }
+    }
+
+    // In the order they go: unwanted ones, the longest unused first, then wanted
+    // ones of a priority below `above`, the lowest first. Never what is open.
+    private fun evictable(above: Int = -1): List<String> {
+        val closed = files.keys.filter { it !in pins }
+        return closed.filter { it !in rank }.sortedBy { files.getValue(it).used } +
+            closed.filter { (rank[it] ?: -1) > above }.sortedByDescending { rank.getValue(it) }
     }
 
     private fun delete(key: String) {
@@ -285,6 +299,9 @@ class SongCache(
     private fun changed() = listeners.forEach { it() }
 
     companion object {
+        /** Left free: more than downloads need, so room made for them isn't filled again. */
+        const val RESERVE = 1_000_000_000L
+
         private const val WANTED = "wanted"
 
         /**

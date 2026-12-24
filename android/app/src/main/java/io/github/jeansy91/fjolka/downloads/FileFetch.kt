@@ -13,6 +13,10 @@ class FileFetch(
     private val http: ServerHttp,
     private val check: AudioCheck,
     private val free: () -> Long,
+    /** Left free on the phone. */
+    private val reserve: Long = Downloader.MIN_FREE,
+    /** Asked to free space before giving up for want of it. */
+    private val makeRoom: (Long) -> Unit = {},
 ) {
     class Stopped : IOException("stopped")
     class NoSpace : IOException("no space")
@@ -31,7 +35,7 @@ class FileFetch(
         discard: () -> Unit = { part.delete() },
         accepted: (HttpURLConnection, total: Long) -> Unit = { _, _ -> },
     ) {
-        if (free() < Downloader.MIN_FREE) throw NoSpace()
+        need()
         val resume = "Range" in headers
         val have = if (resume) part.length() else 0
         val connection = http.open(url, headers = headers)
@@ -55,7 +59,7 @@ class FileFetch(
             // A login page of a hotel's network, for one.
             if (type.startsWith("text/") || type.startsWith("application/json")) throw IOException("not audio")
             val append = status == 206
-            if (total > 0 && free() - (total - if (append) have else 0) < Downloader.MIN_FREE) throw NoSpace()
+            if (total > 0) need(total - if (append) have else 0)
             accepted(connection, total)
             connection.inputStream.use { input -> FileOutputStream(part, append).use { copy(input, it, halted) } }
             val length = part.length()
@@ -77,6 +81,14 @@ class FileFetch(
         }
     }
 
+    /** Throws [NoSpace] unless `bytes` fit above the reserve. */
+    fun need(bytes: Long = 0) {
+        val wanted = reserve + bytes
+        if (free() >= wanted) return
+        makeRoom(wanted)
+        if (free() < wanted) throw NoSpace()
+    }
+
     private fun copy(input: InputStream, out: FileOutputStream, halted: () -> Boolean) {
         val buffer = ByteArray(64 * 1024)
         var since = 0L
@@ -88,7 +100,7 @@ class FileFetch(
             since += n
             if (since > CHECK_SPACE_EVERY) {
                 since = 0
-                if (free() < Downloader.MIN_FREE) throw NoSpace()
+                need()
             }
         }
         out.fd.sync()

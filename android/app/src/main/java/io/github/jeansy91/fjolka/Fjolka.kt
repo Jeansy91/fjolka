@@ -203,14 +203,15 @@ object Fjolka {
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
         val dir = File(app.filesDir, "downloads")
         val free = { freeSpace(dir) }
+        val cache = songCache(app)
         val downloader = Downloader(
             library, http(app), prefs, audioCheck, free,
             reachable = { prefs.origin?.let { HealthCheck.answers(it, HEALTH_MS) } == true },
-            pause = retryPause,
+            pause = retryPause, makeRoom = cache::makeRoom,
         )
         val created = Downloads(
             library, Sync(app, api, library, prefs), downloader, reach, prefs, status(app), shell(app), api,
-            jobs(app), main, free,
+            jobs(app), main, free, reclaimable = { cache.bytes },
             metered = { connectivity?.isActiveNetworkMetered != false },
             visible = { controller.visible },
             playing = { controller.playingFile },
@@ -218,9 +219,10 @@ object Fjolka {
             onBack = { controller.outbox.flush() },
         )
         downloads = created
-        val cache = songCache(app)
         val prefetch = Prefetcher(
-            controller, cache, prefs, FileFetch(http(app), audioCheck) { freeSpace(File(app.filesDir, "songcache")) },
+            controller, cache, prefs, FileFetch(
+                http(app), audioCheck, { freeSpace(File(app.filesDir, "songcache")) }, reserve = SongCache.RESERVE,
+            ),
             api, Collections(app, api), library::tracksOnPhone,
             offline = { reach.offline }, metered = { metered(app) }, busy = { created.busy }, main,
         )

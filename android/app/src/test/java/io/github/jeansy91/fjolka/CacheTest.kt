@@ -14,6 +14,7 @@ import io.github.jeansy91.fjolka.cache.CachingDataSource
 import io.github.jeansy91.fjolka.cache.SongCache
 import io.github.jeansy91.fjolka.data.Track
 import io.github.jeansy91.fjolka.downloads.AudioCheck
+import io.github.jeansy91.fjolka.downloads.Downloader
 import io.github.jeansy91.fjolka.player.OriginDataSource
 import io.github.jeansy91.fjolka.player.PlayerFactory
 import mockwebserver3.MockResponse
@@ -261,7 +262,8 @@ class CacheTest {
         app.command("play")
         app.command("seek") { put("position", 100) }
         app.await("there") { controller.player.playbackState == Player.STATE_READY }
-        assertEquals(100_000L, controller.positionMs)
+        // It plays on from there.
+        assertTrue(controller.positionMs in 100_000L..101_000L)
         assertTrue(app.streams().isEmpty())
     }
 
@@ -293,8 +295,8 @@ class CacheTest {
         app.queue((1L..13L).toList(), play = true)
         app.await("the queue") { cache.has(key(11)) }
         prefetched()
-        // Ten ahead; 3 is downloaded, 4 cached already.
-        assertEquals(listOf(2L, 5L, 6L, 7L, 8L, 9L, 10L, 11L), songs().filter { it != 1L })
+        // Ten ahead; 3 is downloaded, 4 cached already. The player may ask for the next one too.
+        assertEquals(listOf(2L, 5L, 6L, 7L, 8L, 9L, 10L, 11L), songs().filter { it != 1L }.distinct())
         assertFalse(cache.has(key(12)))
     }
 
@@ -303,11 +305,12 @@ class CacheTest {
         still()
         metered = true
         app.hello()
-        app.queue(listOf(1, 2), play = true)
+        // The fourth song is beyond what the player itself reaches for.
+        app.queue(listOf(1, 2, 3, 4), play = true)
         repeat(20) { app.idle(); Thread.sleep(10) }
-        assertFalse(cache.has(key(2)))
+        assertFalse(cache.has(key(4)))
         app.say(JSONObject().put("type", "cache").put("mobile", true))
-        app.await("the next song") { cache.has(key(2)) }
+        app.await("the queue") { cache.has(key(4)) }
     }
 
     @Test
@@ -355,6 +358,44 @@ class CacheTest {
         app.say(JSONObject().put("type", "cache").put("limit", 1e20))
         assertEquals(1_000_000_000_000L, app.prefs.cacheLimit)
         assertEquals(PageMessage.Cache(null, null, null, false), PageMessage.parse("""{"type":"cache","limit":"9"}"""))
+    }
+
+    // Free space that the cache's files take away from.
+    private fun phone(total: Long) {
+        val dir = File(app.context.filesDir, "songcache")
+        Fjolka.freeSpace = { total - dir.walk().filter { it.isFile && it.name != "wanted" }.sumOf { it.length() } }
+    }
+
+    @Test
+    fun aDownloadGoesBeforeTheCache() {
+        app.album(3, song(1))
+        app.signedIn()
+        for (id in 2L..4L) put(key(id), size = 100_000)
+        cache.open(key(2))
+        // 50 kB short of what downloads need.
+        phone(Downloader.MIN_FREE + 250_000)
+        app.keep("album", 3)
+        app.load()
+        assertEquals(listOf(1L), app.onPhone())
+        // What plays stays; only as much went as was needed.
+        assertTrue(cache.has(key(2)))
+        assertEquals(2, cache.count)
+        // And the cache doesn't take the space back.
+        assertFalse(put(key(5), size = 10))
+        assertEquals(2, cache.count)
+    }
+
+    @Test
+    fun withoutAnythingToGiveUpTheDownloadWaits() {
+        app.album(3, song(1))
+        app.signedIn()
+        put(key(2))
+        phone(Downloader.MIN_FREE - 1)
+        app.keep("album", 3)
+        app.load()
+        assertTrue(app.onPhone().isEmpty())
+        assertEquals(0, cache.count)
+        assertEquals("space", app.overview().getString("reason"))
     }
 
     @Test
