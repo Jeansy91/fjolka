@@ -193,17 +193,13 @@ func (s *Scanner) run(ctx context.Context, full bool, sub string) (err error) {
 	if err != nil {
 		return fmt.Errorf("load known files: %w", err)
 	}
+	var matchOnly []string
 	if sub != "" {
 		if fi, err := os.Stat(sub); err != nil || !fi.IsDir() {
 			return fmt.Errorf("folder %q is not available", sub)
 		}
 		// Only what lies below the folder is of interest; the rest stays untouched.
-		prefix := sub + string(filepath.Separator)
-		for path := range existing {
-			if !strings.HasPrefix(path, prefix) {
-				delete(existing, path)
-			}
-		}
+		matchOnly = limitToFolder(existing, sub)
 		root = sub
 	}
 	s.log.Info("library scan started", "root", root, "full", full, "known", len(existing))
@@ -257,6 +253,22 @@ func (s *Scanner) run(ctx context.Context, full bool, sub string) (err error) {
 		}
 		return lost
 	}
+	unchanged := func(f fileInfo) bool {
+		k, ok := existing[f.path]
+		return ok && !full && k.size == f.size && k.mtimeUS == f.mtimeUS && !lostCover(f.path, k.cover)
+	}
+	send := func(f fileInfo) error {
+		select {
+		case jobs <- f:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	// Files with a known path that differs in case only wait for the end of the
+	// walk: their rows may have to be respelled before they are written.
+	index := foldIndex(existing)
+	var held []fileInfo
 	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if path == root {
@@ -288,16 +300,32 @@ func (s *Scanner) run(ctx context.Context, full bool, sub string) (err error) {
 		s.seen.Add(1)
 		seenPaths[path] = struct{}{}
 		f := fileInfo{path: path, size: info.Size(), mtimeUS: info.ModTime().UnixMicro()}
-		if k, ok := existing[path]; ok && !full && k.size == f.size && k.mtimeUS == f.mtimeUS && !lostCover(path, k.cover) {
+		if len(index) > 0 {
+			if olds := index[foldKey(path)]; len(olds) > 1 || len(olds) == 1 && olds[0] != path {
+				held = append(held, f)
+				return nil
+			}
+		}
+		if unchanged(f) {
 			return nil
 		}
-		select {
-		case jobs <- f:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		return nil
+		return send(f)
 	})
+	var respellErr error
+	if walkErr == nil {
+		var merged int64
+		merged, respellErr = s.respell(ctx, existing, matchSpellings(index, seenPaths, held))
+		s.removed.Add(merged)
+		if respellErr == nil {
+			for _, f := range held {
+				if !unchanged(f) {
+					if respellErr = send(f); respellErr != nil {
+						break
+					}
+				}
+			}
+		}
+	}
 	close(jobs)
 	readers.Wait()
 	close(results)
@@ -306,6 +334,12 @@ func (s *Scanner) run(ctx context.Context, full bool, sub string) (err error) {
 	}
 	if walkErr != nil {
 		return fmt.Errorf("walk library: %w", walkErr)
+	}
+	if respellErr != nil {
+		return fmt.Errorf("respell paths: %w", respellErr)
+	}
+	for _, path := range matchOnly {
+		delete(existing, path)
 	}
 
 	var gone []int64
@@ -319,7 +353,7 @@ func (s *Scanner) run(ctx context.Context, full bool, sub string) (err error) {
 		if err != nil {
 			return fmt.Errorf("remove missing files: %w", err)
 		}
-		s.removed.Store(tag.RowsAffected())
+		s.removed.Add(tag.RowsAffected())
 	}
 	if s.added.Load()+s.updated.Load()+s.removed.Load() > 0 {
 		if err := s.refreshAggregates(ctx); err != nil {
