@@ -298,21 +298,29 @@ the states `importing` and `import_blocked` to `downloads`, and `import_report`,
   the path is used as it is, which works when both share the same path. Paths with `\` (Windows
   clients) are understood.
 
-Recommended: one data folder for everything. When `/srv/data` holds the library and the
-downloads on one filesystem, the importer can hardlink instead of copying.
+Recommended for hard links: one data folder for everything, mounted **once**. A hard link only works
+within one mount, so two volume lines such as `/srv/data/music:/music` and `/srv/data/downloads:/downloads`
+do not allow it, even when both folders are on one disk; the importer then copies. Mount the parent folder
+instead and point Fjolka at the folders inside it:
 
 ```yaml
 services:
   fjolka:
+    environment:
+      FJOLKA_MUSIC_DIR: /data/music
+      FJOLKA_DOWNLOADS_DIR: /data/downloads
     volumes:
-      - /srv/data/music:/music          # writable for user 1000
-      - /srv/data/downloads:/downloads  # ":ro" is enough for copying
+      - /srv/data:/data            # one mount; writable for user 1000
   qbittorrent:
     volumes:
-      - /srv/data/downloads:/downloads
-# Same path on both sides: no path mapping needed (FJOLKA_DOWNLOADS_DIR=/downloads is the default).
-# Client in another layout: client dialog path /data/torrents, path in Fjolka /downloads/torrents
+      - /srv/data/downloads:/data/downloads
+# Same path on both sides: no path mapping needed.
+# Client in another layout: client dialog path /downloads, path in Fjolka /data/downloads
 ```
+
+Decide this before the first scan: a new library path makes Fjolka see all songs as new. With two separate
+mounts everything else works, only without hard links (no path mapping is needed when the client and Fjolka
+both see the downloads as `/downloads`).
 
 Two folders, when torrents and Usenet are kept apart:
 

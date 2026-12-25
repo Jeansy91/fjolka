@@ -27,6 +27,21 @@ The architecture is described in [docs/architecture.md](docs/architecture.md), t
 - **Every user-facing text** is translated into English and German.
 - Code, comments, commit messages and documentation are written in **English**.
 
+### Documentation
+
+The Markdown in `docs/` is the only source. The [website](https://jeansy91.github.io/fjolka/) (`website/`, Astro Starlight) and the GitHub wiki (`scripts/wiki-sync/`) are generated from it, so never edit the wiki by hand.
+
+- `docs/admin/` and `docs/user/` hold the guides. Every page has a German twin with the same file name in `docs/de/`; change both.
+- The other files in `docs/` are reference pages in English.
+- Both builds fail on dead links, anchors and images:
+
+```bash
+cd website && npm ci && npm run build
+node scripts/wiki-sync/build.mjs /tmp/wiki      # from the repository root
+```
+
+- Screenshots come from a made-up demo library, see [scripts/demo](scripts/demo/README.md).
+
 ### Tests and checks
 
 Run the checks that CI runs before opening a pull request:
@@ -78,6 +93,7 @@ pre-commit run --all-files   # optional: check the whole repository once
 | Workflow | What it checks |
 | --- | --- |
 | `ci.yml` | gofmt, `go mod tidy`, go vet, golangci-lint, Go tests with coverage against PostgreSQL; frontend type check and build; Android debug build, tests and lint, and on `main` and version tags the signed app for the image and the release (see [docs/android.md](docs/android.md#updates)); Docker image build with a Trivy scan; image publishing and releases |
+| `website.yml`, `wiki.yml` | Build and link check of the website and the wiki pages; on `main` they publish to GitHub Pages and the GitHub wiki |
 | `security.yml` | govulncheck, npm audit and gitleaks over the whole Git history, also weekly |
 | `codeql.yml`, `dependency-review.yml`, `scorecard.yml` | CodeQL, vulnerable new dependencies and OpenSSF Scorecard; these need a public repository and are skipped while it is private |
 
