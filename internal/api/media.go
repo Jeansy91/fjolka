@@ -27,7 +27,9 @@ var audioTypes = map[string]string{
 // stream serves a track. Without a format parameter it sends the original
 // file; http.ServeContent handles Range, If-Range and conditional requests,
 // so browsers can seek. With ?format=opus|aac|mp3 (plus optional bitrate in
-// kbit/s and start in seconds) the file is transcoded with ffmpeg.
+// kbit/s and start in seconds) the file is transcoded with ffmpeg. A request
+// with "X-Fjolka-Priority: background" leaves ffmpeg capacity for playback; if
+// none is free for it in time it gets 503 "busy" with Retry-After.
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
@@ -87,11 +89,16 @@ func (s *Server) transcode(w http.ResponseWriter, r *http.Request, path string, 
 	err = s.tc.Serve(w, r, transcode.Request{
 		Source: path, ModTime: fi.ModTime(), Size: fi.Size(),
 		Format: f, Bitrate: transcode.NormalizeBitrate(f, kbps), Start: start,
+		Background: r.Header.Get("X-Fjolka-Priority") == "background",
 	})
 	switch {
 	case errors.Is(err, transcode.ErrNoOutput):
 		w.Header().Del("X-Transcode")
 		writeError(w, http.StatusUnprocessableEntity, "cannot transcode this file")
+	case errors.Is(err, transcode.ErrBusy):
+		// Retry-After tells this apart from "transcoding unavailable".
+		w.Header().Set("Retry-After", "2")
+		writeError(w, http.StatusServiceUnavailable, "busy")
 	case err != nil && r.Context().Err() == nil:
 		s.log.Warn("transcode", "path", path, "err", err)
 	}

@@ -12,6 +12,7 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
@@ -38,8 +39,9 @@ fun interface AudioCheck {
 }
 
 /**
- * Loads the wanted songs, two at a time. A song counts only when it is
- * complete; a broken off original goes on where it stopped. Blocking.
+ * Loads the wanted songs, six at a time, at background priority: the server
+ * may ask to come back later. A song counts only when it is complete; a broken
+ * off original goes on where it stopped. Blocking.
  */
 class Downloader(
     private val store: DownloadStore,
@@ -56,6 +58,8 @@ class Downloader(
     enum class Outcome { DONE, STOPPED, NO_SPACE, UNAUTHORIZED, NETWORK }
 
     private val files = FileFetch(http, check, free, makeRoom = makeRoom)
+    // Covers on their way in.
+    private val loadingCovers = ConcurrentHashMap.newKeySet<String>()
 
     /** Works until nothing is wanted any more or something stops it. */
     fun run(owner: Long, stop: () -> Boolean, changed: () -> Unit): Outcome {
@@ -74,7 +78,8 @@ class Downloader(
                     while (!halted()) {
                         val song = queue.poll() ?: break
                         one(owner, song, halted)?.let { end.compareAndSet(null, it) }
-                        changed()
+                        // One at a time, so that the progress never goes back.
+                        synchronized(queue) { changed() }
                     }
                 }
                 pool.invokeAll(List(PARALLEL) { worker }).forEach { it.get() }
@@ -107,6 +112,10 @@ class Downloader(
                 break
             } catch (_: FileFetch.NoSpace) {
                 return Outcome.NO_SPACE
+            } catch (e: FileFetch.Busy) {
+                // The server has no slot free: nothing against the song.
+                pause(e.seconds * 1000L)
+                continue
             } catch (e: ApiException) {
                 if (e.status == 401) return Outcome.UNAUTHORIZED
                 tries = store.failed(owner, song.track)
@@ -144,7 +153,7 @@ class Downloader(
         val validator = before.optString("validator")
         val resume = !transcoded && have > 0 && validator.isNotEmpty() &&
             before.optString("url") == url && before.optString("signature") == song.signature
-        val headers = mutableMapOf("Accept-Encoding" to "identity")
+        val headers = mutableMapOf("Accept-Encoding" to "identity", "X-Fjolka-Priority" to "background")
         if (resume) {
             headers["Range"] = "bytes=$have-"
             headers["If-Range"] = validator
@@ -180,7 +189,8 @@ class Downloader(
         if (!track.hasCover) return
         val origin = prefs.origin ?: return
         val file = File(store.coverDir(owner), "${track.albumId}-${track.coverRev}")
-        if (file.isFile) return
+        // Songs of one album may finish at the same time.
+        if (file.isFile || !loadingCovers.add(file.path)) return
         var part: File? = null
         try {
             val connection = http.open("$origin/api/albums/${track.albumId}/cover?size=512&v=${track.coverRev}")
@@ -196,13 +206,14 @@ class Downloader(
             // A song without a picture is still a song.
         } finally {
             part?.delete()
+            loadingCovers.remove(file.path)
         }
     }
 
     companion object {
         /** Below this much free space downloads pause. */
         const val MIN_FREE = 500L * 1024 * 1024
-        private const val PARALLEL = 2
+        private const val PARALLEL = 6
         private const val RETRY_MS = 2000L
         private const val MAX_COVER = 10L * 1024 * 1024
     }
