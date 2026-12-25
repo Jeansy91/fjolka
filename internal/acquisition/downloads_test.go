@@ -204,6 +204,8 @@ type fakeSAB struct {
 	history []map[string]string
 	added   []string
 	modes   []string
+	// deleted lists deletions as mode:id:del_files, with :archive=x when that was sent.
+	deleted []string
 }
 
 const sabNZBKey = "sab-nzb-key" // gitleaks:allow
@@ -235,6 +237,15 @@ func newFakeSAB(t *testing.T) *fakeSAB {
 			return
 		}
 		f.modes = append(f.modes, q.Get("mode"))
+		if q.Get("name") == "delete" {
+			d := q.Get("mode") + ":" + q.Get("value") + ":" + q.Get("del_files")
+			if q.Has("archive") {
+				d += ":archive=" + q.Get("archive")
+			}
+			f.deleted = append(f.deleted, d)
+			_, _ = w.Write([]byte(`{"status":true}`))
+			return
+		}
 		switch q.Get("mode") {
 		case "get_cats":
 			_, _ = w.Write([]byte(`{"categories":["*","fjolka"]}`))

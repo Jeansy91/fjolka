@@ -130,7 +130,18 @@ type Client interface {
 	// isn't known yet (a magnet link without a readable hash).
 	Add(ctx context.Context, r AddRequest) (string, error)
 	List(ctx context.Context, q Query) ([]Item, error)
-	Remove(ctx context.Context, ref string, deleteFiles bool) error
+	// Remove takes a download out of the client.
+	Remove(ctx context.Context, ref string, opts RemoveOptions) error
+}
+
+// RemoveOptions say what goes when a download is removed.
+type RemoveOptions struct {
+	// DeleteFiles also deletes the downloaded files (SABnzbd deletes only the
+	// incomplete ones of failed jobs from its history).
+	DeleteFiles bool
+	// PurgeHistory deletes SABnzbd's history entry permanently; since 4.3 it
+	// is otherwise moved to the history archive. qBittorrent ignores it.
+	PurgeHistory bool
 }
 
 // New makes a client for the configuration.

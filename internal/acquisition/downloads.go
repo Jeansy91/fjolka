@@ -226,7 +226,7 @@ func (s *Service) CancelDownload(ctx context.Context, id int64, deleteFiles bool
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	s.removeFromClient(ctx, clientID, ref, deleteFiles)
+	s.removeFromClient(ctx, clientID, ref, downloadclient.RemoveOptions{DeleteFiles: deleteFiles})
 	s.removeDropped(ctx, dropped)
 	return nil
 }
@@ -244,7 +244,7 @@ func (s *Service) downloadRef(ctx context.Context, id int64) (Download, string, 
 }
 
 // removeFromClient deletes a download at its client, as far as that works.
-func (s *Service) removeFromClient(ctx context.Context, clientID *int64, ref string, deleteFiles bool) {
+func (s *Service) removeFromClient(ctx context.Context, clientID *int64, ref string, opts downloadclient.RemoveOptions) {
 	if clientID == nil || ref == "" {
 		return
 	}
@@ -258,7 +258,7 @@ func (s *Service) removeFromClient(ctx context.Context, clientID *int64, ref str
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
-	if err := cl.Remove(rctx, ref, deleteFiles); err != nil {
+	if err := cl.Remove(rctx, ref, opts); err != nil {
 		s.log.Warn("could not remove the download from the client", "client", row.Name, "err", err)
 	}
 }
@@ -422,7 +422,7 @@ func (s *Service) pollClient(ctx context.Context, clientID int64, items []active
 				msg = "failed"
 			}
 			s.downloadFailed(ctx, a, msg)
-			s.removeFromClient(ctx, a.clientID, it.Ref, true)
+			s.removeFromClient(ctx, a.clientID, it.Ref, downloadclient.RemoveOptions{DeleteFiles: true})
 		default:
 			open++
 			status := DownloadDownloading
@@ -559,6 +559,6 @@ func (s *Service) removeActiveAtClients(ctx context.Context, mbid string) {
 	}
 	rows.Close()
 	for _, it := range items {
-		s.removeFromClient(ctx, it.client, it.ref, true)
+		s.removeFromClient(ctx, it.client, it.ref, downloadclient.RemoveOptions{DeleteFiles: true})
 	}
 }

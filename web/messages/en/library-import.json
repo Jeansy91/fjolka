@@ -24,6 +24,8 @@
   "imp_template_invalid": "Template invalid: {message}",
   "imp_remove": "Remove from the client after the import",
   "imp_remove_hint": "Usenet downloads and moved torrents are deleted from the client with their files. Copied torrents stay there and keep seeding.",
+  "imp_clear_history": "Delete from the SABnzbd history after the import",
+  "imp_clear_history_hint": "Permanently deletes the entry of the imported download. Without this setting it stays in the history or, from SABnzbd 4.3, moves to the archive. Needs the API key, the NZB key can't do it.",
   "imp_map_title": "Path mapping (optional)",
   "imp_map_hint": "When the client runs in another container it sees the download folder under a different path than Fjolka. On the left the path as the client sees it, on the right the same folder as Fjolka sees it. When you test, Fjolka checks that it can read it.",
   "imp_map_remote": "Path in the download client",

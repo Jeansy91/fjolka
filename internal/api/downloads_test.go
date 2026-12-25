@@ -382,15 +382,15 @@ func TestImportAPI(t *testing.T) {
 
 	status, cfg := call(t, admin, "GET", srv.URL+"/api/settings/import", nil)
 	lib, _ := cfg["library"].(map[string]any)
-	if status != 200 || cfg["modeTorrent"] != "copy" || cfg["modeUsenet"] != "move" || cfg["removeFromClient"] != false || cfg["cover"] != "embedded" ||
+	if status != 200 || cfg["modeTorrent"] != "copy" || cfg["modeUsenet"] != "move" || cfg["removeFromClient"] != false || cfg["clearHistory"] != false || cfg["cover"] != "embedded" ||
 		cfg["template"] != cfg["defaultTemplate"] || lib["status"] != "ok" || lib["path"] == "" {
 		t.Fatalf("defaults: %d %v", status, cfg)
 	}
 	if dl, _ := cfg["downloads"].(map[string]any); dl["status"] != "ok" || len(dl["paths"].([]any)) != 1 {
 		t.Errorf("downloads folders: %v", cfg["downloads"])
 	}
-	status, cfg = call(t, admin, "PUT", srv.URL+"/api/settings/import", map[string]any{"modeTorrent": "hardlink", "template": "{albumartist}/{album}/{track:02} {title}", "removeFromClient": true, "cover": "both"})
-	if status != 200 || cfg["cover"] != "both" || cfg["modeTorrent"] != "hardlink" || cfg["removeFromClient"] != true || cfg["template"] != "{albumartist}/{album}/{track:02} {title}" {
+	status, cfg = call(t, admin, "PUT", srv.URL+"/api/settings/import", map[string]any{"modeTorrent": "hardlink", "template": "{albumartist}/{album}/{track:02} {title}", "removeFromClient": true, "clearHistory": true, "cover": "both"})
+	if status != 200 || cfg["cover"] != "both" || cfg["modeTorrent"] != "hardlink" || cfg["removeFromClient"] != true || cfg["clearHistory"] != true || cfg["template"] != "{albumartist}/{album}/{track:02} {title}" {
 		t.Fatalf("saved: %d %v", status, cfg)
 	}
 	for _, body := range []map[string]any{{"modeTorrent": "rm"}, {"template": "{bogus}/{title}"}, {"template": "/etc/{title}"}, {"cover": "sideways"}} {

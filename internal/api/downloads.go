@@ -369,7 +369,7 @@ func (s *Server) setWantedProfile(w http.ResponseWriter, r *http.Request) {
 // importSettings returns how finished downloads are imported and whether the
 // library can be written to (admin).
 //
-//	GET /api/settings/import → {"modeTorrent", "modeUsenet", "template", "removeFromClient", "library": {"path", "status"}, "placeholders", "defaultTemplate"}
+//	GET /api/settings/import → {"modeTorrent", "modeUsenet", "template", "removeFromClient", "clearHistory", "library": {"path", "status"}, "placeholders", "defaultTemplate"}
 func (s *Server) importSettings(w http.ResponseWriter, r *http.Request) {
 	info, err := s.acq.ImportInfo(r.Context())
 	if err != nil {
@@ -382,7 +382,7 @@ func (s *Server) importSettings(w http.ResponseWriter, r *http.Request) {
 
 // setImportSettings changes them; fields that are missing stay as they are.
 //
-//	PUT /api/settings/import {"modeTorrent", "modeUsenet", "template", "removeFromClient"}
+//	PUT /api/settings/import {"modeTorrent", "modeUsenet", "template", "removeFromClient", "clearHistory"}
 func (s *Server) setImportSettings(w http.ResponseWriter, r *http.Request) {
 	var in acquisition.ImportInput
 	if !decode(w, r, &in) {

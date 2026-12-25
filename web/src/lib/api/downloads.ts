@@ -67,6 +67,8 @@ export interface ImportSettings {
   modeUsenet: ImportMode;
   template: string;
   removeFromClient: boolean;
+  /** Permanently delete imported Usenet downloads from SABnzbd's history. */
+  clearHistory: boolean;
   cover: ImportCover;
   /** Tags removed from imported files (and by the library cleanup); a trailing * matches a start. */
   tagRemove: string[];

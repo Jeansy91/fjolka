@@ -353,6 +353,51 @@ func TestImportUsenetMovesByDefault(t *testing.T) {
 	}
 }
 
+func TestImportClearsSABHistory(t *testing.T) {
+	for name, c := range map[string]struct {
+		remove, clearHistory bool
+		want                 string
+	}{
+		"history only": {false, true, "queue:abc123:0,history:abc123:0:archive=0"},
+		"both":         {true, true, "queue:abc123:1,history:abc123:1:archive=0"},
+		"removal only": {true, false, "queue:abc123:1,history:abc123:1"},
+		"neither":      {false, false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newImportEnv(t)
+			if _, err := e.svc.SetImportSettings(context.Background(), ImportInput{RemoveFromClient: ptr(c.remove), ClearHistory: ptr(c.clearHistory)}); err != nil {
+				t.Fatal(err)
+			}
+			id := e.completed(t, "usenet", e.rip(t, "release", okcFiles))
+			e.run(t)
+			if st, code := e.status(t, id); st != "imported" {
+				t.Fatalf("download: %s %q", st, code)
+			}
+			e.sab.mu.Lock()
+			defer e.sab.mu.Unlock()
+			if got := strings.Join(e.sab.deleted, ","); got != c.want {
+				t.Errorf("SABnzbd was asked: %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestImportClearHistoryLeavesTorrents(t *testing.T) {
+	e := newImportEnv(t)
+	dir := e.rip(t, "release", okcFiles)
+	if _, err := e.svc.SetImportSettings(context.Background(), ImportInput{ModeTorrent: ptr("move"), ClearHistory: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	id := e.completed(t, "torrent", dir)
+	e.run(t)
+	if st, code := e.status(t, id); st != "imported" || exists(dir) {
+		t.Fatalf("download: %s %q, folder there %v", st, code, exists(dir))
+	}
+	if len(e.qb.deleted) != 0 || len(e.sab.deleted) != 0 {
+		t.Errorf("a client was asked to delete: %v %v", e.qb.deleted, e.sab.deleted)
+	}
+}
+
 func TestImportHardlinkFallsBackToCopyWhenTagsChange(t *testing.T) {
 	e := newImportEnv(t)
 	ctx := context.Background()
@@ -744,11 +789,11 @@ func TestImportSettings(t *testing.T) {
 	e := newImportEnv(t)
 	ctx := context.Background()
 	info, err := e.svc.ImportInfo(ctx)
-	if err != nil || info.ModeTorrent != "copy" || info.ModeUsenet != "move" || info.RemoveFromClient || info.Template == "" || info.Library.Status != "ok" {
+	if err != nil || info.ModeTorrent != "copy" || info.ModeUsenet != "move" || info.RemoveFromClient || info.ClearHistory || info.Template == "" || info.Library.Status != "ok" {
 		t.Fatalf("defaults: %+v %v", info, err)
 	}
-	info, err = e.svc.SetImportSettings(ctx, ImportInput{ModeTorrent: ptr("hardlink"), Template: ptr("{albumartist} - {album}/{track:02} {title}"), RemoveFromClient: ptr(true)})
-	if err != nil || info.ModeTorrent != "hardlink" || info.ModeUsenet != "move" || !info.RemoveFromClient || info.Template != "{albumartist} - {album}/{track:02} {title}" {
+	info, err = e.svc.SetImportSettings(ctx, ImportInput{ModeTorrent: ptr("hardlink"), Template: ptr("{albumartist} - {album}/{track:02} {title}"), RemoveFromClient: ptr(true), ClearHistory: ptr(true)})
+	if err != nil || info.ModeTorrent != "hardlink" || info.ModeUsenet != "move" || !info.RemoveFromClient || !info.ClearHistory || info.Template != "{albumartist} - {album}/{track:02} {title}" {
 		t.Fatalf("saved: %+v %v", info, err)
 	}
 	for _, in := range []ImportInput{{ModeTorrent: ptr("delete")}, {ModeUsenet: ptr("")}, {Template: ptr("{nope}/{title}")}, {Template: ptr("../{title}")}} {
@@ -756,7 +801,7 @@ func TestImportSettings(t *testing.T) {
 			t.Errorf("%+v accepted", in)
 		}
 	}
-	if got, _ := e.svc.ImportSettings(ctx); got.ModeTorrent != "hardlink" {
+	if got, _ := e.svc.ImportSettings(ctx); got.ModeTorrent != "hardlink" || !got.ClearHistory {
 		t.Errorf("a refused change altered the settings: %+v", got)
 	}
 	p := PreviewTemplate("{albumartist}/{album} ({year})/{disc:?}{track:02} - {title}.{ext}", nil)

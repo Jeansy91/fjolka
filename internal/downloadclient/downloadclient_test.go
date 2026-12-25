@@ -292,10 +292,10 @@ func TestQBittorrentList(t *testing.T) {
 func TestQBittorrentRemove(t *testing.T) {
 	f := newFakeQB(t)
 	c := f.client(t, "adminadmin")
-	if err := c.Remove(context.Background(), "abc", true); err != nil || len(f.deleted) != 1 || f.deleted[0] != "abc:true" {
+	if err := c.Remove(context.Background(), "abc", RemoveOptions{DeleteFiles: true, PurgeHistory: true}); err != nil || len(f.deleted) != 1 || f.deleted[0] != "abc:true" {
 		t.Errorf("remove: %v %v", f.deleted, err)
 	}
-	if err := c.Remove(context.Background(), "def", false); err != nil || f.deleted[1] != "def:false" {
+	if err := c.Remove(context.Background(), "def", RemoveOptions{}); err != nil || f.deleted[1] != "def:false" {
 		t.Errorf("remove: %v %v", f.deleted, err)
 	}
 }
@@ -324,6 +324,8 @@ type fakeSAB struct {
 	added   []string
 	nzb     string
 	deleted []string
+	// archive holds the archive parameter of each history deletion, "-" when none was sent.
+	archive []string
 	queue   []map[string]string
 	history []map[string]string
 	cats    []string
@@ -391,6 +393,11 @@ func newFakeSAB(t *testing.T) *fakeSAB {
 		case "history":
 			if q.Get("name") == "delete" {
 				f.deleted = append(f.deleted, "history:"+q.Get("value")+":"+q.Get("del_files"))
+				archive := "-"
+				if q.Has("archive") {
+					archive = q.Get("archive")
+				}
+				f.archive = append(f.archive, archive)
 				_, _ = w.Write([]byte(`{"status":true}`))
 				return
 			}
@@ -456,7 +463,7 @@ func TestSABnzbdNZBKey(t *testing.T) {
 	if _, err := c.List(ctx, Query{Category: "music"}); !errors.Is(err, ErrAddOnly) {
 		t.Errorf("list with the NZB key: %v", err)
 	}
-	if err := c.Remove(ctx, "n1", true); err != nil || len(f.deleted) != 0 {
+	if err := c.Remove(ctx, "n1", RemoveOptions{DeleteFiles: true, PurgeHistory: true}); err != nil || len(f.deleted) != 0 {
 		t.Errorf("remove with the NZB key must do nothing: %v %v", err, f.deleted)
 	}
 	for _, m := range f.calls {
@@ -478,6 +485,24 @@ func TestSABnzbdNZBKey(t *testing.T) {
 	}
 	if got := f.calls[n:]; len(got) != 1 || got[0] != "version" {
 		t.Errorf("an empty key must not be asked about: %v", got)
+	}
+}
+
+func TestSABnzbdRemove(t *testing.T) {
+	f := newFakeSAB(t)
+	c := f.client(t, "sabkey", "fjolka")
+	ctx := context.Background()
+	if err := c.Remove(ctx, "n1", RemoveOptions{DeleteFiles: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Remove(ctx, "n2", RemoveOptions{PurgeHistory: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(f.deleted, ","); got != "queue:n1:1,history:n1:1,queue:n2:0,history:n2:0" {
+		t.Errorf("deleted: %s", got)
+	}
+	if got := strings.Join(f.archive, ","); got != "-,0" {
+		t.Errorf("archive parameter: %s", got)
 	}
 }
 
@@ -533,16 +558,6 @@ func TestSABnzbdList(t *testing.T) {
 	}
 	if h := by["h3"]; h.State != Downloading || h.Progress != 0.99 {
 		t.Errorf("post-processing: %+v", h)
-	}
-}
-
-func TestSABnzbdRemove(t *testing.T) {
-	f := newFakeSAB(t)
-	if err := f.client(t, "sabkey", "").Remove(context.Background(), "n1", true); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.deleted) != 2 || f.deleted[0] != "queue:n1:1" || f.deleted[1] != "history:n1:1" {
-		t.Errorf("deleted %v", f.deleted)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/jeansy91/fjolka/internal/downloadclient"
 	"github.com/jeansy91/fjolka/internal/importer"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/release"
@@ -341,8 +342,14 @@ func (s *Service) finishImported(ctx context.Context, j importJob, out importOut
 	}
 	s.removeDropped(ctx, dropped)
 	cfg, err := s.ImportSettings(ctx)
-	if err == nil && cfg.RemoveFromClient && j.ClientID != nil && (out.mode == importer.ModeMove || j.Protocol == "usenet") {
-		s.removeFromClient(ctx, j.ClientID, j.ClientRef, true)
+	if err == nil && j.ClientID != nil {
+		usenet := j.Protocol == "usenet"
+		remove := cfg.RemoveFromClient && (out.mode == importer.ModeMove || usenet)
+		purge := cfg.ClearHistory && usenet
+		if remove || purge {
+			// Clearing the history alone leaves the files where they are.
+			s.removeFromClient(ctx, j.ClientID, j.ClientRef, downloadclient.RemoveOptions{DeleteFiles: remove, PurgeHistory: purge})
+		}
 	}
 	return nil
 }
