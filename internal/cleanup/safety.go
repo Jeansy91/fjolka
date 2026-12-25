@@ -64,7 +64,7 @@ func (s *Service) regularFile(p string) (os.FileInfo, error) {
 	if !importer.Under(s.root, p) {
 		return nil, errOutside
 	}
-	fi, err := os.Lstat(p)
+	fi, err := s.disk.Lstat(p)
 	if err != nil {
 		return nil, err
 	}
@@ -80,25 +80,26 @@ func (s *Service) regularFile(p string) (os.FileInfo, error) {
 // moveFile moves a regular file without ever overwriting: a hard link is made
 // (which refuses an existing name) and the old name removed; where links are
 // not possible, a check followed by a rename.
-func moveFile(src, dst string) error {
-	if _, err := os.Lstat(dst); err == nil {
+func (s *Service) moveFile(src, dst string) error {
+	defer s.forget(src, dst)
+	if _, err := s.disk.Lstat(dst); err == nil {
 		return fmt.Errorf("%w: %s", os.ErrExist, filepath.Base(dst))
 	}
-	err := os.Link(src, dst)
+	err := s.disk.Link(src, dst)
 	switch {
 	case err == nil:
-		if rerr := os.Remove(src); rerr != nil {
-			_ = os.Remove(dst)
+		if rerr := s.disk.Remove(src); rerr != nil {
+			_ = s.disk.Remove(dst)
 			return rerr
 		}
 		return nil
 	case errors.Is(err, os.ErrExist):
 		return fmt.Errorf("%w: %s", os.ErrExist, filepath.Base(dst))
 	}
-	if _, serr := os.Lstat(dst); serr == nil {
+	if _, serr := s.disk.Lstat(dst); serr == nil {
 		return fmt.Errorf("%w: %s", os.ErrExist, filepath.Base(dst))
 	}
-	return os.Rename(src, dst)
+	return s.disk.Rename(src, dst)
 }
 
 // moveInto is moveFile that creates the folder of dst first, inside the library.
@@ -106,24 +107,36 @@ func (s *Service) moveInto(src, dst string) error {
 	if !importer.Under(s.root, dst) || !importer.Under(s.root, src) {
 		return errOutside
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := s.mkdirAll(filepath.Dir(dst)); err != nil {
 		return err
 	}
 	if err := s.parentInside(dst); err != nil {
 		return err
 	}
-	return moveFile(src, dst)
+	return s.moveFile(src, dst)
+}
+
+func (s *Service) mkdirAll(dir string) error {
+	// Folders that get made change the listings above them.
+	for d := dir; d != s.root && importer.Under(s.root, d); d = filepath.Dir(d) {
+		if _, err := s.disk.Lstat(d); err == nil {
+			break
+		}
+		s.forget(d)
+	}
+	return s.disk.MkdirAll(dir, 0o755)
 }
 
 // removeEmptyParents removes dir and its parents while they are empty, never
 // the library folder itself nor anything outside it.
 func (s *Service) removeEmptyParents(dir string) {
 	for dir != s.root && importer.Under(s.root, dir) {
-		fi, err := os.Lstat(dir)
+		fi, err := s.disk.Lstat(dir)
 		if err != nil || !fi.IsDir() {
 			return
 		}
-		if os.Remove(dir) != nil {
+		s.forget(dir)
+		if s.disk.Remove(dir) != nil {
 			return
 		}
 		dir = filepath.Dir(dir)

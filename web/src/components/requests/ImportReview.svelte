@@ -100,7 +100,7 @@
           <button type="button" class="btn btn-secondary" disabled={busy === it.id} aria-label={m.imp_recheck_aria({ title: it.album })} onclick={() => act(it, () => api.recheckImport(it.id), m.imp_toast_queued())}>{m.imp_recheck()}</button>
           <button type="button" class="btn btn-secondary" disabled={busy === it.id} aria-label={m.imp_search_other_aria({ title: it.album })} onclick={() => (searchFor = it)}>{m.imp_search_other()}</button>
           {#if confirmDiscard === it.id}
-            <span class="ask">{m.imp_discard_confirm()}</span>
+            <span class="ask">{it.report.reasons.some((r) => r.code === "already_in_library") ? m.imp_discard_confirm_owned() : m.imp_discard_confirm()}</span>
             <button type="button" class="btn btn-secondary" disabled={busy === it.id} onclick={() => act(it, () => api.discardImport(it.id))}>{m.imp_discard_yes()}</button>
             <button type="button" class="btn btn-quiet" onclick={() => (confirmDiscard = null)}>{m.cancel()}</button>
           {:else}

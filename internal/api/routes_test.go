@@ -255,6 +255,7 @@ var routeTable = []struct {
 	{"POST /api/cleanup/ignore", admin, notFound},
 	{"POST /api/cleanup/apply", admin, notFound},
 	{"POST /api/cleanup/undo", admin, notFound},
+	{"POST /api/cleanup/duplicates", admin, notFound},
 	{"POST /api/cleanup/trash/empty", admin, notFound},
 	{"GET /api/covercheck/status", admin, notFound},
 	{"POST /api/covercheck/run", admin, notFound},

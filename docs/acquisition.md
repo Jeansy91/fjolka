@@ -502,7 +502,9 @@ Wishes, section "Review imports" ("Import prüfen" in German, admins only) lists
 `low_confidence`, `missing_tracks`, `extra_files`, `disc_mismatch`, `fewer_tracks`, `already_in_library`, `target_exists`, `template_conflict`, `write_failed`),
 the releases that were compared with their confidence and a track list: MusicBrainz track and length next to the matched file and its length. Buttons:
 **Import with this release** (imports what fits: tracks without a file stay empty, files without a track are left out; the library check still applies),
-**Check again** (from scratch, for example after fixing the path mapping) and **Discard** (blocklists the release, deletes it from the client with its files, the album is searched again).
+**Check again** (from scratch, for example after fixing the path mapping) and **Discard** (blocklists the release, deletes it from the client with its files, the album is searched again; not when the import was stopped because the album is in the library).
+An album counts as in the library by its release group (also when MusicBrainz merged the wanted group into another one), its release, or its artist and title. It also does when an album of the same artist and title has the same songs under another release group
+(at least 90 % of the tracks by title and length within 5 seconds, the track counts at most 10 % apart); choosing a release by hand overrides only this last rule.
 Members see "Wird importiert" and then "In der Bibliothek" on their wishes, nothing more.
 
 ### Import API (admin)

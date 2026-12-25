@@ -180,6 +180,14 @@ func (s *Service) runScan(ctx context.Context, id int64) error {
 		if err := s.tracksPhase(ctx, id, cursor, cfg, names); err != nil {
 			return err
 		}
+		// A target that another item moves away is no conflict: the run
+		// renames in the order that works.
+		if _, err := s.pool.Exec(ctx, `
+			UPDATE cleanup_items a SET detail = a.detail - 'conflict'
+			 WHERE a.scan_id = $1 AND a.category = 'rename' AND a.detail ? 'conflict'
+			   AND a.detail->>'other' IN (SELECT b.detail->>'from' FROM cleanup_items b WHERE b.scan_id = $1 AND b.category = 'rename' AND b.id <> a.id)`, id); err != nil {
+			return err
+		}
 		if _, err := s.pool.Exec(ctx, `UPDATE cleanup_scans SET phase = 'folders' WHERE id = $1`, id); err != nil {
 			return err
 		}
@@ -438,10 +446,9 @@ func (s *Service) inspect(r trackRow, cfg Config, names map[string]string) (out 
 		}
 		if plan, err := importer.PlanRename(cfg.Template, s.root, p, d); err == nil && plan.To != p {
 			det := map[string]any{"from": rel, "to": plan.Rel}
-			if fi, err := os.Lstat(plan.To); err == nil {
-				if old, err2 := os.Lstat(p); err2 != nil || !os.SameFile(fi, old) {
-					det["conflict"] = "exists"
-				}
+			// Another spelling of the file's own name is no conflict.
+			if other, kind := s.counterpart(p, plan.To); other != "" {
+				det["conflict"], det["other"] = kind, s.relOf(other)
 			}
 			out = append(out, item{CatRename, r.id, rel, det})
 		}
@@ -673,6 +680,8 @@ func asError(err error) string {
 	switch {
 	case err == nil:
 		return ""
+	case errors.Is(err, errInUse):
+		return errInUse.Error()
 	case errors.Is(err, os.ErrExist):
 		return "exists"
 	case errors.Is(err, fs.ErrNotExist):

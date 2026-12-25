@@ -79,6 +79,7 @@
   "imp_discard": "Verwerfen",
   "imp_discard_aria": "Download von {title} verwerfen",
   "imp_discard_confirm": "Download samt Dateien aus dem Client löschen und ein anderes Release suchen?",
+  "imp_discard_confirm_owned": "Download samt Dateien aus dem Client löschen? Das Album ist schon in der Bibliothek und wird nicht noch einmal gesucht.",
   "imp_discard_yes": "Ja, verwerfen",
   "imp_toast_queued": "Der Import startet gleich.",
   "imp_cover": "Cover speichern",

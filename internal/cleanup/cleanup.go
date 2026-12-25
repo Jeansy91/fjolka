@@ -105,6 +105,8 @@ type Options struct {
 	// way of playback (default 4 ms; negative: none, for tests).
 	Pause time.Duration
 	Now   func() time.Time
+	// disk is for tests; nil is the operating system.
+	disk fileSystem
 }
 
 // Service is the library cleanup. It is safe for concurrent use; only one job
@@ -121,6 +123,10 @@ type Service struct {
 	log        *slog.Logger
 	pause      time.Duration
 	now        func() time.Time
+
+	disk fileSystem
+	// lists caches folder listings during a run or an undo (see names).
+	lists map[string]map[string][]string
 
 	mu      sync.Mutex
 	busy    string // "scan", "apply", "undo", "trash" or ""
@@ -154,7 +160,14 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	}
 	s := &Service{
 		pool: o.Pool, root: root, cfg: o.Config, artistName: o.ArtistName, origDate: o.OriginalDate, scan: o.Scan, hold: o.Hold, images: o.Images,
-		log: o.Log, pause: pause, now: o.Now, baseCtx: ctx,
+		log: o.Log, pause: pause, now: o.Now, baseCtx: ctx, disk: o.disk,
+	}
+	if s.disk == nil {
+		s.disk = osFS{}
+	}
+	// Before anything scans the library.
+	if err := s.recoverRenames(ctx); err != nil {
+		return nil, err
 	}
 	if _, err := o.Pool.Exec(ctx, `UPDATE cleanup_scans SET status = 'paused' WHERE status = 'scanning'`); err != nil {
 		return nil, err

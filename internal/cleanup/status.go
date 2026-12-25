@@ -21,6 +21,9 @@ type Counts struct {
 	Ignored int `json:"ignored"`
 	Failed  int `json:"failed"`
 	Skipped int `json:"skipped"`
+	// Duplicate counts open rename items that are duplicates; they are not
+	// part of Pending and Failed.
+	Duplicate int `json:"duplicate"`
 }
 
 // ScanInfo is the plan and how far its scan has come.
@@ -102,18 +105,24 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		return st, err
 	}
 	if st.Scan != nil {
-		rows, err := s.pool.Query(ctx, `SELECT category, status, count(*) FROM cleanup_items WHERE scan_id = $1 GROUP BY 1, 2`, sc.ID)
+		rows, err := s.pool.Query(ctx, `SELECT category, status, `+isDuplicate+`, count(*) FROM cleanup_items WHERE scan_id = $1 GROUP BY 1, 2, 3`, sc.ID)
 		if err != nil {
 			return st, err
 		}
 		for rows.Next() {
 			var cat, status string
 			var n int
-			if err := rows.Scan(&cat, &status, &n); err != nil {
+			var dup bool
+			if err := rows.Scan(&cat, &status, &dup, &n); err != nil {
 				rows.Close()
 				return st, err
 			}
 			c := st.Counts[cat]
+			if dup && (status == StatusPending || status == StatusFailed) {
+				c.Duplicate += n
+				st.Counts[cat] = c
+				continue
+			}
 			switch status {
 			case StatusPending:
 				c.Pending = n
@@ -177,10 +186,16 @@ type Item struct {
 	Detail   json.RawMessage `json:"detail"`
 	Status   string          `json:"status"`
 	Error    string          `json:"error,omitempty"`
+	// Duplicate compares the two files, in the list of duplicates.
+	Duplicate *Duplicate `json:"duplicate,omitempty"`
 }
 
+// StatusDuplicate filters the items that are duplicates.
+const StatusDuplicate = "duplicate"
+
 // Items lists the findings of a category of the current plan, page by page.
-// status "" lists the ones that still matter (pending and failed).
+// status "" lists the ones that still matter (pending and failed), without the
+// duplicates, which have StatusDuplicate.
 func (s *Service) Items(ctx context.Context, category, status string, offset, limit int) ([]Item, int, error) {
 	if !validCategory(category) {
 		return nil, 0, ErrBadRequest
@@ -189,7 +204,15 @@ func (s *Service) Items(ctx context.Context, category, status string, offset, li
 	offset = max(offset, 0)
 	where := `i.scan_id = (SELECT max(id) FROM cleanup_scans) AND i.category = $1 AND i.status = ANY($2)`
 	statuses := []string{StatusPending, StatusFailed}
-	if status != "" {
+	switch status {
+	case "", StatusFailed:
+		if status != "" {
+			statuses = []string{status}
+		}
+		where += ` AND NOT ` + isDuplicate
+	case StatusDuplicate:
+		where += ` AND ` + isDuplicate
+	default:
 		statuses = []string{status}
 	}
 	var total int
@@ -197,23 +220,46 @@ func (s *Service) Items(ctx context.Context, category, status string, offset, li
 		return nil, 0, err
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT i.id, i.category, i.path, i.detail, i.status, i.error FROM cleanup_items i WHERE `+where+` ORDER BY i.path, i.id OFFSET $3 LIMIT $4`,
+		SELECT i.id, i.category, i.path, i.detail, i.status, i.error, coalesce(i.track_id, 0) FROM cleanup_items i WHERE `+where+` ORDER BY i.path, i.id OFFSET $3 LIMIT $4`,
 		category, statuses, offset, limit)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []Item{}
+	var tracks []int64
 	for rows.Next() {
 		var it Item
 		var det []byte
-		if err := rows.Scan(&it.ID, &it.Category, &it.Path, &det, &it.Status, &it.Error); err != nil {
+		var track int64
+		if err := rows.Scan(&it.ID, &it.Category, &it.Path, &det, &it.Status, &it.Error, &track); err != nil {
 			return nil, 0, err
 		}
 		it.Detail = det
 		out = append(out, it)
+		tracks = append(tracks, track)
 	}
-	return out, total, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil || status != StatusDuplicate {
+		return out, total, err
+	}
+	// The files are looked at now, not as they were at the scan.
+	kept := out[:0]
+	for i, it := range out {
+		d, err := s.compare(ctx, tracks[i], it.Detail)
+		if err == nil && d == nil && s.Running() == "" {
+			// Nothing stands in the way any more: an ordinary rename again.
+			if _, err := s.pool.Exec(ctx, `UPDATE cleanup_items SET detail = detail - 'conflict', status = 'pending', error = '' WHERE id = $1`, it.ID); err != nil {
+				return nil, 0, err
+			}
+			total--
+			continue
+		}
+		// A file that is gone or unreadable leaves the item without comparison.
+		it.Duplicate = d
+		kept = append(kept, it)
+	}
+	return kept, total, nil
 }
 
 // Ignore marks items as ignored (they stay out of "apply all"), or puts them back.
@@ -256,6 +302,6 @@ func (s *Service) EmptyTrash(ctx context.Context) error {
 		return err
 	}
 	// What was in the trash can't be restored any more.
-	_, err = s.pool.Exec(context.WithoutCancel(ctx), `DELETE FROM cleanup_undo WHERE op = 'trash'`)
+	_, err = s.pool.Exec(context.WithoutCancel(ctx), `DELETE FROM cleanup_undo WHERE op IN ('trash', 'merge', 'repath')`)
 	return err
 }

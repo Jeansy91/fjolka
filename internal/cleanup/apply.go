@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"go.senan.xyz/taglib"
 
@@ -40,7 +41,17 @@ type runner struct {
 	moved map[string]map[string]bool
 	// coverDirs are folders whose covers or disc numbers changed and need a rescan.
 	coverDirs map[string]bool
-	moves     int
+	// claimed are folders, in lower case, whose spelling this run has settled.
+	claimed map[string]bool
+	moves   int
+	// lyricsLeft counts lyrics files that stayed behind: their target is taken.
+	lyricsLeft int
+	// res is set when the run settles duplicates.
+	res *resolving
+	// inUse are folders, in lower case, that could not be renamed in this run.
+	inUse map[string]bool
+	// came maps a folder files were renamed into to the folders they left.
+	came map[string]map[string]bool
 }
 
 // Apply applies the items of a category: the ids, or all that are pending (or
@@ -50,6 +61,11 @@ func (s *Service) Apply(ctx context.Context, category string, ids []int64) (int6
 	if !validCategory(category) || len(ids) > 20000 {
 		return 0, ErrBadRequest
 	}
+	return s.start(ctx, category, ids, nil)
+}
+
+// start launches a run over items; res settles duplicates, nil applies.
+func (s *Service) start(ctx context.Context, category string, ids []int64, res *resolving) (int64, error) {
 	if err := s.writable(); err != nil {
 		return 0, err
 	}
@@ -81,7 +97,7 @@ func (s *Service) Apply(ctx context.Context, category string, ids []int64) (int6
 	var total int
 	err = s.pool.QueryRow(ctx, `
 		SELECT coalesce(max(id), 0), (SELECT count(*) FROM cleanup_items i WHERE i.scan_id = (SELECT max(id) FROM cleanup_scans) AND i.category = $1
-		                               AND i.status IN ('pending', 'failed') AND (cardinality($2::bigint[]) = 0 OR i.id = ANY($2)))
+		                               AND i.status IN ('pending', 'failed') AND (cardinality($2::bigint[]) = 0 AND NOT `+isDuplicate+` OR i.id = ANY($2)))
 		  FROM cleanup_scans`, category, ids).Scan(&scanID, &total)
 	if err != nil {
 		return fail(err)
@@ -100,7 +116,7 @@ func (s *Service) Apply(ctx context.Context, category string, ids []int64) (int6
 	s.mu.Lock()
 	s.cancel = cancel
 	s.mu.Unlock()
-	r := &runner{s: s, runID: runID, cfg: cfg, category: category, moved: map[string]map[string]bool{}, coverDirs: map[string]bool{}}
+	r := &runner{s: s, runID: runID, cfg: cfg, category: category, moved: map[string]map[string]bool{}, coverDirs: map[string]bool{}, claimed: map[string]bool{}, res: res, came: map[string]map[string]bool{}, inUse: map[string]bool{}}
 	go func() {
 		defer s.end()
 		defer cancel()
@@ -121,6 +137,11 @@ func (r *runner) run(ctx context.Context, scanID int64, ids []int64, release fun
 	fin := context.WithoutCancel(s.baseCtx)
 	counts := map[string]int{}
 	done, nfailed := 0, 0
+	var waits []pendingItem // blocked renames, tried again after the others
+	s.lists = map[string]map[string][]string{}
+	setItem := func(it pendingItem, out outcome) {
+		_, _ = s.pool.Exec(fin, `UPDATE cleanup_items SET status = $2, error = $3, run_id = $4 WHERE id = $1`, it.id, out.status, out.msg, r.runID)
+	}
 	process := func(it pendingItem) {
 		var out outcome
 		if ctx.Err() != nil {
@@ -133,14 +154,16 @@ func (r *runner) run(ctx context.Context, scanID int64, ids []int64, release fun
 			nfailed++
 		}
 		done++
-		st := out.status
-		_, _ = s.pool.Exec(fin, `UPDATE cleanup_items SET status = $2, error = $3, run_id = $4 WHERE id = $1`, it.id, st, out.msg, r.runID)
+		if r.category == CatRename && r.res == nil && blocked(out) {
+			waits = append(waits, it)
+		}
+		setItem(it, out)
 		if done%5 == 0 {
 			_, _ = s.pool.Exec(fin, `UPDATE cleanup_runs SET done = $2, failed = $3 WHERE id = $1`, r.runID, done, nfailed)
 		}
 	}
 	q := `SELECT id, coalesce(track_id, 0), path, detail FROM cleanup_items
-	       WHERE scan_id = $1 AND category = $2 AND status IN ('pending', 'failed') AND (cardinality($3::bigint[]) = 0 OR id = ANY($3)) AND id > $4
+	       WHERE scan_id = $1 AND category = $2 AND status IN ('pending', 'failed') AND (cardinality($3::bigint[]) = 0 AND NOT ` + isDuplicate + ` OR id = ANY($3)) AND id > $4
 	       ORDER BY id LIMIT 100`
 	var all []pendingItem
 	var last int64
@@ -177,7 +200,24 @@ func (r *runner) run(ctx context.Context, scanID int64, ids []int64, release fun
 			process(it)
 		}
 	}
+	r.unblock(ctx, waits, func(it pendingItem, out outcome) {
+		counts[StatusFailed]--
+		nfailed--
+		counts[out.status]++
+		if out.status == StatusFailed {
+			nfailed++
+		}
+		setItem(it, out)
+	})
+	// What stayed blocked is a duplicate for the admin to settle.
+	for _, it := range waits {
+		var kind string
+		if s.pool.QueryRow(fin, `SELECT error FROM cleanup_items WHERE id = $1 AND status = 'failed' AND error IN ('exists', 'other_format')`, it.id).Scan(&kind) == nil {
+			s.markConflict(fin, it.id, kind)
+		}
+	}
 	r.finishMoves(fin)
+	s.lists = nil
 	release()
 	// Let the library scanner see covers and disc numbers that appeared; renamed files were
 	// remapped in the database and need no re-reading.
@@ -193,18 +233,43 @@ func (r *runner) run(ctx context.Context, scanID int64, ids []int64, release fun
 			}
 		}
 	}
-	summary, _ := json.Marshal(map[string]any{"applied": counts[StatusApplied], "skipped": counts[StatusSkipped], "failed": counts[StatusFailed], "movedFiles": r.moves})
+	trashed, differentLength := 0, 0
+	if r.res != nil {
+		trashed, differentLength = r.res.trashed, r.res.differentLength
+	}
+	summary, _ := json.Marshal(map[string]any{"applied": counts[StatusApplied], "skipped": counts[StatusSkipped], "failed": counts[StatusFailed], "movedFiles": r.moves, "lyricsLeft": r.lyricsLeft,
+		"trashed": trashed, "differentLength": differentLength})
 	status := "done"
 	if ctx.Err() != nil {
 		status = "failed"
 	}
-	_, _ = s.pool.Exec(fin, `UPDATE cleanup_runs SET status = $2, done = $3, failed = $4, summary = $5, finished_at = now() WHERE id = $1`, r.runID, status, done, nfailed, summary)
+	s.finalExec(fin, `UPDATE cleanup_runs SET status = $2, done = $3, failed = $4, summary = $5, finished_at = now() WHERE id = $1`, r.runID, status, done, nfailed, summary)
+}
+
+// finalPauses are the waits between the tries of the last write of a run; a
+// database that restarts needs about half a minute.
+var finalPauses = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second}
+
+// finalExec is the write that says a run has ended. Losing it would leave the
+// run "running", so it is tried a few times.
+func (s *Service) finalExec(ctx context.Context, sql string, args ...any) {
+	_, err := s.pool.Exec(ctx, sql, args...)
+	for i := 0; err != nil && i < len(finalPauses) && s.baseCtx.Err() == nil; i++ {
+		time.Sleep(finalPauses[i])
+		_, err = s.pool.Exec(ctx, sql, args...)
+	}
+	if err != nil {
+		s.log.Error("library cleanup: could not store the end of the run", "err", err)
+	}
 }
 
 // apply carries out one item.
 func (r *runner) apply(ctx context.Context, it pendingItem) outcome {
 	switch r.category {
 	case CatRename:
+		if r.res != nil {
+			return r.resolve(ctx, it)
+		}
 		return r.rename(ctx, it)
 	case CatFill:
 		return r.fill(ctx, it)
@@ -259,46 +324,97 @@ func (r *runner) rename(ctx context.Context, it pendingItem) outcome {
 	if err != nil {
 		return failed(err)
 	}
+	// A path stored in another case than the disk has takes the disk's.
+	if spelled := s.realPath(cur); spelled != cur {
+		if err := s.remapPath(ctx, cur, spelled, it.trackID); err != nil {
+			return failed(err)
+		}
+		cur = spelled
+	}
+	// The plan may spell a folder as it was before this run changed its case.
+	want, err := s.absOf(d.From)
+	changed := err != nil || !s.sameEntry(want, cur)
 	if cur == to {
+		if !changed && want != cur {
+			return applied()
+		}
 		return skipped("already_there")
 	}
-	if want, err := s.absOf(d.From); err != nil || want != cur {
+	if changed {
 		return skipped("changed")
 	}
 	if _, err := s.regularFile(cur); err != nil {
 		return failed(err)
 	}
-	if err := s.moveInto(cur, to); err != nil {
+	before := cur
+	to, err = r.alignDirs(ctx, it.id, to)
+	if err != nil {
 		return failed(err)
+	}
+	if cur, err = r.trackPath(ctx, it.trackID); err != nil {
+		return skipped("track_gone")
+	}
+	if cur == to {
+		// Settled by the change of a folder.
+		if cur != before || cur != want {
+			return applied()
+		}
+		return skipped("already_there")
+	}
+	if other := s.otherFormat(cur, to); other != "" && !r.cameFrom(other, filepath.Dir(cur)) {
+		return failed(errOtherFormat)
+	}
+	if err := r.move(ctx, it, cur, to); err != nil {
+		return failed(err)
+	}
+	return applied()
+}
+
+// cameFrom reports whether this run renamed a file out of dir into the folder
+// of p: then the two lay together before, and no rename mixes them.
+func (r *runner) cameFrom(p, dir string) bool { return r.came[filepath.Dir(p)][dir] }
+
+// move renames the audio file of an item, with its lyrics files, and logs it.
+func (r *runner) move(ctx context.Context, it pendingItem, cur, to string) error {
+	s := r.s
+	// Stored first, so a server that dies on the way brings the lyrics along.
+	done, err := s.intend(ctx, cur, "", to, false)
+	if err != nil {
+		return err
+	}
+	lyrics := s.lyricsOf(cur)
+	dbFailed := false
+	err = s.relocate(ctx, cur, to, func() error {
+		err := s.remapPath(ctx, cur, to, it.trackID)
+		dbFailed = err != nil
+		return err
+	})
+	if err != nil {
+		// After a database error the next start checks what the database says.
+		if !dbFailed {
+			done()
+		}
+		return err
 	}
 	r.record(it.id, "rename", s.relOf(cur), s.relOf(to), nil)
-	// Lyrics files travel with their audio file.
-	stemFrom, stemTo := strings.TrimSuffix(cur, filepath.Ext(cur)), strings.TrimSuffix(to, filepath.Ext(to))
-	for _, ext := range []string{".lrc", ".LRC"} {
-		if _, err := s.regularFile(stemFrom + ext); err != nil {
-			continue
-		}
-		if err := s.moveInto(stemFrom+ext, stemTo+ext); err != nil {
-			s.log.Warn("library cleanup: lyrics file stays behind", "file", filepath.Base(stemFrom+ext), "err", err)
-			continue
-		}
-		r.record(it.id, "rename", s.relOf(stemFrom+ext), s.relOf(stemTo+ext), nil)
+	moved, left := s.moveLyrics(ctx, lyrics, to)
+	for _, m := range moved {
+		r.record(it.id, "rename", s.relOf(m[0]), s.relOf(m[1]), nil)
 		r.moves++
 	}
-	if err := s.remapPath(ctx, cur, to, it.trackID); err != nil {
-		// The database wins: put the file back so both agree.
-		if back := moveFile(to, cur); back != nil {
-			s.log.Error("library cleanup: could not undo a rename after a database error", "err", back)
-		}
-		return failed(err)
-	}
+	r.lyricsLeft += left
+	done()
 	dst := r.moved[filepath.Dir(cur)]
 	if dst == nil {
 		dst = map[string]bool{}
 		r.moved[filepath.Dir(cur)] = dst
 	}
 	dst[filepath.Dir(to)] = true
-	return applied()
+	if r.came[filepath.Dir(to)] == nil {
+		r.came[filepath.Dir(to)] = map[string]bool{}
+	}
+	r.came[filepath.Dir(to)][filepath.Dir(cur)] = true
+	return nil
 }
 
 // remapPath points the database at the new place of a file, so plays, likes
@@ -335,7 +451,7 @@ func (r *runner) finishMoves(ctx context.Context) {
 		for d := range dsts {
 			dst = d
 		}
-		if dst == src || importer.HasAudioIn(src) {
+		if dst == src || s.sameFile(src, dst) || importer.HasAudioIn(src) {
 			continue
 		}
 		entries, err := os.ReadDir(src)
@@ -401,7 +517,7 @@ func (r *runner) moveArtistFiles(ctx context.Context) {
 		for d := range news {
 			to = d
 		}
-		if to == old || to == s.root || hasAudioBelow(old) {
+		if to == old || to == s.root || s.sameFile(old, to) || hasAudioBelow(old) {
 			continue
 		}
 		entries, err := os.ReadDir(old)

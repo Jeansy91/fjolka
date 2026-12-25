@@ -18,6 +18,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/release"
 	"github.com/jeansy91/fjolka/internal/textnorm"
+	"github.com/jeansy91/fjolka/internal/trackdata"
 )
 
 // oldTrack is a track of the library that an upgrade replaces.
@@ -445,7 +446,8 @@ func (s *Service) removeEmptyDirs(dir string) {
 // need nothing. Albums with a new ID take their ratings along.
 func (s *Service) remapUserData(ctx context.Context, up *upgradePlan, albumDir string) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, album_id, coalesce(disc_no, 0), coalesce(track_no, 0), title FROM tracks WHERE starts_with(path, $1)`,
+		SELECT id, album_id, coalesce(disc_no, 0), coalesce(track_no, 0), title FROM tracks WHERE starts_with(path, $1)
+		 ORDER BY updated_at, id`, // a track just read wins over one only respelled
 		strings.TrimSuffix(albumDir, string(filepath.Separator))+string(filepath.Separator))
 	if err != nil {
 		s.log.Warn("could not match the tracks of an upgraded album", "err", err)
@@ -482,21 +484,9 @@ func (s *Service) remapUserData(ctx context.Context, up *upgradePlan, albumDir s
 		if !ok || n.ID == o.ID {
 			continue
 		}
-		for _, q := range []string{
-			`UPDATE plays SET track_id = $2 WHERE track_id = $1`,
-			`UPDATE playlist_tracks SET track_id = $2 WHERE track_id = $1`,
-			// Likes and dislikes: what the new track has already wins, so it never has both.
-			`UPDATE likes SET track_id = $2 WHERE track_id = $1 AND NOT EXISTS (SELECT 1 FROM likes l WHERE l.user_id = likes.user_id AND l.track_id = $2)
-			   AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.user_id = likes.user_id AND d.track_id = $2)`,
-			`UPDATE dislikes SET track_id = $2 WHERE track_id = $1 AND NOT EXISTS (SELECT 1 FROM dislikes d WHERE d.user_id = dislikes.user_id AND d.track_id = $2)
-			   AND NOT EXISTS (SELECT 1 FROM likes l WHERE l.user_id = dislikes.user_id AND l.track_id = $2)`,
-			`UPDATE track_ratings SET track_id = $2 WHERE track_id = $1 AND NOT EXISTS (SELECT 1 FROM track_ratings l WHERE l.user_id = track_ratings.user_id AND l.track_id = $2)`,
-			`UPDATE bookmarks SET track_id = $2 WHERE track_id = $1 AND NOT EXISTS (SELECT 1 FROM bookmarks l WHERE l.user_id = bookmarks.user_id AND l.track_id = $2)`,
-		} {
-			if _, err := tx.Exec(ctx, q, o.ID, n.ID); err != nil {
-				s.log.Warn("could not carry plays and likes over to an upgraded track", "err", err)
-				return
-			}
+		if err := trackdata.Carry(ctx, tx, o.ID, n.ID); err != nil {
+			s.log.Warn("could not carry plays and likes over to an upgraded track", "err", err)
+			return
 		}
 		if o.AlbumID != n.AlbumID {
 			albums[[2]int64{o.AlbumID, n.AlbumID}] = true

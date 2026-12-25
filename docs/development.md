@@ -126,7 +126,8 @@ Tests that need PostgreSQL or ffmpeg are skipped when those aren't available.
 A scan walks the music folder and compares each audio file's size and modification time
 with the database. Only new or changed files are read (TagLib, compiled to WebAssembly, so
 the binary stays pure Go). Tags are written in batches of 250 per transaction. Files that
-disappeared are removed afterwards, then album totals and covers are refreshed. If the music
+disappeared are removed afterwards (a path that differs from the disk in upper and lower case only is the same song on a
+drive that ignores case: its row takes the spelling of the disk and keeps its ID, likes and playlist entries), then album totals and covers are refreshed. If the music
 folder is missing (for example an unmounted network share) the scan aborts instead of
 emptying the library.
 

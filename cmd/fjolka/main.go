@@ -190,21 +190,7 @@ func run(log *slog.Logger) error {
 	if err := keys.RemoveDBKeyIfUnused(ctx, pool, log); err != nil {
 		return fmt.Errorf("remove stored secret key: %w", err)
 	}
-	// Searches wanted albums and follows downloads; Prowlarr and the clients are set up in the web app.
-	go acq.Run(ctx)
-	// Watches monitored artists for new releases, and builds the release radar and weekly discovery lists.
-	go acq.RunReleases(ctx)
-	go acq.RunRadar(ctx)
-	// Playlist import: looks up the songs of imported playlists, loads their missing albums and puts songs in place when albums arrive.
-	playlistStore := playlists.New(pool, library.New(pool))
-	imports := playlistimport.New(playlistimport.Options{
-		Pool: pool, Playlists: playlistStore, MB: mb, Acquisition: acq, Online: cfg.MetadataOnline, Log: log, MaxArchive: cfg.ImportMaxUpload,
-		Registry: playlistimport.DefaultRegistry(playlistimport.ProviderOptions{
-			DeezerURL: cfg.DeezerURL, SpotifyURL: cfg.SpotifyURL, YTMusicURL: cfg.YTMusicURL, Spotify: spotify, Version: version,
-		}),
-	})
-	acq.SetOnImported(imports.LibraryChanged)
-	go imports.Run(ctx)
+	// Before anything imports or scans: it finishes renames a dying server left behind.
 	cleaning, err := cleanup.New(ctx, cleanup.Options{
 		Pool: pool, LibraryDir: cfg.MusicDir, Log: log, Images: images,
 		Config: func(ctx context.Context) (cleanup.Config, error) {
@@ -222,6 +208,21 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("library cleanup: %w", err)
 	}
+	// Searches wanted albums and follows downloads; Prowlarr and the clients are set up in the web app.
+	go acq.Run(ctx)
+	// Watches monitored artists for new releases, and builds the release radar and weekly discovery lists.
+	go acq.RunReleases(ctx)
+	go acq.RunRadar(ctx)
+	// Playlist import: looks up the songs of imported playlists, loads their missing albums and puts songs in place when albums arrive.
+	playlistStore := playlists.New(pool, library.New(pool))
+	imports := playlistimport.New(playlistimport.Options{
+		Pool: pool, Playlists: playlistStore, MB: mb, Acquisition: acq, Online: cfg.MetadataOnline, Log: log, MaxArchive: cfg.ImportMaxUpload,
+		Registry: playlistimport.DefaultRegistry(playlistimport.ProviderOptions{
+			DeezerURL: cfg.DeezerURL, SpotifyURL: cfg.SpotifyURL, YTMusicURL: cfg.YTMusicURL, Spotify: spotify, Version: version,
+		}),
+	})
+	acq.SetOnImported(imports.LibraryChanged)
+	go imports.Run(ctx)
 	disc := discovery.New(pool, library.New(pool))
 	go mixLoop(ctx, disc, log)
 	var rc *retouch.Client

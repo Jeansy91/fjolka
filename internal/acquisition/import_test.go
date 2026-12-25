@@ -27,6 +27,8 @@ import (
 
 // fakeReleases is a MusicBrainz that knows the releases of one release group.
 type fakeReleases struct {
+	// merged maps a release group to the one MusicBrainz merged it into.
+	merged map[string]string
 	*httptest.Server
 	mu       sync.Mutex
 	releases []*musicbrainz.Release
@@ -61,7 +63,8 @@ func newFakeReleases(t *testing.T, rels ...*musicbrainz.Release) *fakeReleases {
 		case r.URL.Path == "/ws/2/release" && r.URL.Query().Get("release-group") != "":
 			var list []*musicbrainz.Release
 			for _, rel := range f.releases {
-				if rel.ReleaseGroup.ID == r.URL.Query().Get("release-group") {
+				group := r.URL.Query().Get("release-group")
+				if rel.ReleaseGroup.ID == group || rel.ReleaseGroup.ID == f.merged[group] {
 					list = append(list, rel)
 				}
 			}
@@ -76,6 +79,13 @@ func newFakeReleases(t *testing.T, rels ...*musicbrainz.Release) *fakeReleases {
 				}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"releases": list})
+		case strings.HasPrefix(r.URL.Path, "/ws/2/release-group/"):
+			// A merged group answers with the one it was merged into.
+			if group, ok := f.merged[strings.TrimPrefix(r.URL.Path, "/ws/2/release-group/")]; ok {
+				_ = json.NewEncoder(w).Encode(musicbrainz.ReleaseGroup{ID: group})
+				return
+			}
+			http.NotFound(w, r)
 		case strings.HasPrefix(r.URL.Path, "/ws/2/release/"):
 			id := strings.TrimPrefix(r.URL.Path, "/ws/2/release/")
 			f.lookups = append(f.lookups, id)
