@@ -8,6 +8,7 @@
 package musicbrainz
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -554,12 +555,25 @@ func Quote(s string) string {
 }
 
 // get requests path and decodes the answer into out. Interactive requests
-// (httppace.Interactive) give up sooner than background ones.
+// (httppace.Interactive) give up sooner than background ones. With a Memory in
+// ctx (Remember) a kept answer costs no request.
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
 	q.Set("fmt", "json")
 	// "inc" uses + as a separator; Encode would turn it into %2B.
 	raw := strings.ReplaceAll(q.Encode(), "%2B", "+")
 	u := c.base + path + "?" + raw
+
+	mem, _ := ctx.Value(memoryKey{}).(*Memory)
+	var body *[]byte
+	if mem != nil {
+		if kept, ok := mem.get(u); ok {
+			if kept == nil {
+				return ErrNotFound
+			}
+			return json.Unmarshal(kept, out)
+		}
+		body = new([]byte)
+	}
 
 	retries, wait, maxWait := c.retries, c.backoff, maxRetryWait
 	var timeout, budget, waited time.Duration
@@ -571,12 +585,19 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 		if err := c.pacer.Wait(ctx); err != nil {
 			return err
 		}
-		status, text, after, err := c.attempt(ctx, u, timeout, out)
+		status, text, after, err := c.attempt(ctx, u, timeout, out, body)
 		if err != nil || status == http.StatusOK {
+			list := q.Has("query") || q.Has("offset")
+			if err == nil && mem != nil && (!list || !nothingFound(*body)) {
+				mem.put(u, *body)
+			}
 			return err
 		}
 		switch status {
 		case http.StatusNotFound:
+			if mem != nil {
+				mem.put(u, nil)
+			}
 			return ErrNotFound
 		case http.StatusServiceUnavailable, http.StatusTooManyRequests:
 		default:
@@ -599,8 +620,8 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 }
 
 // attempt sends one request and decodes a 200 answer into out. timeout, if
-// positive, limits this attempt alone.
-func (c *Client) attempt(ctx context.Context, u string, timeout time.Duration, out any) (status int, text string, after time.Duration, err error) {
+// positive, limits this attempt alone. keep, if not nil, gets the raw body.
+func (c *Client) attempt(ctx context.Context, u string, timeout time.Duration, out any, keep *[]byte) (status int, text string, after time.Duration, err error) {
 	actx := ctx
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -629,7 +650,14 @@ func (c *Client) attempt(ctx context.Context, u string, timeout time.Duration, o
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusOK {
-		if err := json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(out); err != nil {
+		r := io.LimitReader(res.Body, 16<<20)
+		if keep != nil {
+			if *keep, err = io.ReadAll(r); err != nil {
+				return 0, "", 0, failed("read answer: ", err)
+			}
+			r = bytes.NewReader(*keep)
+		}
+		if err := json.NewDecoder(r).Decode(out); err != nil {
 			return 0, "", 0, failed("decode answer: ", err)
 		}
 	} else {

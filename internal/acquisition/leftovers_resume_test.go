@@ -221,3 +221,96 @@ func TestLeftoverResumedScanDoesNotAskTwice(t *testing.T) {
 		t.Error("a fresh scan did not ask")
 	}
 }
+
+// A server that refuses every request a few times: each try gets further, and
+// as that is progress, neither the pause grows nor is the item given up,
+// although another one succeeds meanwhile.
+func TestLeftoverLookupMakesProgress(t *testing.T) {
+	e, clock := newResumeEnv(t)
+	// Found by words only, among three groups without lengths: many requests,
+	// one after the other.
+	for i, r := range e.fake.releases {
+		if r.ReleaseGroup.ID == lOKC.group {
+			for j := range e.fake.releases[i].Media[0].Tracks {
+				e.fake.releases[i].Media[0].Tracks[j].Length = 0
+			}
+		}
+	}
+	for _, id := range []string{"a", "b"} {
+		r := lOKC.mb()
+		r.ID = "11111111-1111-4111-8111-11111111111" + id
+		r.Title = "OK Computer " + id
+		r.ReleaseGroup.ID = "11111111-0000-4111-8111-11111111111" + id
+		for j := range r.Media[0].Tracks {
+			r.Media[0].Tracks[j].Length = 0
+		}
+		e.add(r)
+	}
+	tagged(t, filepath.Join(e.dl, "okc"), "OK Computer Sessions", "OK Computer One", "OK Computer Two", "OK Computer Three")
+	old(t, filepath.Join(e.dl, "pablo"), lPablo, ".flac", 3)
+	// The client of the tests tries twice: a request needs a second try.
+	e.fake.shed = 3
+	var waits []time.Duration
+	e.svc.leftovers.wait = func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		clock.advance(d)
+		return nil
+	}
+	o := e.scanLeft(t)
+	if o.Scan.Status != "done" || o.Scan.Error != "" || o.Counts["fits"].N != 1 || o.Counts["unsure"].N != 1 {
+		t.Fatalf("scan: %+v %+v", o.Scan, o.Counts)
+	}
+	// The pause grows only over tries that got nothing new, and starts over.
+	if len(waits) <= 2*leftoverTries || slices.Max(waits) > 4*leftoverRetry || waits[len(waits)-1] != leftoverRetry {
+		t.Errorf("waits: %v", waits)
+	}
+	for u, n := range e.fake.served {
+		if n != 1 && !strings.Contains(u, "query=release%3A%22") { // empty results
+			t.Errorf("answered %d times: %s", n, u)
+		}
+	}
+}
+
+func TestLeftoverAsksEmptySearchesAgain(t *testing.T) {
+	e, _ := newResumeEnv(t)
+	unknownAlbums(t, e, "Amnesiac")
+	// The search by words fails twice, after the phrase found nothing.
+	e.failOn("release:(amnesiac)")
+	waits := 0
+	e.svc.leftovers.wait = func(context.Context, time.Duration) error {
+		if waits++; waits == 2 {
+			e.failOn("")
+		}
+		return nil
+	}
+	if o := e.scanLeft(t); o.Scan.Status != "done" || o.Counts["unknown"].N != 1 {
+		t.Fatalf("scan: %+v", o.Scan)
+	}
+	if n := e.asked(`release:"Amnesiac" AND`); n != 3 {
+		t.Errorf("phrase asked %d times in 3 tries", n)
+	}
+}
+
+func TestLeftoverWaitsForAllReleases(t *testing.T) {
+	e, _ := newResumeEnv(t)
+	old(t, filepath.Join(e.dl, "pablo"), lPablo, ".flac", 3)
+	// Another edition with a track more answers, the fitting one doesn't at first.
+	r := lPablo.mb()
+	fitting := r.ID
+	r.ID = "22222222-2222-4222-8222-222222222222"
+	extra := r.Media[0].Tracks[0]
+	extra.ID, extra.Title, extra.Position = "extra", "Bonus", len(r.Media[0].Tracks)+1
+	r.Media[0].Tracks = append(r.Media[0].Tracks, extra)
+	r.Media[0].TrackCount++
+	e.add(r)
+	e.failOn("release/" + fitting)
+	waits := 0
+	e.svc.leftovers.wait = func(context.Context, time.Duration) error {
+		waits++
+		e.failOn("")
+		return nil
+	}
+	if o := e.scanLeft(t); o.Counts["fits"].N != 1 || waits != 1 {
+		t.Fatalf("%d waits: %+v", waits, o.Counts)
+	}
+}

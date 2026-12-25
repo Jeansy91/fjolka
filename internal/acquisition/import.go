@@ -188,6 +188,9 @@ type importJob struct {
 	Complete bool
 	// Upgrade: the album is in the library and the files replace it.
 	Upgrade bool
+	// Whole: without a perfect fit, an unanswered lookup fails the search for a
+	// release instead of leaving that release out. For callers that try again.
+	Whole bool
 	// PrimaryType of the release group: Album, EP, Single ..., "" if unknown.
 	PrimaryType string
 	// Title is the title of the release that was downloaded.
@@ -584,6 +587,8 @@ func (s *Service) findMatches(ctx context.Context, j importJob, files []importer
 	var out []importer.Match
 	perSig := map[string]int{}
 	var lastErr error
+	var unanswered error // the last failure that isn't "not found"
+	perfect := false
 	if lib.Release != "" {
 		full, err := s.mb.Release(ctx, lib.Release)
 		switch {
@@ -597,7 +602,7 @@ func (s *Service) findMatches(ctx context.Context, j importJob, files []importer
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			lastErr = err
+			lastErr, unanswered = err, err
 		}
 	}
 	for _, e := range entries {
@@ -618,13 +623,20 @@ func (s *Service) findMatches(ctx context.Context, j importJob, files []importer
 				return nil, ctx.Err()
 			}
 			lastErr = err
+			if !errors.Is(err, musicbrainz.ErrNotFound) {
+				unanswered = err
+			}
 			continue
 		}
 		m := importer.Evaluate(files, full)
 		out = append(out, m)
 		if m.Auto() && m.Confidence >= 0.95 && (lib.Tracks == 0 || len(m.Tracks) == lib.Tracks) {
+			perfect = true
 			break // a perfect fit, the other editions can't do better
 		}
+	}
+	if j.Whole && !perfect && unanswered != nil {
+		return nil, unanswered
 	}
 	if len(out) == 0 {
 		if lastErr != nil {

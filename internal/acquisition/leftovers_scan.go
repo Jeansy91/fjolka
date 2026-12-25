@@ -610,6 +610,11 @@ func (s *Service) matchLeftovers(ctx context.Context, seq int64, again []int64) 
 // An item that fails leftoverTries times while others succeed is left as it is
 // for a later scan. The scan gives up only after leftoverGiveUp without any
 // success.
+//
+// The answers MusicBrainz gave an item are remembered until it is done, so a
+// busy server only has to answer each request once. A failed try with a new
+// answer is progress: it starts the pause over and doesn't count. That ends,
+// as an item has only so many requests.
 func (s *Service) lookupQueue(ctx context.Context, seq int64, queue []int64) error {
 	type failed struct {
 		tries int
@@ -617,6 +622,7 @@ func (s *Service) lookupQueue(ctx context.Context, seq int64, queue []int64) err
 	}
 	total, done, successes := len(queue), 0, 0
 	fails := map[int64]*failed{}
+	memories := map[int64]*musicbrainz.Memory{}
 	start := orDefault(s.leftovers.retry, leftoverRetry)
 	pause, lastSuccess, waiting := start, s.now(), false
 	// away keeps the scan's error up to date while it runs.
@@ -638,7 +644,13 @@ func (s *Service) lookupQueue(ctx context.Context, seq int64, queue []int64) err
 		}
 		id := queue[0]
 		queue = queue[1:]
-		asked, err := s.matchNew(ctx, id)
+		mem := memories[id]
+		if mem == nil {
+			mem = &musicbrainz.Memory{}
+			memories[id] = mem
+		}
+		known := mem.Len()
+		asked, err := s.matchNew(musicbrainz.Remember(ctx, mem), id)
 		switch {
 		case errors.Is(err, errMusicBrainzAway):
 			f := fails[id]
@@ -646,10 +658,14 @@ func (s *Service) lookupQueue(ctx context.Context, seq int64, queue []int64) err
 				f = &failed{first: successes}
 				fails[id] = f
 			}
-			f.tries++
-			// The last item has no others to succeed, so earlier ones count.
-			if f.tries >= leftoverTries && (successes > f.first || len(queue) == 0 && successes > 0) {
-				break // dropped
+			if mem.Len() > known {
+				pause, lastSuccess = start, s.now()
+			} else {
+				f.tries++
+				// The last item has no others to succeed, so earlier ones count.
+				if f.tries >= leftoverTries && (successes > f.first || len(queue) == 0 && successes > 0) {
+					break // dropped
+				}
 			}
 			queue = append(queue, id)
 			if s.now().Sub(lastSuccess) >= leftoverGiveUp {
@@ -672,6 +688,7 @@ func (s *Service) lookupQueue(ctx context.Context, seq int64, queue []int64) err
 				return err
 			}
 		}
+		delete(memories, id)
 		done++
 		if err := s.scanProgress(ctx, seq, "match", done, total); err != nil {
 			return err
@@ -815,7 +832,7 @@ func (s *Service) compareGroup(ctx context.Context, group string, files []import
 	if err != nil {
 		return nil, err
 	}
-	matches, err := s.findMatches(ctx, importJob{MBID: group, Upgrade: lib.Tracks > 0}, files)
+	matches, err := s.findMatches(ctx, importJob{MBID: group, Upgrade: lib.Tracks > 0, Whole: true}, files)
 	if errors.Is(err, errNoRelease) {
 		return nil, nil
 	}

@@ -35,9 +35,14 @@ type fakeReleases struct {
 	down     bool
 	lookups  []string
 	requests int
-	// queries are the searches; those containing failing are answered with 500.
+	// queries are the searches; those containing failing are answered with 500,
+	// other requests whose path ends with it with 503.
 	queries []string
 	failing string
+	// shed requests of every URL are answered with 503 before one is served;
+	// served counts those that were.
+	shed            int
+	refused, served map[string]int
 }
 
 func (f *fakeReleases) setDown(v bool) {
@@ -60,6 +65,22 @@ func newFakeReleases(t *testing.T, rels ...*musicbrainz.Release) *fakeReleases {
 		f.requests++
 		if f.down {
 			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
+		if f.shed > 0 {
+			u := r.URL.String()
+			if f.refused == nil {
+				f.refused, f.served = map[string]int{}, map[string]int{}
+			}
+			if f.refused[u] < f.shed {
+				f.refused[u]++
+				http.Error(w, "busy", http.StatusServiceUnavailable)
+				return
+			}
+			f.served[u]++
+		}
+		if f.failing != "" && strings.HasSuffix(r.URL.Path, f.failing) {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
 			return
 		}
 		switch {

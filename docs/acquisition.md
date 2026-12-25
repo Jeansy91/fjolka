@@ -548,7 +548,7 @@ earliest; ignored ones are not.
 A busy MusicBrainz doesn't end the scan. A failed lookup goes to the end of the queue after a pause of 30 seconds,
 doubling up to 15 minutes and starting over after a success; meanwhile the scan stays `running` with the error
 `musicbrainz_unavailable`. An item that fails 4 times while others succeed is left for a later scan. After 24 hours
-without any success the scan pauses. A restart resumes a scan that was running or paused this way, not one an admin
+without any success the scan pauses. The answers an item got are kept until it is done, so a later try only asks for the rest (empty search results are asked again), and a try that got a new answer counts as progress, not as a failure. A restart resumes a scan that was running or paused this way, not one an admin
 stopped. A resumed or continued scan keeps its start time and doesn't look up again what it looked up since.
 
 Finding the release group:
