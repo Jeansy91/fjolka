@@ -41,6 +41,9 @@ export function issueText(i: CoverIssue): string {
 export const codeText = (code: CoverIssueCode) =>
   issueText({ code, severity: "hint", value: undefined, sides: undefined }).split(" · ")[0];
 
+/** Whether cutting a cover square can fix a finding (scan edges and borders too). */
+export const squareHelps = (code: CoverIssueCode) => code === "not_square" || code === "border" || code === "uneven_edges";
+
 const sources = { local: () => m.cc_source_local(), embedded: () => m.cc_source_embedded(), online: () => m.cc_source_online(), upload: () => m.cc_source_upload(), retouch: () => m.cc_source_retouch() };
 
 /** Where a cover comes from; "" when that isn't known. */

@@ -222,6 +222,7 @@ var routeTable = []struct {
 	{"POST /api/metadata/match", admin, notFound},
 	{"PUT /api/albums/{id}/cover", admin, notFound},
 	{"POST /api/albums/{id}/cover/upload", admin, notFound},
+	{"POST /api/albums/{id}/cover/square", admin, notFound},
 	{"GET /api/settings/artwork", admin, notFound},
 	{"PUT /api/settings/artwork", admin, notFound},
 	{"POST /api/artwork/run", admin, notFound},

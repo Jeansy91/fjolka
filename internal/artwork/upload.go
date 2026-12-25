@@ -64,38 +64,49 @@ func (s *Service) Upload(ctx context.Context, albumID int64, b []byte) error {
 // when the EXIF orientation says the picture is turned (phones do that, and
 // scaling drops the tag).
 func prepareUpload(b []byte) ([]byte, error) {
+	img, _, turned, err := decodeUpload(b)
+	if err != nil {
+		return nil, err
+	}
+	if !turned {
+		return b, nil
+	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: uploadQuality}); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// decodeUpload checks b as prepareUpload does and returns the picture as it
+// is shown (upright), its format, and whether the EXIF orientation turned it.
+func decodeUpload(b []byte) (img image.Image, format string, turned bool, err error) {
 	if len(b) > MaxUpload {
-		return nil, ErrImageTooLarge
+		return nil, "", false, ErrImageTooLarge
 	}
 	switch http.DetectContentType(b) {
 	case "image/jpeg", "image/png", "image/webp":
 	default:
-		return nil, ErrUnsupportedImage
+		return nil, "", false, ErrUnsupportedImage
 	}
 	// The dimensions first: decoding allocates for every pixel.
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(b))
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || format != "jpeg" && format != "png" && format != "webp" {
-		return nil, ErrUnsupportedImage
+		return nil, "", false, ErrUnsupportedImage
 	}
 	if int64(cfg.Width)*int64(cfg.Height) > maxUploadPixels {
-		return nil, ErrImageTooLarge
+		return nil, "", false, ErrImageTooLarge
 	}
-	img, _, err := image.Decode(bytes.NewReader(b))
+	img, _, err = image.Decode(bytes.NewReader(b))
 	if err != nil {
-		return nil, ErrUnsupportedImage
+		return nil, "", false, ErrUnsupportedImage
 	}
-	if format != "jpeg" {
-		return b, nil
+	if format == "jpeg" {
+		if o := exifOrientation(b); o >= 2 && o <= 8 {
+			return orient(img, o), format, true, nil
+		}
 	}
-	o := exifOrientation(b)
-	if o < 2 || o > 8 {
-		return b, nil
-	}
-	var out bytes.Buffer
-	if err := jpeg.Encode(&out, orient(img, o), &jpeg.Options{Quality: uploadQuality}); err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
+	return img, format, false, nil
 }
 
 // orient turns and mirrors a picture as EXIF orientation o (2 to 8) asks.

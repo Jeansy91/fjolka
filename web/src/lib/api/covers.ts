@@ -268,6 +268,12 @@ export default {
     form.set("file", file);
     return request<{ coverRev: number; hasCover: boolean }>("POST", `/api/albums/${albumId}/cover/upload`, form);
   },
+  /**
+   * Makes the current cover square. x, y and size are the section to keep ("crop") in pixels of the picture,
+   * `rev` is the cover revision that was looked at. Errors carry the code `cover_changed`, `unsupported_image` or `image_too_large`.
+   */
+  squareCover: (albumId: number, body: { mode: "crop" | "stretch"; x: number; y: number; size: number; rev: number }) =>
+    request<{ coverRev: number; hasCover: boolean }>("POST", `/api/albums/${albumId}/cover/square`, body),
   retouchStatus: (signal?: AbortSignal) => get<RetouchStatus>("/api/retouch/status", signal),
   startRetouch: () => request<void>("POST", "/api/retouch/run"),
   retouchProposals: (offset: number, limit = 24, signal?: AbortSignal) =>
