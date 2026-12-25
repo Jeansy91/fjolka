@@ -11,12 +11,14 @@ import (
 // to be free of the logo, not retouched, and without a current decision. A decision is
 // current while its base_rev matches the album's art_rev; failures are
 // retried after a day, and a logo found without a rendered image is retried.
+// 'none' of a detector older than $1 (the current version) is looked at again.
 const dueFrom = `
 	  FROM albums al JOIN artists ar ON ar.id = al.artist_id
 	  LEFT JOIN cover_retouch cr ON cr.album_id = al.id
 	 WHERE (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL)
 	   AND al.art_clean IS NOT TRUE AND al.art_source IS DISTINCT FROM 'retouch'
 	   AND (cr.album_id IS NULL OR cr.base_rev <> al.art_rev OR cr.status = 'found'
+	        OR (cr.status = 'none' AND cr.detector < $1)
 	        OR (cr.status = 'failed' AND cr.updated_at < now() - interval '1 day'))`
 
 // Progress describes the scan job.
@@ -81,7 +83,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return st, err
 	}
-	err = s.pool.QueryRow(ctx, `SELECT count(*)`+dueFrom).Scan(&st.Counts.Pending)
+	err = s.pool.QueryRow(ctx, `SELECT count(*)`+dueFrom, s.DetectorVersion(ctx)).Scan(&st.Counts.Pending)
 	return st, err
 }
 
@@ -150,8 +152,9 @@ func (s *Service) run(ctx context.Context) (err error) {
 		}
 	}()
 
+	detector := s.DetectorVersion(ctx)
 	var todo int64
-	if err := s.pool.QueryRow(ctx, `SELECT count(*)`+dueFrom).Scan(&todo); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*)`+dueFrom, detector).Scan(&todo); err != nil {
 		return err
 	}
 	s.queued.Store(todo)
@@ -165,7 +168,7 @@ func (s *Service) run(ctx context.Context) (err error) {
 	for {
 		rows, err := s.pool.Query(ctx, `
 			SELECT al.id, al.title, ar.name, al.art_rev, coalesce(al.cover_path, ''), coalesce(al.art_source, ''), coalesce(al.art_path, '')`+
-			dueFrom+` AND al.id > $1 ORDER BY al.id LIMIT $2`, last, batchSize)
+			dueFrom+` AND al.id > $2 ORDER BY al.id LIMIT $3`, detector, last, batchSize)
 		if err != nil {
 			return err
 		}
@@ -224,15 +227,16 @@ func (s *Service) process(ctx context.Context, a albumState) error {
 	if err != nil {
 		return err
 	}
+	v := s.DetectorVersion(ctx) // before detecting, see detect
 	d, err := s.client.Detect(ctx, img)
 	if err != nil {
 		return err
 	}
 	box := bestBox(d.Boxes)
 	if box == nil {
-		return s.save(ctx, a, result{status: StatusNone})
+		return s.save(ctx, a, result{status: StatusNone, detector: v})
 	}
-	if err := s.save(ctx, a, result{status: StatusFound, box: box}); err != nil {
+	if err := s.save(ctx, a, result{status: StatusFound, box: box, detector: v}); err != nil {
 		return err
 	}
 	if err := s.render(ctx, a, img, *box); err != nil {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image/color"
 	"io"
 	"log/slog"
@@ -369,6 +370,9 @@ type fakeRetouch struct {
 	srv     *httptest.Server
 	detects atomic.Int32
 	down    atomic.Bool
+	// detector is the version in /health; 0 leaves it out, like older services.
+	detector atomic.Int32
+	noLogo   atomic.Bool
 }
 
 func newFakeRetouch(t *testing.T) *fakeRetouch {
@@ -380,10 +384,18 @@ func newFakeRetouch(t *testing.T) *fakeRetouch {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		_, _ = w.Write([]byte(`{"ok":true,"ready":true,"model":"fake"}`))
+		version := ""
+		if v := f.detector.Load(); v != 0 {
+			version = fmt.Sprintf(`,"detector":%d`, v)
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"ready":true,"model":"fake"` + version + `}`))
 	})
 	mux.HandleFunc("POST /detect", func(w http.ResponseWriter, _ *http.Request) {
 		f.detects.Add(1)
+		if f.noLogo.Load() {
+			_, _ = w.Write([]byte(`{"width":700,"height":700,"boxes":[]}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"width":700,"height":700,"boxes":[{"x":600,"y":640,"w":80,"h":40,"score":0.8125}]}`))
 	})
 	f.srv = httptest.NewServer(mux)
@@ -464,6 +476,98 @@ func TestParentalAdvisory(t *testing.T) {
 	e.svc = New(Options{Pool: pool, Dir: e.dir, MusicDir: music, Log: log})
 	if _, err := e.svc.Check(ctx, fresh); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNewerDetector(t *testing.T) {
+	fake := newFakeRetouch(t)
+	fake.noLogo.Store(true)
+	pool := testdb.New(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	music := t.TempDir()
+	e := &env{pool: pool, music: music, dir: t.TempDir()}
+	// A new service each time, so no health answer is reused.
+	restart := func() {
+		rs := retouch.New(retouch.Options{Pool: pool, Client: retouch.NewClient(fake.srv.URL, nil), Dir: t.TempDir(), MusicDir: music, Log: log})
+		e.svc = New(Options{Pool: pool, Retouch: rs, Dir: e.dir, MusicDir: music, Log: log})
+	}
+	restart()
+	ctx := context.Background()
+	img := encodeJPEG(t, artwork(700, 700, 8), 95)
+	missed := e.album(t, "Missed", img, ".jpg")
+	ignored := e.album(t, "Ignored", encodeJPEG(t, artwork(300, 300, 8), 95), ".jpg")
+	clean := e.album(t, "Clean", img, ".jpg")
+	rejected := e.album(t, "Rejected", img, ".jpg")
+	broken := e.album(t, "Broken", []byte("junk"), ".jpg") // never gets to detection
+	e.exec(t, `UPDATE albums SET art_clean = true WHERE id = $1`, clean)
+	e.exec(t, `INSERT INTO cover_retouch (album_id, status, base_rev) VALUES ($1, 'none', 0), ($2, 'rejected', 0), ($3, 'none', 0)`,
+		clean, rejected, broken)
+
+	// run checks and returns the number of albums processed and of detections.
+	run := func() (int64, int32) {
+		t.Helper()
+		before := fake.detects.Load()
+		if err := e.svc.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		st, err := e.svc.Status(ctx)
+		if err != nil || st.Counts.Pending != 0 {
+			t.Fatalf("pending after the run: %+v %v", st.Counts, err)
+		}
+		return st.Progress.Processed, fake.detects.Load() - before
+	}
+	pending := func() int {
+		t.Helper()
+		st, err := e.svc.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Counts.Pending
+	}
+
+	if n, d := run(); n != 5 || d != 2 {
+		t.Fatalf("first run: %d processed, %d detections", n, d)
+	}
+	if _, err := e.svc.Ignore(ctx, ignored); err != nil {
+		t.Fatal(err)
+	}
+	// Version 1, said or not, is what gave the results.
+	for _, v := range []int32{0, 1} {
+		fake.detector.Store(v)
+		restart()
+		if n, d := run(); n != 0 || d != 0 {
+			t.Errorf("version %d: %d processed, %d detections", v, n, d)
+		}
+	}
+
+	fake.detector.Store(2)
+	fake.noLogo.Store(false)
+	// An unreachable service makes nothing due.
+	fake.down.Store(true)
+	restart()
+	if n, d := run(); n != 0 || d != 0 {
+		t.Errorf("service down: %d processed, %d detections", n, d)
+	}
+	fake.down.Store(false)
+	restart()
+	if p := pending(); p != 2 {
+		t.Errorf("pending: %d", p)
+	}
+	if n, d := run(); n != 2 || d != 2 {
+		t.Errorf("newer detector: %d processed, %d detections", n, d)
+	}
+	if f := e.flag(t, missed); f.Status != StatusFlagged || !hasIssue(f, CodeParentalAdvisory) {
+		t.Errorf("missed: %+v", f)
+	}
+	if f := e.flag(t, ignored); f.Status != StatusIgnored || !hasIssue(f, CodeParentalAdvisory) {
+		t.Errorf("ignored: %+v", f)
+	}
+	if n, d := run(); n != 0 || d != 0 {
+		t.Errorf("second run: %d processed, %d detections", n, d)
+	}
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT status FROM cover_retouch WHERE album_id = $1`, rejected).Scan(&status); err != nil || status != retouch.StatusRejected {
+		t.Errorf("rejected: %q %v", status, err)
 	}
 }
 

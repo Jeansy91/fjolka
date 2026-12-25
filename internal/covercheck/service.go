@@ -440,21 +440,24 @@ func (s *Service) serviceIssues(ctx context.Context, a album) []Issue {
 }
 
 // advisory returns the score of a Parental Advisory logo the retouch feature
-// found on the current cover. If it never looked at this cover and its service
-// is up, it asks for detection (no rendering). Errors of the service are not
-// errors of the check.
+// found on the current cover. If it never looked at this cover, or found nothing
+// with an older detector, and its service is up, it asks for detection (no
+// rendering). Errors of the service are not errors of the check.
 func (s *Service) advisory(ctx context.Context, a album) (float64, bool) {
 	read := func() (score float64, found, seen bool) {
 		var status string
 		var sc *float32
-		err := s.pool.QueryRow(ctx, `SELECT status, score FROM cover_retouch WHERE album_id = $1 AND base_rev = $2`, a.id, a.rev).Scan(&status, &sc)
+		var detector int
+		err := s.pool.QueryRow(ctx, `SELECT status, score, detector FROM cover_retouch WHERE album_id = $1 AND base_rev = $2`,
+			a.id, a.rev).Scan(&status, &sc, &detector)
 		if err != nil {
 			return 0, false, false
 		}
 		if sc != nil {
 			score = float64(*sc)
 		}
-		return score, status == retouch.StatusFound || status == retouch.StatusReady, true
+		outdated := status == retouch.StatusNone && detector < s.retouch.DetectorVersion(ctx)
+		return score, status == retouch.StatusFound || status == retouch.StatusReady, !outdated
 	}
 	score, found, seen := read()
 	if found || seen {
