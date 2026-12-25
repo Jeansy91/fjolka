@@ -38,7 +38,7 @@
   let reload = $state(0);
 
   let menuOpen = $state(false);
-  let tip = $state<"blend" | "share" | "sync" | null>(null);
+  let tip = $state<"blend" | "share" | "sync" | "fetch" | null>(null);
   let renaming = $state(false);
   let deleting = $state(false);
   let finding = $state(false);
@@ -581,11 +581,6 @@
                   >
                   {#if imp}
                     <hr />
-                    {#if imp.canFetch}
-                      <button role="menuitemcheckbox" aria-checked={imp.fetchMissing} type="button" onclick={() => changeImport({ fetchMissing: !imp!.fetchMissing })}>
-                        <span class="tick" aria-hidden="true">{#if imp.fetchMissing}<Icon name="check" size={16} />{/if}</span>{m.pimport_menu_fetch()}
-                      </button>
-                    {/if}
                     {#if imp.refreshable}
                       <button
                         role="menuitem"
@@ -688,6 +683,27 @@
                 </button>
                 {#if tip === "sync"}
                   <div class="tip card" role="note">{m.pimport_sync_hint()}</div>
+                {/if}
+              </div>
+            {/if}
+            {#if imp?.canFetch}
+              <div class="opt" data-tip-root>
+                <span class="opt-icon" aria-hidden="true"><Icon name="download" size={18} /></span>
+                <span class="opt-title" id="fetch-label">{m.pimport_menu_fetch()}</span>
+                <button
+                  type="button"
+                  class="tip-btn"
+                  aria-label={m.playlist_more_about({ name: m.pimport_menu_fetch() })}
+                  aria-expanded={tip === "fetch"}
+                  onclick={() => (tip = tip === "fetch" ? null : "fetch")}
+                >
+                  <Icon name="info" size={16} />
+                </button>
+                <button type="button" class="switch" role="switch" aria-checked={imp.fetchMissing} aria-labelledby="fetch-label" onclick={() => changeImport({ fetchMissing: !imp!.fetchMissing })}>
+                  <span class="knob"></span>
+                </button>
+                {#if tip === "fetch"}
+                  <div class="tip card" role="note">{m.pimport_fetch_hint()}</div>
                 {/if}
               </div>
             {/if}
@@ -882,13 +898,6 @@
     border: 0;
     background: var(--fj-line);
   }
-  .tick {
-    width: 24px;
-    flex-shrink: 0;
-    display: inline-flex;
-    justify-content: center;
-  }
-
   .chip {
     display: inline-flex;
     align-items: center;
