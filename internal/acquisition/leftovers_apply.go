@@ -887,6 +887,9 @@ func (s *Service) finishLeftover(ctx context.Context, it *leftoverRow, out impor
 		       AND d.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked', 'set_aside'))`, it.Group, s.now()); err != nil {
 		s.log.Warn("mark wanted album as imported", "err", logsafe.Err(err))
 	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM deleted_albums WHERE release_group_mbid = nullif($1, '')::uuid`, it.Group); err != nil {
+		s.log.Warn("clear a deleted album that is back", "err", logsafe.Err(err))
+	}
 	s.log.Info("imported leftover", "album", it.MatchAlbum, "artist", it.MatchArtist, "to", out.albumDir)
 	s.notifyImported()
 	defer s.notifyAlbum(ctx, out.albumDir)

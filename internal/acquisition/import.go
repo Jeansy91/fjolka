@@ -370,6 +370,10 @@ func (s *Service) finishImported(ctx context.Context, j importJob, out importOut
 		UPDATE wanted_albums SET status = 'imported', status_detail = '', upgrade = false, upgrade_retry_at = NULL, status_changed_at = $2 WHERE release_group_mbid = $1`, j.MBID, now); err != nil {
 		return err
 	}
+	// It is in the library again, so no longer one to keep away.
+	if _, err := tx.Exec(ctx, `DELETE FROM deleted_albums WHERE release_group_mbid = $1`, j.MBID); err != nil {
+		return err
+	}
 	dropped, err := s.dropSetAside(ctx, tx, j.MBID)
 	if err != nil {
 		return err

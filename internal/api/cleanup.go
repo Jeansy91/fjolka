@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/jeansy91/fjolka/internal/cleanup"
+	"github.com/jeansy91/fjolka/internal/logsafe"
 )
 
 // cleanupRoutes registers the routes of this file.
@@ -24,6 +25,10 @@ func (s *Server) cleanupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/cleanup/singles", s.admin(optional(available, s.cleanupSingles)))
 	mux.HandleFunc("PUT /api/cleanup/singles", s.admin(optional(available, s.cleanupSetSingles)))
 	mux.HandleFunc("POST /api/cleanup/singles/{id}/restore", s.admin(optional(available, s.cleanupRestoreSingle)))
+	mux.HandleFunc("GET /api/albums/{id}/deletion", s.admin(optional(available, s.albumDeletion)))
+	mux.HandleFunc("DELETE /api/albums/{id}", s.admin(optional(available, s.deleteAlbum)))
+	mux.HandleFunc("GET /api/cleanup/albums", s.admin(optional(available, s.cleanupAlbums)))
+	mux.HandleFunc("POST /api/cleanup/albums/{id}/restore", s.admin(optional(available, s.cleanupRestoreAlbum)))
 }
 
 // cleanupFail maps errors of the library cleanup to HTTP answers.
@@ -39,6 +44,13 @@ func (s *Server) cleanupFail(w http.ResponseWriter, r *http.Request, err error) 
 		writeCode(w, http.StatusConflict, "library_not_writable", err.Error())
 	case errors.Is(err, cleanup.ErrNoScan), errors.Is(err, cleanup.ErrNothingToDo):
 		writeCode(w, http.StatusConflict, "nothing_to_do", err.Error())
+	case errors.Is(err, cleanup.ErrNoAlbum):
+		writeError(w, http.StatusNotFound, "not found")
+	case errors.Is(err, cleanup.ErrExists):
+		writeCode(w, http.StatusConflict, "already_there", err.Error())
+	case errors.Is(err, cleanup.ErrFileProblem):
+		s.log.Warn("library cleanup: a file problem", "err", logsafe.Err(err))
+		writeCode(w, http.StatusConflict, "file_problem", cleanup.ErrFileProblem.Error())
 	case errors.Is(err, cleanup.ErrBadRequest):
 		writeError(w, http.StatusBadRequest, "bad request")
 	default:
@@ -253,4 +265,70 @@ func (s *Server) cleanupRestoreSingle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	started(w)
+}
+
+// albumDeletion says what deleting an album would take away (admin).
+//
+//	GET /api/albums/{id}/deletion → {"tracks": 12, "bytes": 123456, "playlists": 3, "likes": 5}
+func (s *Server) albumDeletion(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		s.cleanupFail(w, r, cleanup.ErrNoAlbum)
+		return
+	}
+	p, err := s.cleanup.AlbumDeletionPreview(r.Context(), id)
+	if err != nil {
+		s.cleanupFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, p)
+}
+
+// deleteAlbum moves an album to the trash and takes it out of the library
+// (admin). It can be restored until the trash is emptied.
+//
+//	DELETE /api/albums/{id} → {"id": 1, "artistGone": false}
+func (s *Server) deleteAlbum(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		s.cleanupFail(w, r, cleanup.ErrNoAlbum)
+		return
+	}
+	out, err := s.cleanup.DeleteAlbum(r.Context(), id, currentUser(r).ID)
+	if err != nil {
+		s.cleanupFail(w, r, err)
+		return
+	}
+	writeJSON(w, r, out)
+}
+
+// cleanupAlbums lists the deleted albums that can be restored.
+//
+//	GET /api/cleanup/albums → {"removed": [{"id": 1, "title": "", "artist": "", "tracks": 12, "bytes": 1, "removedBy": "", "removedAt": ""}]}
+func (s *Server) cleanupAlbums(w http.ResponseWriter, r *http.Request) {
+	list, err := s.cleanup.DeletedAlbums(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"removed": list})
+}
+
+// cleanupRestoreAlbum brings back a deleted album.
+//
+//	POST /api/cleanup/albums/{id}/restore → {"albumId": 7}
+func (s *Server) cleanupRestoreAlbum(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		s.cleanupFail(w, r, cleanup.ErrNothingToDo)
+		return
+	}
+	albumID, err := s.cleanup.RestoreAlbum(r.Context(), id)
+	if err != nil {
+		s.cleanupFail(w, r, err)
+		return
+	}
+	writeJSON(w, r, map[string]any{"albumId": albumID})
 }

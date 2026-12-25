@@ -550,10 +550,16 @@ func (s *Service) fetch(ctx context.Context, url string, limit int64) ([]byte, s
 
 // sweep deletes downloaded covers no album uses any more. Retouched covers
 // (retouch proposals and, for accepted ones, the original to restore) live in
-// the same directory and are kept too.
+// the same directory and are kept too, as are those of deleted albums that can
+// still be restored.
 func (s *Service) sweep(ctx context.Context) {
 	SweepUnused(ctx, s.pool, s.dir, `
 		SELECT art_path FROM albums WHERE art_path IS NOT NULL
 		UNION SELECT image_path FROM cover_retouch WHERE image_path IS NOT NULL
-		UNION SELECT base_path FROM cover_retouch WHERE status = 'accepted' AND base_path IS NOT NULL`)
+		UNION SELECT base_path FROM cover_retouch WHERE status = 'accepted' AND base_path IS NOT NULL
+		UNION SELECT a->>'art_path' FROM cleanup_undo u, jsonb_array_elements(u.data->'albums') a
+		       WHERE u.op = 'album' AND a->>'art_path' IS NOT NULL
+		UNION SELECT p.name FROM cleanup_undo u, jsonb_array_elements(u.data->'rows'->'cover_retouch') c,
+		       LATERAL (VALUES (c->>'image_path'), (c->>'base_path')) p(name)
+		       WHERE u.op = 'album' AND p.name IS NOT NULL`)
 }

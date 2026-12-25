@@ -261,6 +261,12 @@ func (s *Service) WantedPage(ctx context.Context, o WantedOptions) (Paged[Wanted
 	return Paged[Wanted]{Items: out, Next: next, Total: total}, nil
 }
 
+// AlbumDeleted takes the running downloads of an album that an admin deletes
+// from the library out of their clients; the caller drops the wanted row.
+func (s *Service) AlbumDeleted(ctx context.Context, mbid string) {
+	s.removeActiveAtClients(ctx, mbid)
+}
+
 // RemoveWanted drops an album from the wanted list.
 func (s *Service) RemoveWanted(ctx context.Context, mbid string) error {
 	mbid, err := NormalizeID(mbid)

@@ -75,6 +75,7 @@ func (s *Service) queuePast(ctx context.Context, tx pgx.Tx, mbid string, c pastC
 			INSERT INTO wanted_albums (release_group_mbid, title, artist_mbid, artist_name, primary_type, first_release_date, requested_by, source, added_at, status_changed_at)
 			SELECT $1::uuid, $2, $3::uuid, $4, $5, $6, $7::bigint, $8, $9::timestamptz, $9::timestamptz
 			 WHERE NOT EXISTS (SELECT 1 FROM albums WHERE release_group_mbid = $1::uuid)
+			   AND NOT EXISTS (SELECT 1 FROM deleted_albums WHERE release_group_mbid = $1::uuid)
 			ON CONFLICT DO NOTHING`, g.MBID, g.Title, mbid, g.Artist, g.Primary, g.Date, by, SourceCatalog, s.now())
 		if err != nil {
 			return 0, err

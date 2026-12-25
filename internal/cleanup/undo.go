@@ -175,6 +175,13 @@ func (r *runner) revertAll(ctx context.Context, ops []undoOp, report func(undoOp
 func (r *runner) revert(ctx context.Context, o undoOp) error {
 	s := r.s
 	switch o.op {
+	case opAlbum:
+		// The rows stay out while a file is missing, or the next scan would drop
+		// them with what people did; the album can still be restored.
+		if r.stuck {
+			return errors.New("not every file is back")
+		}
+		return s.revertAlbum(ctx, o)
 	case "rename":
 		from, err := s.absOf(o.new)
 		if err != nil {

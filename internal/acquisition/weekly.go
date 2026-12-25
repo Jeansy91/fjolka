@@ -242,11 +242,13 @@ func (s *Service) outsiders(ctx context.Context, userID int64, seeds []seed, rng
 	return out, rows.Err()
 }
 
-// ratedGroups reads the cached release groups of an artist.
+// ratedGroups reads the cached release groups of an artist, without the albums
+// an admin deleted from the library.
 func (s *Service) ratedGroups(ctx context.Context, mbid string) ([]ratedGroup, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT mbid::text, title, artist_name, primary_type, secondary_types, first_release_date, rating, rating_votes
-		  FROM catalog_release_groups WHERE artist_mbids @> ARRAY[$1::uuid]`, mbid)
+		  FROM catalog_release_groups c WHERE artist_mbids @> ARRAY[$1::uuid]
+		   AND NOT EXISTS (SELECT 1 FROM deleted_albums d WHERE d.release_group_mbid = c.mbid)`, mbid)
 	if err != nil {
 		return nil, err
 	}

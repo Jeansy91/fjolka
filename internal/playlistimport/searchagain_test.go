@@ -125,3 +125,26 @@ func TestSearchAgainKeepsMatchedAndRemovedSongs(t *testing.T) {
 		t.Errorf("statuses %s", got)
 	}
 }
+
+// Also not when somebody asks for the missing songs of a list; a wish for the
+// album itself lifts that.
+func TestSearchAgainLeavesDeletedAlbumsOut(t *testing.T) {
+	e := newEnv(t)
+	e.acq.can[e.anna] = true
+	e.mb.answers = []mbAnswer{
+		{`"Song B"`, recordings(recording(recB, "Song B", "Band", 200000, rgOne+"|Album B||Album|2001"))},
+		{`"Song C"`, recordings(recording(recC, "Song C", "Band", 200000, rgTwo+"|Album C||Album|2002"))},
+	}
+	if _, err := e.pool.Exec(context.Background(), `INSERT INTO deleted_albums (release_group_mbid) VALUES ($1)`, rgOne); err != nil {
+		t.Fatal(err)
+	}
+	imp := e.create(e.anna, Source{Name: "L", Tracks: []SourceTrack{st("Song B", "Band", 200), st("Song C", "Band", 200)}}, CreateOptions{})
+	e.run()
+	e.searchAgain(e.anna, imp.ID)
+	if got := e.acq.queuedTitles(); !slices.Equal(got, []string{"Album C"}) {
+		t.Errorf("queued %v", got)
+	}
+	if e.requested(imp.ID) {
+		t.Error("request still open")
+	}
+}

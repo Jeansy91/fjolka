@@ -541,10 +541,12 @@ func (s *Service) fetchFor(ctx context.Context, importID, userID int64) (may, mo
 		return may, false, err
 	}
 	room := max(MaxQueuedAlbums-out, 0)
+	// Albums an admin deleted are never loaded; they must not take the room of others.
 	rows, err := s.pool.Query(ctx, `
 		SELECT release_group_mbid::text, max(rg_title), max(rg_artist), (array_agg(rg_artist_mbid))[1]::text, max(rg_type), max(rg_date)
-		  FROM playlist_import_tracks
+		  FROM playlist_import_tracks r
 		 WHERE import_id = $1 AND status = 'missing' AND release_group_mbid IS NOT NULL
+		   AND NOT EXISTS (SELECT 1 FROM deleted_albums d WHERE d.release_group_mbid = r.release_group_mbid)
 		 GROUP BY release_group_mbid ORDER BY min(position) LIMIT $2`, importID, room+1)
 	if err != nil {
 		return may, false, err
