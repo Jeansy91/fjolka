@@ -351,6 +351,49 @@ func TestLocalCoListening(t *testing.T) {
 	}
 }
 
+// Two library artists can be spellings of one artist and share its MBID: they
+// are not related to each other, and others get one edge to them.
+func TestLocalSpellingsSharingMBID(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "", false)
+	a := e.artist(t, "Artist A", "")
+	weak := e.artist(t, "Sigur Ros Band", mbSigurRos)
+	strong := e.artist(t, "Sigur Rós", mbSigurRos)
+	c := e.artist(t, "Artist C", "")
+	ta, tw := e.track(t, a, "Song A", ""), e.track(t, weak, "Song W", "")
+	ts, tc := e.track(t, strong, "Song S", ""), e.track(t, c, "Song C", "")
+	u := e.user(t, "one")
+	// Sessions, hours apart: A with the strong spelling twice, A with the weak
+	// one once, both spellings together, A with C.
+	for i, s := range [][]int64{{ta, ts}, {ta, ts}, {ta, tw}, {tw, ts}, {ta, tc}} {
+		for j, tr := range s {
+			e.play(t, u, tr, i*120+j, false)
+		}
+	}
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// n(A)=4, n(weak)=2, n(strong)=3, n(C)=1:
+	// cos(A,strong)=2/sqrt(12), cos(A,C)=1/2, cos(A,weak)=1/sqrt(8).
+	rows := e.rows(t, a, SourceLocal)
+	got := rows["Sigur Rós"]
+	if len(rows) != 2 || got.Key != mbSigurRos || got.ArtistID == nil || *got.ArtistID != strong || !near(got.Score, 1) ||
+		!near(rows["Artist C"].Score, 0.5/(2/3.4641016)) {
+		t.Errorf("A: %+v", rows)
+	}
+	// Only A, and the other spelling doesn't count for the best score.
+	for _, id := range []int64{weak, strong} {
+		if rows := e.rows(t, id, SourceLocal); len(rows) != 1 || !near(rows["Artist A"].Score, 1) {
+			t.Errorf("spelling %d: %+v", id, rows)
+		}
+	}
+	var n int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM track_similarity WHERE source = 'local' AND track_id = $1`, ta).Scan(&n); err != nil || n != 3 {
+		t.Errorf("track edges of A: %d %v", n, err)
+	}
+}
+
 func TestLocalIgnoresHugeSessions(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, "", false)
