@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **The brightness button in the header opens a menu.** In the web app, choose System, Light or Dark there and on the sign-in page; before, the button only switched between light and dark, and System was reachable only in Settings.
 - **Covers no longer load again and again.** In the web app, covers and artist photos seen before appear at once when you come back to a page, without placeholder and fade. Covers from the music folder are shown from the browser's cache after a day too and checked in the background (not in Safari, which asks first). Songs loaded ahead no longer push covers out of the browser's cache. The Android app keeps the page's images in a store of its own (up to 200 MB, the least recently used go first), because the WebView's cache is small. See [docs/android.md](docs/android.md#images-of-the-page).
 
 ### Fixed

@@ -86,9 +86,9 @@ test("an explicit choice ignores the system", async () => {
   assert.equal(root.dataset.mode, "dark");
 });
 
-test("the toggle leaves system with the opposite of what is shown", async () => {
+test("picking a mode leaves system and stores the choice", async () => {
   const { prefs, local, root, switchSystem } = await open("system", true);
-  prefs.toggleMode();
+  prefs.setMode("light");
   assert.equal(prefs.modeChoice, "light");
   assert.equal(local.getItem("fjolka.mode"), "light");
   assert.equal(root.dataset.mode, "light");

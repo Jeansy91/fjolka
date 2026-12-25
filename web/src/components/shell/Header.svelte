@@ -3,10 +3,10 @@
   import { m } from "../../lib/paraglide/messages.js";
   import { router } from "../../lib/router.svelte";
   import { downloads } from "../../lib/downloads.svelte";
-  import { prefs } from "../../lib/prefs.svelte";
   import Icon from "../ui/Icon.svelte";
   import SearchBox from "./SearchBox.svelte";
   import ProfileMenu from "./ProfileMenu.svelte";
+  import ModeMenu from "./ModeMenu.svelte";
 
   // Offline only what works without the server.
   const offlineTabs = ["/library", "/playlists"];
@@ -54,15 +54,7 @@
   </div>
 
   <div class="actions">
-    <button
-      type="button"
-      class="icon-btn"
-      aria-label={prefs.mode === "light" ? m.mode_to_dark() : m.mode_to_light()}
-      title={prefs.mode === "light" ? m.mode_to_dark() : m.mode_to_light()}
-      onclick={() => prefs.toggleMode()}
-    >
-      <Icon name={prefs.mode === "light" ? "moon" : "sun"} />
-    </button>
+    <ModeMenu />
     {#if !searchOpen}
       <button type="button" class="icon-btn" aria-label={m.search()} title={`${m.search()} (/)`} onclick={() => (searchOpen = true)}>
         <Icon name="search" />

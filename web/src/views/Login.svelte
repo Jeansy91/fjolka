@@ -3,9 +3,9 @@
   import { accountError } from "../lib/api";
   import { prefs } from "../lib/prefs.svelte";
   import { session } from "../lib/session.svelte";
-  import Icon from "../components/ui/Icon.svelte";
   import LoginBackdrop from "../components/shell/LoginBackdrop.svelte";
   import LogoMark from "../components/shell/LogoMark.svelte";
+  import ModeMenu from "../components/shell/ModeMenu.svelte";
 
   // One form for both first-run setup and normal sign-in.
   let { mode }: { mode: "setup" | "login" } = $props();
@@ -40,14 +40,7 @@
     <button type="button" class="icon-btn" aria-label={m.language_switch()} title={m.language_switch()} onclick={() => prefs.toggleLocale()}>
       <span class="lang">{prefs.locale === "de" ? "EN" : "DE"}</span>
     </button>
-    <button
-      type="button"
-      class="icon-btn"
-      aria-label={prefs.mode === "light" ? m.mode_to_dark() : m.mode_to_light()}
-      onclick={() => prefs.toggleMode()}
-    >
-      <Icon name={prefs.mode === "light" ? "moon" : "sun"} />
-    </button>
+    <ModeMenu />
   </div>
 
   <main class="card box">
