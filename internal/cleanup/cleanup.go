@@ -15,6 +15,7 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -108,6 +109,10 @@ type Options struct {
 	// (default 30 seconds).
 	SinglesRetry time.Duration
 	Log          *slog.Logger
+	// TempDir is a folder on a local disk, used by this service alone, where
+	// files are edited before they are written back to the library; "" uses the
+	// system's temporary folder.
+	TempDir string
 	// Pause is the pause after each file of the scan, so it stays out of the
 	// way of playback (default 4 ms; negative: none, for tests).
 	Pause time.Duration
@@ -137,6 +142,15 @@ type Service struct {
 	wake chan struct{}
 
 	disk fileSystem
+	// tempDir is Options.TempDir.
+	tempDir string
+	// workers is how many files are read or rewritten at the same time.
+	workers int
+	// itemHook and replaceHook are for tests: itemHook is called before an item
+	// of a run and its result after it, replaceHook before a rewritten file
+	// replaces the original.
+	itemHook    func(pendingItem) func()
+	replaceHook func(path string)
 	// lists caches folder listings during a run or an undo (see names).
 	lists listings
 	trash trashCache
@@ -175,6 +189,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		pool: o.Pool, root: root, cfg: o.Config, artistName: o.ArtistName, origDate: o.OriginalDate, scan: o.Scan, hold: o.Hold, images: o.Images,
 		log: o.Log, pause: pause, now: o.Now, baseCtx: ctx, disk: o.disk,
 		settings: o.Settings, singlesRetry: o.SinglesRetry, wake: make(chan struct{}, 1),
+		tempDir: o.TempDir, workers: min(4, runtime.GOMAXPROCS(0)),
 	}
 	if s.singlesRetry <= 0 {
 		s.singlesRetry = 30 * time.Second
@@ -182,11 +197,16 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	if s.disk == nil {
 		s.disk = osFS{}
 	}
+	s.cleanTempDir()
 	// Before anything scans the library.
 	if err := s.recoverRenames(ctx); err != nil {
 		return nil, err
 	}
 	if err := s.recoverSingles(ctx); err != nil {
+		return nil, err
+	}
+	// Before the interrupted runs are marked as ended.
+	if err := s.cleanLeftovers(ctx); err != nil {
 		return nil, err
 	}
 	if _, err := o.Pool.Exec(ctx, `UPDATE cleanup_scans SET status = 'paused' WHERE status = 'scanning'`); err != nil {

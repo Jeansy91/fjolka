@@ -25,8 +25,8 @@ func (r *runner) unblock(ctx context.Context, items []pendingItem, report func(p
 			if ctx.Err() != nil {
 				return
 			}
-			out := r.apply(ctx, it)
-			if blocked(out) {
+			out := r.do(ctx, it)
+			if out.status == "" || blocked(out) {
 				still = append(still, it)
 				continue
 			}

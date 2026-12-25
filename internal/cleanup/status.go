@@ -58,7 +58,7 @@ type RunInfo struct {
 	Summary    json.RawMessage `json:"summary"`
 	StartedAt  time.Time       `json:"startedAt"`
 	FinishedAt *time.Time      `json:"finishedAt,omitempty"`
-	// Undoable is set for the newest finished run that was not undone and has something to revert.
+	// Undoable is set for the newest ended run (also a stopped or interrupted one) that was not undone and has something to revert.
 	Undoable bool `json:"undoable"`
 }
 
@@ -150,7 +150,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	switch {
 	case err == nil:
 		run.Summary = summary
-		if run.Kind == "apply" && run.Status == "done" {
+		if run.Kind == "apply" && (run.Status == "done" || run.Status == "failed") {
 			_ = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cleanup_undo WHERE run_id = $1)`, run.ID).Scan(&run.Undoable)
 		}
 		st.Run = &run

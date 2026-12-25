@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"go.senan.xyz/taglib"
@@ -61,6 +61,10 @@ type runner struct {
 	inUse map[string]bool
 	// came maps a folder files were renamed into to the folders they left.
 	came map[string]map[string]bool
+	// mu guards coverDirs while several workers rewrite files.
+	mu sync.Mutex
+	// locks holds a *sync.Mutex per track and per lyrics file in work.
+	locks sync.Map
 }
 
 // Apply applies the items of a category: the ids, or all that are pending (or
@@ -155,12 +159,9 @@ func (r *runner) run(ctx context.Context, scanID int64, ids []int64, release fun
 		}
 		_, _ = s.pool.Exec(fin, `UPDATE cleanup_items SET status = $2, error = $3, run_id = $4 WHERE id = $1`, it.id, out.status, out.msg, r.runID)
 	}
-	process := func(it pendingItem) {
-		var out outcome
-		if ctx.Err() != nil {
-			out = skipped("stopped")
-		} else {
-			out = r.apply(ctx, it)
+	process := func(it pendingItem, out outcome) {
+		if out.status == "" {
+			return // the run stopped first: the item stays as it was
 		}
 		counts[out.status]++
 		if out.status == StatusFailed {
@@ -203,15 +204,11 @@ func (r *runner) run(ctx context.Context, scanID int64, ids []int64, release fun
 			all = append(all, batch...) // deepest first, below
 			continue
 		}
-		for _, it := range batch {
-			process(it)
-		}
+		r.each(ctx, batch, process)
 	}
 	if r.category == CatFolders {
 		sort.SliceStable(all, func(i, j int) bool { return len(all[i].path) > len(all[j].path) })
-		for _, it := range all {
-			process(it)
-		}
+		r.each(ctx, all, process)
 	}
 	r.unblock(ctx, waits, func(it pendingItem, out outcome) {
 		counts[StatusFailed]--
@@ -694,19 +691,23 @@ func (r *runner) rewrite(ctx context.Context, it pendingItem) outcome {
 	if err != nil {
 		return skipped("track_gone")
 	}
-	if _, err := s.regularFile(cur); err != nil {
+	// Two files of one name but the extension share their lyrics file.
+	defer r.lock("lyrics:" + strings.ToLower(stemOf(cur)))()
+	w, err := s.openWork(ctx, cur)
+	if err != nil {
 		return unusable(err)
 	}
+	defer w.close()
 	pol := importer.TagPolicy{KeepAliases: true}
 	if r.category == CatTags {
 		pol = r.cfg.Policy
 	}
-	tags, err := taglib.ReadTags(cur)
+	tags, err := taglib.ReadTags(w.read())
 	if err != nil {
 		return failed(err)
 	}
 	change := importer.PlanCleanup(tags, pol)
-	rep, err := importer.InspectTags(cur)
+	rep, err := importer.InspectTagsOf(w.read(), tags)
 	if err != nil {
 		return failed(err)
 	}
@@ -733,7 +734,7 @@ func (r *runner) rewrite(ctx context.Context, it pendingItem) outcome {
 		}
 	}
 	added := addedTags(tags, change)
-	if err := r.rewriteFile(ctx, cur, change.Result); err != nil {
+	if err := r.rewriteFile(ctx, w, change.Result, r.tagStep(it.id, cur, removed, added)); err != nil {
 		if lrc != "" {
 			// The tags stay as they were, so the extra file is not needed.
 			_ = os.Remove(lrc)
@@ -743,29 +744,53 @@ func (r *runner) rewrite(ctx context.Context, it pendingItem) outcome {
 	}
 	if lrc != "" {
 		// The finding "lyrics only in the tag" is settled by this as well.
-		_, _ = s.pool.Exec(context.WithoutCancel(ctx), `
-			UPDATE cleanup_items SET status = 'skipped', error = 'with_tags', run_id = $2
-			 WHERE scan_id = (SELECT max(id) FROM cleanup_scans) AND category = 'lyrics' AND track_id = $1 AND status IN ('pending', 'failed')`, it.trackID, r.runID)
+		r.settle(ctx, it.trackID, CatLyrics)
 	}
-	r.recordTags(it.id, cur, removed, added)
+	if r.category == CatTags {
+		// The rewritten file passed the check: it has one clean tag container.
+		r.settle(ctx, it.trackID, CatContainers)
+	}
 	return applied()
+}
+
+// settle closes the open finding of another category that rewriting the tags of
+// a track has dealt with.
+func (r *runner) settle(ctx context.Context, trackID int64, category string) {
+	_, _ = r.s.pool.Exec(context.WithoutCancel(ctx), `
+		UPDATE cleanup_items SET status = 'skipped', error = 'with_tags', run_id = $3
+		 WHERE scan_id = (SELECT max(id) FROM cleanup_scans) AND category = $2 AND track_id = $1 AND status IN ('pending', 'failed')`, trackID, category, r.runID)
+}
+
+// tagStep is the commit of rewriteFile that writes the undo step before the
+// file is replaced: a server that dies right after still can undo, and the
+// undo of a step that didn't happen changes nothing.
+func (r *runner) tagStep(itemID int64, path string, removed, added map[string][]string) func() func() {
+	return func() func() {
+		if !r.recordTags(itemID, path, removed, added) {
+			return func() {}
+		}
+		return func() { r.dropLastRecord(itemID, "tags") }
+	}
 }
 
 // recordTags writes the undo step of a tag change and remembers folders whose
 // disc numbers the scanner has to read again.
-func (r *runner) recordTags(itemID int64, path string, removed, added map[string][]string) {
+func (r *runner) recordTags(itemID int64, path string, removed, added map[string][]string) bool {
 	if len(removed) == 0 && len(added) == 0 { // doubled containers and repeated values can't be put back
-		return
+		return false
 	}
 	data := map[string]any{"removed": removed}
 	if len(added) > 0 {
 		data["added"] = added
 	}
 	if _, ok := added[taglib.DiscNumber]; ok {
+		r.mu.Lock()
 		r.coverDirs[filepath.Dir(path)] = true
+		r.mu.Unlock()
 	}
 	rel := r.s.relOf(path)
 	r.record(itemID, "tags", rel, rel, data)
+	return true
 }
 
 // fill adds the tags that are missing and known. It plans from the file as it
@@ -783,7 +808,12 @@ func (r *runner) fill(ctx context.Context, it pendingItem) outcome {
 	if err := s.pool.QueryRow(ctx, `SELECT al.original_date FROM tracks t JOIN albums al ON al.id = t.album_id WHERE t.id = $1`, it.trackID).Scan(&date); err != nil {
 		return failed(err)
 	}
-	tags, err := taglib.ReadTags(cur)
+	w, err := s.openWork(ctx, cur)
+	if err != nil {
+		return unusable(err)
+	}
+	defer w.close()
+	tags, err := taglib.ReadTags(w.read())
 	if err != nil {
 		return failed(err)
 	}
@@ -799,68 +829,16 @@ func (r *runner) fill(ctx context.Context, it pendingItem) outcome {
 			}
 		}
 	}
-	if err := r.rewriteFile(ctx, cur, change.Result); err != nil {
+	if err := r.rewriteFile(ctx, w, change.Result, r.tagStep(it.id, cur, removed, addedTags(tags, change))); err != nil {
 		return failed(err)
 	}
-	r.recordTags(it.id, cur, removed, addedTags(tags, change))
+	r.settle(ctx, it.trackID, CatContainers)
 	return applied()
 }
 
 func (r *runner) dropLastRecord(itemID int64, op string) {
 	_, _ = r.s.pool.Exec(context.WithoutCancel(r.s.baseCtx), `
 		DELETE FROM cleanup_undo WHERE id = (SELECT max(id) FROM cleanup_undo WHERE run_id = $1 AND item_id = $2 AND op = $3)`, r.runID, itemID, op)
-}
-
-// rewriteFile replaces the tags of the file at path by tags: the file is copied
-// under a hidden name, written there (one tag container, no repeats), checked,
-// and renamed over the original. A failure leaves the original untouched.
-func (r *runner) rewriteFile(ctx context.Context, path string, tags map[string][]string) error {
-	s := r.s
-	fi, err := s.regularFile(path)
-	if err != nil {
-		return err
-	}
-	props, perr := taglib.ReadProperties(path)
-	tmp := filepath.Join(filepath.Dir(path), fmt.Sprintf(".fjolka-%d-%s", r.runID, filepath.Base(path)))
-	if err := copyExclusive(path, tmp, fi.Mode().Perm()); err != nil {
-		return err
-	}
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if err := importer.WriteTags(tmp, tags); err != nil {
-		return err
-	}
-	// Check what was written before it replaces anything.
-	got, err := taglib.ReadTags(tmp)
-	if err != nil {
-		return err
-	}
-	for k, want := range tags {
-		if !slices.Equal(valuesOf(got, k), want) {
-			return fmt.Errorf("%w (%s)", errVerify, k)
-		}
-	}
-	if rep, err := importer.InspectTags(tmp); err != nil || !rep.Clean() {
-		return fmt.Errorf("%w (tag containers)", errVerify)
-	}
-	if p2, err := taglib.ReadProperties(tmp); perr == nil && (err != nil || p2.Length != props.Length) {
-		return fmt.Errorf("%w (length)", errVerify)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	ok = true
-	if st, err := os.Stat(path); err == nil {
-		_, _ = s.pool.Exec(context.WithoutCancel(ctx), `UPDATE tracks SET size = $2, mtime_us = $3 WHERE path = $1`, path, st.Size(), st.ModTime().UnixMicro())
-	}
-	return nil
 }
 
 func valuesOf(tags map[string][]string, key string) []string {
@@ -875,34 +853,6 @@ func valuesOf(tags map[string][]string, key string) []string {
 	return nil
 }
 
-// copyExclusive copies src to a new file dst (which must not exist).
-func copyExclusive(src, dst string, perm os.FileMode) error {
-	in, _, err := importer.OpenRegular(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm|0o600) //nolint:gosec // library files keep their mode
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(dst)
-		return err
-	}
-	if err := out.Sync(); err != nil {
-		_ = out.Close()
-		_ = os.Remove(dst)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(dst)
-		return err
-	}
-	return nil
-}
-
 // --- lyrics ----------------------------------------------------------------
 
 func (r *runner) extractLyrics(ctx context.Context, it pendingItem) outcome {
@@ -910,6 +860,7 @@ func (r *runner) extractLyrics(ctx context.Context, it pendingItem) outcome {
 	if err != nil {
 		return skipped("track_gone")
 	}
+	defer r.lock("lyrics:" + strings.ToLower(stemOf(cur)))()
 	if _, err := r.s.regularFile(cur); err != nil {
 		return unusable(err)
 	}

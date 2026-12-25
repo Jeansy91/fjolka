@@ -59,6 +59,16 @@ type TagReport struct {
 // Clean reports whether the file has one tag container and no repeated values.
 func (r TagReport) Clean() bool { return len(r.Problems) == 0 }
 
+// NeedsCleaning reports whether the file is worth rewriting. An MP3 whose only
+// problems are an ID3v2.3 tag and an ID3v1 block is not: ordinary players read
+// both. Files that are written here are checked with Clean, which is strict.
+func (r TagReport) NeedsCleaning() bool {
+	return slices.ContainsFunc(r.Problems, func(p TagProblem) bool {
+		harmless := p.Code == ProblemID3v1 || p.Code == ProblemID3v2Old && p.Detail == "2.3"
+		return r.Format != "mp3" || !harmless
+	})
+}
+
 // Has reports whether the report holds a problem with the code.
 func (r TagReport) Has(code string) bool {
 	return slices.ContainsFunc(r.Problems, func(p TagProblem) bool { return p.Code == code })
@@ -251,6 +261,16 @@ func mp4Atoms(f *os.File, l *layout) error {
 // container, stale copies at the end, repeated values. It reads the file and
 // changes nothing, so a preview of cleaning up the library can use it.
 func InspectTags(path string) (TagReport, error) {
+	return inspectTags(path, func() (map[string][]string, error) { return taglib.ReadTags(path) })
+}
+
+// InspectTagsOf is InspectTags for a caller that has read the tags of the file
+// already, so they aren't read a second time.
+func InspectTagsOf(path string, tags map[string][]string) (TagReport, error) {
+	return inspectTags(path, func() (map[string][]string, error) { return tags, nil })
+}
+
+func inspectTags(path string, read func() (map[string][]string, error)) (TagReport, error) {
 	l, err := readLayout(path)
 	if err != nil {
 		return TagReport{}, err
@@ -283,7 +303,7 @@ func InspectTags(path string) (TagReport, error) {
 	if l.ape > 0 {
 		add(ProblemAPE, "")
 	}
-	tags, err := taglib.ReadTags(path)
+	tags, err := read()
 	if err != nil {
 		return r, err
 	}

@@ -2,7 +2,7 @@
 
 Administration, **Bibliothek aufräumen** (admin only) applies the rules of the importer to files that are in the library already: names, tags, lyrics, cover, stray files.
 The principle is **preview first**: a scan only reads and writes a plan into the database; files change only when an admin clicks "Anwenden", and the last run can be undone.
-Code: `internal/cleanup`, API `internal/api/cleanup.go`, UI `web/src/components/admin/CleanupSection.svelte`, tables from migrations `0018_library_cleanup.sql`, `0030_original_year.sql`, `0042_cleanup_case_renames.sql` and `0043_album_singles.sql`.
+Code: `internal/cleanup`, API `internal/api/cleanup.go`, UI `web/src/components/admin/CleanupSection.svelte`, tables from migrations `0018_library_cleanup.sql`, `0030_original_year.sql`, `0042_cleanup_case_renames.sql`, `0043_album_singles.sql` and `0044_cleanup_harmless_containers.sql`.
 The rules come from the import settings (template, replacement table, tag removal list, cover mode, see [acquisition.md](acquisition.md)), so the importer and the cleanup always agree.
 
 ## Categories
@@ -13,7 +13,7 @@ The rules come from the import settings (template, replacement table, tag remova
 | Singles (`singles`) | A single whose songs are all on an album, see [Singles](#singles) | Moves the single to the trash; likes, plays, playlists and ratings move to the album's tracks |
 | Tags ergänzen (`fill`) | `ORIGINALDATE` or `ORIGINALYEAR` is missing and known, or a value sits under another spelling (`ORIG YEAR`, `DISC`, ...) and the standard tag is missing | Adds the tags, existing values are never overwritten; the only tags removed are the spellings carried over |
 | Tags entfernen (`tags`) | Tags from the removal list (or unknown ones when enabled), and other spellings of standard tags | Rewrites the tags; other spellings move to the standard tag; lyrics are written to `.lrc` first |
-| Doppelte Tags (`containers`) | More than one tag container (ID3v1, APE, two ID3v2, ...) | Leaves exactly one (ID3v2.4 for MP3) |
+| Doppelte Tags (`containers`) | More than one tag container (APE, two ID3v2, ...), ID3v2.2 or repeated values, see [Tag containers](#tag-containers) | Leaves exactly one (ID3v2.4 for MP3) |
 | Songtexte (`lyrics`) | Lyrics only in the tag, no `.lrc` | Writes `<name>.lrc`; the tag text is removed by "Tags entfernen" |
 | Cover (`cover`) | Cover per the cover mode missing or different (only with "Auch Cover prüfen") | Writes `cover.jpg` and/or embeds it |
 | Verwaiste Dateien (`orphans`) | `.lrc` (and `.txt` starting with a track number) without a matching audio file in the folder | Moves to the trash |
@@ -21,6 +21,11 @@ The rules come from the import settings (template, replacement table, tag remova
 
 Deleted data is not possible: orphans go to `.fjolka-trash/<run>` inside the library (ignored by the scanner); **Papierkorb leeren** deletes it for good, after a confirmation.
 Lyrics rows in the database cannot become orphans: they cascade with their track.
+
+## Tag containers
+
+An MP3 whose only problems are an ID3v2.3 tag and an ID3v1 block is **not** a finding: ordinary players read both, and rewriting a large library for them moves hundreds of gigabytes. With any other problem in the same file (APE, several containers, repeated values, ID3v2.2) it is one, and then everything is fixed. ID3v1 in other formats and ID3v2 in FLAC are findings.
+A file Fjolka rewrites anyway (import, tags, fill) still ends up with exactly one clean container. Migration 0044 moved the harmless findings of the plan that existed at the upgrade to "Ignoriert"; one that is put back there is applied like any other.
 
 ## Case of names, interrupted renames
 
@@ -72,7 +77,7 @@ Old albums under `Eskimo Callboy/...` therefore get a rename finding into `Elect
 
 ## Scan
 
-`POST /api/cleanup/scan` starts a background scan at low priority. It works in phases (names, years, tracks, folders; singles are found at the start of the last one), reads tracks in keyset batches of 200 ordered by id and stores the position in the same transaction as the findings.
+`POST /api/cleanup/scan` starts a background scan at low priority. It looks at up to 4 files at a time (at most the number of CPUs), as most of the time on a network mount is waiting. It works in phases (names, years, tracks, folders; singles are found at the start of the last one), reads tracks in keyset batches of 200 ordered by id and stores the position in the same transaction as the findings.
 Memory stays flat, so 70,000 tracks on a Raspberry Pi 5 are fine: the scan can be **paused**, and after a restart a running scan is marked paused and **resumed** where it stopped, without duplicate findings.
 Progress (phase, done of total, skipped) is shown in the UI. Files outside the library, missing or unreadable ones are skipped and counted. The scan never changes a file.
 A finding is a snapshot: after changing the import settings, scan again.
@@ -81,13 +86,16 @@ A finding is a snapshot: after changing the import settings, scan again.
 
 - "Alle anwenden", "Auswahl anwenden" or per category; single findings can be ignored (and restored) under "Ignoriert".
 - Before applying, the library scanner is held back (`Scanner.Hold`) so it cannot see half-moved files and drop tracks; an apply waits for a running scan and vice versa.
-- Safety is the importer's: regular files only (no links), the real parent folder must be inside the library, nothing is overwritten (link then remove, no rename over an existing file), tags are written to a temporary copy that is verified, then renamed.
+- Safety is the importer's: regular files only (no links), the real parent folder must be inside the library, nothing is overwritten (link then remove, no rename over an existing file).
   A failure marks that finding `failed` with a reason and the run goes on.
+- To rewrite tags, the file is copied once to `fjolka-cleanup` in the temporary folder (`/tmp`, or `TMPDIR`; not the cache folder, which may be on a slow mount too), edited and verified there, written once to a hidden name next to the original, synced and renamed over it. A file that changed in the meantime is left alone. The temporary folder needs room for two copies of each of up to 4 files; when it can't be used, the work is done next to the original.
+- "Tags ergänzen", "Tags entfernen", "Doppelte Tags" and "Songtexte" work on up to 4 files at a time (at most the number of CPUs); the others one by one.
+- A run that is stopped (the server shuts down) ends as failed; the findings it did not reach stay open. At the next start the hidden temporary files an interrupted run left next to its files are removed; only names that run can have used are looked at.
 - A run that renamed files ends with a scan of the library. A run that settled duplicates reads only the folders of the discarded and the kept files (the whole library with more than 50 of them, or when a file lay directly in the library folder).
 - A finding whose file is gone is skipped, not failed.
-- Every step is logged in `cleanup_undo`. **Rückgängig machen** reverts the last finished run: renames, written lyrics files, trashed files, removed folders, removed tags (written back from the log) and added tags (removed again, unless their value changed since).
+- Every step is logged in `cleanup_undo`. **Rückgängig machen** reverts the last run, also a stopped or interrupted one: renames, written lyrics files, trashed files, removed folders, removed tags (written back from the log) and added tags (removed again, unless their value changed since).
   Not undoable: embedded cover changes and the removal of duplicate containers.
-- After "Tags entfernen" the lyrics findings of the same track are settled (`with_tags`), because the `.lrc` was written by that step.
+- After "Tags entfernen" the lyrics findings of the same track are settled (`with_tags`), because the `.lrc` was written by that step. After "Tags entfernen" and "Tags ergänzen" the track's "Doppelte Tags" finding is settled as well, as the rewritten file has one clean container.
 
 ## Limits
 
