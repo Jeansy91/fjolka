@@ -31,9 +31,9 @@ export const copy = {
       title: 'It tells you why',
       text: 'Start a radio from any song or artist, or let the daily mixes do it. Every suggestion carries its reason, such as “Similar to Marlow Quist”, so nothing feels random.',
       items: [
-        ['Fresh find', 'One pick from your own library that you can play, turn into a radio or skip.'],
+        ['Fresh find', 'An album from your own library by an artist you have never played.'],
         ['Daily mixes and theme playlists', 'Name a theme like “Metal” and get a playlist shaped by your likes and plays.'],
-        ['Outside your library', 'Every week an album by artists you do not have yet, matched to your listening.'],
+        ['Outside your library', 'Every week albums by artists you do not have yet, matched to your listening.'],
       ],
       more: 'Discover, explained',
       mixAlt: 'A daily mix with its songs',
@@ -115,9 +115,9 @@ export const copy = {
       title: 'Mit Begründung',
       text: 'Starte ein Radio aus jedem Song oder Künstler, oder lass die Tagesmixe machen. Jeder Vorschlag sagt, warum er da ist, etwa „Ähnlich wie Marlow Quist“.',
       items: [
-        ['Frischer Fund', 'Ein Titel aus deiner Bibliothek zum Abspielen, als Radio starten oder Weiterblättern.'],
+        ['Frischer Fund', 'Ein Album aus deiner Bibliothek von einem Künstler, den du noch nie gehört hast.'],
         ['Tagesmixe und Themen-Playlists', 'Nenne ein Thema wie „Metal“ und bekomm eine Playlist, die sich nach deinen Likes und Wiedergaben richtet.'],
-        ['Über deine Bibliothek hinaus', 'Jede Woche ein Album von Künstlern, die du noch nicht hast, passend zu dem, was du hörst.'],
+        ['Über deine Bibliothek hinaus', 'Jede Woche Alben von Künstlern, die du noch nicht hast, passend zu dem, was du hörst.'],
       ],
       more: 'Entdecken erklärt',
       mixAlt: 'Ein Tagesmix mit seinen Songs',
