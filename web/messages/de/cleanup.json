@@ -99,7 +99,7 @@
   "cl_trash": "Papierkorb",
   "cl_trash_info": "{n} Dateien ({size}) in .fjolka-trash",
   "cl_trash_empty": "Papierkorb leeren",
-  "cl_trash_confirm": "Papierkorb endgültig leeren? Diese Dateien sind dann weg und lassen sich nicht mehr zurückholen, auch nicht mit „Rückgängig machen“.",
+  "cl_trash_confirm": "Papierkorb endgültig leeren? Diese Dateien sind dann weg und lassen sich nicht mehr zurückholen, auch nicht mit „Rückgängig machen“. Gelöschte Alben lassen sich danach nicht mehr wiederherstellen.",
   "cl_trash_none": "Der Papierkorb ist leer.",
   "cl_err_busy": "Es läuft schon etwas anderes. Warte, bis es fertig ist.",
   "cl_err_scan_running": "Die Bibliothek wird gerade eingelesen. Versuch es gleich noch einmal.",
@@ -156,5 +156,10 @@
   "cl_singles_restore_gone": "Hier gibt es nichts mehr zurückzuholen.",
   "cl_singles_removed_empty": "Es wurde noch keine Single automatisch entfernt.",
   "cl_run_singles_one": "1 Single entfernt.",
-  "cl_run_singles": "{n} Singles entfernt."
+  "cl_run_singles": "{n} Singles entfernt.",
+  "cl_albums_title": "Gelöschte Alben",
+  "cl_albums_hint": "Du kannst sie wiederherstellen, bis der Papierkorb geleert wird.",
+  "cl_albums_by": "gelöscht von {name}",
+  "cl_albums_restore": "Wiederherstellen",
+  "cl_albums_restore_aria": "{title} wiederherstellen"
 }

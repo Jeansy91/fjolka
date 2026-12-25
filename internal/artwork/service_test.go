@@ -850,3 +850,39 @@ func TestLocalCoverSymlinks(t *testing.T) {
 		}
 	}
 }
+
+// The cover of a deleted album is kept while the album can be restored.
+func TestSweepKeepsCoversOfDeletedAlbums(t *testing.T) {
+	pool := testdb.New(t)
+	dir := t.TempDir()
+	old := time.Now().Add(-2 * time.Hour)
+	for _, name := range []string{"art.jpg", "retouched.jpg", "base.jpg", "unused.jpg"} {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var run int64
+	if err := pool.QueryRow(context.Background(), `INSERT INTO cleanup_runs (kind, category) VALUES ('delete', 'album') RETURNING id`).Scan(&run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(context.Background(), `INSERT INTO cleanup_undo (run_id, op, data) VALUES ($1, 'album', $2)`, run,
+		`{"albums": [{"art_path": "art.jpg"}], "rows": {"cover_retouch": [{"image_path": "retouched.jpg", "base_path": "base.jpg"}]}}`); err != nil {
+		t.Fatal(err)
+	}
+	(&Service{pool: pool, dir: dir}).sweep(context.Background())
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if want := []string{"art.jpg", "base.jpg", "retouched.jpg"}; !slices.Equal(names, want) {
+		t.Errorf("left: %v, want %v", names, want)
+	}
+}

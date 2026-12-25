@@ -345,6 +345,7 @@ func (s *Service) handleReleaseEvents(ctx context.Context) (int, error) {
 				INSERT INTO wanted_albums (release_group_mbid, title, artist_mbid, artist_name, primary_type, first_release_date, requested_by, source, added_at, status_changed_at)
 				SELECT $1::uuid, $2, $3::uuid, $4, $5, $6, $7::bigint, 'new_release', $8::timestamptz, $8::timestamptz
 				 WHERE NOT EXISTS (SELECT 1 FROM albums WHERE release_group_mbid = $1::uuid)
+				   AND NOT EXISTS (SELECT 1 FROM deleted_albums WHERE release_group_mbid = $1::uuid)
 				ON CONFLICT DO NOTHING`, d.g.MBID, d.g.Title, d.artist, d.g.Artist, d.g.Primary, d.g.Date, d.by, s.now())
 			if err != nil {
 				return n, err

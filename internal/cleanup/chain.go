@@ -130,10 +130,10 @@ func (r *runner) rotate(ctx context.Context, list []waiting, circle []int, repor
 	}
 }
 
-// rollback reverts the renames of this run that were logged after mark.
+// rollback reverts the moves and row changes of this run that were logged after mark.
 func (r *runner) rollback(ctx context.Context, mark int64) {
 	s := r.s
-	rows, err := s.pool.Query(ctx, `SELECT id, item_id, op, old_path, new_path, data FROM cleanup_undo WHERE run_id = $1 AND id > $2 AND op IN ('rename', 'trash', 'merge', 'repath') ORDER BY id DESC`, r.runID, mark)
+	rows, err := s.pool.Query(ctx, `SELECT id, item_id, op, old_path, new_path, data FROM cleanup_undo WHERE run_id = $1 AND id > $2 AND op IN ('rename', 'trash', 'merge', 'repath', 'album') ORDER BY id DESC`, r.runID, mark)
 	var ops []undoOp
 	if err == nil {
 		for rows.Next() {
@@ -151,6 +151,7 @@ func (r *runner) rollback(ctx context.Context, mark int64) {
 	}
 	r.revertAll(ctx, ops, func(o undoOp, err error) {
 		if err != nil {
+			r.stuck = true
 			s.log.Error("library cleanup: could not revert a step", "path", o.new, "err", err)
 			return
 		}

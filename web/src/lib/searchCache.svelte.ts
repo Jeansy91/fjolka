@@ -21,6 +21,14 @@ export interface SearchCache<T> {
   clear(): void;
 }
 
+// The `clear` of every cache there is.
+const caches = new Set<() => void>();
+
+/** Forget all results, e.g. after music was deleted or restored. */
+export function clearSearchCaches() {
+  for (const clear of caches) clear();
+}
+
 export function createSearchCache<T>({ max = 20, ttl = 30 * 60_000, dispose }: { max?: number; ttl?: number; dispose?: (value: T) => void } = {}): SearchCache<T> {
   // In the order of use: the first entry is the one to drop next.
   const entries = new Map<string, { value: T; created: number }>();
@@ -42,6 +50,8 @@ export function createSearchCache<T>({ max = 20, ttl = 30 * 60_000, dispose }: {
     if (id !== owner) clear();
     owner = id;
   }
+
+  caches.add(clear);
 
   // Forget at once on sign-out, not only at the next search.
   $effect.root(() => {

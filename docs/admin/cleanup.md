@@ -53,10 +53,19 @@ A single is removed only if every song is on an album of the same album artist. 
 
 The switch **Remove automatically after every import** (on by default) does this for new imports without asking. Switch it off if you want to decide yourself. Removed singles are under **Removed automatically**; **Bring back** restores them.
 
+## Delete an album
+
+1. Open the album, then the **⋯** menu, and choose **Delete album**. The dialog shows how many playlists and likes it affects.
+2. Confirm. The files go to the trash.
+
+Until the trash is emptied, you can bring the album back under **Deleted albums** on this page with **Restore**, with its likes, ratings, playlist entries and plays. Restoring is refused if a file of the same name is in the library again.
+
+Fjolka does not download a deleted album again on its own, if the album was matched with MusicBrainz. Anyone can still request it, which lifts the block. Only admins can delete albums.
+
 ## Trash and undo
 
 - **Undo** reverts the last run. Changes to covers and doubled tag blocks cannot be undone.
-- Removed files go to `.fjolka-trash` inside the music folder. Nothing is deleted until you press **Empty the trash**. After that, undo cannot bring them back.
+- Removed files go to `.fjolka-trash` inside the music folder. Nothing is deleted until you press **Empty the trash**. After that, neither undo nor **Restore** can bring them back.
 
 ## Network folders
 

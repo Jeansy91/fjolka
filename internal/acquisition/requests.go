@@ -347,6 +347,12 @@ func (s *Service) checkDuplicate(ctx context.Context, tx pgx.Tx, kind, mbid stri
 // isn't searched last and the person hears of its arrival. An imported album
 // that has left the library is wanted again.
 func apply(ctx context.Context, tx pgx.Tx, id int64) error {
+	// A person asks for it: an album an admin deleted may come back.
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM deleted_albums d USING requests r
+		 WHERE r.id = $1 AND r.kind = 'album' AND d.release_group_mbid = r.release_group_mbid`, id); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, `
 		UPDATE wanted_albums w SET status = 'wanted', source = 'request', requested_by = r.user_id, upgrade = false, status_detail = '',
 		       search_attempts = 0, next_search_at = NULL, last_searched_at = NULL, upgrade_retry_at = NULL, status_changed_at = now()

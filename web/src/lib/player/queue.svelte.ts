@@ -137,6 +137,24 @@ export class PlayQueue {
     return true;
   }
 
+  /**
+   * Take out every entry whose song `gone` names, the current one included.
+   * If that was one of them, `index` is then where the next remaining song is
+   * (the length of the queue if none follows) and has to be chosen with `select`.
+   */
+  removeWhere(gone: (track: Track) => boolean): { removed: boolean; current: boolean } {
+    const out = this.tracks.map(gone);
+    if (!out.includes(true)) return { removed: false, current: false };
+    const current = !!out[this.index];
+    const index = this.index < 0 ? this.index : out.slice(0, this.index).filter((o) => !o).length;
+    const keys = this.keys.filter((_, i) => out[i]);
+    this.tracks = this.tracks.filter((_, i) => !out[i]);
+    this.keys = this.keys.filter((_, i) => !out[i]);
+    this.forget(keys);
+    this.index = index;
+    return { removed: true, current };
+  }
+
   /** Drop everything after the current song. */
   clearUpcoming() {
     this.tracks.splice(this.index + 1);

@@ -57,6 +57,8 @@ type runner struct {
 	lyricsLeft int
 	// res is set when the run settles duplicates.
 	res *resolving
+	// stuck says a rollback could not revert a step.
+	stuck bool
 	// inUse are folders, in lower case, that could not be renamed in this run.
 	inUse map[string]bool
 	// came maps a folder files were renamed into to the folders they left.

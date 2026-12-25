@@ -96,6 +96,9 @@ type Options struct {
 	// OriginalDate returns the date a release group first came out (cached,
 	// looked up when online); nil leaves what the files say.
 	OriginalDate func(ctx context.Context, releaseGroupMBID string, cachedOnly bool) (string, bool)
+	// AlbumDeleted is told that the last album of a release group is deleted,
+	// before its wanted row goes: its downloads leave their clients. Optional.
+	AlbumDeleted func(ctx context.Context, releaseGroupMBID string)
 	// Scan reads a folder into the database (the library scanner); optional.
 	Scan func(ctx context.Context, dir string, reread bool) error
 	// Hold keeps the library scanner from running while files move; it returns
@@ -130,12 +133,14 @@ type Service struct {
 	artistName func(ctx context.Context, mbid string, cachedOnly bool) (string, bool)
 	origDate   func(ctx context.Context, releaseGroupMBID string, cachedOnly bool) (string, bool)
 	scan       func(ctx context.Context, dir string, reread bool) error
-	hold       func() (func(), error)
-	images     importer.Encoder
-	settings   *settings.Store
-	log        *slog.Logger
-	pause      time.Duration
-	now        func() time.Time
+	// albumDeleted is Options.AlbumDeleted.
+	albumDeleted func(ctx context.Context, releaseGroupMBID string)
+	hold         func() (func(), error)
+	images       importer.Encoder
+	settings     *settings.Store
+	log          *slog.Logger
+	pause        time.Duration
+	now          func() time.Time
 
 	singlesRetry time.Duration
 	// wake tells RunSingles that an album arrived.
@@ -188,7 +193,8 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	s := &Service{
 		pool: o.Pool, root: root, cfg: o.Config, artistName: o.ArtistName, origDate: o.OriginalDate, scan: o.Scan, hold: o.Hold, images: o.Images,
 		log: o.Log, pause: pause, now: o.Now, baseCtx: ctx, disk: o.disk,
-		settings: o.Settings, singlesRetry: o.SinglesRetry, wake: make(chan struct{}, 1),
+		albumDeleted: o.AlbumDeleted,
+		settings:     o.Settings, singlesRetry: o.SinglesRetry, wake: make(chan struct{}, 1),
 		tempDir: o.TempDir, workers: min(4, runtime.GOMAXPROCS(0)),
 	}
 	if s.singlesRetry <= 0 {
@@ -212,7 +218,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	if _, err := o.Pool.Exec(ctx, `UPDATE cleanup_scans SET status = 'paused' WHERE status = 'scanning'`); err != nil {
 		return nil, err
 	}
-	if _, err := o.Pool.Exec(ctx, `UPDATE cleanup_runs SET status = 'failed', finished_at = now() WHERE status = 'running' AND kind <> 'auto'`); err != nil {
+	if _, err := o.Pool.Exec(ctx, `UPDATE cleanup_runs SET status = 'failed', finished_at = now() WHERE status = 'running' AND kind NOT IN ('auto', 'delete')`); err != nil {
 		return nil, err
 	}
 	return s, nil

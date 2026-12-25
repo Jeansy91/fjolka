@@ -510,5 +510,8 @@ func (s *Service) download(ctx context.Context, url string) (string, error) {
 
 // sweep deletes pictures no artist uses any more.
 func (s *Service) sweep(ctx context.Context) {
-	artwork.SweepUnused(ctx, s.pool, s.dir, `SELECT image_path FROM artist_info WHERE image_path IS NOT NULL`)
+	artwork.SweepUnused(ctx, s.pool, s.dir, `
+		SELECT image_path FROM artist_info WHERE image_path IS NOT NULL
+		UNION SELECT a->>'image_path' FROM cleanup_undo u, jsonb_array_elements(u.data->'rows'->'artist_info') a
+		       WHERE u.op = 'album' AND a->>'image_path' IS NOT NULL`)
 }

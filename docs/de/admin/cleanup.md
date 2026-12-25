@@ -53,10 +53,19 @@ Eine Single wird nur entfernt, wenn jeder Song auf einem Album desselben Album-K
 
 Der Schalter **Nach jedem Import automatisch entfernen** (standardmäßig an) macht das bei neuen Importen ohne Rückfrage. Schalte ihn aus, wenn du selbst entscheiden willst. Entfernte Singles stehen unter **Automatisch entfernt**; **Zurückholen** stellt sie wieder her.
 
+## Ein Album löschen
+
+1. Öffne das Album, dann das Menü **⋯**, und wähle **Album löschen**. Der Dialog zeigt, wie viele Playlists und Likes betroffen sind.
+2. Bestätige. Die Dateien kommen in den Papierkorb.
+
+Bis der Papierkorb geleert wird, holst du das Album auf dieser Seite unter **Gelöschte Alben** mit **Wiederherstellen** zurück, samt Likes, Bewertungen, Playlist-Einträgen und Wiedergaben. Das geht nicht, wenn inzwischen wieder eine Datei mit demselben Namen in der Bibliothek liegt.
+
+Ein gelöschtes Album lädt Fjolka nicht von selbst wieder herunter, sofern es MusicBrainz zugeordnet war. Jede Person kann es trotzdem anfragen, das hebt die Sperre auf. Löschen können nur Admins.
+
 ## Papierkorb und Rückgängig
 
 - **Rückgängig machen** nimmt den letzten Lauf zurück. Änderungen an Covern und doppelten Tag-Blöcken lassen sich nicht zurücknehmen.
-- Entfernte Dateien kommen nach `.fjolka-trash` im Musikordner. Gelöscht wird erst, wenn du **Papierkorb leeren** drückst. Danach holt auch Rückgängig sie nicht zurück.
+- Entfernte Dateien kommen nach `.fjolka-trash` im Musikordner. Gelöscht wird erst, wenn du **Papierkorb leeren** drückst. Danach holen auch Rückgängig und **Wiederherstellen** sie nicht zurück.
 
 ## Netzwerkordner
 

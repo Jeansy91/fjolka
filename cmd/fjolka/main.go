@@ -202,6 +202,7 @@ func run(log *slog.Logger) error {
 		},
 		ArtistName:   acq.ArtistName,
 		OriginalDate: acq.OriginalDate,
+		AlbumDeleted: acq.AlbumDeleted,
 		Hold:         sc.Hold,
 		Scan:         chain.scanDir(false), // files may have moved to another artist folder
 	})

@@ -2,6 +2,7 @@
   // A modal dialog: title, scrolling body, optional footer with the actions.
   // Escape and a click on the backdrop close it. With `sheet` it sits at the bottom edge on phones
   // and leaves its height to the caller (--modal-max-height and friends).
+  // While `locked` it can't be closed by the person.
   import { onMount, type Snippet } from "svelte";
   import { m } from "../../lib/paraglide/messages.js";
   import Icon from "./Icon.svelte";
@@ -14,6 +15,7 @@
     children,
     footer,
     sheet = false,
+    locked = false,
     class: extra = "",
     ondragover,
     ondrop,
@@ -26,6 +28,7 @@
     children: Snippet;
     footer?: Snippet;
     sheet?: boolean;
+    locked?: boolean;
     /** For the caller's own styles. */
     class?: string;
     ondragover?: (e: DragEvent) => void;
@@ -44,18 +47,32 @@
   }
 
   function backdrop(e: MouseEvent) {
-    if (e.target === dialog) dialog.close();
+    if (e.target === dialog && !locked) dialog.close();
+  }
+
+  // Escape; the key itself too, as browsers don't let `cancel` be refused twice in a row.
+  // It is heard on the window: with its buttons disabled the focus may be on the page.
+  function refuse(e: Event) {
+    if (locked && (!(e instanceof KeyboardEvent) || e.key === "Escape")) e.preventDefault();
+  }
+
+  function closed() {
+    // Closed all the same (e.g. the back gesture on Android): it comes back.
+    if (locked) dialog.showModal();
+    else onclose();
   }
 </script>
 
+<svelte:window onkeydown={refuse} />
+
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Escape closes a modal dialog natively) -->
-<dialog bind:this={dialog} class={["modal card", sheet && "sheet", extra]} style:--w="{width}px" aria-labelledby={id} {onclose} onclick={backdrop} {ondragover} {ondrop}>
+<dialog bind:this={dialog} class={["modal card", sheet && "sheet", extra]} style:--w="{width}px" aria-labelledby={id} onclose={closed} oncancel={refuse} onclick={backdrop} {ondragover} {ondrop}>
   <header>
     <div class="titles">
       <h2 {id}>{title}</h2>
       {#if subtitle}<p class="muted sub">{subtitle}</p>{/if}
     </div>
-    <button type="button" class="close" aria-label={m.cover_close()} onclick={() => dialog.close()}><Icon name="close" /></button>
+    <button type="button" class="close" aria-label={m.cover_close()} disabled={locked} onclick={() => dialog.close()}><Icon name="close" /></button>
   </header>
   <div class="body">{@render children()}</div>
   {#if footer}<footer>{@render footer()}</footer>{/if}
@@ -107,7 +124,10 @@
     align-items: center;
     justify-content: center;
   }
-  .close:hover {
+  .close:disabled {
+    opacity: 0.5;
+  }
+  .close:hover:not(:disabled) {
     background: var(--fj-bg);
     color: var(--fj-text);
   }

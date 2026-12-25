@@ -38,3 +38,17 @@ test("an original order that no longer covers an adopted queue is dropped", () =
   queue.adopt(tracks(1, 2, 3), [...queue.keys, 99]);
   assert.equal(queue.shuffled, false);
 });
+
+test("removing by song leaves the index where the next remaining one is", () => {
+  const queue = queueOf(1, 2, 3, 4);
+  queue.select(1);
+  assert.deepEqual(queue.removeWhere((t) => t.id === 9), { removed: false, current: false });
+  assert.deepEqual(queue.removeWhere((t) => t.id === 1 || t.id === 3), { removed: true, current: false });
+  assert.equal(queue.current!.id, 2);
+  assert.deepEqual(queue.removeWhere((t) => t.id === 2), { removed: true, current: true });
+  assert.equal(queue.current!.id, 4);
+  assert.deepEqual(queue.playedIndices(), []);
+  assert.deepEqual(queue.removeWhere((t) => t.id === 4), { removed: true, current: true });
+  assert.equal(queue.index, 0);
+  assert.equal(queue.current, undefined);
+});
