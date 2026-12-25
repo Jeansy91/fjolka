@@ -1,0 +1,40 @@
+---
+// Language menu: a button with a list of real links to the same page in the other locales.
+import { Icon } from '@astrojs/starlight/components'
+import config from 'virtual:starlight/user-config'
+import SiteMenu from './SiteMenu.astro'
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '')
+const current = Astro.locals.starlightRoute.locale ?? 'root'
+const codes = Object.keys(config.locales ?? {})
+// Path below the base without a locale prefix, e.g. "admin/" for /fjolka/de/admin/.
+let rest = Astro.url.pathname.startsWith(base) ? Astro.url.pathname.slice(base.length) : Astro.url.pathname
+rest = rest.replace(/^\/+/, '')
+for (const c of codes) {
+  if (c !== 'root' && (rest === c || rest.startsWith(`${c}/`))) rest = rest.slice(c.length).replace(/^\/+/, '')
+}
+// There is one 404 page only: from there the menu leads to the start page.
+if (rest.startsWith('404')) rest = ''
+const href = (code: string) => `${base}/${code === 'root' ? '' : `${code}/`}${rest}`
+const entries = codes.map((code) => ({ code, label: config.locales![code]!.label, lang: config.locales![code]!.lang ?? code, selected: code === current }))
+const currentCode = (entries.find((e) => e.selected)?.lang ?? 'en').toUpperCase()
+---
+
+{
+  entries.length > 1 && (
+    <starlight-lang-select>
+      <SiteMenu label={Astro.locals.t('languageSelect.accessibleLabel')} >
+        <Fragment slot="button">
+          <Icon name="translate" class="mode-icon" />
+          <span class="lang-code">{currentCode}</span>
+        </Fragment>
+        {entries.map((e) => (
+          <a href={href(e.code)} role="menuitemradio" aria-checked={String(e.selected)} lang={e.lang} hreflang={e.lang} tabindex="-1">
+            <Icon name="translate" />
+            <span>{e.label}</span>
+          </a>
+        ))}
+      </SiteMenu>
+    </starlight-lang-select>
+  )
+}

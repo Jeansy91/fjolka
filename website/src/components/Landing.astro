@@ -1,0 +1,174 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro'
+import { Image } from 'astro:assets'
+import Range from './Range.astro'
+import { copy, type Lang } from '../landing/copy'
+import { composeSnippet, envSnippet, shot } from '../landing/assets'
+import { repoUrl } from '../site.mjs'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const c = copy[lang]
+const base = import.meta.env.BASE_URL.replace(/\/$/, '')
+const prefix = lang === 'de' ? '/de' : ''
+const doc = (slug: string) => `${base}${prefix}/${slug}/`
+const wide = { widths: [360, 720, 1100, 1440], sizes: '(min-width: 72rem) 68rem, 94vw' }
+const half = { widths: [360, 720, 1100], sizes: '(min-width: 56rem) 36rem, 94vw' }
+const code = (t: string) => t.split('`')
+const themes = [
+  ['nordlicht', 'Nordlicht'],
+  ['glut', 'Glut'],
+  ['fjord', 'Fjord'],
+]
+const snippets = [
+  { label: c.host.compose, text: composeSnippet },
+  { label: c.host.env, text: envSnippet },
+]
+---
+
+<StarlightPage
+  frontmatter={{
+    title: c.title,
+    description: c.description,
+    template: 'splash',
+    tableOfContents: false,
+    pagefind: false,
+    head: [{ tag: 'meta', attrs: { name: 'landing', content: '1' } }],
+  }}
+>
+  <div class="landing not-content">
+    <section class="hero">
+      <div class="hero-head">
+        <h1 id="_top">{c.app.headline}</h1>
+        <div>
+          <p class="lead">{c.lead}</p>
+          <p class="cta">
+            <a class="btn primary" href={doc('admin/installation')}>{c.setUp}</a>
+            <a class="btn" href={repoUrl} rel="noopener">{c.github}</a>
+          </p>
+        </div>
+      </div>
+      <Range lang={lang} />
+    </section>
+
+    <figure class="wide-shot">
+      <Image class="frame only-light" src={shot('discover-light', lang)} alt={c.shotAlt} {...wide} loading="lazy" />
+      <Image class="frame only-dark" src={shot('discover-dark', lang)} alt={c.shotAlt} {...wide} loading="lazy" />
+      <figcaption>{c.shotNote}</figcaption>
+    </figure>
+
+    <section class="split">
+      <div>
+        <h2>{c.discover.title}</h2>
+        <p>{c.discover.text}</p>
+        <dl>
+          {c.discover.items.map(([t, d]) => (<div><dt>{t}</dt><dd>{d}</dd></div>))}
+        </dl>
+        <p><a class="more" href={doc('user/discover')}>{c.discover.more}</a></p>
+      </div>
+      <div class="stack">
+        <Image class="frame" src={shot('mix', lang)} alt={c.discover.mixAlt} {...half} loading="lazy" />
+        <Image class="frame" src={shot('radio', lang)} alt={c.discover.radioAlt} {...half} loading="lazy" />
+      </div>
+    </section>
+
+    <section class="tidy">
+      <div class="tidy-head">
+        <h2>{c.tidy.title}</h2>
+        <p>{c.tidy.text}</p>
+      </div>
+      <div class="pair">
+        <Image class="frame" src={shot('album', lang)} alt={c.tidy.albumAlt} {...half} loading="lazy" />
+        <Image class="frame" src={shot('artist', lang)} alt={c.tidy.artistAlt} {...half} loading="lazy" />
+      </div>
+      <ul class="checks">
+        {c.tidy.items.map((i) => <li>{i}</li>)}
+      </ul>
+      <p><a class="more" href={doc('admin/cleanup')}>{c.tidy.more}</a></p>
+    </section>
+
+    <section class="requests block">
+      <h2>{c.requests.title}</h2>
+      <p>{c.requests.text}</p>
+      <ol>
+        {c.requests.steps.map(([t, d]) => (<li><h3>{t}</h3><p>{d}</p></li>))}
+      </ol>
+      <p><a class="more" href={doc('admin/requests')}>{c.requests.more}</a></p>
+    </section>
+
+    <section class="places">
+      <Image class="frame phone" src={shot('mobile-discover', lang)} alt={c.places.phoneAlt} widths={[260, 390]} sizes="17rem" loading="lazy" />
+      <div>
+        <h2>{c.places.title}</h2>
+        <dl>
+          {c.places.items.map(([t, d]) => (<div><dt>{t}</dt><dd>{d}</dd></div>))}
+        </dl>
+        <p><a class="more" href={doc('user/apps')}>{c.places.more}</a></p>
+      </div>
+    </section>
+
+    <section class="small">
+      <div class="card">
+        <h2 id="themes-name">{c.themes.title}</h2>
+        <p>{c.themes.text}</p>
+        <div class="theme-pick" role="radiogroup" aria-labelledby="themes-name">
+          {themes.map(([v, l]) => (
+            <button type="button" role="radio" aria-checked="false" data-set-theme={v}>
+              <span class={`swatch swatch-${v}`} aria-hidden="true" />
+              {l}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div class="card">
+        <h2>{c.privacy.title}</h2>
+        <p>{c.privacy.text}</p>
+        <p><a class="more" href={`${repoUrl}#privacy`} rel="noopener">{c.privacy.more}</a></p>
+      </div>
+    </section>
+
+    <section class="host">
+      <div>
+        <h2>{c.host.title}</h2>
+        <p>{c.host.text}</p>
+        <p>{code(c.host.after).map((t, i) => (i % 2 ? <code>{t}</code> : t))}</p>
+        <p class="hint">{c.host.version}</p>
+      </div>
+      <div class="snippets">
+        {snippets.map((s) => (
+          <div>
+            <p>{s.label}</p>
+            <div class="snippet">
+              <button type="button" class="copy" data-copy-label={c.host.copy} data-copied-label={c.host.copied}>{c.host.copy}</button>
+              <pre tabindex="0"><code>{s.text}</code></pre>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+
+    <section class="guides">
+      <h2>{c.guides.title}</h2>
+      {
+        [
+          { slug: 'admin', head: c.guides.admin, links: c.guides.adminLinks },
+          { slug: 'user', head: c.guides.user, links: c.guides.userLinks },
+        ].map((g) => (
+          <div class="guide">
+            <h3><a href={doc(g.slug)}>{g.head[0]}</a></h3>
+            <p>{g.head[1]}</p>
+            <ul>
+              {g.links.map(([slug, label]) => <li><a href={doc(slug)}>{label}</a></li>)}
+            </ul>
+          </div>
+        ))
+      }
+    </section>
+  </div>
+</StarlightPage>
+
+<script>
+  import '../scripts/landing'
+</script>

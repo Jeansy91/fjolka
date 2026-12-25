@@ -1,0 +1,320 @@
+/* Fjolka's look on top of Starlight: flat fills, hairlines, no shadows. Tokens in tokens.css. */
+:root,
+:root[data-theme] {
+  --sl-font: 'Familjen Grotesk', system-ui, sans-serif;
+  --sl-color-white: var(--fj-text);
+  --sl-color-gray-1: var(--fj-text);
+  --sl-color-gray-2: var(--fj-text);
+  --sl-color-gray-3: var(--fj-muted);
+  --sl-color-gray-4: var(--fj-muted);
+  --sl-color-gray-5: var(--fj-line);
+  --sl-color-gray-6: var(--fj-surface);
+  --sl-color-gray-7: var(--fj-surface);
+  --sl-color-black: var(--fj-bg);
+  --sl-color-accent-low: var(--fj-tint);
+  --sl-color-accent: var(--fj-text);
+  --sl-color-accent-high: var(--fj-text);
+  --sl-color-text-accent: var(--fj-text);
+  --sl-color-text-invert: var(--fj-bg);
+  --sl-color-bg: var(--fj-bg);
+  --sl-color-bg-nav: var(--fj-surface);
+  --sl-color-bg-sidebar: var(--fj-bg);
+  --sl-color-bg-inline-code: var(--fj-track);
+  --sl-color-hairline-light: var(--fj-line);
+  --sl-color-hairline: var(--fj-line);
+  --sl-color-hairline-shade: var(--fj-line);
+  --sl-nav-height: 4.5rem;
+  --sl-text-h1: 2.25rem;
+}
+:focus-visible {
+  outline: 3px solid var(--fj-text);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+h1,
+h2,
+h3 {
+  letter-spacing: -0.025em;
+}
+.sl-markdown-content a:not(:where(.not-content *)) {
+  text-decoration: underline;
+  text-decoration-color: var(--fj-block);
+  text-decoration-thickness: 3px;
+  text-underline-offset: 3px;
+}
+.sl-markdown-content a:not(:where(.not-content *)):hover {
+  text-decoration-color: currentColor;
+}
+.sl-markdown-content blockquote {
+  border: 0;
+  border-radius: 14px;
+  padding: 0.75rem 1rem;
+  background: var(--fj-tint);
+}
+.sl-markdown-content img {
+  border-radius: 12px;
+  border: 1px solid var(--fj-line);
+}
+/* Screenshots that exist in light and dark show the one that matches the page. */
+:root[data-theme='dark'] .only-light,
+:root:not([data-theme='dark']) .only-dark {
+  display: none !important;
+}
+
+/* Sidebar: the current page is a soft block, not an inverted bar. */
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover,
+.sidebar-content a[aria-current='page']:focus {
+  background: var(--fj-tint);
+  color: var(--fj-text);
+  border-radius: 10px;
+}
+@media (max-width: 49.99rem) {
+  .sidebar-content a {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
+}
+
+/* Search */
+site-search button[data-open-modal] {
+  min-height: 44px;
+  border-radius: 22px;
+  border-color: var(--fj-line);
+  box-shadow: none;
+}
+site-search dialog {
+  box-shadow: none;
+  border: 1px solid var(--fj-line);
+}
+@media (max-width: 49.99rem) {
+  site-search button[data-open-modal] {
+    min-width: 44px;
+    justify-content: center;
+    font-size: 1.25rem;
+  }
+}
+
+/* ---------- Header ---------- */
+.fj-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  height: 100%;
+}
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 44px;
+  flex: none;
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  text-decoration: none;
+  color: var(--fj-text);
+}
+.fj-search {
+  flex: 1;
+  display: flex;
+  justify-content: flex-end;
+}
+@media (min-width: 50rem) {
+  .fj-search {
+    justify-content: center;
+  }
+}
+.fj-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.fj-social {
+  display: none;
+  align-items: center;
+  gap: 0.25rem;
+}
+@media (min-width: 50rem) {
+  .fj-social {
+    display: flex;
+  }
+}
+.fj-social a,
+.fj-mobile-footer a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  color: var(--fj-text);
+}
+.fj-mobile-footer {
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+}
+/* The landing page has no sidebar, hence no menu button to make room for. */
+:root:not([data-has-sidebar]) .header {
+  padding-inline-end: var(--sl-nav-pad-x);
+}
+
+/* ---------- Menus (components/SiteMenu.astro, scripts/menu.ts) ---------- */
+.site-menu {
+  position: relative;
+}
+.site-menu-btn,
+.site-menu-list [role^='menuitem'] {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--fj-text);
+  font: 500 var(--sl-text-sm) var(--sl-font);
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.site-menu-btn {
+  justify-content: center;
+  min-width: 44px;
+  padding: 0 0.4rem;
+  gap: 0.3rem;
+  border-radius: 22px;
+}
+.site-menu-btn:hover,
+.site-menu-btn[aria-expanded='true'] {
+  background: var(--fj-track);
+}
+.site-menu-caret {
+  display: none;
+}
+.site-menu-list {
+  position: absolute;
+  inset-block-start: calc(100% + 0.4rem);
+  inset-inline-end: 0;
+  z-index: 30;
+  min-width: 12rem;
+  padding: 0.4rem;
+  background: var(--fj-surface);
+  border: 1px solid var(--fj-line);
+  border-radius: 16px;
+}
+.site-menu-list[hidden] {
+  display: none;
+}
+.site-menu-list [role^='menuitem'] {
+  width: 100%;
+  padding: 0 0.75rem;
+  border-radius: 10px;
+}
+.site-menu-list [role^='menuitem']:hover {
+  background: var(--fj-track);
+}
+.site-menu-list [role^='menuitem'][aria-checked='true'] {
+  background: var(--fj-tint);
+  font-weight: 700;
+}
+.menu-title {
+  margin: 0;
+  padding: 0.4rem 0.75rem 0.2rem;
+  font-size: var(--sl-text-xs);
+  color: var(--fj-muted);
+}
+.swatch {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: none;
+  border-radius: 50%;
+}
+.swatch-current {
+  background: var(--fj-block);
+  border: 2px solid var(--fj-text);
+  width: 1.3rem;
+  height: 1.3rem;
+}
+.swatch-nordlicht {
+  background: #3ddbb0;
+}
+.swatch-glut {
+  background: #ff7a45;
+}
+.swatch-fjord {
+  background: #ffd23f;
+}
+
+/* ---------- Footer ---------- */
+.site-footer {
+  border-top: 1px solid var(--fj-line);
+  margin-top: 3rem;
+  padding-top: 2rem;
+  font-size: var(--sl-text-sm);
+}
+.sf-inner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2rem;
+}
+.sf-brand {
+  max-width: 18rem;
+}
+.sf-brand p,
+.sf-note {
+  color: var(--fj-muted);
+}
+.sf-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 1.5rem;
+  flex: 1 1 20rem;
+  min-width: 0;
+  max-width: 34rem;
+}
+.sf-cols h2 {
+  font-size: var(--sl-text-base);
+  color: var(--fj-text);
+  line-height: 1.3;
+}
+.sf-cols ul {
+  list-style: none;
+  padding: 0;
+}
+.sf-cols a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--fj-muted);
+  text-decoration: none;
+}
+.sf-cols a:hover {
+  color: var(--fj-text);
+  text-decoration: underline;
+}
+.sf-note {
+  margin-top: 1.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* The mobile menu button, 44 px like every other target. */
+@media (max-width: 49.99rem) {
+  .sl-menu-button {
+    inset-block-start: calc((var(--sl-nav-height) - 44px) / 2);
+    width: 44px;
+    height: 44px;
+    justify-content: center;
+    align-items: center;
+    box-shadow: none;
+    border: 1px solid var(--fj-line);
+  }
+}
