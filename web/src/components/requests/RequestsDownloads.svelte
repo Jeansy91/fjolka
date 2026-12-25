@@ -67,6 +67,8 @@
         return m.dl_reason_misfit();
       case "single":
         return m.dl_reason_single();
+      case "incomplete":
+        return m.dl_reason_incomplete();
       case "import_discarded":
         return m.dl_reason_import_discarded();
       default:

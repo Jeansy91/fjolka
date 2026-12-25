@@ -265,7 +265,7 @@ func (s *Service) removeFromClient(ctx context.Context, clientID *int64, ref str
 
 // Retry searches a wanted album again right away. With clearBlocklist the
 // releases that failed before may be picked again; those that didn't fit, were
-// singles or were discarded stay blocked (an admin can still take them by hand).
+// singles or incomplete or were discarded stay blocked (an admin can still take them by hand).
 func (s *Service) Retry(ctx context.Context, mbid string, clearBlocklist bool) error {
 	mbid, err := NormalizeID(mbid)
 	if err != nil {
@@ -290,7 +290,7 @@ func (s *Service) Retry(ctx context.Context, mbid string, clearBlocklist bool) e
 		return ErrActiveDownload
 	}
 	if clearBlocklist {
-		if _, err := tx.Exec(ctx, `DELETE FROM downloads WHERE release_group_mbid = $1 AND status = 'failed' AND error NOT IN ($2, $3, $4)`, mbid, errMisfit, errDiscarded, errSingle); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM downloads WHERE release_group_mbid = $1 AND status = 'failed' AND error <> ALL($2)`, mbid, keptErrors); err != nil {
 			return err
 		}
 	}
@@ -456,8 +456,8 @@ func (s *Service) downloadCompleted(ctx context.Context, a activeRef, it downloa
 
 // downloadFailed blocklists the release and sends the album back to the
 // search, unless it failed too often already; then a release set aside goes to
-// an admin. Releases that didn't fit, singles and discarded ones don't count as
-// failures.
+// an admin. Releases that didn't fit, singles, incomplete and discarded ones
+// don't count as failures.
 // It reports whether the download was still unfinished and is failed now.
 func (s *Service) downloadFailed(ctx context.Context, a activeRef, reason string) bool {
 	tx, err := s.pool.Begin(ctx)
@@ -472,8 +472,8 @@ func (s *Service) downloadFailed(ctx context.Context, a activeRef, reason string
 		return false
 	}
 	var failures int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM downloads WHERE release_group_mbid = $1 AND status = 'failed' AND error NOT IN ('cancelled', $2, $3, $4)`,
-		a.mbid, errMisfit, errDiscarded, errSingle).Scan(&failures); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM downloads WHERE release_group_mbid = $1 AND status = 'failed' AND error <> 'cancelled' AND error <> ALL($2)`,
+		a.mbid, keptErrors).Scan(&failures); err != nil {
 		return false
 	}
 	status, detail := "wanted", "download_failed"

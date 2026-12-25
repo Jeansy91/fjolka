@@ -69,6 +69,8 @@ export interface ImportSettings {
   removeFromClient: boolean;
   /** Permanently delete imported Usenet downloads from SABnzbd's history. */
   clearHistory: boolean;
+  /** Delete downloads that clearly lack songs of the album and search on. */
+  deleteIncomplete: boolean;
   cover: ImportCover;
   /** Tags removed from imported files (and by the library cleanup); a trailing * matches a start. */
   tagRemove: string[];

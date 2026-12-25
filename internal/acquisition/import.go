@@ -117,7 +117,7 @@ type ImportReport struct {
 	// recorded. Only leftovers use it.
 	Audiobook *bool `json:"audiobook,omitempty"`
 	// lengths are the playing times of all files, 0 when unknown; only
-	// looksLikeSingle needs them, and Rows are capped.
+	// looksLikeSingle and looksIncomplete need them, and Rows are capped.
 	lengths []int
 }
 
@@ -272,14 +272,14 @@ func (s *Service) importNext(ctx context.Context) (bool, error) {
 	case out.blocked != nil:
 		// A release the job chose that doesn't fit makes room for the next one.
 		if !j.Manual && j.Forced == "" && isMisfit(out.blocked) {
-			if looksLikeSingle(j.PrimaryType, out.blocked) {
-				dropped, err := s.dropSingle(fctx, j, out.blocked)
+			if code := s.unusable(fctx, j, out.blocked); code != "" {
+				dropped, err := s.dropUnusable(fctx, j, out.blocked, code)
 				if err != nil {
 					s.releaseImport(fctx, j.ID)
 					return true, err
 				}
 				if dropped {
-					s.log.Info("the download is a single, deleted", "album", j.Album, "artist", j.Artist)
+					s.log.Info("the download is of no use, deleted", "album", j.Album, "artist", j.Artist, "why", code)
 					return true, nil
 				}
 			}
@@ -304,6 +304,22 @@ func (s *Service) importNext(ctx context.Context) (bool, error) {
 		s.log.Warn("import waits", "album", j.Album, "why", out.errCode, "retry", out.retryAfter)
 	}
 	return true, nil
+}
+
+// unusable says why a release that doesn't fit is deleted instead of set
+// aside, "" when it is not.
+func (s *Service) unusable(ctx context.Context, j importJob, rep *ImportReport) string {
+	if looksLikeSingle(j.PrimaryType, rep) {
+		return errSingle
+	}
+	// Files an earlier run put into the library need a person, not a new search.
+	if !looksIncomplete(rep) || len(s.placedFiles(j)) > 0 {
+		return ""
+	}
+	if cfg, err := s.ImportSettings(ctx); err != nil || !cfg.DeleteIncomplete {
+		return ""
+	}
+	return errIncomplete
 }
 
 // releaseImport puts an "importing" download back in the queue.

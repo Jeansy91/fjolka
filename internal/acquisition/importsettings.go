@@ -19,6 +19,7 @@ const (
 	SettingImportRemoveFromClient = "import.remove_from_client"
 	SettingImportClearHistory     = "import.clear_history"
 	SettingImportCover            = "import.cover"
+	SettingImportDeleteIncomplete = "import.delete_incomplete"
 	SettingImportTagRemove        = "import.tag_remove"         // JSON array of tag names
 	SettingImportTagRemoveUnknown = "import.tag_remove_unknown" // "1" or "0"
 	SettingImportReplacements     = "import.replacements"       // JSON, see importer.Replacements
@@ -38,6 +39,9 @@ type ImportSettings struct {
 	// ClearHistory permanently deletes the entry of an imported Usenet download
 	// from SABnzbd's history. It does not depend on RemoveFromClient.
 	ClearHistory bool `json:"clearHistory"`
+	// DeleteIncomplete deletes a download the job chose that clearly lacks
+	// songs of the album, instead of keeping it for a decision.
+	DeleteIncomplete bool `json:"deleteIncomplete"`
 	// Cover is where the cover goes: folder (cover.jpg), embedded (in every
 	// file) or both.
 	Cover string `json:"cover"`
@@ -111,6 +115,11 @@ func (s *Service) ImportSettings(ctx context.Context) (ImportSettings, error) {
 		return out, err
 	}
 	out.ClearHistory = clearHistory == "1"
+	incomplete, err := s.settings.Get(ctx, SettingImportDeleteIncomplete, "1")
+	if err != nil {
+		return out, err
+	}
+	out.DeleteIncomplete = incomplete == "1"
 	if out.Cover, err = s.settings.Get(ctx, SettingImportCover, importer.CoverEmbedded); err != nil {
 		return out, err
 	}
@@ -201,6 +210,7 @@ type ImportInput struct {
 	Template         *string                `json:"template"`
 	RemoveFromClient *bool                  `json:"removeFromClient"`
 	ClearHistory     *bool                  `json:"clearHistory"`
+	DeleteIncomplete *bool                  `json:"deleteIncomplete"`
 	Cover            *string                `json:"cover"`
 	TagRemove        *[]string              `json:"tagRemove"`
 	TagRemoveUnknown *bool                  `json:"tagRemoveUnknown"`
@@ -236,6 +246,15 @@ func (s *Service) SetImportSettings(ctx context.Context, in ImportInput) (Import
 	}
 	store := func(key, value string) error { return s.settings.Set(ctx, key, value) }
 	var err error
+	// Switched on again, the rule also applies to the imports waiting now.
+	switchedOn := false
+	if in.DeleteIncomplete != nil && *in.DeleteIncomplete {
+		old, err := s.settings.Get(ctx, SettingImportDeleteIncomplete, "1")
+		if err != nil {
+			return ImportInfo{}, err
+		}
+		switchedOn = old != "1"
+	}
 	if in.TagRemove != nil {
 		b, _ := json.Marshal(*in.TagRemove)
 		err = errors.Join(err, store(SettingImportTagRemove, string(b)))
@@ -278,8 +297,20 @@ func (s *Service) SetImportSettings(ctx context.Context, in ImportInput) (Import
 		}
 		err = errors.Join(err, store(SettingImportClearHistory, v))
 	}
+	if in.DeleteIncomplete != nil {
+		v := "0"
+		if *in.DeleteIncomplete {
+			v = "1"
+		}
+		err = errors.Join(err, store(SettingImportDeleteIncomplete, v))
+	}
 	if err != nil {
 		return ImportInfo{}, err
+	}
+	if switchedOn {
+		if err := s.requeueIncomplete(ctx); err != nil {
+			return ImportInfo{}, err
+		}
 	}
 	s.Kick()
 	return s.ImportInfo(ctx)

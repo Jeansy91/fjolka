@@ -216,7 +216,8 @@ Due albums are searched in this order: all others before [older albums](#older-a
 Per album: search Prowlarr (category 3000, a few query variants), evaluate, grab the best, and record `downloads`. The
 interactive search runs its queries at the same time and orders the results the same way every time. Nothing found means
 `wanted` with `next_search_at` backoff 30 min, 2 h, 6 h, then 24 h after ten tries. A failed or vanished download is
-blocklisted (its row stays with status `failed`) and the next best release is tried right away; after 3 failures the album
+blocklisted (its row stays with status `failed`) and the next best release is tried right away (deleted incomplete releases:
+[Releases that don't fit](#releases-that-dont-fit)); after 3 failures the album
 becomes `failed` until an admin retries. A search stuck for 15 minutes is reset. At most one live download per album
 (unique index). Completed downloads have status `completed` ("waits for import"); `client_path` is the path as the client sees it.
 
@@ -239,9 +240,25 @@ MusicBrainz release was chosen for the import), no one is asked yet:
 
 A misfit that is **only a single** is not set aside. When an album or EP was wanted and a release the job chose has one to three files, each shorter than
 15 minutes and together at most half of the smallest release compared (at least 4 tracks), it is deleted at the client with its files (`failed`, `error = single`)
-and the next release is tried. It stays blocked like a misfit. After every 5 singles the best set aside release goes to an admin; without one the search backs off.
+and the next release is tried. It stays blocked like a misfit. The limit of 5 is shared with incomplete releases, see below.
 
-Misfits and discarded releases don't count towards the 3 failures. **Retry** with "clear blocklist" leaves them blocked; an
+A **clearly incomplete** download is not set aside either, unless "Delete incomplete downloads automatically" (`import.delete_incomplete`,
+on by default) is switched off. It must be a release the job chose, blocked for `missing_tracks` and nothing else than `low_confidence`,
+`extra_files` or `fewer_tracks` (`unreadable` and `no_audio` can come from a server or permission problem), and against **every** release
+compared more tracks must be missing than files are left over (else it is probably another edition). An album ripped as one file or with
+joined tracks is not one: the files together must be shorter than the release minus half the length of its missing tracks, or, when
+lengths are unknown, no file may be 15 minutes or longer (and at least one length must be known). Nor is it deleted when an earlier run
+of the import already put files into the library. It is deleted at the client with its files (`failed`, `error = incomplete`), stays
+blocked like a misfit, and the next release is tried. Singles and incomplete releases are counted together: after every 5 the best set
+aside release goes to an admin, without one the search backs off.
+
+When an album has had incomplete releases deleted and nothing else is left to take, it stays `wanted` with detail `only_incomplete`
+and is searched again in 24 hours. Upgrades don't wait like this: they keep their own backoff and are given up as before.
+
+Switching the setting on again (and migration `0045`, once) sends the waiting imports with `missing_tracks` back to the importer, which
+decides with the files at hand. Releases chosen by hand keep waiting.
+
+Misfits, singles, incomplete and discarded releases don't count towards the 3 failures. **Retry** with "clear blocklist" leaves them blocked; an
 admin can still take one in the manual search. Cancelling a download or removing the album also removes set aside downloads
 from their clients. A torrent another download uses too is left in the client.
 
@@ -472,7 +489,7 @@ off, only `/` and NUL are replaced (what Linux needs). The live preview and the 
 
 ### Modes
 
-Administration, Downloads, Import (admin; stored as `import.mode_torrent`, `import.mode_usenet`, `import.template`, `import.remove_from_client`, `import.clear_history`, `import.cover`, `import.tag_remove`, `import.tag_remove_unknown`, `import.replacements`):
+Administration, Downloads, Import (admin; stored as `import.mode_torrent`, `import.mode_usenet`, `import.template`, `import.remove_from_client`, `import.clear_history`, `import.delete_incomplete`, `import.cover`, `import.tag_remove`, `import.tag_remove_unknown`, `import.replacements`):
 
 | Mode | What happens | Default for |
 |------|--------------|-------------|
@@ -509,13 +526,14 @@ the releases that were compared with their confidence and a track list: MusicBra
 **Check again** (from scratch, for example after fixing the path mapping) and **Discard** (blocklists the release, deletes it from the client with its files, the album is searched again; not when the import was stopped because the album is in the library).
 An album counts as in the library by its release group (also when MusicBrainz merged the wanted group into another one), its release, or its artist and title. It also does when an album of the same artist and title has the same songs under another release group
 (at least 90 % of the tracks by title and length within 5 seconds, the track counts at most 10 % apart); choosing a release by hand overrides only this last rule.
+Clearly incomplete downloads the job chose don't get here, see [Releases that don't fit](#releases-that-dont-fit).
 Members see "Wird importiert" and then "In der Bibliothek" on their wishes, nothing more.
 
 ### Import API (admin)
 
 | Endpoint | |
 |----------|-|
-| `GET`/`PUT /api/settings/import` | `{modeTorrent, modeUsenet, template, removeFromClient, clearHistory, cover}` plus `library: {path, status: ok\|not_found\|not_writable\|not_set}` |
+| `GET`/`PUT /api/settings/import` | `{modeTorrent, modeUsenet, template, removeFromClient, clearHistory, deleteIncomplete, cover}` plus `library: {path, status: ok\|not_found\|not_writable\|not_set}` |
 | `POST /api/settings/import/preview` | `{template}` gives `{ok, error?, single, multi, many, special, reissue}`, example paths |
 | `GET /api/imports` | Blocked imports with `report: {reasons, files, candidates: [{mbid, confidence, rows ...}]}` |
 | `POST /api/downloads/{id}/import` | `{releaseMbid}`: import with this release |

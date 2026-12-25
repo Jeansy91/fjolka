@@ -28,6 +28,11 @@ const (
 	maxMisfits = 5
 )
 
+// keptErrors mark the failed downloads that are about the release itself, not
+// about getting it: they stay blocklisted when the blocklist is cleared, don't
+// count as failures and block the same posting elsewhere.
+var keptErrors = []string{errMisfit, errDiscarded, errSingle, errIncomplete}
+
 // misfitReasons are the reasons of a blocked import that another release may
 // not have.
 var misfitReasons = []string{ReasonMissingTracks, ReasonExtraFiles, ReasonLowConfidence, ReasonDiscMismatch,
@@ -220,7 +225,7 @@ func (s *Service) setAsideCount(ctx context.Context, mbid string) (int, error) {
 type blocklist struct {
 	// keys are releases by indexer and guid.
 	keys map[string]bool
-	// misfits are releases that didn't fit (singles included); the same posting on another
+	// misfits are releases that didn't fit (deleted ones included); the same posting on another
 	// indexer won't fit either.
 	misfits []posting
 }
@@ -249,8 +254,8 @@ func (b blocklist) has(rel prowlarr.Release) bool {
 func (s *Service) blocklist(ctx context.Context, mbid string) (blocklist, error) {
 	out := blocklist{keys: map[string]bool{}}
 	rows, err := s.pool.Query(ctx, `
-		SELECT indexer_id, guid, title, size, status = 'set_aside' OR error IN ($2, $3, $4)
-		  FROM downloads WHERE release_group_mbid = $1 AND status IN ('failed', 'set_aside')`, mbid, errMisfit, errDiscarded, errSingle)
+		SELECT indexer_id, guid, title, size, status = 'set_aside' OR error = ANY($2)
+		  FROM downloads WHERE release_group_mbid = $1 AND status IN ('failed', 'set_aside')`, mbid, keptErrors)
 	if err != nil {
 		return out, err
 	}

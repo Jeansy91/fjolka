@@ -34,6 +34,15 @@ func (e *dlEnv) postB() map[string]any {
 	return e.prowlarr.rel(2, "Radiohead - OK Computer (1997) [FLAC] GRP", "torrent", "b", 320*mb, 3)
 }
 
+// keepIncomplete switches off deleting incomplete downloads, so that missing
+// tracks make a release that is set aside.
+func (e *importEnv) keepIncomplete(t *testing.T) {
+	t.Helper()
+	if _, err := e.svc.SetImportSettings(context.Background(), ImportInput{DeleteIncomplete: ptr(false)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // finish lets the client report the torrent as done, with these files.
 func (e *importEnv) finish(t *testing.T, file string, files map[string]string) {
 	t.Helper()
@@ -66,6 +75,7 @@ func (e *importEnv) rows(t *testing.T, want map[string]string) {
 
 func TestMisfitTriesTheNextRelease(t *testing.T) {
 	e := newImportEnv(t)
+	e.keepIncomplete(t)
 	ctx := context.Background()
 	e.want(t, okcMBID, "Radiohead", "OK Computer", "1997-05-21")
 	e.prowlarr.set(okcQuery, e.postA(), e.postB())
@@ -135,6 +145,7 @@ func TestMisfitTriesTheNextRelease(t *testing.T) {
 
 func TestAllMisfitsGoToReview(t *testing.T) {
 	e := newImportEnv(t)
+	e.keepIncomplete(t)
 	ctx := context.Background()
 	e.want(t, okcMBID, "Radiohead", "OK Computer", "1997-05-21")
 	e.prowlarr.set(okcQuery, e.postA(), e.postB())
@@ -247,6 +258,7 @@ func TestCancelAndRemoveDropSetAsideReleases(t *testing.T) {
 	for _, what := range []string{"cancel", "remove"} {
 		t.Run(what, func(t *testing.T) {
 			e := newImportEnv(t)
+			e.keepIncomplete(t)
 			ctx := context.Background()
 			e.want(t, okcMBID, "Radiohead", "OK Computer", "1997-05-21")
 			e.prowlarr.set(okcQuery, e.postA(), e.postB())
@@ -288,6 +300,7 @@ func TestUpgradeMisfitsKeepTheLibrary(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			e := newImportEnv(t)
+			e.keepIncomplete(t)
 			ctx := context.Background()
 			id := e.completed(t, "torrent", e.rip(t, "release", c.files))
 			album, _ := e.oldMP3Library(t)
