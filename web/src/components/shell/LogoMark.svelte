@@ -1,18 +1,15 @@
 <script lang="ts">
-  // The Fjolka mark: fir tree of EQ bars with a light at the top, themed.
+  // The Fjolka mark: a play button as a mountain with the midnight sun rising behind it, themed.
   let { size = 30 }: { size?: number } = $props();
 </script>
 
 <svg viewBox="0 0 64 64" width={size} height={size} aria-hidden="true">
   <rect width="64" height="64" rx="15" fill="var(--fj-block)" />
-  <g fill="var(--fj-on-block)">
-    <rect x="11" y="40" width="7" height="12" rx="3.5" />
-    <rect x="19.75" y="30" width="7" height="22" rx="3.5" />
-    <rect x="28.5" y="26" width="7" height="26" rx="3.5" />
-    <rect x="37.25" y="30" width="7" height="22" rx="3.5" />
-    <rect x="46" y="40" width="7" height="12" rx="3.5" />
-  </g>
-  <rect x="28.5" y="10" width="7" height="9" rx="3.5" fill="#fff" />
+  <path
+    d="M15 19 C15 15 18.5 13.5 21.8 15.4 L50 31.5 Q56.1 35 50 38.5 L21.8 54.6 C18.5 56.5 15 55 15 51 Z"
+    fill="var(--fj-on-block)"
+  />
+  <path d="M29.52 17.27 A11.5 11.5 0 1 1 49.40 28.62 Z" fill="#fff" />
 </svg>
 
 <style>
