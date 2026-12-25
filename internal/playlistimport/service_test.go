@@ -232,7 +232,7 @@ func TestAutoFetchOnlyWithoutLimits(t *testing.T) {
 	if w, _ := e.svc.Get(ctx, e.anna, free.ID); !w.CanFetch || w.QueuedAlbums != 1 || w.Counts.Queued != 2 {
 		t.Errorf("summary %+v", w)
 	}
-	if w, _ := e.svc.Get(ctx, e.anna, off.ID); w.CanFetch || w.MissingAlbums != 1 {
+	if w, _ := e.svc.Get(ctx, e.anna, off.ID); !w.CanFetch || w.FetchMissing || w.MissingAlbums != 1 {
 		t.Errorf("summary with the switch off %+v", w)
 	}
 

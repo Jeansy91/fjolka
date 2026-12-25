@@ -38,7 +38,7 @@
   let reload = $state(0);
 
   let menuOpen = $state(false);
-  let tip = $state<"blend" | "share" | null>(null);
+  let tip = $state<"blend" | "share" | "sync" | null>(null);
   let renaming = $state(false);
   let deleting = $state(false);
   let finding = $state(false);
@@ -211,6 +211,25 @@
     try {
       imp = await api.syncImport(imp.id);
       toast.show(m.pimport_now_started());
+    } catch (e) {
+      toast.show(importErrorText(e));
+    }
+  }
+
+  // The import whose missing songs were asked for again: the button stays while that search runs, even
+  // if no song counts as missing in the meantime.
+  let searchedAgain = $state(0);
+  const canSearchAgain = $derived(
+    !!imp && (imp.counts.missing + imp.counts.notFound + imp.counts.queued > 0 || (imp.working && searchedAgain === imp.id)),
+  );
+
+  async function searchAgain() {
+    if (!imp) return;
+    try {
+      searchedAgain = imp.id;
+      imp = await api.searchImportAgain(imp.id);
+      toast.show(m.pimport_search_again_started());
+      await refreshGaps();
     } catch (e) {
       toast.show(importErrorText(e));
     }
@@ -570,11 +589,6 @@
                   >
                   {#if imp}
                     <hr />
-                    {#if imp.refreshable}
-                      <button role="menuitemcheckbox" aria-checked={imp.sync} type="button" onclick={() => changeImport({ sync: !imp!.sync })}>
-                        <span class="tick" aria-hidden="true">{#if imp.sync}<Icon name="check" size={16} />{/if}</span>{m.pimport_menu_sync()}
-                      </button>
-                    {/if}
                     {#if imp.canFetch}
                       <button role="menuitemcheckbox" aria-checked={imp.fetchMissing} type="button" onclick={() => changeImport({ fetchMissing: !imp!.fetchMissing })}>
                         <span class="tick" aria-hidden="true">{#if imp.fetchMissing}<Icon name="check" size={16} />{/if}</span>{m.pimport_menu_fetch()}
@@ -661,6 +675,33 @@
                 <div class="tip card" role="note">{m.playlist_share_hint()}</div>
               {/if}
             </div>
+            {#if imp?.refreshable}
+              <div class="opt" data-tip-root>
+                <span class="opt-icon" aria-hidden="true"><Icon name="restore" size={18} /></span>
+                <span class="opt-title" id="sync-label">{m.pimport_menu_sync()}</span>
+                <button
+                  type="button"
+                  class="tip-btn"
+                  aria-label={m.playlist_more_about({ name: m.pimport_menu_sync() })}
+                  aria-expanded={tip === "sync"}
+                  onclick={() => (tip = tip === "sync" ? null : "sync")}
+                >
+                  <Icon name="info" size={16} />
+                </button>
+                <button type="button" class="switch" role="switch" aria-checked={imp.sync} aria-labelledby="sync-label" onclick={() => changeImport({ sync: !imp!.sync })}>
+                  <span class="knob"></span>
+                </button>
+                {#if tip === "sync"}
+                  <div class="tip card" role="note">{m.pimport_sync_hint()}</div>
+                {/if}
+              </div>
+            {/if}
+            {#if canSearchAgain && imp}
+              <button type="button" class="btn btn-flat search-again" disabled={imp.working} onclick={searchAgain}>
+                <Icon name="search" size={18} />
+                {m.pimport_search_again()}
+              </button>
+            {/if}
           </div>
           {#if suggestionsFailed && active}
             <p class="muted opt-note">{m.playlist_suggestions_failed()}</p>
@@ -941,6 +982,14 @@
     font-weight: 600;
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+  /* The pill sticks out to the left, so its icon sits in the same column as those of the rows. */
+  .search-again {
+    align-self: flex-start;
+    max-width: calc(100% + 12px);
+    margin-left: -12px;
+    padding: 0 16px 0 12px;
+    font-size: 14px;
   }
   .opt-note {
     margin: 0;

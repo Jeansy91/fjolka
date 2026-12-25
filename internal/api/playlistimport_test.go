@@ -115,7 +115,7 @@ func TestPlaylistImportAPI(t *testing.T) {
 	anon := newClient(t)
 	for _, c := range [][2]string{
 		{"GET", "/api/playlist-import/providers"}, {"POST", "/api/playlist-import/preview"}, {"GET", "/api/playlist-import"}, {"POST", "/api/playlist-import"},
-		{"GET", "/api/playlist-import/1"}, {"PATCH", "/api/playlist-import/1"}, {"DELETE", "/api/playlist-import/1"}, {"POST", "/api/playlist-import/1/sync"},
+		{"GET", "/api/playlist-import/1"}, {"PATCH", "/api/playlist-import/1"}, {"DELETE", "/api/playlist-import/1"}, {"POST", "/api/playlist-import/1/sync"}, {"POST", "/api/playlist-import/1/search"},
 		{"GET", "/api/playlists/1/import"}, {"GET", "/api/playlist-import/gaps/1"},
 		{"GET", "/api/playlist-import/gaps/1/0/candidates"}, {"PUT", "/api/playlist-import/gaps/1/0"},
 	} {
@@ -346,6 +346,21 @@ func TestPlaylistImportAPI(t *testing.T) {
 	getJSON(t, fmt.Sprintf("%s/%d", base, importID), &page)
 	if page.Import["working"] != false || page.Import["lastError"] != "" || page.Import["lastSyncedAt"] == nil {
 		t.Errorf("after sync %v", page.Import)
+	}
+
+	// Searching again for what is missing; somebody else's import is not there.
+	res = send(t, client, "POST", fmt.Sprintf("%s/%d/search", base, importID), nil)
+	if body := decodeObj(t, res); res.StatusCode != 202 || body["id"] != float64(importID) || body["working"] != true {
+		t.Errorf("search again %d %v", res.StatusCode, body)
+	}
+	var foreign int64
+	if err := pool.QueryRow(context.Background(), `
+		WITH u AS (INSERT INTO users (username, username_key, display_name, password_hash, role) VALUES ('other', 'other', 'Other', 'x', 'user') RETURNING id)
+		INSERT INTO playlist_imports (user_id, provider, like_songs) SELECT id, 'deezer', true FROM u RETURNING id`).Scan(&foreign); err != nil {
+		t.Fatal(err)
+	}
+	if res := send(t, client, "POST", fmt.Sprintf("%s/%d/search", base, foreign), nil); res.StatusCode != 404 {
+		t.Errorf("search again in somebody else's import: %d", res.StatusCode)
 	}
 
 	// A CSV upload.

@@ -58,6 +58,24 @@
     }
   }
 
+  // The import whose missing songs were asked for again: the button stays while that search runs, even
+  // if no song counts as missing in the meantime.
+  let searchedAgain = $state(0);
+  const canSearchAgain = $derived(
+    !!imp && (imp.counts.missing + imp.counts.notFound + imp.counts.queued > 0 || (imp.working && searchedAgain === imp.id)),
+  );
+
+  async function searchAgain() {
+    if (!imp) return;
+    try {
+      searchedAgain = imp.id;
+      imp = await api.searchImportAgain(imp.id);
+      toast.show(m.pimport_search_again_started());
+    } catch (e) {
+      toast.show(importErrorText(e));
+    }
+  }
+
   async function forget() {
     if (!imp) return;
     try {
@@ -98,6 +116,7 @@
       <div class="btns">
         {#if imp.refreshable}<button type="button" class="btn btn-secondary" disabled={imp.working} onclick={now}><Icon name="restore" size={16} />{m.pimport_menu_now()}</button>{/if}
         <button type="button" class="btn btn-secondary" onclick={forget}><Icon name="close" size={16} />{m.pimport_menu_forget()}</button>
+        {#if canSearchAgain}<button type="button" class="btn btn-flat search-again" disabled={imp.working} onclick={searchAgain}><Icon name="search" size={16} />{m.pimport_search_again()}</button>{/if}
       </div>
       <p class="muted note">{m.ovw_forget_hint()}</p>
     </div>

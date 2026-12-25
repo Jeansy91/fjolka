@@ -47,6 +47,8 @@
   "pimport_menu_now": "Jetzt abgleichen",
   "pimport_menu_forget": "Verknüpfung lösen",
   "pimport_now_started": "Der Abgleich läuft.",
+  "pimport_search_again": "Fehlende Songs erneut suchen",
+  "pimport_search_again_started": "Fehlende Songs werden erneut gesucht.",
   "pimport_forget_title": "Verknüpfung mit {provider} lösen?",
   "pimport_forget_body": "Die Playlist und ihre Songs bleiben. Fehlende Songs werden dann nicht mehr gesucht und geladen, neue Songs des Originals nicht mehr ergänzt.",
   "pimport_forget_confirm": "Verknüpfung lösen",

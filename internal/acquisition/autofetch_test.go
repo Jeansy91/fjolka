@@ -295,3 +295,55 @@ func TestCanFetchAndQueueAlbumsForPlaylists(t *testing.T) {
 		t.Errorf("empty: %v %v", got, err)
 	}
 }
+
+func TestRetryAlbums(t *testing.T) {
+	d := newDLEnv(t)
+	ctx := context.Background()
+	cases := []struct {
+		status, download string
+		library          bool
+		want             string
+	}{
+		{"failed", "failed", false, "wanted"},
+		{"imported", "imported", false, "wanted"},
+		{"wanted", "", false, "wanted"},
+		{"searching", "", false, "searching"},
+		{"downloading", "downloading", false, "downloading"},
+		{"wanted", "import_blocked", false, "wanted"},
+		{"imported", "", true, "imported"},
+	}
+	var ids []string
+	for i, c := range cases {
+		id := pickID(i + 1)
+		ids = append(ids, id)
+		d.exec(t, `INSERT INTO wanted_albums (release_group_mbid, title, artist_name, status, status_detail, search_attempts, next_search_at, upgrade, last_searched_at)
+			VALUES ($1, $2, 'Band', $3, 'old', 4, $4, false, $4)`, id, fmt.Sprint("Album ", i), c.status, d.now)
+		if c.download != "" {
+			d.exec(t, `INSERT INTO downloads (release_group_mbid, title, guid, protocol, status) VALUES ($1, 'x', $2, 'torrent', $3)`, id, fmt.Sprint("g", i), c.download)
+		}
+		if c.library {
+			d.libraryAlbum(t, "Band", "", fmt.Sprint("Album ", i), id)
+		}
+	}
+	if err := d.svc.RetryAlbums(ctx, ids); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range cases {
+		var status, detail string
+		var attempts int
+		var next, searched *time.Time
+		if err := d.pool.QueryRow(ctx, `SELECT status, status_detail, search_attempts, next_search_at, last_searched_at FROM wanted_albums WHERE release_group_mbid = $1`, ids[i]).
+			Scan(&status, &detail, &attempts, &next, &searched); err != nil {
+			t.Fatal(err)
+		}
+		reset := i < 3
+		if status != c.want || reset != (detail == "" && attempts == 0 && next == nil) || (searched == nil) != (c.status == "imported" && reset) {
+			t.Errorf("%s with download %q: %s %q %d %v %v", c.status, c.download, status, detail, attempts, next, searched)
+		}
+	}
+	// The failed release stays blocked.
+	var n int
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM downloads WHERE status = 'failed'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("blocklist: %d %v", n, err)
+	}
+}
