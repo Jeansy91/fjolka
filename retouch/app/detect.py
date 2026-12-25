@@ -13,7 +13,8 @@ Pipeline:
 4. Real covers carry a small, soft logo without that inner border line, which this
    template path cannot see. `bands.find` looks for it separately (band layout plus the
    regular rhythm of the lettering, anywhere in the image). Its boxes are added when they do
-   not overlap a box from steps 1-3.
+   not overlap a box from steps 1-3. A second pass there covers the wider
+   "PARENTAL GUIDANCE" variant.
 """
 
 from __future__ import annotations
@@ -24,6 +25,9 @@ import cv2
 import numpy as np
 
 from . import bands, template
+
+# Raise it when the detection changes, so Fjolka looks again at covers without a finding.
+DETECTOR_VERSION = 2
 
 WORK_SIZE = 720  # longest side of the search image
 MIN_WIDTH_FRAC = 0.06

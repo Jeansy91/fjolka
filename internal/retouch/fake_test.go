@@ -26,6 +26,7 @@ type fakeService struct {
 	ready     bool
 	noLogo    bool
 	failDetec bool
+	detector  int // 0 leaves the field out of /health, like older services
 	detects   atomic.Int32
 	inpaints  atomic.Int32
 	lastBox   Box
@@ -38,7 +39,11 @@ func newFake(t *testing.T) *fakeService {
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "ready": f.ready, "model": "fake"})
+		h := map[string]any{"ok": true, "ready": f.ready, "model": "fake"}
+		if f.detector != 0 {
+			h["detector"] = f.detector
+		}
+		_ = json.NewEncoder(w).Encode(h)
 	})
 	mux.HandleFunc("POST /detect", func(w http.ResponseWriter, r *http.Request) {
 		f.detects.Add(1)
@@ -97,8 +102,9 @@ func newFake(t *testing.T) *fakeService {
 	return f
 }
 
-func (f *fakeService) setReady(v bool)  { f.mu.Lock(); f.ready = v; f.mu.Unlock() }
-func (f *fakeService) setNoLogo(v bool) { f.mu.Lock(); f.noLogo = v; f.mu.Unlock() }
+func (f *fakeService) setReady(v bool)   { f.mu.Lock(); f.ready = v; f.mu.Unlock() }
+func (f *fakeService) setDetector(v int) { f.mu.Lock(); f.detector = v; f.mu.Unlock() }
+func (f *fakeService) setNoLogo(v bool)  { f.mu.Lock(); f.noLogo = v; f.mu.Unlock() }
 
 // testImage returns a dark 100x80 image as JPEG or PNG.
 func testImage(t *testing.T, asPNG bool) []byte {

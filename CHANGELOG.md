@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Upgrade notes
 
-- Database migrations 0041 to 0047 run automatically on start. Use "Search again" in the download folder once afterwards.
+- Database migrations 0041 to 0048 run automatically on start. Use "Search again" in the download folder once afterwards.
 - **Waiting imports with missing songs are checked again after the update, and clearly incomplete ones are deleted with their files** (migration 0045). The new setting is on by default and this first check can't be switched off beforehand. To keep such a download, import it with a release of your choice under "Review imports" before you update.
 - Migration 0044 moves open "duplicate tags" findings of the library cleanup that are only an ID3v2.3 tag or an ID3v1 block to "Ignored", where they can be put back.
 
@@ -56,6 +56,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Keeping one file of a duplicate is much faster on large libraries.** Only the folders concerned are read again, not the whole library.
 - **A cleanup finding whose file is gone is skipped** instead of being reported as failed.
 - **The library cleanup page loads faster with a full trash** on a network drive. The trash is no longer counted again on every refresh.
+- **The older "Parental Guidance / Explicit Lyrics" logo is found too**, as well as some "Parental Advisory" logos that were missed so far. Covers checked before the update are looked at again by the next cover check or logo scan. This needs the new retouch image (`fjolka-retouch`) as well.
 
 ## [0.4.0] - 2026-12-24
 

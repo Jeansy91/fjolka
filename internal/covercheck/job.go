@@ -48,6 +48,13 @@ type Status struct {
 	PADetection bool `json:"paDetection"`
 }
 
+// outdatedNone is true for albums whose "no logo" result comes from a detector
+// older than $1, so it is asked again. It leaves out what advisory skips, and
+// results with an error, which never get that far.
+const outdatedNone = `(al.art_clean IS NOT TRUE AND al.art_source IS DISTINCT FROM 'retouch' AND cc.error IS NULL
+	AND EXISTS (SELECT 1 FROM cover_retouch cr WHERE cr.album_id = al.id AND cr.base_rev = al.art_rev
+	               AND cr.status = 'none' AND cr.detector < $1))`
+
 // Status returns the progress of the current or last run, the counts of the
 // review queue and the settings.
 func (s *Service) Status(ctx context.Context) (Status, error) {
@@ -82,7 +89,8 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	err = s.pool.QueryRow(ctx, `
 		SELECT count(*) FROM albums al LEFT JOIN cover_check cc ON cc.album_id = al.id
 		 WHERE (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL)
-		   AND (cc.album_id IS NULL OR cc.version <> $1 OR NOT starts_with(cc.fingerprint, 'r' || al.art_rev || '|'))`, checkerVersion).
+		   AND (cc.album_id IS NULL OR cc.version <> $2 OR NOT starts_with(cc.fingerprint, 'r' || al.art_rev || '|')
+		        OR `+outdatedNone+`)`, s.retouch.DetectorVersion(ctx), checkerVersion).
 		Scan(&c.Pending)
 	if err != nil {
 		return st, err
@@ -220,18 +228,21 @@ type dueRow struct {
 	hasLow, hasPA bool
 	// paNow is true when the retouch feature has a current logo finding.
 	paNow bool
+	// paOld is true when a newer detector should look again (see outdatedNone).
+	paOld bool
 }
 
 // needsCheck decides whether the stored result is out of date: there is none,
 // the checks or the image changed, a failure is old enough to try again, the
-// size limit moved over the image, or the retouch feature found a logo since.
+// size limit moved over the image, the retouch feature found a logo since, or
+// its service can now find logos it missed.
 func (r dueRow) needsCheck(fp string, minSize int, now time.Time) bool {
 	switch {
 	case r.fingerprint == nil || *r.fingerprint != fp || r.version != checkerVersion:
 		return true
 	case r.status == StatusFailed:
 		return r.checkedAt == nil || now.Sub(*r.checkedAt) > retryFailedAfter
-	case r.paNow != r.hasPA:
+	case r.paNow != r.hasPA || r.paOld:
 		return true
 	case r.width > 0 && r.height > 0:
 		return (min(r.width, r.height) < minSize) != r.hasLow
@@ -245,6 +256,7 @@ func (s *Service) due(ctx context.Context, minSize int) ([]int64, error) {
 	var ids []int64
 	var last int64
 	now := time.Now()
+	detector := s.retouch.DetectorVersion(ctx)
 	for {
 		rows, err := s.pool.Query(ctx, `
 			SELECT al.id, al.art_rev, coalesce(al.art_path, ''), coalesce(al.cover_path, ''),
@@ -253,10 +265,11 @@ func (s *Service) due(ctx context.Context, minSize int) ([]int64, error) {
 			       coalesce(cc.issues @> '[{"code": "low_resolution"}]'::jsonb, false),
 			       coalesce(cc.issues @> '[{"code": "parental_advisory"}]'::jsonb, false),
 			       EXISTS (SELECT 1 FROM cover_retouch cr WHERE cr.album_id = al.id AND cr.base_rev = al.art_rev
-			                  AND cr.status IN ('found', 'ready'))
+			                  AND cr.status IN ('found', 'ready')),
+			       `+outdatedNone+`
 			  FROM albums al LEFT JOIN cover_check cc ON cc.album_id = al.id
-			 WHERE (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL) AND al.id > $1
-			 ORDER BY al.id LIMIT $2`, last, scanBatch)
+			 WHERE (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL) AND al.id > $2
+			 ORDER BY al.id LIMIT $3`, detector, last, scanBatch)
 		if err != nil {
 			return nil, err
 		}
@@ -264,7 +277,7 @@ func (s *Service) due(ctx context.Context, minSize int) ([]int64, error) {
 		for rows.Next() {
 			var r dueRow
 			if err := rows.Scan(&r.id, &r.rev, &r.artPath, &r.local, &r.fingerprint, &r.version, &r.status, &r.checkedAt,
-				&r.width, &r.height, &r.hasLow, &r.hasPA, &r.paNow); err != nil {
+				&r.width, &r.height, &r.hasLow, &r.hasPA, &r.paNow, &r.paOld); err != nil {
 				rows.Close()
 				return nil, err
 			}

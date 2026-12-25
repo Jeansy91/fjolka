@@ -60,6 +60,8 @@ type Health struct {
 	OK    bool   `json:"ok"`
 	Ready bool   `json:"ready"`
 	Model string `json:"model"`
+	// Detector is the version of the logo detector; older services leave it out.
+	Detector int `json:"detector"`
 }
 
 // Client talks to the retouch service over HTTP.

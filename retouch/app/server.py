@@ -82,7 +82,8 @@ def make_handler(cfg: config.Config, engine: Engine):
 
         def do_GET(self):  # noqa: N802
             if urlparse(self.path).path == "/health":
-                self._json(200, {"ok": True, "ready": engine.ready, "model": config.MODEL_NAME})
+                health = {"ok": True, "ready": engine.ready, "model": config.MODEL_NAME, "detector": detect.DETECTOR_VERSION}
+                self._json(200, health)
             else:
                 self._json(404, {"error": "not found"})
 
