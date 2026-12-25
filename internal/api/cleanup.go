@@ -18,6 +18,7 @@ func (s *Server) cleanupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/cleanup/items", s.admin(optional(available, s.cleanupItems)))
 	mux.HandleFunc("POST /api/cleanup/ignore", s.admin(optional(available, s.cleanupIgnore)))
 	mux.HandleFunc("POST /api/cleanup/apply", s.admin(optional(available, s.cleanupApply)))
+	mux.HandleFunc("POST /api/cleanup/duplicates", s.admin(optional(available, s.cleanupDuplicates)))
 	mux.HandleFunc("POST /api/cleanup/undo", s.admin(optional(available, s.cleanupUndo)))
 	mux.HandleFunc("POST /api/cleanup/trash/empty", s.admin(optional(available, s.cleanupEmptyTrash)))
 }
@@ -92,7 +93,8 @@ func (s *Server) cleanupResume(w http.ResponseWriter, r *http.Request) {
 	started(w)
 }
 
-// cleanupItems lists the findings of a category, page by page.
+// cleanupItems lists the findings of a category, page by page. status
+// "duplicate" (category rename) lists the duplicates with both files compared.
 //
 //	GET /api/cleanup/items?category=rename&status=&offset=0&limit=50 → {"items": [...], "total": n}
 func (s *Server) cleanupItems(w http.ResponseWriter, r *http.Request) {
@@ -142,6 +144,32 @@ func (s *Server) cleanupApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.cleanup.Apply(s.baseCtx, in.Category, in.IDs); err != nil {
+		s.cleanupFail(w, r, err)
+		return
+	}
+	started(w)
+}
+
+// cleanupDuplicates keeps one file of each duplicate and moves the other to the
+// trash: the items "ids", or all between the folders "from" and "to" of the
+// library. Files whose lengths differ are only settled by id with
+// "differentLength".
+//
+//	POST /api/cleanup/duplicates {"ids": [1], "keep": "source", "differentLength": false}
+//	POST /api/cleanup/duplicates {"from": "A/Old", "to": "A/New", "keep": "target"}
+func (s *Server) cleanupDuplicates(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IDs             []int64 `json:"ids"`
+		From            string  `json:"from"`
+		To              string  `json:"to"`
+		Keep            string  `json:"keep"`
+		DifferentLength bool    `json:"differentLength"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	req := cleanup.Resolution{IDs: in.IDs, From: in.From, To: in.To, Keep: in.Keep, DifferentLength: in.DifferentLength}
+	if _, err := s.cleanup.Resolve(s.baseCtx, req); err != nil {
 		s.cleanupFail(w, r, err)
 		return
 	}

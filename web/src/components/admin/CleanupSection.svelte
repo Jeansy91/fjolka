@@ -3,16 +3,17 @@
   // nothing; every change to a file is made here by an explicit click.
   import { m } from "../../lib/paraglide/messages.js";
   import JobProgress from "../ui/JobProgress.svelte";
-  import { api, ApiError, cleanupCategories, type CleanupCategory, type CleanupItem, type CleanupStatus } from "../../lib/api";
+  import { api, ApiError, cleanupCategories, type CleanupCategory, type CleanupItem, type CleanupResolution, type CleanupStatus } from "../../lib/api";
   import { fileSize, number } from "../../lib/format";
   import { OffsetItems } from "../../lib/paged.svelte";
   import { poll } from "../../lib/poll";
   import { prefs } from "../../lib/prefs.svelte";
   import { toast } from "../../lib/toast.svelte";
   import Icon from "../ui/Icon.svelte";
+  import DuplicateList from "./DuplicateList.svelte";
 
   const PAGE = 50;
-  type Filter = "open" | "ignored" | "applied" | "failed";
+  type Filter = "open" | "duplicate" | "ignored" | "applied" | "failed";
 
   let status = $state<CleanupStatus | null>(null);
   let category = $state<CleanupCategory>("rename");
@@ -48,6 +49,7 @@
   };
   const filters: { id: Filter; label: () => string; status: string }[] = [
     { id: "open", label: () => m.cl_filter_open(), status: "" },
+    { id: "duplicate", label: () => m.cl_filter_duplicate(), status: "duplicate" },
     { id: "ignored", label: () => m.cl_filter_ignored(), status: "ignored" },
     { id: "applied", label: () => m.cl_filter_applied(), status: "applied" },
     { id: "failed", label: () => m.cl_filter_failed(), status: "failed" },
@@ -60,7 +62,10 @@
   const libOk = $derived(status?.library === "ok");
   const pendingOf = (c: CleanupCategory) => counts?.[c]?.pending ?? 0;
   const failedOf = (c: CleanupCategory) => counts?.[c]?.failed ?? 0;
+  const duplicatesOf = (c: CleanupCategory) => counts?.[c]?.duplicate ?? 0;
+  /** What "apply all" takes: duplicates are settled one by one. */
   const openN = $derived(pendingOf(category) + failedOf(category));
+  const badge = (c: CleanupCategory) => pendingOf(c) + failedOf(c) + duplicatesOf(c);
 
   // Poll: quickly while something runs, slowly otherwise.
   $effect(() => {
@@ -144,6 +149,8 @@
     await run(() => api.cleanupIgnore(ids, on));
     reload();
   }
+
+  const resolve = (r: CleanupResolution) => run(() => api.cleanupDuplicates(r));
 
   const selectable = $derived(list.items.filter((i) => i.status !== "applied"));
   const allOnPage = $derived(selectable.length > 0 && selectable.every((i) => selected.has(i.id)));
@@ -256,6 +263,9 @@
         <p>{m.cl_run_done({ category: catLabel[lastRun.category as CleanupCategory]?.() ?? lastRun.category, applied: n(runSummary.applied ?? 0), skipped: n(runSummary.skipped ?? 0), failed: n(runSummary.failed ?? 0) })}</p>
       {/if}
       {#if (runSummary.movedFiles ?? 0) > 0}<p class="muted small">{m.cl_run_moved({ n: n(runSummary.movedFiles ?? 0) })}</p>{/if}
+      {#if (runSummary.trashed ?? 0) > 0}<p class="muted small">{m.cl_run_trashed({ n: n(runSummary.trashed ?? 0) })}</p>{/if}
+      {#if (runSummary.differentLength ?? 0) > 0}<p class="muted small">{m.cl_run_different({ n: n(runSummary.differentLength ?? 0) })}</p>{/if}
+      {#if (runSummary.lyricsLeft ?? 0) > 0}<p class="muted small">{m.cl_run_lyrics_left({ n: n(runSummary.lyricsLeft ?? 0) })}</p>{/if}
       {#if lastRun.undoable}
         <div class="row">
           <button type="button" class="btn btn-secondary" disabled={busy || !!running} onclick={undo}>{m.cl_undo()}</button>
@@ -270,22 +280,25 @@
       {#each cleanupCategories as c (c)}
         <button type="button" class="cat" aria-pressed={category === c} onclick={() => pick(c)}>
           <span>{catLabel[c]()}</span>
-          <span class="count num" class:zero={pendingOf(c) + failedOf(c) === 0}>{n(pendingOf(c) + failedOf(c))}</span>
+          <span class="count num" class:zero={badge(c) === 0}>{n(badge(c))}</span>
         </button>
       {/each}
     </div>
 
     <div class="catbody">
-      <p class="muted small">{catHint[category]()}</p>
+      <p class="muted small">{filter === "duplicate" ? m.cl_dup_hint() : catHint[category]()}</p>
 
       <div class="toolbar">
         <div class="seg" role="group" aria-label={catLabel[category]()}>
-          {#each filters as f (f.id)}
-            <button type="button" aria-pressed={filter === f.id} onclick={() => setFilter(f.id)}>{f.label()}</button>
+          {#each filters.filter((f) => f.id !== "duplicate" || category === "rename") as f (f.id)}
+            <button type="button" aria-pressed={filter === f.id} onclick={() => setFilter(f.id)}>
+              {f.label()}
+              {#if f.id === "duplicate" && duplicatesOf(category) > 0}<span class="num dupn">{n(duplicatesOf(category))}</span>{/if}
+            </button>
           {/each}
         </div>
         <div class="buttons">
-          {#if filter !== "applied"}
+          {#if filter !== "applied" && filter !== "duplicate"}
             {#if selected.size > 0}
               <button type="button" class="btn btn-secondary" disabled={busy || !!running || filter === "ignored"} onclick={() => ask([...selected])}>{m.cl_apply_selected({ n: n(selected.size) })}</button>
               <button type="button" class="btn btn-quiet" disabled={busy || !!running} onclick={() => ignore([...selected], filter !== "ignored")}>
@@ -309,6 +322,9 @@
         </div>
       {/if}
 
+      {#if filter === "duplicate"}
+        <DuplicateList items={list.items} disabled={busy || !!running || !libOk} onresolve={resolve} onignore={(id) => ignore([id], true)} />
+      {:else}
       {#if list.items.length > 0}
         <label class="check small all">
           <input type="checkbox" checked={allOnPage} disabled={selectable.length === 0} onchange={toggleAll} />
@@ -378,6 +394,7 @@
           </li>
         {/each}
       </ul>
+      {/if}
       {#if list.failed && list.items.length === 0}
         <p class="note bad" role="alert">{m.cc_load_failed()}</p>
         <div class="row"><button type="button" class="btn btn-secondary" onclick={reload}>{m.retry()}</button></div>
@@ -577,6 +594,10 @@
   .seg button[aria-pressed="true"] {
     background: var(--fj-surface, #fff);
     box-shadow: 0 0 0 1px var(--fj-line);
+    font-weight: 600;
+  }
+  .dupn {
+    margin-left: 6px;
     font-weight: 600;
   }
   .confirm {

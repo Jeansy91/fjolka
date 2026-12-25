@@ -68,6 +68,18 @@ func TestCleanupEndpoints(t *testing.T) {
 	if st.Scan == nil || st.Scan.Status != "ready" || st.Counts["orphans"].Pending != 1 {
 		t.Fatalf("after the scan: %+v", st)
 	}
+	for body, want := range map[string]int{`both`: http.StatusBadRequest, cleanup.KeepSource: http.StatusConflict} {
+		res := send(t, client, "POST", srv.URL+"/api/cleanup/duplicates", map[string]any{"from": "a", "to": "b", "keep": body})
+		if res.StatusCode != want {
+			t.Errorf("keep %s: %d, want %d", body, res.StatusCode, want)
+		}
+	}
+	for keep, want := range map[string]int{"both": http.StatusBadRequest, cleanup.KeepSource: http.StatusConflict} {
+		res := send(t, client, "POST", srv.URL+"/api/cleanup/duplicates", map[string]any{"from": "a", "to": "b", "keep": keep})
+		if res.StatusCode != want {
+			t.Errorf("keep %s: %d, want %d", keep, res.StatusCode, want)
+		}
+	}
 	var list struct {
 		Items []struct {
 			ID   int64

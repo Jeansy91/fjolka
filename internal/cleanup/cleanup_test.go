@@ -663,14 +663,14 @@ func TestRenameNeverOverwrites(t *testing.T) {
 	if !e.exists("Radiohead/OK Computer (1997)/01 - Airbag.flac") {
 		t.Error("the source was removed")
 	}
-	failedItems := e.items(CatRename, StatusFailed)
+	failedItems := e.items(CatRename, StatusDuplicate)
 	if len(failedItems) != 1 || failedItems[0].Error != "exists" {
 		t.Errorf("failed: %+v", failedItems)
 	}
 	// A conflict seen at scan time is marked in the plan.
 	e.scan(false)
 	var marked bool
-	for _, it := range e.items(CatRename, "") {
+	for _, it := range e.items(CatRename, StatusDuplicate) {
 		if detailOf(t, it)["conflict"] == "exists" {
 			marked = true
 		}

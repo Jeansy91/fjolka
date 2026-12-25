@@ -12,6 +12,8 @@ export interface CleanupCounts {
   ignored: number;
   failed: number;
   skipped: number;
+  /** Open rename items that are duplicates; not part of pending and failed. */
+  duplicate: number;
 }
 
 export interface CleanupScan {
@@ -36,7 +38,7 @@ export interface CleanupRun {
   total: number;
   done: number;
   failed: number;
-  summary: { applied?: number; skipped?: number; failed?: number; movedFiles?: number; undo?: { restored: number; failed: number } };
+  summary: { applied?: number; skipped?: number; failed?: number; movedFiles?: number; lyricsLeft?: number; trashed?: number; differentLength?: number; undo?: { restored: number; failed: number } };
   startedAt: string;
   finishedAt?: string;
   undoable: boolean;
@@ -60,7 +62,38 @@ export interface CleanupItem {
   detail: Record<string, any>;
   status: "pending" | "applied" | "ignored" | "failed" | "skipped";
   error?: string;
+  /** Both files compared, in the list of duplicates. */
+  duplicate?: CleanupDuplicate;
 }
+
+export interface CleanupSide {
+  path: string;
+  /** 0 when the library has no track for the file. */
+  trackId: number;
+  album: string;
+  format: string;
+  codec: string;
+  bitrate: number;
+  sampleRate: number;
+  bitDepth: number;
+  durationMs: number;
+  size: number;
+  lossless: boolean;
+}
+
+export type CleanupKeep = "source" | "target";
+
+export interface CleanupDuplicate {
+  /** exists: the name is taken; other_format: the target folder has the title in another format. */
+  kind: "exists" | "other_format";
+  source: CleanupSide;
+  target: CleanupSide;
+  lengthDiffers: boolean;
+  suggest: CleanupKeep;
+}
+
+/** Items by id, or all between two folders. Different lengths need ids and differentLength. */
+export type CleanupResolution = { keep: CleanupKeep } & ({ ids: number[]; differentLength?: boolean } | { from: string; to: string });
 
 export default {
   cleanupStatus: (signal?: AbortSignal) => get<CleanupStatus>("/api/cleanup", signal),
@@ -71,6 +104,7 @@ export default {
     get<{ items: CleanupItem[]; total: number }>(`/api/cleanup/items${qs({ category, status: status || undefined, offset, limit })}`, signal),
   cleanupIgnore: (ids: number[], ignore: boolean) => request<void>("POST", "/api/cleanup/ignore", { ids, ignore }),
   cleanupApply: (category: CleanupCategory, ids: number[]) => request<void>("POST", "/api/cleanup/apply", { category, ids }),
+  cleanupDuplicates: (r: CleanupResolution) => request<void>("POST", "/api/cleanup/duplicates", r),
   cleanupUndo: () => request<void>("POST", "/api/cleanup/undo"),
   cleanupEmptyTrash: () => request<void>("POST", "/api/cleanup/trash/empty"),
 };

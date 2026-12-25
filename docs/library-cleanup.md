@@ -2,7 +2,7 @@
 
 Administration, **Bibliothek aufräumen** (admin only) applies the rules of the importer to files that are in the library already: names, tags, lyrics, cover, stray files.
 The principle is **preview first**: a scan only reads and writes a plan into the database; files change only when an admin clicks "Anwenden", and the last run can be undone.
-Code: `internal/cleanup`, API `internal/api/cleanup.go`, UI `web/src/components/admin/CleanupSection.svelte`, tables from migrations `0018_library_cleanup.sql` and `0030_original_year.sql`.
+Code: `internal/cleanup`, API `internal/api/cleanup.go`, UI `web/src/components/admin/CleanupSection.svelte`, tables from migrations `0018_library_cleanup.sql`, `0030_original_year.sql` and `0041_cleanup_case_renames.sql`.
 The rules come from the import settings (template, replacement table, tag removal list, cover mode, see [acquisition.md](acquisition.md)), so the importer and the cleanup always agree.
 
 ## Categories
@@ -20,6 +20,18 @@ The rules come from the import settings (template, replacement table, tag remova
 
 Deleted data is not possible: orphans go to `.fjolka-trash/<run>` inside the library (ignored by the scanner); **Papierkorb leeren** deletes it for good, after a confirmation.
 Lyrics rows in the database cannot become orphans: they cascade with their track.
+
+## Case of names, interrupted renames
+
+On a mount that ignores case (a Windows drive) `a` and `A` are one entry. A change of case renames directly and, where that does nothing, in two steps through a temporary name; a folder is renamed once per run. A folder with an open file can't be renamed there (`in_use`).
+The intent of every rename is stored in `cleanup_renames` first, and the next start finishes or reverts what a dying server left, before the library is scanned. Lyrics files (`.lrc`, `.txt`) follow their audio file and are never overwritten.
+Renames that block each other (02 → 01, or two files swapping names) are ordered or go through a temporary name.
+
+## Duplicates
+
+A rename finding is a duplicate when another file has the target name (`exists`) or the target folder holds the title in another audio format (`other_format`). Duplicates are listed under "Doppelt" and are not part of "Alle anwenden".
+The admin keeps one file; the other goes to the trash with its lyrics (which move to the kept file when it has none). Likes, plays, playlists and ratings move to the kept track (`internal/trackdata`), and the kept file takes the target name, keeping its extension.
+Files whose lengths differ by more than 3 seconds are only settled one by one, after a confirmation. Undo brings back file, track and the data as it was; fetched lyrics and playlists you edited since stay as you left them, mixes and similarity are rebuilt.
 
 ## Original release year
 
@@ -64,4 +76,4 @@ The `.txt` rule is a heuristic (track number at the start of the name, audio pre
 ## API (admin)
 
 `GET /api/cleanup` (status, counts, last run, trash), `POST /scan {checkCover}`, `/scan/pause`, `/scan/resume`, `GET /items?category&status&offset&limit`, `POST /ignore {ids, ignore}`,
-`POST /apply {category, ids}` (no ids: all pending), `POST /undo`, `POST /trash/empty`. Errors: `busy`, `scan_running`, `library_not_found`, `library_not_writable`, `nothing_to_do`.
+`POST /apply {category, ids}` (no ids: all pending, without duplicates), `GET /items?category=rename&status=duplicate` (both files compared), `POST /duplicates {ids, keep, differentLength}` or `{from, to, keep}`, `POST /undo`, `POST /trash/empty`. Errors: `busy`, `scan_running`, `library_not_found`, `library_not_writable`, `nothing_to_do`.

@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"go.senan.xyz/taglib"
+
+	"github.com/jeansy91/fjolka/internal/importer"
 )
 
 type undoOp struct {
@@ -83,11 +86,13 @@ func (s *Service) undoRun(runID int64, cat string, release func()) {
 		return
 	}
 	_, _ = s.pool.Exec(ctx, `UPDATE cleanup_runs SET total = $2 WHERE id = $1`, runID, len(ops))
-	r := &runner{s: s, runID: runID, coverDirs: map[string]bool{}}
+	r := &runner{s: s, runID: runID, coverDirs: map[string]bool{}, inUse: map[string]bool{}}
+	s.lists = map[string]map[string][]string{}
 	restored, failedN := 0, 0
 	items := map[int64]bool{}
-	for i, o := range ops {
-		if err := r.revert(ctx, o); err != nil {
+	i := 0
+	r.revertAll(ctx, ops, func(o undoOp, err error) {
+		if err != nil {
 			failedN++
 			s.log.Warn("library cleanup: could not revert a step", "op", o.op, "path", o.new, "err", err)
 		} else {
@@ -97,19 +102,27 @@ func (s *Service) undoRun(runID int64, cat string, release func()) {
 				items[*o.itemID] = true
 			}
 		}
-		if i%5 == 4 {
-			_, _ = s.pool.Exec(ctx, `UPDATE cleanup_runs SET done = $2, failed = $3 WHERE id = $1`, runID, i+1, failedN)
+		if i++; i%5 == 0 {
+			_, _ = s.pool.Exec(ctx, `UPDATE cleanup_runs SET done = $2, failed = $3 WHERE id = $1`, runID, i, failedN)
 		}
-	}
+	})
 	ids := make([]int64, 0, len(items))
 	for id := range items {
 		ids = append(ids, id)
 	}
 	// What was reverted can be applied again.
 	_, _ = s.pool.Exec(ctx, `UPDATE cleanup_items SET status = 'pending', error = '', run_id = NULL WHERE id = ANY($1) AND run_id = $2`, ids, runID)
+	// Items that a folder rename settled have no step of their own.
+	if cat == CatRename && failedN == 0 {
+		_, _ = s.pool.Exec(ctx, `UPDATE cleanup_items SET status = 'pending', error = '', run_id = NULL WHERE run_id = $1 AND status = 'applied'`, runID)
+	}
+	s.lists = nil
 	release()
 	if s.scan != nil {
 		for d := range r.coverDirs {
+			if _, err := os.Stat(d); err != nil {
+				continue
+			}
 			if err := s.scan(ctx, d, true); err != nil {
 				s.log.Warn("library cleanup: scan of a folder failed, the next scan will find it", "err", err)
 			}
@@ -125,8 +138,37 @@ func (s *Service) undoRun(runID int64, cat string, release func()) {
 		status = "done" // something is left in the log; undo can be tried again
 	}
 	b, _ := json.Marshal(map[string]any{"undo": map[string]int{"restored": restored, "failed": failedN}})
-	_, _ = s.pool.Exec(ctx, `UPDATE cleanup_runs SET status = $2, done = $3, failed = $4, summary = summary || $5, undone_at = now() WHERE id = $1`,
+	s.finalExec(ctx, `UPDATE cleanup_runs SET status = $2, done = $3, failed = $4, summary = summary || $5, undone_at = now() WHERE id = $1`,
 		runID, status, len(ops), failedN, b)
+}
+
+// revertAll reverts the steps in the order given (newest first) and reports
+// each. The lyrics files of an audio file were logged after it, so they go back
+// first; an intent spans them and the audio file, so that a server that dies
+// in between brings them together again.
+func (r *runner) revertAll(ctx context.Context, ops []undoOp, report func(undoOp, error)) {
+	s := r.s
+	until, done := -1, func() {}
+	for i, o := range ops {
+		if i > until && o.op == "rename" && o.itemID != nil && *o.itemID != 0 && isLyricsExt(filepath.Ext(o.new)) {
+			j := slices.IndexFunc(ops[i:], func(a undoOp) bool {
+				return a.op == "rename" && a.itemID != nil && *a.itemID == *o.itemID && importer.IsAudio(a.new)
+			})
+			if j >= 0 {
+				from, err1 := s.absOf(ops[i+j].old)
+				to, err2 := s.absOf(ops[i+j].new)
+				if err1 == nil && err2 == nil {
+					if d, err := s.intend(ctx, from, "", to, false); err == nil {
+						until, done = i+j, d
+					}
+				}
+			}
+		}
+		report(o, r.revert(ctx, o))
+		if i == until {
+			done()
+		}
+	}
 }
 
 func (r *runner) revert(ctx context.Context, o undoOp) error {
@@ -141,17 +183,56 @@ func (r *runner) revert(ctx context.Context, o undoOp) error {
 		if err != nil {
 			return err
 		}
+		from = s.realPath(from)
+		// Folders keep their spelling here; "rename_dir" steps change it back.
+		to = filepath.Join(s.realPath(filepath.Dir(to)), filepath.Base(to))
 		if _, err := s.regularFile(from); err != nil {
 			return err
 		}
-		if err := s.moveInto(from, to); err != nil {
-			return err
-		}
-		if err := s.remapBack(ctx, from, to); err != nil {
-			_ = moveFile(to, from)
+		if err := s.relocate(ctx, from, to, func() error { return s.remapBack(ctx, from, to) }); err != nil {
 			return err
 		}
 		s.removeEmptyParents(filepath.Dir(from))
+	case "rename_dir":
+		from, err := s.absOf(o.new)
+		if err != nil {
+			return err
+		}
+		to, err := s.absOf(o.old)
+		if err != nil {
+			return err
+		}
+		from = s.realPath(from)
+		to = filepath.Join(filepath.Dir(from), filepath.Base(to))
+		if from == to {
+			return nil
+		}
+		if !s.sameEntry(from, to) {
+			return fmt.Errorf("%s is not there to rename", o.new)
+		}
+		err = s.caseRename(ctx, from, to, true, func() error { return s.remapDir(ctx, from, to) })
+		clear(s.lists)
+		return err
+	case "merge":
+		if err := s.unmerge(ctx, o.data); err != nil {
+			return err
+		}
+		p, err := s.absOf(o.new)
+		if err != nil {
+			return err
+		}
+		r.coverDirs[filepath.Dir(p)] = true
+	case "repath":
+		var d mergeData
+		if err := json.Unmarshal(o.data, &d); err != nil {
+			return err
+		}
+		to, err := s.absOf(o.old)
+		if err != nil {
+			return err
+		}
+		_, err = s.pool.Exec(ctx, `UPDATE tracks SET path = $2, size = $3, mtime_us = $4 WHERE id = $1`, d.Loser, to, d.Size, d.Mtime)
+		return err
 	case "lyrics_file":
 		p, err := s.absOf(o.new)
 		if err != nil {
@@ -163,6 +244,7 @@ func (r *runner) revert(ctx context.Context, o undoOp) error {
 			}
 			return err
 		}
+		defer s.forget(p)
 		return os.Remove(p)
 	case "trash":
 		from, err := s.absOf(o.new)
