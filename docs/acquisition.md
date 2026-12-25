@@ -531,7 +531,8 @@ it sorted. Migration `0036_leftovers.sql`; the code is in `internal/importer/gro
 
 ### What the scan finds
 
-- A folder with audio is one album; disc folders (`CD1`, `Disc 2`, ...) belong to the folder above. Loose files in a
+- A folder with audio is one album; disc folders (`CD1`, `Disc 2`, ...) belong to the folder above. A folder that
+  only says format or quality (`FLAC`, `MP3`, `320`, `24bit`, `WEB`) is an item of its own, named by the folder above. Loose files in a
   downloads folder are grouped by artist and album. A folder with several albums gives one item per album, unless it
   looks like a mix.
 - Left alone: hidden names, `Sample`, `Scans` and the like, `incomplete` and `_UNPACK_*` folders, links, the library,
@@ -544,10 +545,17 @@ Each item is matched to a MusicBrainz release and compared with the library. A m
 files don't change. Items without a match are looked up again by a new scan, an hour after the last time at the
 earliest; ignored ones are not.
 
+A busy MusicBrainz doesn't end the scan. A failed lookup goes to the end of the queue after a pause of 30 seconds,
+doubling up to 15 minutes and starting over after a success; meanwhile the scan stays `running` with the error
+`musicbrainz_unavailable`. An item that fails 4 times while others succeed is left for a later scan. After 24 hours
+without any success the scan pauses. The answers an item got are kept until it is done, so a later try only asks for the rest (empty search results are asked again), and a try that got a new answer counts as progress, not as a failure. A restart resumes a scan that was running or paused this way, not one an admin
+stopped. A resumed or continued scan keeps its start time and doesn't look up again what it looked up since.
+
 Finding the release group:
 
 1. The release ID in the tags.
-2. Artist and title of the tags, then of the folder name, as a phrase, also without edition notes ("(Expanded
+2. Artist and title of the tags, then of the folder name (brackets such as "(The Remixes)" or "(Live)" are part of
+   it), as a phrase, also without edition notes ("(Expanded
    Edition)", ": Bonus Track Version", a trailing "CD"). A clear result is taken. Folder names may be in the scene
    form, with or without spaces (`Artist-Album Name-16BIT-WEB-FLAC-2021-GRP`).
 3. Else the plausible groups of all results and of a search for the words of the title by the artist
@@ -556,7 +564,7 @@ Finding the release group:
    says "live". The files are compared with up to 3 groups and the best match wins. Such a match counts only if at
    least half of the files have a track with a mean score of 0.6, and it is never `fits` or `better` when less than
    half of the paired tracks have a length on both sides (`no_lengths`). Compilations and unknown artists don't get
-   this step. An artist written with "ae", "oe" or "ue" that finds nothing is searched again with umlauts.
+   this step. A title may start with the artist or the release's whole credit ("A x B: Title"). An artist written with "ae", "oe" or "ue" that finds nothing is searched again with umlauts.
 A library album without a release group (tagged with a release that isn't resolved yet) is also found by artist and
 title. Such an album can make an item a `duplicate` or `unsure`, never `fits` or `better`, and the item isn't imported
 (`already_in_library`).

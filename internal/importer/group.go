@@ -53,6 +53,11 @@ var (
 	reDiscSuffix = regexp.MustCompile(`(?i)\s*[(\[]?\s*\b(?:cd|dis[ck])\s*\d{1,2}\s*[)\]]?\s*$`)
 	reNameYear   = regexp.MustCompile(`\b(19\d\d|20\d\d)\b`)
 	reBrackets   = regexp.MustCompile(`\s*[(\[{][^)\]}]*[)\]}]`)
+	// reOtherTake marks a bracket that names another recording; it is part of
+	// the album's name.
+	reOtherTake = regexp.MustCompile(`(?i)\b(live|acoustic|unplugged|remix(es|ed)?|instrumental|demo|karaoke)\b`)
+	// reFormatFolder is a folder that only says format, quality or disc.
+	reFormatFolder = regexp.MustCompile(`(?i)^(?:[\s._+,()\[\]-]*(?:flac|mp3|m4a|aac|alac|ogg|wav|webflac|web|lossless|cdda|cdrip|cd\d*|(?:disc|disk|dvd)[\s._-]*\d+|vbr|v0|128|192|256|320|\d+[\s-]?bits?|\d+(?:\.\d)?[\s-]?khz|\d+[\s-]?kbps))+[\s._+,()\[\]-]*$`)
 )
 
 // unfinishedExts are the endings clients give files that are not complete.
@@ -348,11 +353,20 @@ func (g Group) FolderNames() (artist, album string, year int) {
 	if g.Dir == g.Root {
 		return "", "", 0
 	}
+	// "Album/FLAC" is named by the folder above.
+	dir := g.Dir
+	for reFormatFolder.MatchString(filepath.Base(dir)) {
+		p := filepath.Dir(dir)
+		if p == g.Root || !Under(g.Root, p) {
+			break
+		}
+		dir = p
+	}
 	parent := ""
-	if p := filepath.Dir(g.Dir); p != g.Root && Under(g.Root, p) {
+	if p := filepath.Dir(dir); p != g.Root && Under(g.Root, p) {
 		parent = filepath.Base(p)
 	}
-	return ParseFolderName(filepath.Base(g.Dir), parent)
+	return ParseFolderName(filepath.Base(dir), parent)
 }
 
 // sceneParts splits a scene name with spaces, "Artist-Album Name-16BIT-WEB-
@@ -400,7 +414,12 @@ func ParseFolderName(name, parent string) (artist, album string, year int) {
 	if y := reNameYear.FindAllString(name, -1); len(y) > 0 {
 		year = atoi(y[len(y)-1])
 	}
-	clean := strings.TrimSpace(reBrackets.ReplaceAllString(name, ""))
+	clean := strings.TrimSpace(reBrackets.ReplaceAllStringFunc(name, func(b string) string {
+		if reOtherTake.MatchString(b) {
+			return b
+		}
+		return ""
+	}))
 	if clean == "" {
 		clean = strings.TrimSpace(name)
 	}

@@ -68,6 +68,7 @@ func (s *Service) Run(ctx context.Context) {
 	}
 	s.resetImports(ctx)
 	s.resetLeftovers(ctx)
+	s.resumeLeftoverScan(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { s.runSearches(ctx) })
 	defer wg.Wait()

@@ -46,6 +46,7 @@ func TestRankGroups(t *testing.T) {
 		{"Pearl Jam", "Yield Radio Special 56:37", "Yield Radio Special", "Pearl Jam", nil, true},
 		{"Pearl Jam", "Deep: Vs. (Live)", "DEEP: Vs.", "Pearl Jam", []string{"Live"}, true},
 		{"Bibi Blocksberg", "Folge 61: Der Flaschengeist", "Bibi Blocksberg, Folge 61: Der Flaschengeist", "Bibi Blocksberg", nil, true},
+		{"Vance Joy", "Riptide (FlicFlac Edit)", "Riptide", "Vance Joy", nil, false},
 		{"die aerzte", "Devil (Debil Re-Release)", "Devil", "Die Ärzte", nil, true},
 		{"Linkin Park", "Underground 6.0", "Underground 6", "Linkin Park", nil, true},
 		{"Linkin Park", "Underground 6.0", "Underground 5.0", "Linkin Park", nil, false},
@@ -84,5 +85,18 @@ func TestLooseQueryAndUmlauts(t *testing.T) {
 	}
 	if got, ok := Umlauts("Queen"); ok {
 		t.Errorf("got %q", got)
+	}
+}
+
+// "A x B: Title" is the title when the release is credited to both.
+func TestRankGroupsStripsTheWholeCredit(t *testing.T) {
+	r := rel("g", "The Violin Remixes", "John Legend")
+	r.ArtistCredit[0].JoinPhrase = " x "
+	r.ArtistCredit = append(r.ArtistCredit, musicbrainz.Credit{Name: "Lindsey Stirling", Artist: musicbrainz.Artist{Name: "Lindsey Stirling"}})
+	for _, sep := range []string{": ", "  "} {
+		a := Album{Artist: "John Legend", Title: "John Legend x Lindsey Stirling" + sep + "The Violin Remixes"}
+		if got := RankGroups(a, []musicbrainz.Release{r}); len(got) != 1 {
+			t.Errorf("%q: %+v", a.Title, got)
+		}
 	}
 }

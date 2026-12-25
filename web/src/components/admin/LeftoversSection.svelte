@@ -295,6 +295,7 @@
               {:else if scan.total > 0}{m.lo_scan_files_n({ done: n(scan.done), total: n(scan.total) })}
               {:else}{m.lo_scan_files()}{/if}
             </strong>
+            {#if scan.error === "musicbrainz_unavailable"}<span class="muted">{m.lo_scan_waiting()}</span>{/if}
           {:else if scan.status === "paused"}
             <span>{m.lo_scan_paused()}</span>
           {:else if scan.status === "failed"}
@@ -320,7 +321,7 @@
       {:else if scanning}
         <div class="progress indeterminate" role="progressbar" aria-label={m.lo_scan_start()}><span></span></div>
       {/if}
-      {#if scan?.error}<p class="small">{scanError(scan.error)}</p>{/if}
+      {#if scan?.error && !scanning}<p class="small">{scanError(scan.error)}</p>{/if}
       {#if scan && !scanning && scan.busy > 0}
         <p class="small">{scan.busy === 1 ? m.lo_scan_busy_one() : m.lo_scan_busy({ n: n(scan.busy) })}</p>
       {/if}

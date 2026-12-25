@@ -49,11 +49,10 @@ func (s *Service) savePlan(ctx context.Context, id int64, albumDir string, summa
 	return err
 }
 
-// resetLeftovers tidies up after a restart: a scan is paused, an import that
-// was running waits for an admin. Queued items stay queued.
+// resetLeftovers tidies up after a restart: an import that was running waits
+// for an admin. Queued items stay queued, a scan is resumeLeftoverScan's.
 func (s *Service) resetLeftovers(ctx context.Context) {
 	for _, q := range []string{
-		`UPDATE leftover_scan SET status = 'paused' WHERE status = 'running'`,
 		`UPDATE leftover_items SET status = 'open', error = '` + errInterrupted + `' WHERE status = 'importing'`,
 	} {
 		if _, err := s.pool.Exec(ctx, q); err != nil && ctx.Err() == nil {

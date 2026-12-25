@@ -35,6 +35,14 @@ type fakeReleases struct {
 	down     bool
 	lookups  []string
 	requests int
+	// queries are the searches; those containing failing are answered with 500,
+	// other requests whose path ends with it with 503.
+	queries []string
+	failing string
+	// shed requests of every URL are answered with 503 before one is served;
+	// served counts those that were.
+	shed            int
+	refused, served map[string]int
 }
 
 func (f *fakeReleases) setDown(v bool) {
@@ -59,6 +67,22 @@ func newFakeReleases(t *testing.T, rels ...*musicbrainz.Release) *fakeReleases {
 			http.Error(w, "down", http.StatusInternalServerError)
 			return
 		}
+		if f.shed > 0 {
+			u := r.URL.String()
+			if f.refused == nil {
+				f.refused, f.served = map[string]int{}, map[string]int{}
+			}
+			if f.refused[u] < f.shed {
+				f.refused[u]++
+				http.Error(w, "busy", http.StatusServiceUnavailable)
+				return
+			}
+			f.served[u]++
+		}
+		if f.failing != "" && strings.HasSuffix(r.URL.Path, f.failing) {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
 		switch {
 		case r.URL.Path == "/ws/2/release" && r.URL.Query().Get("release-group") != "":
 			var list []*musicbrainz.Release
@@ -70,6 +94,12 @@ func newFakeReleases(t *testing.T, rels ...*musicbrainz.Release) *fakeReleases {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"release-count": len(list), "releases": list})
 		case r.URL.Path == "/ws/2/release" && r.URL.Query().Get("query") != "":
+			q := r.URL.Query().Get("query")
+			f.queries = append(f.queries, q)
+			if f.failing != "" && strings.Contains(q, f.failing) {
+				http.Error(w, "busy", http.StatusInternalServerError)
+				return
+			}
 			list := []musicbrainz.Release{}
 			for _, rel := range f.releases {
 				if fakeHit(r.URL.Query().Get("query"), rel) {
