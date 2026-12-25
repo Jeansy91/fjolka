@@ -2,6 +2,7 @@ package transcode
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jeansy91/fjolka/internal/testaudio"
 )
@@ -115,6 +117,85 @@ func TestServeBrokenFile(t *testing.T) {
 	}
 	if w.Body.Len() != 0 || cacheFiles(t, cache) != 0 {
 		t.Fatal("broken transcode wrote output")
+	}
+}
+
+func assertFree(t *testing.T, s *Service) {
+	t.Helper()
+	if len(s.slots) != 0 || len(s.background) != 0 {
+		t.Fatalf("slots in use: %d, background: %d", len(s.slots), len(s.background))
+	}
+}
+
+func TestBackgroundLeavesSlotForPlayback(t *testing.T) {
+	s, _ := newService(t, 1<<30)
+	s.backgroundWait = 10 * time.Millisecond
+	ctx := context.Background()
+
+	download, err := s.acquire(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.acquire(ctx, true); !errors.Is(err, ErrBusy) {
+		t.Fatalf("second background: err = %v, want ErrBusy", err)
+	}
+	playback, err := s.acquire(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	playback()
+	download()
+	assertFree(t, s)
+}
+
+func TestBackgroundBusy(t *testing.T) {
+	s, _ := newService(t, 1<<30)
+	s.backgroundWait = 10 * time.Millisecond
+	src := filepath.Join(t.TempDir(), "a.flac")
+	testaudio.Write(t, src, nil)
+	q := request(t, src, "opus", 96, 0)
+	q.Background = true
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+
+	// Playback holds every slot.
+	s.slots <- struct{}{}
+	s.slots <- struct{}{}
+	w := httptest.NewRecorder()
+	if err := s.Serve(w, r, q); !errors.Is(err, ErrBusy) {
+		t.Fatalf("err = %v, want ErrBusy", err)
+	}
+	if w.Body.Len() != 0 || len(w.Header()) != 0 {
+		t.Fatalf("busy request wrote: %v, %d bytes", w.Header(), w.Body.Len())
+	}
+	if len(s.background) != 0 {
+		t.Fatal("background slot not released")
+	}
+
+	// A client that goes away is not reported as busy.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s.backgroundWait = time.Hour
+	if err := s.Serve(httptest.NewRecorder(), r.WithContext(ctx), q); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	<-s.slots
+	<-s.slots
+	assertFree(t, s)
+
+	if live := serve(t, s, q, nil); live.Header().Get("X-Transcode") != "live" {
+		t.Fatalf("headers %v", live.Header())
+	}
+	assertFree(t, s)
+
+	// What is cached needs no slot.
+	s.background <- struct{}{}
+	s.slots <- struct{}{}
+	s.slots <- struct{}{}
+	s.backgroundWait = 10 * time.Millisecond
+	r = httptest.NewRequest(http.MethodGet, "/", nil)
+	cached := httptest.NewRecorder()
+	if err := s.Serve(cached, r, q); err != nil || cached.Header().Get("X-Transcode") != "cache" {
+		t.Fatalf("cached while busy: %v %v", err, cached.Header())
 	}
 }
 
