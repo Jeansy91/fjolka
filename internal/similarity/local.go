@@ -22,7 +22,9 @@ import (
 // artists (or maxSessionTracks tracks) are ignored: a shuffle over the whole
 // library says little. Tracks of the same album are not related to each
 // other (playing an album front to back is no signal), and "Various
-// Artists" is left out. Everything is computed in SQL.
+// Artists" is left out. Library artists sharing a MusicBrainz ID are
+// spellings of one artist: they are not related to each other, and others
+// keep only the best-ranked spelling. Everything is computed in SQL.
 const (
 	sessionGap        = "30 minutes"
 	maxSessionArtists = 100
@@ -34,18 +36,20 @@ const (
 
 // sessionsCTE numbers the sessions of every user and lists the distinct
 // items (and the group they belong to) per session. item and grp are SQL
-// expressions over the columns of s; two items of the same grp are never
-// related. maxItems limits the session size.
+// expressions over the columns of s (artist_key is the same for spellings of
+// one artist); two items of the same grp are never related. maxItems limits
+// the session size.
 func sessionsCTE(item, grp string, maxItems int) string {
 	return fmt.Sprintf(`
 	p AS (
 		SELECT pl.user_id, pl.id, pl.started_at, t.id AS track_id, t.artist_id, t.album_id,
+		       coalesce(ar.mbid::text, ar.name_key) AS artist_key,
 		       lag(pl.started_at) OVER (PARTITION BY pl.user_id ORDER BY pl.started_at, pl.id) AS prev
-		  FROM plays pl JOIN tracks t ON t.id = pl.track_id
+		  FROM plays pl JOIN tracks t ON t.id = pl.track_id JOIN artists ar ON ar.id = t.artist_id
 		 WHERE NOT pl.skipped
-		   AND t.artist_id NOT IN (SELECT id FROM artists WHERE name_key = 'various artists')
+		   AND ar.name_key <> 'various artists'
 	), s AS (
-		SELECT user_id, track_id, artist_id, album_id,
+		SELECT user_id, track_id, artist_id, album_id, artist_key,
 		       sum((prev IS NULL OR started_at - prev >= interval '%[1]s')::int)
 		         OVER (PARTITION BY user_id ORDER BY started_at, id) AS sess
 		  FROM p
@@ -82,11 +86,16 @@ func (s *Service) rebuildLocal(ctx context.Context) error {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		WITH`+sessionsCTE("artist_id", "artist_id", maxSessionArtists)+`
-		INSERT INTO artist_similarity (artist_id, source, similar_key, similar_mbid, similar_name, similar_artist_id, score)
-		SELECT r.a, 'local', coalesce(ar.mbid::text, ar.name_key), ar.mbid, ar.name, ar.id, r.score
+		WITH`+sessionsCTE("artist_id", "artist_key", maxSessionArtists)+`, best AS (
+		SELECT DISTINCT ON (r.a, coalesce(ar.mbid::text, ar.name_key))
+		       r.a, coalesce(ar.mbid::text, ar.name_key) AS key, ar.mbid, ar.name, ar.id, r.score, r.rn
 		  FROM ranked r JOIN artists ar ON ar.id = r.b
-		 WHERE r.rn <= $1`, localArtistsPerArtist); err != nil {
+		 ORDER BY r.a, coalesce(ar.mbid::text, ar.name_key), r.rn
+	), kept AS (
+		SELECT *, row_number() OVER (PARTITION BY a ORDER BY rn) AS pos FROM best
+	)
+		INSERT INTO artist_similarity (artist_id, source, similar_key, similar_mbid, similar_name, similar_artist_id, score)
+		SELECT a, 'local', key, mbid, name, id, score FROM kept WHERE pos <= $1`, localArtistsPerArtist); err != nil {
 		return fmt.Errorf("artists: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM track_similarity WHERE source = 'local'`); err != nil {

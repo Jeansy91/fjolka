@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **A busy MusicBrainz** is retried for longer, and the download folder says what went wrong instead of "Something went wrong", also while Fjolka restarts.
 - The "Lossless" tag on the album page is flush with the text above when it wraps onto its own line.
 - **The queue is no longer cut off on phones.** With the browser's address bar showing, the top of the queue with its title and buttons ended up outside the visible page.
+- **Similar artists from your listening history are calculated again** when the library holds two spellings of the same artist. Before, the calculation stopped with an error.
 
 ## [0.4.0] - 2026-12-24
 
