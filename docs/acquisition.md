@@ -6,6 +6,14 @@ Milestone 6 replaces Lidarr. It ships in steps. This page describes the first fo
 SABnzbd), the **import** (finished downloads are matched, tagged and filed into the library) and
 **new releases, upgrades and discovery** (the release job, quality upgrades, the release radar and the weekly list).
 
+**Without Prowlarr and a download client** (both enabled, set up under Administration, Downloads)
+the web app hides what is only there to get music that isn't in the library: the Requests tab (its
+address says that nothing is set up), the release radar, the weekly list and the "not in your library"
+tile on Discover, search hits from outside the library, "Missing from your library" on artist pages,
+the wish buttons of imported playlists, the switch for loading new music, and under Administration the
+Requests section and the per-person wish rules. "Leftovers" is also hidden when there is no downloads
+folder. Nothing is deleted: wishes and monitored artists are back once it is set up.
+
 ## The flow
 
 1. **Search.** The Requests tab (`/requests`) searches MusicBrainz (or Deezer) for artists and albums

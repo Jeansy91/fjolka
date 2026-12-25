@@ -680,7 +680,7 @@
           {#if e.kind === "song"}
             <TrackRow track={e.track} number={e.index + 1} onplay={() => play(i)} onremove={editable ? () => removeAt(e.index) : undefined} />
           {:else if e.kind === "gap"}
-            <GapRow gap={e.gap} busy={wishing} onwish={own ? () => wish(e.gap) : undefined} onsearch={own ? () => (searchGap = e.gap) : undefined} />
+            <GapRow gap={e.gap} busy={wishing} onwish={own && requests.usable ? () => wish(e.gap) : undefined} onsearch={own ? () => (searchGap = e.gap) : undefined} />
           {:else}
             {@const p = placed.find((q) => q.suggestion.track.id === e.track.id)}
             <SuggestionRow

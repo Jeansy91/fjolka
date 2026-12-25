@@ -100,6 +100,7 @@
   "pgap_not_found": "Nicht gefunden",
   "pgap_hint_matching": "Das Lied wird mit deiner Bibliothek abgeglichen.",
   "pgap_hint_missing": "Das Lied ist nicht in der Bibliothek. Du kannst das Album wünschen.",
+  "pgap_hint_missing_only": "Das Lied ist nicht in der Bibliothek.",
   "pgap_hint_requested": "Dein Wunsch wartet auf die Freigabe durch einen Admin.",
   "pgap_hint_wanted": "Das Album steht in der Warteschlange und wird bald gesucht.",
   "pgap_hint_searching": "Fjolka sucht gerade nach dem Album.",

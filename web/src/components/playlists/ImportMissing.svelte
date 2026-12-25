@@ -72,7 +72,7 @@
     if (t.status === "missing") return { label: m.pimport_status_missing(), tone: "info" };
     return { label: m.pimport_status_notfound(), tone: "muted" };
   }
-  const canWish = (t: ImportTrack) => t.status === "missing" && !!t.releaseGroup && !wished[t.releaseGroup.mbid];
+  const canWish = (t: ImportTrack) => requests.usable && t.status === "missing" && !!t.releaseGroup && !wished[t.releaseGroup.mbid];
 </script>
 
 {#if count > 0}

@@ -148,7 +148,6 @@
   "dl_secret_saved": "Saved. Leave empty to keep it.",
   "dl_seeders": "{n} seeders",
   "dl_seeders_unknown": "Seeders unknown",
-  "dl_setup_hint": "Searching and downloading are not set up yet, so wishes only wait.",
   "dl_setup_link": "Set up downloads",
   "dl_test": "Test connection",
   "dl_test_invalid": "Enter the address and the key first.",
