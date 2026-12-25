@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - **Offline downloads in the Android app are faster.** Six songs load at a time instead of two, and playback goes first on the server. The app asks for them from `GET /api/tracks/{id}/stream` with `X-Fjolka-Priority: background` and waits as long as a 503 with `Retry-After` says when the server is busy.
+- **A new icon.** A play button shaped as a mountain, with the midnight sun rising behind it, replaces the tree of bars in the web app, in the Android app, in Android Auto and in the notification.
 - **The library cleanup is much faster on network folders.** Writing tags and the check work on up to four files at once, and a file is copied to the server's temporary folder (`/tmp`), changed there and written back once. That folder needs room for a few songs.
 - **MP3 files with ID3v2.3 or ID3v1 tags are left alone.** The cleanup no longer lists them under "duplicate tags" when that is all: ordinary players read them. Files with other tag problems are still listed and fixed completely.
 - **Removing or adding tags also settles "duplicate tags"** for the same song, as the rewritten file has only one set of tags.

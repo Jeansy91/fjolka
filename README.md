@@ -1,4 +1,9 @@
-# Fjolka
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/fjolka-logo-dark.svg">
+    <img src="assets/logo/fjolka-logo.svg" alt="Fjolka" height="72">
+  </picture>
+</h1>
 
 [![CI](https://github.com/Jeansy91/fjolka/actions/workflows/ci.yml/badge.svg)](https://github.com/Jeansy91/fjolka/actions/workflows/ci.yml)
 [![Security](https://github.com/Jeansy91/fjolka/actions/workflows/security.yml/badge.svg)](https://github.com/Jeansy91/fjolka/actions/workflows/security.yml)

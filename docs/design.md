@@ -18,8 +18,9 @@ core components. It is the source of truth for the frontend.
 
 ## Logo
 
-A fir tree made of five equalizer bars with a light peak segment above the tallest one. The
-icon sits on a rounded tile in the theme's `block` colour, so it follows the active theme.
+A play button shaped as a mountain, with the midnight sun rising behind it: music and
+discovery. The icon sits on a rounded tile in the theme's `block` colour, so it follows the
+active theme.
 The wordmark is "fjolka" in lowercase, Familjen Grotesk Bold. Files, construction and rules
 are in [`assets/logo`](../assets/logo/README.md).
 
