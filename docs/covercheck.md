@@ -68,6 +68,10 @@ Admins find the flagged albums under Administration, Cover check. Problems come 
 can be checked again, ignored or unignored. An ignored album stays ignored while its cover
 stays the same; a new cover (or a changed file) is checked again from scratch.
 
+Entries with `not_square`, `border` or `uneven_edges` offer "Make square": keep a section of the
+cover or stretch it (also in the album menu and the import review). The files in the music
+folder stay unchanged.
+
 ## Import history
 
 Administration, Import history lists what came into the library, newest first, so that you can

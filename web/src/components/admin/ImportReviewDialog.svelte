@@ -5,7 +5,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { m } from "../../lib/paraglide/messages.js";
   import { coverUrl, type ImportHistoryItem, type ImportReviewItem } from "../../lib/api";
-  import { issueText, sourceText } from "../../lib/coverIssues";
+  import { issueText, sourceText, squareHelps } from "../../lib/coverIssues";
   import { covers } from "../../lib/covers.svelte";
   import { number } from "../../lib/format";
   import { nextOpen } from "../../lib/importHistory";
@@ -13,6 +13,7 @@
   import { prefs } from "../../lib/prefs.svelte";
   import CoverPicker from "../library/CoverPicker.svelte";
   import RetouchDialog from "../library/RetouchDialog.svelte";
+  import SquareCoverDialog from "../library/SquareCoverDialog.svelte";
   import Icon from "../ui/Icon.svelte";
   import Modal from "../ui/Modal.svelte";
 
@@ -52,6 +53,7 @@
   let replaced = $state<number | null>(null);
   let picking = $state<ImportHistoryItem | null>(null);
   let retouching = $state<ImportHistoryItem | null>(null);
+  let squaring = $state<ImportHistoryItem | null>(null);
   /** URL of the full-size cover that has arrived. */
   let loaded = $state("");
   const phone = new MediaQuery("(max-width: 720px)");
@@ -139,7 +141,7 @@
 
   function onkeydown(e: KeyboardEvent) {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    if (picking || retouching || finished || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (picking || retouching || squaring || finished || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if ((e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable], [role=listbox], [role=slider]")) return;
     e.preventDefault();
     step(e.key === "ArrowLeft" ? -1 : 1);
@@ -154,6 +156,7 @@
       : "",
   );
   const logo = $derived(item?.issues.some((i) => i.code === "parental_advisory") ?? false);
+  const uneven = $derived((item?.hasCover && item.issues.some((i) => squareHelps(i.code))) ?? false);
   const leads = $derived(!!item && replaced === item.albumId);
   const position = $derived(!finished && index >= 0 ? m.ih_position({ current: n(index + 1), total: n(total) }) : "");
 </script>
@@ -188,6 +191,9 @@
       </div>
       <div class="row">
         <button type="button" class="btn btn-secondary other" disabled={!item} onclick={() => (picking = item ?? null)}>{m.ih_replace()}</button>
+        {#if uneven}
+          <button type="button" class="btn btn-secondary other" onclick={() => (squaring = item ?? null)}>{m.square_action()}</button>
+        {/if}
         {#if logo}
           <button type="button" class="btn btn-secondary other" onclick={() => (retouching = item ?? null)}>{m.retouch_remove_logo()}</button>
         {/if}
@@ -270,6 +276,17 @@
 {#if picking}
   {@const p = picking}
   <CoverPicker albumId={p.albumId} title={p.title} hasRelease={p.hasRelease} onclose={() => ((picking = null), primary?.focus())} onchanged={(c) => changed(p.albumId, c.coverRev, c.hasCover)} />
+{/if}
+
+{#if squaring}
+  {@const p = squaring}
+  <SquareCoverDialog
+    albumId={p.albumId}
+    title={`${p.title} – ${p.artist}`}
+    rev={Math.max(p.rev, covers.rev(p.albumId, p.rev) ?? 0)}
+    onclose={() => ((squaring = null), primary?.focus())}
+    onchanged={(c) => changed(p.albumId, c.coverRev, c.hasCover)}
+  />
 {/if}
 
 {#if retouching}

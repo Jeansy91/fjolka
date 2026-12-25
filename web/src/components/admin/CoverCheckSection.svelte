@@ -5,7 +5,7 @@
   import { m } from "../../lib/paraglide/messages.js";
   import JobProgress from "../ui/JobProgress.svelte";
   import { api, coverSrcset, coverUrl, type CoverCheckQuery, type CoverCheckStatus, type CoverFlag, type CoverIssueCode } from "../../lib/api";
-  import { codeText, issueText, sourceText } from "../../lib/coverIssues";
+  import { codeText, issueText, sourceText, squareHelps } from "../../lib/coverIssues";
   import { covers } from "../../lib/covers.svelte";
   import { number } from "../../lib/format";
   import { OffsetItems } from "../../lib/paged.svelte";
@@ -16,6 +16,7 @@
   import CoverPicker from "../library/CoverPicker.svelte";
   import LoadMore from "../ui/LoadMore.svelte";
   import RetouchDialog from "../library/RetouchDialog.svelte";
+  import SquareCoverDialog from "../library/SquareCoverDialog.svelte";
 
   const PAGE = 50;
   const MIN_SIZES = [300, 500, 800, 1000, 1400];
@@ -31,6 +32,7 @@
   let previewing = $state<CoverFlag | null>(null);
   let picking = $state<CoverFlag | null>(null);
   let retouching = $state<CoverFlag | null>(null);
+  let squaring = $state<CoverFlag | null>(null);
   const list = new OffsetItems<CoverFlag>((offset, limit) => api.coverCheckAlbums(query(), offset, limit), PAGE);
 
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
@@ -150,6 +152,8 @@
   const meta = (f: CoverFlag) =>
     [f.width && f.height ? `${n(f.width)} × ${n(f.height)}` : "", f.format.toUpperCase(), sourceText(f.source), f.file].filter(Boolean).join(" · ");
 
+  const canSquare = (f: CoverFlag) => f.issues.some((i) => squareHelps(i.code));
+
   const canRetouch = (f: CoverFlag) => f.issues.some((i) => i.code === "parental_advisory") || !!status?.paDetection;
 
   const unchecked = $derived(status !== null && !status.running && status.counts.flagged + status.counts.ignored + status.counts.ok + status.counts.failed === 0);
@@ -256,6 +260,9 @@
             <div class="acts">
               {#if f.status !== "failed"}
                 <button type="button" class="btn btn-secondary" disabled={busy} aria-label={m.cc_action_for({ action: m.cc_find_better(), title: f.title })} onclick={() => (picking = f)}>{m.cc_find_better()}</button>
+                {#if canSquare(f)}
+                  <button type="button" class="btn btn-quiet" disabled={busy} aria-label={m.cc_action_for({ action: m.square_action(), title: f.title })} onclick={() => (squaring = f)}>{m.square_action()}</button>
+                {/if}
                 {#if canRetouch(f)}
                   <button type="button" class="btn btn-quiet" disabled={busy} aria-label={m.cc_action_for({ action: m.cc_retouch(), title: f.title })} onclick={() => (retouching = f)}>{m.cc_retouch()}</button>
                 {/if}
@@ -286,6 +293,17 @@
 {#if picking}
   {@const p = picking}
   <CoverPicker albumId={p.albumId} title={p.title} hasRelease={p.hasRelease} onclose={() => (picking = null)} onchanged={(c) => changed(p.albumId, c.coverRev)} />
+{/if}
+
+{#if squaring}
+  {@const p = squaring}
+  <SquareCoverDialog
+    albumId={p.albumId}
+    title={`${p.title} – ${p.artist}`}
+    rev={Math.max(p.rev, covers.rev(p.albumId, p.rev) ?? 0)}
+    onclose={() => (squaring = null)}
+    onchanged={(c) => changed(p.albumId, c.coverRev)}
+  />
 {/if}
 
 {#if retouching}

@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Make a cover square.** Admins can turn a cover that isn't square into a square one in the web app: keep the section you want, with drag and zoom (which also cuts away scan edges), or stretch the picture. It is in the cover menu of an album, and on the rows with such findings in the cover check and the import review. Files in the music folder stay unchanged. New endpoint `POST /api/albums/{id}/cover/square`.
 - **Real duplicates in the library cleanup.** File names has a filter "Duplicates": files that can't be renamed because another file has the name, or because the folder holds the song in another format. Both files are shown side by side with format, length and size; keep one, for a song or a whole folder. The other goes to the trash, and its likes, plays, playlist entries and ratings move to the kept one. This can be undone until the trash is emptied. New endpoint `POST /api/cleanup/duplicates`.
 
 ### Added

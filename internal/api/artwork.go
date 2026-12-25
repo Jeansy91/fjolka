@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/jeansy91/fjolka/internal/artwork"
+	"github.com/jeansy91/fjolka/internal/coverfile"
 	"github.com/jeansy91/fjolka/internal/httppace"
 	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
@@ -23,6 +24,7 @@ func (s *Server) artworkRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/albums/{id}/cover/candidates", s.admin(s.coverCandidates))
 	mux.HandleFunc("PUT /api/albums/{id}/cover", s.admin(s.setCover))
 	mux.HandleFunc("POST /api/albums/{id}/cover/upload", s.admin(s.uploadCover))
+	mux.HandleFunc("POST /api/albums/{id}/cover/square", s.admin(s.squareCover))
 	mux.HandleFunc("GET /api/settings/artwork", s.admin(optional(available, s.artworkSettings)))
 	mux.HandleFunc("PUT /api/settings/artwork", s.admin(optional(available, s.setArtworkSettings)))
 	mux.HandleFunc("POST /api/artwork/run", s.admin(optional(available, s.runArtwork)))
@@ -36,6 +38,12 @@ func (s *Server) artFail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusNotFound, "not found")
 	case errors.Is(err, artwork.ErrNoCandidate):
 		writeError(w, http.StatusNotFound, "cover candidate not found; reload the list")
+	case errors.Is(err, coverfile.ErrNoCover):
+		writeError(w, http.StatusNotFound, "cover missing")
+	case errors.Is(err, artwork.ErrChanged):
+		writeCode(w, http.StatusConflict, codeCoverChanged, err.Error())
+	case errors.Is(err, artwork.ErrBadCrop), errors.Is(err, artwork.ErrBadMode):
+		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, artwork.ErrNoLocal):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, artwork.ErrRunning), errors.Is(err, artwork.ErrOffline):
@@ -279,10 +287,11 @@ func (s *Server) writeCoverState(w http.ResponseWriter, r *http.Request, id int6
 	writeJSON(w, r, map[string]any{"coverRev": rev, "hasCover": has})
 }
 
-// Codes of rejected cover uploads, read by the web app.
+// Codes of rejected cover uploads and changes, read by the web app.
 const (
 	codeUnsupportedImage = "unsupported_image"
 	codeImageTooLarge    = "image_too_large"
+	codeCoverChanged     = "cover_changed"
 )
 
 // uploadCover makes an uploaded picture the album's cover.
@@ -344,6 +353,38 @@ func (s *Server) uploadCover(w http.ResponseWriter, r *http.Request) {
 		s.writeCoverState(w, r, id)
 		return
 	}
+}
+
+// squareCover makes the album's current cover square.
+//
+//	POST /api/albums/{id}/cover/square {"mode", "x", "y", "size", "rev"} → {"coverRev", "hasCover"}
+//
+// "mode" is "crop" (keep the square of "size" pixels at "x", "y" of the
+// upright picture) or "stretch" (x, y and size are ignored). "rev" is the
+// cover revision the admin saw; if the cover changed since, the answer is 409
+// with the code "cover_changed".
+func (s *Server) squareCover(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok || s.art == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	var body struct {
+		Mode string `json:"mode"`
+		X    int    `json:"x"`
+		Y    int    `json:"y"`
+		Size int    `json:"size"`
+		Rev  int    `json:"rev"`
+	}
+	if !decodeSmall(w, r, &body) {
+		return
+	}
+	err := s.art.Square(r.Context(), id, artwork.SquareRequest{Mode: body.Mode, X: body.X, Y: body.Y, Size: body.Size, Rev: body.Rev})
+	if err != nil {
+		s.artFail(w, r, err)
+		return
+	}
+	s.writeCoverState(w, r, id)
 }
 
 type artworkSettings struct {
