@@ -178,6 +178,8 @@ export function importReasonText(r: ImportReason): string {
       return m.imp_r_offline();
     case "no_release":
       return m.imp_r_no_release();
+    case "no_lengths":
+      return m.imp_r_no_lengths();
     case "low_confidence":
       return m.imp_r_low_confidence({ percent: n });
     case "missing_tracks":

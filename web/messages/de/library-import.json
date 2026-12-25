@@ -45,6 +45,7 @@
   "imp_r_offline": "Online-Abfragen sind abgeschaltet, deshalb kann Fjolka nicht mit MusicBrainz vergleichen.",
   "imp_r_no_release": "MusicBrainz kennt keine Veröffentlichung zu diesem Album.",
   "imp_r_low_confidence": "Die Dateien passen nur zu {percent} % zur besten Veröffentlichung.",
+  "imp_r_no_lengths": "Die meisten Titel haben keine Länge zum Vergleichen. Prüfe das Album bitte selbst.",
   "imp_r_missing_tracks": "Im Download fehlen {n} Titel der Veröffentlichung.",
   "imp_r_extra_files": "{n} Dateien gehören zu keinem Titel der Veröffentlichung.",
   "imp_r_fewer_tracks": "Der Download hat weniger Titel als das Album in der Bibliothek ({new} statt {old}).",

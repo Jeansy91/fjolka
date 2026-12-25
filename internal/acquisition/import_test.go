@@ -69,7 +69,7 @@ func newFakeReleases(t *testing.T, rels ...*musicbrainz.Release) *fakeReleases {
 		case r.URL.Path == "/ws/2/release" && r.URL.Query().Get("query") != "":
 			list := []musicbrainz.Release{}
 			for _, rel := range f.releases {
-				if strings.Contains(r.URL.Query().Get("query"), musicbrainz.Quote(rel.Title)) {
+				if fakeHit(r.URL.Query().Get("query"), rel) {
 					hit := *rel
 					hit.Score = 100
 					list = append(list, hit)
@@ -92,6 +92,18 @@ func newFakeReleases(t *testing.T, rels ...*musicbrainz.Release) *fakeReleases {
 	}))
 	t.Cleanup(f.Close)
 	return f
+}
+
+// fakeHit is the fake's search: the title as a phrase, or, for a search by
+// words ("release:(a b) ..."), any word of the title.
+func fakeHit(query string, rel *musicbrainz.Release) bool {
+	rest, byWords := strings.CutPrefix(query, "release:(")
+	if !byWords {
+		return strings.Contains(query, musicbrainz.Quote(rel.Title))
+	}
+	words, _, _ := strings.Cut(rest, ")")
+	title := strings.Fields(strings.ToLower(rel.Title))
+	return slices.ContainsFunc(strings.Fields(words), func(w string) bool { return len(w) > 1 && slices.Contains(title, w) })
 }
 
 type mbTrack struct {

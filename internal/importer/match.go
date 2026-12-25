@@ -86,6 +86,9 @@ type Match struct {
 	Confidence float64
 	// Prefer ranks releases of equal confidence, higher is better.
 	Prefer []int
+	// Unproven is set by a caller that found the release by a rough name and
+	// has too little to check it with; such a match is never Auto.
+	Unproven bool
 }
 
 // Complete reports whether every track has a file and every file a track.
@@ -94,7 +97,9 @@ func (m Match) Complete() bool { return len(m.Missing) == 0 && len(m.Extra) == 0
 // Auto reports whether the import needs no human decision: every track has
 // a file, every file a track, the number of discs fits and the files are
 // close enough.
-func (m Match) Auto() bool { return m.Complete() && !m.DiscMismatch && m.Confidence >= Confident }
+func (m Match) Auto() bool {
+	return m.Complete() && !m.DiscMismatch && !m.Unproven && m.Confidence >= Confident
+}
 
 // FileOf returns the pair of a track, if it has a file.
 func (m Match) FileOf(track int) (Pair, bool) {
@@ -146,8 +151,16 @@ func variants(s string) []string {
 			out = append(out, v)
 		}
 	}
+	// "Schaeferhund" and "Schäferhund" are the same word.
+	for _, v := range []string{s, strings.TrimSpace(strings.SplitN(s, "(", 2)[0])} {
+		if w := fold(digraphs.Replace(strings.ToLower(v))); w != "" && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
 	return out
 }
+
+var digraphs = strings.NewReplacer("ä", "ae", "ö", "oe", "ü", "ue", "ß", "ss")
 
 func titleSim(a, b string) float64 {
 	switch {

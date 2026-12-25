@@ -441,3 +441,25 @@ func TestArtistGenres(t *testing.T) {
 		t.Errorf("unknown id: %v", err)
 	}
 }
+
+// A short Retry-After doesn't replace the growing back-off.
+func TestRetryAfterKeepsTheBackoff(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) <= 2 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"artists":[]}`))
+	}))
+	defer srv.Close()
+	start := time.Now()
+	if _, err := New(Options{BaseURL: srv.URL, Backoff: 800 * time.Millisecond}).SearchArtists(context.Background(), "x", 1); err != nil {
+		t.Fatal(err)
+	}
+	// 1 s, then 1.6 s.
+	if d := time.Since(start); d < 2600*time.Millisecond {
+		t.Errorf("waited %v", d)
+	}
+}

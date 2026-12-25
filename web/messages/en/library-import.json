@@ -45,6 +45,7 @@
   "imp_r_offline": "Online lookups are switched off, so Fjolka can't compare with MusicBrainz.",
   "imp_r_no_release": "MusicBrainz knows no release of this album.",
   "imp_r_low_confidence": "The files only match the best release by {percent} %.",
+  "imp_r_no_lengths": "Most tracks have no length to compare. Please check the album yourself.",
   "imp_r_missing_tracks": "{n} tracks of the release are missing from the download.",
   "imp_r_extra_files": "{n} files belong to no track of the release.",
   "imp_r_fewer_tracks": "The download has fewer tracks than the album in your library ({new} instead of {old}).",
