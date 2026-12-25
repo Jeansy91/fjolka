@@ -124,87 +124,106 @@ def candidates(gray: np.ndarray) -> list[Cand]:
     return picked
 
 
-def _norm_patch(gray: np.ndarray, x: int, y: int, w: int, h: int, pol: int) -> tuple[np.ndarray, float, float] | None:
-    """Window resized to PW x PH, polarity-normalized, stretched between its 5 % and 95 % levels."""
+# The measures work on a stack of normalized patches (N x PH x PW): the box searches rate dozens
+# of boxes at once, which spares most of the per-call overhead of numpy.
+
+
+def _norm_patches(gray: np.ndarray, boxes: list, pol: int) -> tuple[list, np.ndarray, np.ndarray, np.ndarray]:
+    """Windows resized to PW x PH, polarity-normalized, stretched between their 5 % and 95 % levels.
+
+    Returns the boxes that lie inside the image (others are dropped), their patches and both levels.
+    """
     H, W = gray.shape
-    if x < 0 or y < 0 or x + w > W or y + h > H or w < 12 or h < 8:
-        return None
-    p = cv2.resize(gray[y : y + h, x : x + w], (PW, PH), interpolation=cv2.INTER_AREA)
+    boxes = [(x, y, w, h) for x, y, w, h in boxes if x >= 0 and y >= 0 and x + w <= W and y + h <= H and w >= 12 and h >= 8]
+    p = np.empty((len(boxes), PH, PW), np.float32)
+    for i, (x, y, w, h) in enumerate(boxes):
+        p[i] = cv2.resize(gray[y : y + h, x : x + w], (PW, PH), interpolation=cv2.INTER_AREA)
     if pol < 0:
         p = 255.0 - p
     n = PW * PH
-    part = np.partition(p.ravel(), (int(0.05 * n), int(0.95 * n)))
-    lo, hi = float(part[int(0.05 * n)]), float(part[int(0.95 * n)])
-    q = np.clip((p - lo) / max(hi - lo, 1.0), 0.0, 1.0)
-    return q, lo, hi
+    # A full sort per row: cv2 does that several times faster than numpy finds the two levels.
+    part = cv2.sort(p.reshape(-1, n), cv2.SORT_EVERY_ROW | cv2.SORT_ASCENDING) if boxes else p.reshape(0, n)
+    lo, hi = part[:, int(0.05 * n)], part[:, int(0.95 * n)]
+    q = np.clip((p - lo[:, None, None]) / np.maximum(hi - lo, 1.0)[:, None, None], 0.0, 1.0)
+    return boxes, q, lo, hi
 
 
-def _pitch(v: np.ndarray, lags: tuple[int, int]) -> float:
-    """Autocorrelation at the letter pitch minus the one at 2-5 px: high for regular lettering only."""
-    v = v - v.mean()
-    e = float(v @ v)
-    if e < 1e-6:
-        return 0.0
-    n = len(v)
-    ac = np.correlate(v, v, "full")[n - 1 :] / e
-    return float(ac[lags[0] : lags[1] + 1].max() - ac[2:6].mean())
+def _item(f: dict, i: int) -> dict:
+    """The measures of patch `i` as plain numbers."""
+    return {k: v[i].tolist() for k, v in f.items()}
 
 
-def _edge_dark(q: np.ndarray) -> float:
+def _pitch(v: np.ndarray, lags: tuple[int, int]) -> np.ndarray:
+    """Autocorrelation at the letter pitch minus the one at 2-5 px: high for regular lettering only.
+
+    One profile per row of `v`.
+    """
+    v = v - v.mean(axis=1, keepdims=True)
+    e = np.einsum("ij,ij->i", v, v)
+    flat = e < 1e-6
+    e = np.where(flat, 1.0, e)
+
+    def ac(first: int, last: int) -> np.ndarray:
+        return np.stack([np.einsum("ij,ij->i", v[:, k:], v[:, :-k]) / e for k in range(first, last + 1)])
+
+    return np.where(flat, 0.0, (ac(*lags).max(axis=0) - ac(2, 5).mean(axis=0)).astype(np.float64))
+
+
+def _edge_dark(q: np.ndarray) -> np.ndarray:
     """Darkness of the outermost pixel rows and columns: the black frame sits right at a tight box."""
-    side = np.concatenate([q[:, :2][:20].ravel(), q[:, :2][46:].ravel(), q[:, -2:][:20].ravel(), q[:, -2:][46:].ravel()])
-    return float(1.0 - (q[:2].mean() + q[-2:].mean() + side.mean()) / 3)
+    side = np.concatenate([q[:, :20, :2], q[:, 46:, :2], q[:, :20, -2:], q[:, 46:, -2:]], axis=1)
+    return 1.0 - (q[:, :2].mean(axis=(1, 2)) + q[:, -2:].mean(axis=(1, 2)) + side.mean(axis=(1, 2))).astype(np.float64) / 3
 
 
-def _quick(q: np.ndarray) -> tuple[float, float, float, float]:
-    """(pitch of the middle band, pitch of the top band, band contrast, edge darkness) of a normalized patch."""
-    top, mid, bot = q[3:17, 10:86].mean(), q[22:42, 10:86].mean(), q[48:61, 10:86].mean()
-    return (
-        _pitch(q[24:40, 6:90].mean(axis=0), LAG_MID),
-        _pitch(q[5:15, 6:90].mean(axis=0), LAG_TOP),
-        float(min(mid - top, mid - bot)),
-        _edge_dark(q),
-    )
-
-
-def features(gray: np.ndarray, x: int, y: int, w: int, h: int, pol: int) -> dict | None:
-    r = _norm_patch(gray, x, y, w, h, pol)
-    if r is None:
-        return None
-    q, lo, hi = r
-    pmid, ptop, con, edge = _quick(q)
+def _quick(q: np.ndarray) -> dict:
+    """Pitch of the middle and the top band, band contrast and edge darkness of normalized patches."""
+    top, mid, bot = (q[:, a:b, 10:86].mean(axis=(1, 2)) for a, b in ((3, 17), (22, 42), (48, 61)))
     return {
-        "lo": lo,
-        "hi": hi,
-        "con": con,
-        "frame": float(1.0 - (q[:, :3].mean() + q[:, -3:].mean()) / 2),
-        "pmid": pmid,
-        "ptop": ptop,
-        "edge": edge,
-        "pbot": _pitch(q[50:59, 6:90].mean(axis=0), LAG_BOT),
+        "pmid": _pitch(q[:, 24:40, 6:90].mean(axis=1), LAG_MID),
+        "ptop": _pitch(q[:, 5:15, 6:90].mean(axis=1), LAG_TOP),
+        "con": np.minimum(mid - top, mid - bot).astype(np.float64),
+        "edge": _edge_dark(q),
     }
 
 
-def _objective(pmid: float, ptop: float, con: float, edge: float) -> float:
-    return pmid + ptop + con + 0.8 * edge
+def features(gray: np.ndarray, x: int, y: int, w: int, h: int, pol: int) -> dict | None:
+    boxes, q, lo, hi = _norm_patches(gray, [(x, y, w, h)], pol)
+    if not boxes:
+        return None
+    f = {
+        "lo": lo,
+        "hi": hi,
+        "frame": 1.0 - (q[:, :, :3].mean(axis=(1, 2)) + q[:, :, -3:].mean(axis=(1, 2))) / 2,
+        "pbot": _pitch(q[:, 50:59, 6:90].mean(axis=1), LAG_BOT),
+        **_quick(q),
+    }
+    return _item(f, 0)
 
 
-def _search(gray, cx, cy, h0, pol, scales, aspects, shifts):
-    """Best (objective, box) over scales of height h0, aspect ratios and relative shifts."""
-    best = (-1e9, None)
+def _objective(f: dict) -> np.ndarray:
+    return f["pmid"] + f["ptop"] + f["con"] + 0.8 * f["edge"]
+
+
+def _grid(cx, cy, h0, scales, aspects, shifts) -> list[tuple[int, int, int, int]]:
+    """Boxes around (cx, cy): scales of height h0, aspect ratios and relative shifts."""
+    boxes = []
     for s in scales:
         hh = int(round(h0 * s))
         for a in aspects:
             ww = int(round(hh * a))
-            for dx, dy in shifts:
-                bx, by = int(round(cx - ww / 2 + dx * ww)), int(round(cy - hh / 2 + dy * hh))
-                r = _norm_patch(gray, bx, by, ww, hh, pol)
-                if r is None:
-                    continue
-                o = _objective(*_quick(r[0]))
-                if o > best[0]:
-                    best = (o, (bx, by, ww, hh))
-    return best
+            boxes += [(int(round(cx - ww / 2 + dx * ww)), int(round(cy - hh / 2 + dy * hh)), ww, hh) for dx, dy in shifts]
+    return boxes
+
+
+def _rated(gray: np.ndarray, boxes: list, pol: int) -> list[tuple[float, tuple]]:
+    """(objective, box) of the boxes inside the image, in their order."""
+    boxes, q, _, _ = _norm_patches(gray, boxes, pol)
+    return list(zip(_objective(_quick(q)).tolist(), boxes))
+
+
+def _search(gray, cx, cy, h0, pol, scales, aspects, shifts):
+    """Best (objective, box) of the grid, the first one on a tie."""
+    return max(_rated(gray, _grid(cx, cy, h0, scales, aspects, shifts), pol), key=lambda t: t[0], default=(-1e9, None))
 
 
 _COARSE_SHIFTS = [(dx, dy) for dy in (-0.1, 0.0, 0.1) for dx in (-0.1, 0.0, 0.1)]
@@ -283,11 +302,7 @@ def refine(gray: np.ndarray, cands: list[Cand]) -> list[tuple[Cand, dict]]:
         if fine is not None:
             x, y, w, h = fine
         snapped = snap(gray, rough, pol)
-        pick = []
-        for b in (rough, snapped):
-            r = _norm_patch(gray, *b, pol)
-            if r is not None:
-                pick.append((_objective(*_quick(r[0])), b))
+        pick = _rated(gray, [rough, snapped], pol)
         x, y, w, h = max(pick)[1] if pick else rough
         f = features(gray, x, y, w, h, pol)
         if f is not None:
@@ -349,31 +364,33 @@ def _wide_map(g: np.ndarray, w: int, h: int) -> np.ndarray | None:
 
 
 def _wide_quick(q: np.ndarray) -> dict:
-    """Layout and lettering measures of a normalized patch for the wide logo."""
-    rows = q[:, 8:88].mean(axis=1)
-    white_top, white_bot = rows[16:23].max(), rows[41:48].max()
-    rim = min(
-        white_top - rows[10:18].min(),
-        white_bot - rows[46:54].min(),
-        white_top - rows[:3].min(),
-        white_bot - rows[61:].min(),
+    """Layout and lettering measures of normalized patches for the wide logo."""
+    rows = q[:, :, 8:88].mean(axis=2)
+    white_top, white_bot = rows[:, 16:23].max(axis=1), rows[:, 41:48].max(axis=1)
+    rim = np.minimum.reduce(
+        [
+            white_top - rows[:, 10:18].min(axis=1),
+            white_bot - rows[:, 46:54].min(axis=1),
+            white_top - rows[:, :3].min(axis=1),
+            white_bot - rows[:, 61:].min(axis=1),
+        ]
     )
     # Side margins: white beside the middle word, black beside the other two lines. The same
     # column near each edge is compared, with some play for a box that is a pixel or two off.
-    d = q[21:44].mean(axis=0) - np.maximum(q[3:14].mean(axis=0), q[50:61].mean(axis=0))
-    side = min(d[:5].max(), d[-5:].max())
+    d = q[:, 21:44].mean(axis=1) - np.maximum(q[:, 3:14].mean(axis=1), q[:, 50:61].mean(axis=1))
+    side = np.minimum(d[:, :5].max(axis=1), d[:, -5:].max(axis=1))
     # Share of white in the three bands: each holds letters on the other colour.
-    fill = (float((q[4:14, 6:90] > 0.5).mean()), float((q[21:44, 6:90] > 0.5).mean()), float((q[50:60, 6:90] > 0.5).mean()))
+    fill = np.stack([(q[:, a:b, 6:90] > 0.5).mean(axis=(1, 2)) for a, b in ((4, 14), (21, 44), (50, 60))], axis=1)
     return {
-        "rim": float(rim),
-        "side": float(side),
+        "rim": rim.astype(np.float64),
+        "side": side.astype(np.float64),
         "fill": fill,
-        "pmid": _pitch(q[24:40, 4:92].mean(axis=0), LAG_MID),
-        "pbot": _pitch(q[50:59, 4:92].mean(axis=0), LAG_BOT),
+        "pmid": _pitch(q[:, 24:40, 4:92].mean(axis=1), LAG_MID),
+        "pbot": _pitch(q[:, 50:59, 4:92].mean(axis=1), LAG_BOT),
     }
 
 
-def _wide_objective(f: dict) -> float:
+def _wide_objective(f: dict):
     return f["pmid"] + 0.5 * f["pbot"] + f["rim"] + f["side"]
 
 
@@ -405,56 +422,47 @@ def wide_candidates(gray: np.ndarray) -> list[Cand]:
     return picked
 
 
+def _wide_measure(gray: np.ndarray, boxes: list, pol: int) -> tuple[list, dict]:
+    """The boxes inside the image and their measures (one array per measure)."""
+    boxes, q, lo, hi = _norm_patches(gray, boxes, pol)
+    return boxes, {"lo": lo, "hi": hi, **_wide_quick(q)}
+
+
 def wide_features(gray: np.ndarray, x: int, y: int, w: int, h: int, pol: int) -> dict | None:
-    r = _norm_patch(gray, x, y, w, h, pol)
-    if r is None:
-        return None
-    q, lo, hi = r
-    return {"lo": lo, "hi": hi, **_wide_quick(q)}
+    boxes, f = _wide_measure(gray, [(x, y, w, h)], pol)
+    return _item(f, 0) if boxes else None
 
 
 def wide_refine(gray: np.ndarray, cands: list[Cand]) -> list[tuple[Cand, dict]]:
     """Like `refine`, with the measures and band positions of the wide layout."""
 
-    def measure(box, pol) -> float:
-        f = wide_features(gray, *box, pol)
-        return -1e9 if f is None else _wide_objective(f)
-
     def search(cx, cy, h0, pol, scales, aspects, shifts):
-        boxes = []
-        for s in scales:
-            hh = int(round(h0 * s))
-            for a in aspects:
-                ww = int(round(hh * a))
-                boxes += [(int(round(cx - ww / 2 + dx * ww)), int(round(cy - hh / 2 + dy * hh)), ww, hh) for dx, dy in shifts]
-        return max(((measure(b, pol), b) for b in boxes), default=(-1e9, None))
+        """Best (objective, box, measures) of the grid, the larger box on a tie."""
+        boxes, f = _wide_measure(gray, _grid(cx, cy, h0, scales, aspects, shifts), pol)
+        if not boxes:
+            return -1e9, None, None
+        o, box, i = max(zip(_wide_objective(f).tolist(), boxes, range(len(boxes))))
+        return o, box, _item(f, i)
 
     stage1 = []
     for c in cands:
-        o, box = search(c.x + c.w / 2, c.y + c.h / 2, c.h, c.pol, (1.0, 1.08), WIDE_ASPECTS, _FINE_SHIFTS)
-        if box is None:
-            continue
+        o, box, f = search(c.x + c.w / 2, c.y + c.h / 2, c.h, c.pol, (1.0, 1.08), WIDE_ASPECTS, _FINE_SHIFTS)
         # Most covers have nothing close to the layout: skip the costly second search for those.
         # (The side margins are no help here, the box is still too rough for them.)
-        f = wide_features(gray, *box, c.pol)
-        if f is not None and f["lo"] <= 80 and f["hi"] >= 130 and f["rim"] >= 0.3 and f["pmid"] >= 0.2:
+        if box is not None and f["lo"] <= 80 and f["hi"] >= 130 and f["rim"] >= 0.3 and f["pmid"] >= 0.2:
             stage1.append((o, box, c.pol))
     stage1.sort(key=lambda t: -t[0])
     out = []
     for _, rough, pol in stage1[:REFINE_TOP]:
         x, y, w, h = rough
-        _, fine = search(x + w / 2, y + h / 2, h, pol, (0.93, 1.0, 1.07), (w / h * 0.95, w / h, w / h * 1.05), _COARSE_SHIFTS)
+        _, fine, _ = search(x + w / 2, y + h / 2, h, pol, (0.93, 1.0, 1.07), (w / h * 0.95, w / h, w / h * 1.05), _COARSE_SHIFTS)
         snapped = snap(gray, fine, pol, WIDE_BANDS, (1.7, 2.35))
         # The box that passes with the higher score, else the better measured one.
-        best = None
-        for b in (rough, fine, snapped):
-            f = wide_features(gray, *b, pol)
-            if f is not None:
-                key = (wide_score(f), _wide_objective(f))
-                if best is None or key > best[0]:
-                    best = (key, b, f)
-        if best is not None:
-            out.append((Cand(*best[1], pol), best[2]))
+        boxes, f = _wide_measure(gray, [rough, fine, snapped], pol)
+        rated = [(wide_score(m), _wide_objective(m), i) for i, m in enumerate(_item(f, i) for i in range(len(boxes)))]
+        if rated:
+            i = max(rated, key=lambda t: t[:2])[2]
+            out.append((Cand(*boxes[i], pol), _item(f, i)))
     return out
 
 
