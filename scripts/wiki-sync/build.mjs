@@ -111,9 +111,17 @@ for (const file of walk()) {
 }
 
 // ---- anchors, as GitHub derives them from headings ----
+function withoutTags(s) {
+  let out = s
+  let before
+  do {
+    before = out
+    out = out.replace(/<[^>]+>/g, '')
+  } while (out !== before)
+  return out
+}
 const headingSlug = (s) =>
-  s
-    .replace(/<[^>]+>/g, '')
+  withoutTags(s)
     .replace(/!?\[([^\]]*)\](\([^)]*\)|\[[^\]]*\])/g, '$1')
     .replace(/`|\*|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, '')
     .trim()

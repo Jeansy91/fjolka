@@ -19,9 +19,18 @@ for (const section of ['admin', 'user']) {
 }
 
 const decode = (s) => s.replace(/&(amp|#38|#x26);/g, '&').replace(/&quot;|&#34;|&#x22;/g, '"').replace(/&#39;|&#x27;/g, "'")
+function withoutComments(html) {
+  let out = html
+  let before
+  do {
+    before = out
+    out = out.replace(/<!--[\s\S]*?-->/g, '')
+  } while (out !== before)
+  return out
+}
 const pages = new Map() // file -> { html, ids }
 for (const file of walk(dist).filter((f) => f.endsWith('.html'))) {
-  const html = readFileSync(file, 'utf8').replace(/<!--[\s\S]*?-->/g, '')
+  const html = withoutComments(readFileSync(file, 'utf8'))
   const ids = new Set([...html.matchAll(/\s(?:id|name)="([^"]*)"/g)].map((m) => decode(m[1])))
   pages.set(file, { html, ids })
 }
@@ -30,7 +39,7 @@ for (const [file, { html }] of pages) {
   const name = path.relative(dist, file)
   const url = new URL(`${root}/${name.split(path.sep).join('/').replace(/index\.html$/, '')}`, site)
   if (/<script(?![^>]*\ssrc=)(?![^>]*type="application\/(ld\+)?json")[^>]*>/i.test(html)) errors.push(`${name}: inline <script>`)
-  for (const [, tag, attrs] of html.matchAll(/<([a-z][a-z0-9-]*)((?:\s+[^\s"'>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*\/?>/gi)) {
+  for (const [, tag, attrs] of html.matchAll(/<([a-z][a-z0-9-]*)((?:\s+[^\s"'>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/gi)) {
     const loads = tag !== 'a' && !(tag === 'link' && !/rel="(stylesheet|icon|preload|modulepreload|preconnect|dns-prefetch)/.test(attrs))
     // The 404 page names addresses for itself that do not exist as files.
     if (name === '404.html' && tag === 'link' && /rel="(canonical|alternate)"/.test(attrs)) continue
