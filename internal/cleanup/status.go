@@ -143,7 +143,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	var summary []byte
 	err = s.pool.QueryRow(ctx, `
 		SELECT id, kind, category, status, total, done, failed, summary, started_at, finished_at
-		  FROM cleanup_runs ORDER BY id DESC LIMIT 1`).
+		  FROM cleanup_runs WHERE kind = 'apply' ORDER BY id DESC LIMIT 1`).
 		Scan(&run.ID, &run.Kind, &run.Category, &run.Status, &run.Total, &run.Done, &run.Failed, &summary, &run.StartedAt, &run.FinishedAt)
 	switch {
 	case err == nil:
@@ -302,6 +302,9 @@ func (s *Service) EmptyTrash(ctx context.Context) error {
 		return err
 	}
 	// What was in the trash can't be restored any more.
-	_, err = s.pool.Exec(context.WithoutCancel(ctx), `DELETE FROM cleanup_undo WHERE op IN ('trash', 'merge', 'repath')`)
+	// An automatically removed single can't be restored in parts, so the moves
+	// of its lyrics files go too.
+	_, err = s.pool.Exec(context.WithoutCancel(ctx), `DELETE FROM cleanup_undo WHERE op IN ('trash', 'merge', 'repath')
+		OR op = 'rename' AND run_id IN (SELECT id FROM cleanup_runs WHERE kind = 'auto')`)
 	return err
 }

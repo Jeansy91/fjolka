@@ -37,7 +37,7 @@ func (s *Service) Undo(ctx context.Context) error {
 	var cat string
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, category FROM cleanup_runs WHERE kind = 'apply' AND status = 'done'
-		   AND id = (SELECT max(id) FROM cleanup_runs) AND EXISTS (SELECT 1 FROM cleanup_undo u WHERE u.run_id = cleanup_runs.id)`).Scan(&runID, &cat)
+		   AND id = (SELECT max(id) FROM cleanup_runs WHERE kind = 'apply') AND EXISTS (SELECT 1 FROM cleanup_undo u WHERE u.run_id = cleanup_runs.id)`).Scan(&runID, &cat)
 	if err != nil {
 		return ErrNothingToDo
 	}

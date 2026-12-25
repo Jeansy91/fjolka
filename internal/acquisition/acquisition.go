@@ -154,6 +154,7 @@ type Service struct {
 	lastUpgradeScan time.Time
 	radarQueue      map[int64]bool
 	onImported      func()
+	onAlbum         func(ctx context.Context, albumDir string)
 
 	leftovers leftoverState
 }

@@ -3,17 +3,20 @@
   // nothing; every change to a file is made here by an explicit click.
   import { m } from "../../lib/paraglide/messages.js";
   import JobProgress from "../ui/JobProgress.svelte";
-  import { api, ApiError, cleanupCategories, type CleanupCategory, type CleanupItem, type CleanupResolution, type CleanupStatus } from "../../lib/api";
+  import { api, ApiError, cleanupCategories, type CleanupCategory, type CleanupItem, type CleanupResolution, type CleanupSingleDetail, type CleanupSingles, type CleanupStatus } from "../../lib/api";
+  import { commonAlbum } from "../../lib/cleanupSingles";
   import { fileSize, number } from "../../lib/format";
   import { OffsetItems } from "../../lib/paged.svelte";
-  import { poll } from "../../lib/poll";
+  import { createPoller, type Poller } from "../../lib/poll";
   import { prefs } from "../../lib/prefs.svelte";
   import { toast } from "../../lib/toast.svelte";
   import Icon from "../ui/Icon.svelte";
+  import Switch from "../ui/Switch.svelte";
   import DuplicateList from "./DuplicateList.svelte";
+  import SinglesRemoved from "./SinglesRemoved.svelte";
 
   const PAGE = 50;
-  type Filter = "open" | "duplicate" | "ignored" | "applied" | "failed";
+  type Filter = "open" | "duplicate" | "ignored" | "applied" | "failed" | "removed";
 
   let status = $state<CleanupStatus | null>(null);
   let category = $state<CleanupCategory>("rename");
@@ -23,12 +26,21 @@
   let confirm = $state<{ ids: number[]; n: number } | null>(null);
   let confirmTrash = $state(false);
   let busy = $state(false);
-  const list = new OffsetItems<CleanupItem>((offset, limit) => api.cleanupItems(category, filters.find((x) => x.id === filter)!.status, offset, limit), PAGE);
+  let singles = $state<CleanupSingles | null>(null);
+  let singlesFailed = $state(false);
+  let savingAuto = $state(false);
+  // Bumped to drop an older answer about the singles.
+  let singlesGen = 0;
+  let poller: Poller | undefined;
+  const list = new OffsetItems<CleanupItem>((offset, limit) =>
+    // The removed singles are not items of the plan.
+    filter === "removed" ? Promise.resolve({ items: [], total: 0 }) : api.cleanupItems(category, filters.find((x) => x.id === filter)!.status, offset, limit), PAGE);
 
   const n = (v: number) => number(v, prefs.locale);
   const dateFmt = $derived(new Intl.DateTimeFormat(prefs.locale, { dateStyle: "medium", timeStyle: "short" }));
   const catLabel: Record<CleanupCategory, () => string> = {
     rename: () => m.cl_cat_rename(),
+    singles: () => m.cl_cat_singles(),
     fill: () => m.cl_cat_fill(),
     tags: () => m.cl_cat_tags(),
     containers: () => m.cl_cat_containers(),
@@ -39,6 +51,7 @@
   };
   const catHint: Record<CleanupCategory, () => string> = {
     rename: () => m.cl_cat_rename_hint(),
+    singles: () => m.cl_cat_singles_hint(),
     fill: () => m.cl_cat_fill_hint(),
     tags: () => m.cl_cat_tags_hint(),
     containers: () => m.cl_cat_containers_hint(),
@@ -53,11 +66,16 @@
     { id: "ignored", label: () => m.cl_filter_ignored(), status: "ignored" },
     { id: "applied", label: () => m.cl_filter_applied(), status: "applied" },
     { id: "failed", label: () => m.cl_filter_failed(), status: "failed" },
+    { id: "removed", label: () => m.cl_filter_removed(), status: "" },
   ];
 
   const running = $derived(status?.running ?? "");
   const scan = $derived(status?.scan);
   const scanning = $derived(scan?.status === "scanning");
+  // Without a library check there is only what was removed after imports.
+  const hasPlan = (s: CleanupStatus | null) => !!s?.scan && s.scan.status !== "failed";
+  const scanned = $derived(hasPlan(status));
+  const shownCategories = $derived<CleanupCategory[]>(scanned ? cleanupCategories : ["singles"]);
   const counts = $derived(status?.counts);
   const libOk = $derived(status?.library === "ok");
   const pendingOf = (c: CleanupCategory) => counts?.[c]?.pending ?? 0;
@@ -71,27 +89,84 @@
   $effect(() => {
     let was = "";
     let first = true;
-    return poll(
-      async () => {
+    const p = createPoller(
+      async (current) => {
         const s = await api.cleanupStatus();
+        if (!current()) return;
         const prev = was;
         status = s;
         was = s.running;
-        if (first || (prev && !s.running)) reload();
+        const onlySingles = !hasPlan(s) && filter !== "removed";
+        if (onlySingles) {
+          category = "singles";
+          filter = "removed";
+          confirm = null;
+        }
+        if (first || onlySingles || (prev && !s.running)) reload();
         first = false;
       },
       () => (was ? 1200 : 6000),
     );
+    poller = p;
+    p.start();
+    return p.stop;
   });
 
   function reload() {
     selected = new Set();
     list.reload();
+    if (category === "singles") loadSingles();
+  }
+
+  async function loadSingles() {
+    const gen = ++singlesGen;
+    singlesFailed = false;
+    try {
+      const s = await api.cleanupSingles();
+      if (gen === singlesGen) singles = s;
+    } catch {
+      if (gen === singlesGen) singlesFailed = true;
+    }
+  }
+
+  /** The switch moves at once and goes back when saving fails. */
+  async function setAuto(auto: boolean) {
+    if (!singles) return;
+    const before = singles.auto;
+    const gen = ++singlesGen;
+    singles = { ...singles, auto };
+    savingAuto = true;
+    try {
+      const s = await api.cleanupSinglesAuto(auto);
+      if (gen === singlesGen) singles = s;
+    } catch (e) {
+      singles = { ...singles, auto: before };
+      fail(e);
+    } finally {
+      savingAuto = false;
+    }
+  }
+
+  async function restore(id: number) {
+    busy = true;
+    try {
+      await api.cleanupRestoreSingle(id);
+      // Sees the run that brings it back, so that its end reloads the page.
+      await poller?.now();
+      reload();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "nothing_to_do") {
+        toast.show(m.cl_singles_restore_gone());
+        loadSingles();
+      } else fail(e);
+    } finally {
+      busy = false;
+    }
   }
 
   function pick(c: CleanupCategory) {
     category = c;
-    filter = "open";
+    filter = scanned ? "open" : "removed";
     confirm = null;
     reload();
   }
@@ -134,6 +209,8 @@
     run(async () => {
       await api.cleanupEmptyTrash();
       confirmTrash = false;
+      // What was in the trash can't be brought back any more.
+      if (category === "singles") loadSingles();
     });
 
   function ask(ids: number[]) {
@@ -185,6 +262,10 @@
   const runSummary = $derived(lastRun?.summary ?? {});
   const progressRun = $derived(running === "apply" || running === "undo" ? lastRun : undefined);
 </script>
+
+{#snippet albumName(name: string, id: number)}
+  {#if id > 0}<a class="album" href={`/albums/${id}`}>{name}</a>{:else}{name}{/if}
+{/snippet}
 
 <section class="card">
   <div class="head">
@@ -262,6 +343,7 @@
       {:else}
         <p>{m.cl_run_done({ category: catLabel[lastRun.category as CleanupCategory]?.() ?? lastRun.category, applied: n(runSummary.applied ?? 0), skipped: n(runSummary.skipped ?? 0), failed: n(runSummary.failed ?? 0) })}</p>
       {/if}
+      {#if (runSummary.singles ?? 0) > 0}<p class="muted small">{runSummary.singles === 1 ? m.cl_run_singles_one() : m.cl_run_singles({ n: n(runSummary.singles ?? 0) })}</p>{/if}
       {#if (runSummary.movedFiles ?? 0) > 0}<p class="muted small">{m.cl_run_moved({ n: n(runSummary.movedFiles ?? 0) })}</p>{/if}
       {#if (runSummary.trashed ?? 0) > 0}<p class="muted small">{m.cl_run_trashed({ n: n(runSummary.trashed ?? 0) })}</p>{/if}
       {#if (runSummary.differentLength ?? 0) > 0}<p class="muted small">{m.cl_run_different({ n: n(runSummary.differentLength ?? 0) })}</p>{/if}
@@ -275,9 +357,9 @@
     </div>
   {/if}
 
-  {#if scan && scan.status !== "failed"}
+  {#if status}
     <div class="cats" role="group" aria-label={m.cl_title()}>
-      {#each cleanupCategories as c (c)}
+      {#each shownCategories as c (c)}
         <button type="button" class="cat" aria-pressed={category === c} onclick={() => pick(c)}>
           <span>{catLabel[c]()}</span>
           <span class="count num" class:zero={badge(c) === 0}>{n(badge(c))}</span>
@@ -288,9 +370,19 @@
     <div class="catbody">
       <p class="muted small">{filter === "duplicate" ? m.cl_dup_hint() : catHint[category]()}</p>
 
+      {#if category === "singles" && singles}
+        <div class="setting">
+          <div class="text">
+            <strong id="cl-singles-auto">{m.cl_singles_auto()}</strong>
+            <span class="muted small">{m.cl_singles_auto_hint()}</span>
+          </div>
+          <Switch checked={singles.auto} labelledby="cl-singles-auto" disabled={savingAuto} onchange={setAuto} />
+        </div>
+      {/if}
+
       <div class="toolbar">
         <div class="seg" role="group" aria-label={catLabel[category]()}>
-          {#each filters.filter((f) => f.id !== "duplicate" || category === "rename") as f (f.id)}
+          {#each filters.filter((f) => (f.id !== "duplicate" || category === "rename") && (f.id !== "removed" || category === "singles") && (scanned || f.id === "removed")) as f (f.id)}
             <button type="button" aria-pressed={filter === f.id} onclick={() => setFilter(f.id)}>
               {f.label()}
               {#if f.id === "duplicate" && duplicatesOf(category) > 0}<span class="num dupn">{n(duplicatesOf(category))}</span>{/if}
@@ -298,7 +390,7 @@
           {/each}
         </div>
         <div class="buttons">
-          {#if filter !== "applied" && filter !== "duplicate"}
+          {#if filter !== "applied" && filter !== "duplicate" && filter !== "removed"}
             {#if selected.size > 0}
               <button type="button" class="btn btn-secondary" disabled={busy || !!running || filter === "ignored"} onclick={() => ask([...selected])}>{m.cl_apply_selected({ n: n(selected.size) })}</button>
               <button type="button" class="btn btn-quiet" disabled={busy || !!running} onclick={() => ignore([...selected], filter !== "ignored")}>
@@ -322,7 +414,15 @@
         </div>
       {/if}
 
-      {#if filter === "duplicate"}
+      {#if filter === "removed"}
+        {#if singles}
+          <SinglesRemoved items={singles.removed} disabled={busy || !!running || !libOk} onrestore={restore} />
+        {/if}
+        {#if singlesFailed}
+          <p class="note bad" role="alert">{m.cc_load_failed()}</p>
+          <div class="row"><button type="button" class="btn btn-secondary" onclick={loadSingles}>{m.retry()}</button></div>
+        {/if}
+      {:else if filter === "duplicate"}
         <DuplicateList items={list.items} disabled={busy || !!running || !libOk} onresolve={resolve} onignore={(id) => ignore([id], true)} />
       {:else}
       {#if list.items.length > 0}
@@ -345,6 +445,26 @@
                 <div class="ba"><span class="tag">{m.cl_before()}</span><span class="mono">{it.detail.from}</span></div>
                 <div class="ba"><span class="tag after">{m.cl_after()}</span><span class="mono">{it.detail.to}</span></div>
                 {#if it.detail.conflict}<p class="warn">{m.cl_conflict()}</p>{/if}
+              {:else if it.category === "singles"}
+                {@const d = it.detail as CleanupSingleDetail}
+                {@const one = commonAlbum(d.songs ?? [])}
+                <span class="name">{d.title}</span>
+                <span class="small">{d.artist}</span>
+                <span class="mono path muted">{it.path}</span>
+                {#if one}
+                  <span class="small">
+                    {m.cl_singles_all_on()}
+                    {@render albumName(one.album, one.albumId)}
+                    · {d.songs.length === 1 ? m.cl_singles_songs_one() : m.cl_singles_songs({ n: n(d.songs.length) })}
+                  </span>
+                {:else}
+                  <ul class="songs small">
+                    {#each d.songs ?? [] as song, i (i)}
+                      <li>{song.title} · {m.cl_singles_on()} {@render albumName(song.album, song.albumId)}</li>
+                    {/each}
+                  </ul>
+                {/if}
+                <span class="muted small num">{fileSize(d.bytes, prefs.locale)}</span>
               {:else if it.category === "fill"}
                 <span class="mono path">{it.path}</span>
                 <ul class="chips">
@@ -398,7 +518,7 @@
       {#if list.failed && list.items.length === 0}
         <p class="note bad" role="alert">{m.cc_load_failed()}</p>
         <div class="row"><button type="button" class="btn btn-secondary" onclick={reload}>{m.retry()}</button></div>
-      {:else if list.items.length === 0 && !list.loading}
+      {:else if list.items.length === 0 && !list.loading && filter !== "removed"}
         <p class="muted empty">{filter === "open" ? m.cl_empty() : m.cl_empty_list()}</p>
       {/if}
       {#if !list.ended}
@@ -706,6 +826,32 @@
     margin: 0;
     padding-left: 18px;
     font-size: 14px;
+  }
+  .setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .setting .text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    max-width: 66ch;
+  }
+  .name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .songs {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+  .album {
+    text-decoration: underline;
   }
   .quote {
     font-size: 13px;

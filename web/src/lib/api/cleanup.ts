@@ -2,9 +2,9 @@
 
 import { request, get, qs } from "./http";
 
-export type CleanupCategory = "rename" | "fill" | "tags" | "containers" | "lyrics" | "cover" | "orphans" | "folders";
+export type CleanupCategory = "rename" | "singles" | "fill" | "tags" | "containers" | "lyrics" | "cover" | "orphans" | "folders";
 
-export const cleanupCategories: CleanupCategory[] = ["rename", "fill", "tags", "containers", "lyrics", "cover", "orphans", "folders"];
+export const cleanupCategories: CleanupCategory[] = ["rename", "singles", "fill", "tags", "containers", "lyrics", "cover", "orphans", "folders"];
 
 export interface CleanupCounts {
   pending: number;
@@ -38,7 +38,7 @@ export interface CleanupRun {
   total: number;
   done: number;
   failed: number;
-  summary: { applied?: number; skipped?: number; failed?: number; movedFiles?: number; lyricsLeft?: number; trashed?: number; differentLength?: number; undo?: { restored: number; failed: number } };
+  summary: { applied?: number; skipped?: number; failed?: number; movedFiles?: number; lyricsLeft?: number; trashed?: number; differentLength?: number; singles?: number; undo?: { restored: number; failed: number } };
   startedAt: string;
   finishedAt?: string;
   undoable: boolean;
@@ -92,6 +92,41 @@ export interface CleanupDuplicate {
   suggest: CleanupKeep;
 }
 
+/** A song of a single and the album it is on as well. */
+export interface CleanupSingleSong {
+  title: string;
+  album: string;
+  albumId: number;
+}
+
+/** The detail of an item of the category "singles". */
+export interface CleanupSingleDetail {
+  albumId: number;
+  title: string;
+  artist: string;
+  bytes: number;
+  songs: CleanupSingleSong[];
+}
+
+/** A single that was removed automatically after an import. */
+export interface CleanupRemovedSingle {
+  id: number;
+  title: string;
+  artist: string;
+  album: string;
+  /** 0 when there is no album page to link to. */
+  albumId: number;
+  tracks: number;
+  removedAt: string;
+}
+
+export interface CleanupSingles {
+  /** Remove singles after every import. */
+  auto: boolean;
+  /** Newest first. */
+  removed: CleanupRemovedSingle[];
+}
+
 /** Items by id, or all between two folders. Different lengths need ids and differentLength. */
 export type CleanupResolution = { keep: CleanupKeep } & ({ ids: number[]; differentLength?: boolean } | { from: string; to: string });
 
@@ -105,6 +140,9 @@ export default {
   cleanupIgnore: (ids: number[], ignore: boolean) => request<void>("POST", "/api/cleanup/ignore", { ids, ignore }),
   cleanupApply: (category: CleanupCategory, ids: number[]) => request<void>("POST", "/api/cleanup/apply", { category, ids }),
   cleanupDuplicates: (r: CleanupResolution) => request<void>("POST", "/api/cleanup/duplicates", r),
+  cleanupSingles: (signal?: AbortSignal) => get<CleanupSingles>("/api/cleanup/singles", signal),
+  cleanupSinglesAuto: (auto: boolean) => request<CleanupSingles>("PUT", "/api/cleanup/singles", { auto }),
+  cleanupRestoreSingle: (id: number) => request<void>("POST", `/api/cleanup/singles/${id}/restore`),
   cleanupUndo: () => request<void>("POST", "/api/cleanup/undo"),
   cleanupEmptyTrash: () => request<void>("POST", "/api/cleanup/trash/empty"),
 };

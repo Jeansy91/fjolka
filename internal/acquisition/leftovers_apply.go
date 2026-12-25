@@ -890,6 +890,7 @@ func (s *Service) finishLeftover(ctx context.Context, it *leftoverRow, out impor
 	}
 	s.log.Info("imported leftover", "album", it.MatchAlbum, "artist", it.MatchArtist, "to", out.albumDir)
 	s.notifyImported()
+	defer s.notifyAlbum(ctx, out.albumDir)
 	files := it.abs()
 	// A source that is still there (lyrics that couldn't be saved) keeps everything.
 	if slices.ContainsFunc(files, func(f string) bool { _, err := os.Lstat(f); return err == nil }) {

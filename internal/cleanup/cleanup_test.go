@@ -38,7 +38,7 @@ type env struct {
 	cfg  Config
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T, mod ...func(*Options)) *env {
 	t.Helper()
 	pool := testdb.New(t)
 	root := t.TempDir()
@@ -49,7 +49,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.cfg = Config{Template: tpl, Policy: importer.DefaultTagPolicy(), Cover: importer.CoverEmbedded}
-	svc, err := New(context.Background(), Options{
+	o := Options{
 		Pool: pool, LibraryDir: root, Log: log, Pause: -1,
 		Config: func(context.Context) (Config, error) { return e.cfg, nil },
 		ArtistName: func(_ context.Context, mbid string, _ bool) (string, bool) {
@@ -65,7 +65,11 @@ func newEnv(t *testing.T) *env {
 			}
 			return e.sc.RunPath(ctx, dir)
 		},
-	})
+	}
+	for _, m := range mod {
+		m(&o)
+	}
+	svc, err := New(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
 	}

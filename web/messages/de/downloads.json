@@ -94,6 +94,7 @@
   "dl_reason_cancelled": "Abgebrochen. Such erneut, wenn du so weit bist.",
   "dl_reason_failed": "Die Downloads sind zu oft fehlgeschlagen. Such erneut, wenn du so weit bist.",
   "dl_reason_misfit": "Hat nicht gepasst, für dieses Album gesperrt",
+  "dl_reason_single": "War nur eine Single, gelöscht und für dieses Album gesperrt",
   "dl_reason_import_discarded": "Verworfen, für dieses Album gesperrt",
   "dl_rej_blocklisted": "Früher fehlgeschlagen, gesperrt",
   "dl_rej_compilation": "Compilation",

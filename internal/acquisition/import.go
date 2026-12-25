@@ -116,6 +116,9 @@ type ImportReport struct {
 	// drama; nil when nothing was matched or it was matched before this was
 	// recorded. Only leftovers use it.
 	Audiobook *bool `json:"audiobook,omitempty"`
+	// lengths are the playing times of all files, 0 when unknown; only
+	// looksLikeSingle needs them, and Rows are capped.
+	lengths []int
 }
 
 // ImportItem is a blocked import for the review list.
@@ -185,6 +188,8 @@ type importJob struct {
 	Complete bool
 	// Upgrade: the album is in the library and the files replace it.
 	Upgrade bool
+	// PrimaryType of the release group: Album, EP, Single ..., "" if unknown.
+	PrimaryType string
 	// Title is the title of the release that was downloaded.
 	Title string
 	// Manual: an admin chose the release, so it isn't judged by its quality.
@@ -243,7 +248,10 @@ func (s *Service) importNext(ctx context.Context) (bool, error) {
 			j.Placed, j.Tracked, j.Written, j.Complete = prev.Placed, prev.Tracked, prev.Written, prev.Complete
 		}
 	}
-	if err := s.pool.QueryRow(ctx, `SELECT title, artist_name, upgrade FROM wanted_albums WHERE release_group_mbid = $1`, j.MBID).Scan(&j.Album, &j.Artist, &j.Upgrade); err != nil {
+	if err := s.pool.QueryRow(ctx, `
+		SELECT w.title, w.artist_name, w.upgrade, coalesce(nullif(w.primary_type, ''), c.primary_type, '')
+		  FROM wanted_albums w LEFT JOIN catalog_release_groups c ON c.mbid = w.release_group_mbid
+		 WHERE w.release_group_mbid = $1`, j.MBID).Scan(&j.Album, &j.Artist, &j.Upgrade, &j.PrimaryType); err != nil {
 		s.releaseImport(ctx, j.ID)
 		return true, err
 	}
@@ -261,6 +269,17 @@ func (s *Service) importNext(ctx context.Context) (bool, error) {
 	case out.blocked != nil:
 		// A release the job chose that doesn't fit makes room for the next one.
 		if !j.Manual && j.Forced == "" && isMisfit(out.blocked) {
+			if looksLikeSingle(j.PrimaryType, out.blocked) {
+				dropped, err := s.dropSingle(fctx, j, out.blocked)
+				if err != nil {
+					s.releaseImport(fctx, j.ID)
+					return true, err
+				}
+				if dropped {
+					s.log.Info("the download is a single, deleted", "album", j.Album, "artist", j.Artist)
+					return true, nil
+				}
+			}
 			aside, err := s.setAside(fctx, j, out.blocked)
 			if err != nil {
 				s.releaseImport(fctx, j.ID)
@@ -350,6 +369,7 @@ func (s *Service) finishImported(ctx context.Context, j importJob, out importOut
 			s.removeFromClient(ctx, j.ClientID, j.ClientRef, downloadclient.RemoveOptions{DeleteFiles: remove, PurgeHistory: purge})
 		}
 	}
+	s.notifyAlbum(ctx, out.albumDir)
 	return nil
 }
 

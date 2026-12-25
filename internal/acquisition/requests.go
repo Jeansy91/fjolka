@@ -315,7 +315,7 @@ func (s *Service) checkDuplicate(ctx context.Context, tx pgx.Tx, kind, mbid stri
 		if hit {
 			return ErrInLibrary
 		}
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wanted_albums WHERE release_group_mbid = $1)`, mbid).Scan(&hit); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wanted_albums WHERE release_group_mbid = $1 AND status <> 'imported')`, mbid).Scan(&hit); err != nil {
 			return err
 		}
 		if hit {
@@ -344,9 +344,19 @@ func (s *Service) checkDuplicate(ctx context.Context, tx pgx.Tx, kind, mbid stri
 // apply carries out an approved request: the album becomes wanted (unless it
 // has reached the library meanwhile), the artist is monitored. An album that
 // is waiting as an older album of a monitored artist becomes this wish, so it
-// isn't searched last and the person hears of its arrival.
+// isn't searched last and the person hears of its arrival. An imported album
+// that has left the library is wanted again.
 func apply(ctx context.Context, tx pgx.Tx, id int64) error {
 	_, err := tx.Exec(ctx, `
+		UPDATE wanted_albums w SET status = 'wanted', source = 'request', requested_by = r.user_id, upgrade = false, status_detail = '',
+		       search_attempts = 0, next_search_at = NULL, last_searched_at = NULL, upgrade_retry_at = NULL, status_changed_at = now()
+		  FROM requests r
+		 WHERE r.id = $1 AND r.kind = 'album' AND w.release_group_mbid = r.release_group_mbid AND w.status = 'imported'
+		   AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.release_group_mbid = r.release_group_mbid)`, id)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
 		INSERT INTO wanted_albums (release_group_mbid, title, artist_mbid, artist_name, primary_type, first_release_date, requested_by)
 		SELECT r.release_group_mbid, r.title, r.artist_mbid, r.artist_name, coalesce(c.primary_type, ''), coalesce(c.first_release_date, ''), r.user_id
 		  FROM requests r LEFT JOIN catalog_release_groups c ON c.mbid = r.release_group_mbid

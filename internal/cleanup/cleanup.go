@@ -21,11 +21,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/importer"
+	"github.com/jeansy91/fjolka/internal/settings"
 )
 
 // Categories of findings.
 const (
 	CatRename     = "rename"     // file or folder name differs from the template
+	CatSingles    = "singles"    // singles whose songs are all on an album
 	CatFill       = "fill"       // tags that are missing but known
 	CatTags       = "tags"       // tags the removal list drops
 	CatContainers = "containers" // ID3v1, APE, stacked or old ID3v2, repeated values
@@ -36,7 +38,7 @@ const (
 )
 
 // Categories lists them in the order the web app shows them.
-var Categories = []string{CatRename, CatFill, CatTags, CatContainers, CatLyrics, CatCover, CatOrphans, CatFolders}
+var Categories = []string{CatRename, CatSingles, CatFill, CatTags, CatContainers, CatLyrics, CatCover, CatOrphans, CatFolders}
 
 func validCategory(c string) bool {
 	for _, k := range Categories {
@@ -100,7 +102,12 @@ type Options struct {
 	Hold func() (release func(), err error)
 	// Images converts covers; nil keeps JPEG and small PNG as they are.
 	Images importer.Encoder
-	Log    *slog.Logger
+	// Settings holds whether singles are removed after imports; nil is off.
+	Settings *settings.Store
+	// SinglesRetry is the wait before an arrived album is looked at again
+	// (default 30 seconds).
+	SinglesRetry time.Duration
+	Log          *slog.Logger
 	// Pause is the pause after each file of the scan, so it stays out of the
 	// way of playback (default 4 ms; negative: none, for tests).
 	Pause time.Duration
@@ -120,9 +127,14 @@ type Service struct {
 	scan       func(ctx context.Context, dir string, reread bool) error
 	hold       func() (func(), error)
 	images     importer.Encoder
+	settings   *settings.Store
 	log        *slog.Logger
 	pause      time.Duration
 	now        func() time.Time
+
+	singlesRetry time.Duration
+	// wake tells RunSingles that an album arrived.
+	wake chan struct{}
 
 	disk fileSystem
 	// lists caches folder listings during a run or an undo (see names).
@@ -161,6 +173,10 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	s := &Service{
 		pool: o.Pool, root: root, cfg: o.Config, artistName: o.ArtistName, origDate: o.OriginalDate, scan: o.Scan, hold: o.Hold, images: o.Images,
 		log: o.Log, pause: pause, now: o.Now, baseCtx: ctx, disk: o.disk,
+		settings: o.Settings, singlesRetry: o.SinglesRetry, wake: make(chan struct{}, 1),
+	}
+	if s.singlesRetry <= 0 {
+		s.singlesRetry = 30 * time.Second
 	}
 	if s.disk == nil {
 		s.disk = osFS{}
@@ -169,10 +185,13 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	if err := s.recoverRenames(ctx); err != nil {
 		return nil, err
 	}
+	if err := s.recoverSingles(ctx); err != nil {
+		return nil, err
+	}
 	if _, err := o.Pool.Exec(ctx, `UPDATE cleanup_scans SET status = 'paused' WHERE status = 'scanning'`); err != nil {
 		return nil, err
 	}
-	if _, err := o.Pool.Exec(ctx, `UPDATE cleanup_runs SET status = 'failed', finished_at = now() WHERE status = 'running'`); err != nil {
+	if _, err := o.Pool.Exec(ctx, `UPDATE cleanup_runs SET status = 'failed', finished_at = now() WHERE status = 'running' AND kind <> 'auto'`); err != nil {
 		return nil, err
 	}
 	return s, nil

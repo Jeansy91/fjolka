@@ -299,6 +299,8 @@ func TestApprovedWishTakesOverOlderAlbum(t *testing.T) {
 		e.exec(t, `INSERT INTO wanted_albums (release_group_mbid, title, status, source, requested_by) VALUES ($1, 'x', $2, $3, $4)`,
 			w.mbid, w.status, w.source, e.admin.ID)
 	}
+	// The imported one has arrived; one that left the library would be wished again.
+	e.libraryAlbum(t, "Radiohead", radiohead, "Kid A", kidA)
 	for _, r := range wishes {
 		if _, err := e.svc.Decide(ctx, e.admin.ID, r.ID, true, ""); err != nil {
 			t.Fatal(err)

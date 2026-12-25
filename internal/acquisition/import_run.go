@@ -143,6 +143,9 @@ func (s *Service) finishMoved(ctx context.Context, j importJob, setup importSetu
 func (s *Service) matchImport(ctx context.Context, j importJob, files []importer.File) (importer.Match, *ImportReport, *importOutcome) {
 	var none importer.Match
 	rep := &ImportReport{Files: len(files)}
+	for _, f := range files {
+		rep.lengths = append(rep.lengths, f.DurationMS)
+	}
 	if !s.online || s.mb == nil {
 		return none, nil, rep.stop(Reason{Code: ReasonOffline})
 	}
