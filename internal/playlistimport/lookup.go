@@ -184,9 +184,32 @@ func (s *Service) mbFailed(ctx context.Context, err error) error {
 	return errMBDown
 }
 
+// The keys of the lookup cache. SearchAgain removes entries by them, so they
+// are built here only.
+func isrcKey(isrc string) string { return "isrc:" + isrc }
+
+func nameKey(artist, title string) string {
+	return "rec:" + textnorm.ArtistKey(artist) + "|" + textnorm.SongKey(searchTitle(title))
+}
+
+// searchTitle is the title MusicBrainz is asked for.
+func searchTitle(title string) string { return cmp.Or(textnorm.CleanTitle(title), title) }
+
+// lookupKeys are the cache entries resolveTrack may use for a song.
+func lookupKeys(t SourceTrack) []string {
+	var keys []string
+	if t.ISRC != "" {
+		keys = append(keys, isrcKey(t.ISRC))
+	}
+	if p := keysOf(t).primary; p != "" {
+		keys = append(keys, nameKey(firstPart(p), t.Title), nameKey(p, t.Title))
+	}
+	return keys
+}
+
 // byISRC returns the recordings with an ISRC, from the cache or MusicBrainz.
 func (s *Service) byISRC(ctx context.Context, isrc string) ([]recInfo, error) {
-	key := "isrc:" + isrc
+	key := isrcKey(isrc)
 	if l, ok, err := s.cacheGet(ctx, key); err != nil || ok {
 		return l, err
 	}
@@ -203,8 +226,8 @@ func (s *Service) byISRC(ctx context.Context, isrc string) ([]recInfo, error) {
 
 // byName returns the recordings MusicBrainz finds for an artist and a title.
 func (s *Service) byName(ctx context.Context, artist, title string) ([]recInfo, error) {
-	title = cmp.Or(textnorm.CleanTitle(title), title)
-	key := "rec:" + textnorm.ArtistKey(artist) + "|" + textnorm.SongKey(title)
+	key := nameKey(artist, title)
+	title = searchTitle(title)
 	if l, ok, err := s.cacheGet(ctx, key); err != nil || ok {
 		return l, err
 	}

@@ -8,12 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Upgrade notes
 
-- Database migrations 0041 to 0046 run automatically on start. Use "Search again" in the download folder once afterwards.
+- Database migrations 0041 to 0047 run automatically on start. Use "Search again" in the download folder once afterwards.
 - **Waiting imports with missing songs are checked again after the update, and clearly incomplete ones are deleted with their files** (migration 0045). The new setting is on by default and this first check can't be switched off beforehand. To keep such a download, import it with a release of your choice under "Review imports" before you update.
 - Migration 0044 moves open "duplicate tags" findings of the library cleanup that are only an ID3v2.3 tag or an ID3v1 block to "Ignored", where they can be put back.
 
 ### Added
 
+- **Search again for all missing songs of a taken-over playlist.** Songs that were not found are looked up again, and for people without request limits missing and failed albums are searched again. It is in the menu of the playlist. New endpoint `POST /api/playlist-import/{id}/search`. Database migration 0047.
 - **Admins can delete albums.** The files go to the trash of the library, and until it is emptied the album can be restored with its likes, playlist entries, plays and ratings. A deleted album is not downloaded again automatically; requesting it brings it back. New endpoints `DELETE /api/albums/{id}`, `GET /api/albums/{id}/deletion` and `/api/cleanup/albums`. See [docs/library-cleanup.md](docs/library-cleanup.md#deleting-an-album). Database migration 0046.
 - **Incomplete downloads are deleted and searched again.** When a release the search chose is clearly missing songs of the album, Fjolka deletes it with its files, blocks it for this album and tries the next one instead of putting it before you. If only incomplete ones turn up, it looks again once a day. Releases picked by hand still wait for you. The setting "Delete incomplete downloads automatically" under Administration, Downloads, Import is on by default. See [docs/acquisition.md](docs/acquisition.md#releases-that-dont-fit).
 - **Singles are removed once their songs are on an album.** After an import, a single whose songs are all on an album of the same artist goes to the trash, and its likes, plays, playlist entries and ratings move to the album's tracks. Each one can be restored until the trash is emptied. The library cleanup has a new category "Singles" for those already in the library. The automatic removal is on by default and can be switched off under Administration, Clean up library. New endpoints under `/api/cleanup/singles`. Database migration 0043.
@@ -24,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **The switches of a taken-over playlist are on its page.** "Sync with the original daily" and "Load missing albums automatically" moved from the menu to the header, next to discoveries and sharing.
 - **Features that aren't set up are hidden.** Without Prowlarr and a download client, the web app no longer shows the Requests tab, the release radar, the weekly list, search hits from outside the library, missing albums on artist pages, wish buttons in imported playlists or the request settings. Nothing is deleted, and everything is back once downloads are set up. See [docs/acquisition.md](docs/acquisition.md).
 - **Offline downloads in the Android app are faster.** Six songs load at a time instead of two, and playback goes first on the server. The app asks for them from `GET /api/tracks/{id}/stream` with `X-Fjolka-Priority: background` and waits as long as a 503 with `Retry-After` says when the server is busy.
 - **A new icon.** A play button shaped as a mountain, with the midnight sun rising behind it, replaces the tree of bars in the web app, in the Android app, in Android Auto and in the notification.
@@ -38,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **The switch for loading missing albums of a taken-over playlist no longer disappears** once it is turned off.
 - **A stopped library cleanup run can be continued and undone.** Songs it did not reach stay open instead of being marked "stopped", and a run that was interrupted can be undone like a finished one. Temporary files it left next to songs are removed at the next start.
 - **Library cleanup renames files whose name differs only in upper and lower case.** On a music folder that ignores case (a Windows drive), every such rename was refused with "already exists", as the target is the file itself. Files and folders now get the new spelling, lyrics files (`.lrc`, `.txt`) come along, and names that block each other (02 wants the name of 01, two files swap names) are renamed in the order that works. A rename that a dying server left half done is finished or taken back on the next start. Database migration 0042.
 - **A library scan no longer loses likes and playlist entries over the case of a path.** When the path in the database and the name on disk differed only in upper and lower case, the scan added the song again and deleted the old entry with its likes, playlist entries and plays. It now takes over the spelling of the disk, and joins songs that are in the database twice already.

@@ -479,23 +479,28 @@ func (s *Service) insertFor(ctx context.Context, importID int64) error {
 }
 
 // fetchMissing loads the albums of missing songs, up to MaxQueuedAlbums
-// outstanding per import, for people who may.
+// outstanding per import, for people who may: for imports with fetch_missing,
+// and once for those somebody asked to search again.
 func (s *Service) fetchMissing(ctx context.Context) error {
 	if s.acq == nil {
 		return nil
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT i.id, i.user_id FROM playlist_imports i
-		 WHERE i.fetch_missing AND EXISTS (SELECT 1 FROM playlist_import_tracks r WHERE r.import_id = i.id AND r.status = 'missing' AND r.release_group_mbid IS NOT NULL)
+		SELECT i.id, i.user_id, i.search_requested FROM playlist_imports i
+		 WHERE i.search_requested
+		    OR i.fetch_missing AND EXISTS (SELECT 1 FROM playlist_import_tracks r WHERE r.import_id = i.id AND r.status = 'missing' AND r.release_group_mbid IS NOT NULL)
 		 ORDER BY i.id`)
 	if err != nil {
 		return err
 	}
-	type imp struct{ id, user int64 }
+	type imp struct {
+		id, user  int64
+		requested bool
+	}
 	var list []imp
 	for rows.Next() {
 		var i imp
-		if err := rows.Scan(&i.id, &i.user); err != nil {
+		if err := rows.Scan(&i.id, &i.user, &i.requested); err != nil {
 			rows.Close()
 			return err
 		}
@@ -506,33 +511,45 @@ func (s *Service) fetchMissing(ctx context.Context) error {
 		return err
 	}
 	for _, i := range list {
-		if err := s.fetchFor(ctx, i.id, i.user); err != nil {
+		may, more, err := s.fetchFor(ctx, i.id, i.user)
+		if err != nil {
+			return err
+		}
+		if !i.requested || more {
+			continue
+		}
+		// The request is done when every song was looked up and its album offered.
+		if _, err := s.pool.Exec(ctx, `
+			UPDATE playlist_imports SET search_requested = false
+			 WHERE id = $1 AND ($2 OR NOT EXISTS (SELECT 1 FROM playlist_import_tracks r WHERE r.import_id = $1 AND r.status IN ('unresolved', 'pending')))`,
+			i.id, !may); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Service) fetchFor(ctx context.Context, importID, userID int64) error {
-	ok, err := s.acq.CanFetch(ctx, userID)
-	if err != nil || !ok {
-		return err
+// fetchFor loads missing albums of one import. may says whether the person may
+// load albums, more that some are waiting for room.
+func (s *Service) fetchFor(ctx context.Context, importID, userID int64) (may, more bool, err error) {
+	may, err = s.acq.CanFetch(ctx, userID)
+	if err != nil || !may {
+		return may, false, err
 	}
 	var out int
 	if err := s.pool.QueryRow(ctx, `SELECT count(DISTINCT release_group_mbid)::int FROM playlist_import_tracks WHERE import_id = $1 AND status = 'queued'`, importID).Scan(&out); err != nil {
-		return err
+		return may, false, err
 	}
-	room := MaxQueuedAlbums - out
-	if room <= 0 {
-		return nil
-	}
+	room := max(MaxQueuedAlbums-out, 0)
+	// Albums an admin deleted are never loaded; they must not take the room of others.
 	rows, err := s.pool.Query(ctx, `
 		SELECT release_group_mbid::text, max(rg_title), max(rg_artist), (array_agg(rg_artist_mbid))[1]::text, max(rg_type), max(rg_date)
-		  FROM playlist_import_tracks
+		  FROM playlist_import_tracks r
 		 WHERE import_id = $1 AND status = 'missing' AND release_group_mbid IS NOT NULL
-		 GROUP BY release_group_mbid ORDER BY min(position) LIMIT $2`, importID, room)
+		   AND NOT EXISTS (SELECT 1 FROM deleted_albums d WHERE d.release_group_mbid = r.release_group_mbid)
+		 GROUP BY release_group_mbid ORDER BY min(position) LIMIT $2`, importID, room+1)
 	if err != nil {
-		return err
+		return may, false, err
 	}
 	var albums []acquisition.Album
 	for rows.Next() {
@@ -540,29 +557,35 @@ func (s *Service) fetchFor(ctx context.Context, importID, userID int64) error {
 		var artistMBID *string
 		if err := rows.Scan(&a.MBID, &a.Title, &a.Artist, &artistMBID, &a.PrimaryType, &a.FirstReleaseDate); err != nil {
 			rows.Close()
-			return err
+			return may, false, err
 		}
 		a.ArtistMBID = artistMBID
 		albums = append(albums, a)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return may, false, err
+	}
+	over := len(albums) > room
+	if over {
+		albums = albums[:room]
 	}
 	if len(albums) == 0 {
-		return nil
+		return may, over, nil
 	}
 	wanted, err := s.acq.QueueAlbums(ctx, userID, albums)
 	if err != nil {
-		return err
+		return may, false, err
 	}
+	// Albums that can't be wanted stay in front: without progress nothing more
+	// would ever be offered.
 	if len(wanted) == 0 {
-		return nil
+		return may, false, nil
 	}
 	_, err = s.pool.Exec(ctx, `
 		UPDATE playlist_import_tracks SET status = 'queued'
 		 WHERE import_id = $1 AND status = 'missing' AND release_group_mbid = ANY($2::uuid[])`, importID, wanted)
-	return err
+	return may, over, err
 }
 
 // ---- reading the source again ----
