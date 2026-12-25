@@ -20,6 +20,8 @@ class FileFetch(
 ) {
     class Stopped : IOException("stopped")
     class NoSpace : IOException("no space")
+    /** The server asks to come back in `seconds`. */
+    class Busy(val seconds: Int) : IOException("busy")
 
     /**
      * `headers` may ask for the rest of `part` with a range. `accepted` is told
@@ -53,6 +55,8 @@ class FileFetch(
                 discard()
                 throw IOException("range refused")
             } else if (status != 200) {
+                val after = connection.getHeaderField("Retry-After")
+                if (status == 503 && after != null) throw Busy(after.trim().toIntOrNull()?.coerceIn(1, 30) ?: 2)
                 throw ApiException(status)
             }
             val type = connection.contentType.orEmpty()

@@ -134,6 +134,7 @@ A download is a collection: an album, a playlist, the liked songs, a mix or a th
 - The download quality is a setting of its own (default `max`, Opus at 320 kbit/s; without ffmpeg on the server, or with `original`, the original file). It counts for new downloads. A downloaded song always plays from the phone, also online.
 - They run as Android jobs, so they go on without the app on the screen: by default only on networks without a data limit. An interrupted original goes on where it stopped, a transcode starts over. A file counts only when it is complete.
 - Collections are compared with the server when the app opens, after the page changed one, and once a day. New songs are loaded, songs that left are deleted. A collection that is gone on the server (404) stays on the phone until it is removed there, and is marked.
+- Six songs load at a time; the server keeps one ffmpeg slot free for playback.
 - Below 500 MB of free space downloads pause.
 
 ### The cache

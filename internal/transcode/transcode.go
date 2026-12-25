@@ -84,7 +84,11 @@ type Service struct {
 	cacheDir  string
 	cacheSize int64
 	slots     chan struct{}
-	log       *slog.Logger
+	// background caps the slots that background requests may hold, so that
+	// one stays free for playback. With a single worker none can be kept.
+	background     chan struct{}
+	backgroundWait time.Duration // for both slots together
+	log            *slog.Logger
 
 	mu       sync.Mutex
 	evicting bool
@@ -97,10 +101,19 @@ var ErrUnavailable = errors.New("transcoding unavailable: ffmpeg not found")
 // been written to the client yet.
 var ErrNoOutput = errors.New("transcoding produced no output")
 
+// ErrBusy means a background request found no free slot in time; nothing has
+// been written to the client.
+var ErrBusy = errors.New("transcoding busy")
+
 // New checks for ffmpeg and prepares the cache directory. A Service without
 // ffmpeg is still returned; Available reports false and Serve fails.
 func New(o Options) *Service {
-	s := &Service{cacheDir: o.CacheDir, cacheSize: o.CacheSize, log: o.Log, slots: make(chan struct{}, max(o.Workers, 1))}
+	s := &Service{
+		cacheDir: o.CacheDir, cacheSize: o.CacheSize, log: o.Log,
+		slots:          make(chan struct{}, max(o.Workers, 1)),
+		background:     make(chan struct{}, max(o.Workers-1, 1)),
+		backgroundWait: 10 * time.Second,
+	}
 	if path, err := exec.LookPath(o.FFmpeg); err == nil {
 		s.ffmpeg = path
 	} else {
@@ -130,6 +143,9 @@ type Request struct {
 	Format  Format
 	Bitrate int     // kbit/s, already normalized
 	Start   float64 // seconds to skip; transcodes that start later aren't cached
+	// Background marks work nobody is waiting to hear, such as a download. It
+	// yields to playback and may fail with ErrBusy.
+	Background bool
 }
 
 func (s *Service) cachePath(q Request) string {
@@ -162,13 +178,46 @@ func (s *Service) Serve(w http.ResponseWriter, r *http.Request, q Request) error
 		}
 	}
 
+	release, err := s.acquire(r.Context(), q.Background)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return s.run(r.Context(), w, q, cached)
+}
+
+// acquire waits for a slot to run ffmpeg in and returns the function that
+// frees it. Background work needs a background slot first, and gives up with
+// ErrBusy after backgroundWait.
+func (s *Service) acquire(ctx context.Context, background bool) (func(), error) {
+	var timeout <-chan time.Time // nil: playback waits as long as it takes
+	if background {
+		timer := time.NewTimer(s.backgroundWait)
+		defer timer.Stop()
+		timeout = timer.C
+		select {
+		case s.background <- struct{}{}:
+		case <-timeout:
+			return nil, ErrBusy
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	releaseBackground := func() {
+		if background {
+			<-s.background
+		}
+	}
 	select {
 	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
-	case <-r.Context().Done():
-		return r.Context().Err()
+		return func() { <-s.slots; releaseBackground() }, nil
+	case <-timeout:
+		releaseBackground()
+		return nil, ErrBusy
+	case <-ctx.Done():
+		releaseBackground()
+		return nil, ctx.Err()
 	}
-	return s.run(r.Context(), w, q, cached)
 }
 
 func (s *Service) run(ctx context.Context, w http.ResponseWriter, q Request, cached string) error {
