@@ -7,10 +7,10 @@
   import { leftoverFailure, leftoverName, leftoverPath, leftoverReason } from "../../lib/leftovers";
   import { focusOnShow } from "../../lib/focus";
   import { toast } from "../../lib/toast.svelte";
-  import Icon from "../ui/Icon.svelte";
   import ImportCompare from "../requests/ImportCompare.svelte";
   import Modal from "../ui/Modal.svelte";
   import MusicBrainzLink from "../library/MusicBrainzLink.svelte";
+  import ReleasePicker from "../requests/ReleasePicker.svelte";
 
   let {
     item,
@@ -149,16 +149,7 @@
             <span class="label" id="lo-cands">{m.imp_candidates()}</span>
             <MusicBrainzLink kind="release" mbid={cur.mbid} name={[cur.title, facts(cur)].filter(Boolean).join(" · ")} />
           </div>
-          <div class="cands" role="group" aria-labelledby="lo-cands">
-            {#each candidates as c (c.mbid)}
-              <button type="button" class="cand" aria-pressed={cur.mbid === c.mbid} onclick={() => (picked = c.mbid)}>
-                <span class="cand-main">{c.title}</span>
-                <span class="cand-sub">{[c.artist, facts(c)].filter(Boolean).join(" · ")}</span>
-                <span class="cand-sub">{[m.imp_candidate_tracks({ n: String(c.tracks) }), c.discs > 1 ? m.imp_candidate_discs({ n: String(c.discs) }) : "", m.imp_candidate_match({ percent: String(Math.round(c.confidence * 100)) })].filter(Boolean).join(" · ")}</span>
-                {#if c.best}<span class="best"><Icon name="check" size={14} />{m.imp_candidate_best()}</span>{/if}
-              </button>
-            {/each}
-          </div>
+          <ReleasePicker {candidates} current={cur.mbid} labelledby="lo-cands" showArtist onpick={(mbid) => (picked = mbid)} />
           <ImportCompare rows={cur.rows} discs={cur.discs} flat />
         {:else}
           <p class="muted">{m.imp_no_candidates()}</p>
@@ -277,6 +268,10 @@
     flex-direction: column;
     gap: 8px;
   }
+  /* The list of releases and the track table read as two things. */
+  .compare > :global(.releases) {
+    margin-bottom: 8px;
+  }
   .compare:focus {
     outline: none;
   }
@@ -286,44 +281,6 @@
     justify-content: space-between;
     gap: 4px 12px;
     font-size: 13px;
-  }
-  .cands {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .cand {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-    padding: 10px 16px;
-    border-radius: 18px;
-    border: 0;
-    background: var(--fj-bg);
-    text-align: left;
-    max-width: 100%;
-  }
-  .cand[aria-pressed="true"] {
-    background: var(--fj-tint);
-  }
-  .cand-main {
-    font-weight: 600;
-    font-size: 15px;
-  }
-  .cand-sub {
-    font-size: 13px;
-    color: var(--fj-muted);
-  }
-  .cand[aria-pressed="true"] .cand-sub {
-    color: var(--fj-text);
-  }
-  .best {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 12px;
-    font-weight: 700;
   }
   .files {
     list-style: none;

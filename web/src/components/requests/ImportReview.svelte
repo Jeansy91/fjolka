@@ -8,9 +8,9 @@
   import { toast } from "../../lib/toast.svelte";
   import { requests } from "../../lib/requests.svelte";
   import Cover from "../library/Cover.svelte";
-  import Icon from "../ui/Icon.svelte";
   import ImportCompare from "./ImportCompare.svelte";
   import MusicBrainzLink from "../library/MusicBrainzLink.svelte";
+  import ReleasePicker from "./ReleasePicker.svelte";
   import ReleaseSearchDialog from "./ReleaseSearchDialog.svelte";
   import StatusChip from "../ui/StatusChip.svelte";
 
@@ -48,7 +48,6 @@
   }
 
   const label = (c: ImportCandidate) => [c.date?.slice(0, 4), c.country, c.format, c.disambiguation].filter(Boolean).join(" · ");
-  const percent = (f: number) => String(Math.round(f * 100));
 </script>
 
 <section aria-labelledby="req-import">
@@ -85,15 +84,7 @@
               <span class="label" id={`cands-${it.id}`}>{m.imp_candidates()}</span>
               {#if cur}<MusicBrainzLink kind="release" mbid={cur.mbid} name={[cur.title, label(cur)].filter(Boolean).join(" · ")} />{/if}
             </div>
-            <div class="chips" role="group" aria-labelledby={`cands-${it.id}`}>
-              {#each candidates(it) as c (c.mbid)}
-                <button type="button" class="cand" aria-pressed={cur?.mbid === c.mbid} aria-label={`${m.imp_candidate_pick()}: ${c.title} ${label(c)}`} onclick={() => (picked[it.id] = c.mbid)}>
-                  <span class="cand-main">{label(c) || c.title}</span>
-                  <span class="cand-sub">{[m.imp_candidate_tracks({ n: String(c.tracks) }), c.discs > 1 ? m.imp_candidate_discs({ n: String(c.discs) }) : "", m.imp_candidate_match({ percent: percent(c.confidence) })].filter(Boolean).join(" · ")}</span>
-                  {#if c.best}<span class="best"><Icon name="check" size={14} />{m.imp_candidate_best()}</span>{/if}
-                </button>
-              {/each}
-            </div>
+            <ReleasePicker candidates={candidates(it)} current={cur?.mbid ?? ""} labelledby={`cands-${it.id}`} onpick={(mbid) => (picked[it.id] = mbid)} />
           </div>
           {#if cur}
             <ImportCompare rows={cur.rows} discs={cur.discs} />
@@ -228,44 +219,6 @@
     gap: 4px 12px;
     font-size: 13px;
   }
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .cand {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-    min-height: 56px;
-    padding: 8px 16px;
-    border-radius: 18px;
-    border: 0;
-    background: var(--fj-bg);
-    box-shadow: 0 0 0 1px var(--fj-line);
-    text-align: left;
-    max-width: 100%;
-  }
-  .cand[aria-pressed="true"] {
-    box-shadow: 0 0 0 2px var(--fj-text);
-  }
-  .cand-main {
-    font-weight: 600;
-    font-size: 15px;
-  }
-  .cand-sub {
-    font-size: 13px;
-    color: var(--fj-muted);
-  }
-  .best {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--fj-text);
-  }
   .actions {
     display: flex;
     flex-wrap: wrap;
@@ -293,9 +246,6 @@
   @media (max-width: 720px) {
     .item {
       padding: 18px 16px;
-    }
-    .cand {
-      width: 100%;
     }
     .actions .btn {
       flex: 1 1 auto;
