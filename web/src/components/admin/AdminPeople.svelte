@@ -3,6 +3,7 @@
   import { api, accountError, type RequestOverride, type RequestSettings, type Role, type User } from "../../lib/api";
   import { m } from "../../lib/paraglide/messages.js";
   import { prefs } from "../../lib/prefs.svelte";
+  import { requests } from "../../lib/requests.svelte";
   import { session } from "../../lib/session.svelte";
   import Icon from "../ui/Icon.svelte";
   import Select from "../ui/Select.svelte";
@@ -198,7 +199,7 @@
               </div>
             {/if}
           </div>
-          {#if defaults}
+          {#if defaults && requests.usable}
             <div class="rules">
               {#if u.role === "admin"}
                 <p class="muted small">{m.user_req_admin()}</p>

@@ -47,6 +47,8 @@ On a theme page you can **Play**, **Shuffle** or **Mix anew**. The menu also has
 - **Release radar**: new albums and EPs from artists you listen to, that are in the library or that are monitored.
 - **New for you**: every week albums by artists that are not in your library but fit your taste. Each card says **Because you listen to** an artist. Request what you want.
 
+Both rows, the tile **Not in your library** and the automatic loading below only appear if your admin has set up [downloads](../admin/downloads.md).
+
 Below these are **Tonight's crate** (a random selection of albums), **Recently played** and **Recently added**.
 
 ## Likes and dislikes
@@ -60,4 +62,4 @@ To allow songs again, open **Settings › Playback** and choose **Show the list*
 
 ## Load new music automatically
 
-Under **Settings › Playback** there is **Load new music for my mixes automatically**. When it is on, up to 3 albums a week from your weekly tips are downloaded and mixed into your mixes and radios. You can only switch it on if you have no request limits and your admin has set up [downloads](../admin/downloads.md).
+Under **Settings › Playback** there is **Load new music for my mixes automatically**. When it is on, up to 3 albums a week from your weekly tips are downloaded and mixed into your mixes and radios. You can only switch it on if you have no request limits.

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { m } from "../lib/paraglide/messages.js";
+  import { api } from "../lib/api";
+  import { requests } from "../lib/requests.svelte";
   import type { AdminSection } from "../lib/router.svelte";
   import type { IconName } from "../components/ui/Icon.svelte";
   import SectionShell from "../components/ui/SectionShell.svelte";
@@ -15,7 +17,22 @@
 
   let { section }: { section: AdminSection } = $props();
 
-  const sections = $derived<{ id: AdminSection; label: string; icon: IconName }[]>([
+  // Leftovers need a downloads folder, not Prowlarr. Without downloads set up the
+  // entry waits until the folder is known, so it doesn't vanish under the cursor.
+  let hasFolder = $state<boolean | null>(null);
+  let asked = false;
+  $effect(() => {
+    if (requests.configured !== false || asked) return;
+    asked = true;
+    api
+      .leftovers()
+      .then((s) => (hasFolder = s.state !== "no_downloads_dir" && s.state !== "downloads_not_found"))
+      .catch(() => (hasFolder = true));
+  });
+  /** Whether a section has something to offer; the open one is listed anyway. */
+  const offered = (id: AdminSection) => (id === "requests" ? requests.usable : id === "leftovers" ? requests.usable || hasFolder === true : true);
+
+  const all = $derived<{ id: AdminSection; label: string; icon: IconName }[]>([
     { id: "library", label: m.library_section(), icon: "disc" },
     { id: "covers", label: m.covercheck_section(), icon: "imagecheck" },
     { id: "imports", label: m.ih_section(), icon: "history" },
@@ -26,6 +43,7 @@
     { id: "chromecast", label: m.cast_section(), icon: "cast" },
     { id: "people", label: m.users_section(), icon: "people" },
   ]);
+  const sections = $derived(all.filter((s) => s.id === section || offered(s.id)));
 </script>
 
 <SectionShell title={m.admin_title()} base="/admin" {sections} active={section}>

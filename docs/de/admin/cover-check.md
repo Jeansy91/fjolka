@@ -56,7 +56,7 @@ Fjolka sucht zuerst ein Cover ohne Logo. Retuschieren ist der Ausweg: Ein eigene
 3. Beim ersten Start wird ein Modell von etwa 200 MB geladen. Der Dienst braucht rund 1 GB Arbeitsspeicher.
 4. Warte unter **Verwaltung › Bibliothek** auf der Karte **Parental-Advisory-Logos** auf **Retusche-Dienst: bereit**.
 
-> **Note:** Der Dienst hat keine Anmeldung. Veröffentliche seinen Port nicht.
+> **Hinweis:** Der Dienst hat keine Anmeldung. Veröffentliche seinen Port nicht.
 
 ### Benutzen
 

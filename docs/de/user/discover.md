@@ -47,6 +47,8 @@ Auf der Themenseite kannst du **Abspielen**, **Zufall** nutzen oder **Neu mische
 - **Release-Radar**: neue Alben und EPs von Künstlern, die du hörst, die in der Bibliothek sind oder beobachtet werden.
 - **Neu für dich**: jede Woche Alben von Künstlern, die nicht in deiner Bibliothek sind, aber zu deinem Geschmack passen. Auf jeder Karte steht **Weil du** einen Künstler **hörst**. Frag an, was du willst.
 
+Beide Reihen, die Kachel **Nicht in deiner Bibliothek** und das automatische Laden weiter unten gibt es nur, wenn dein Admin [Downloads](../admin/downloads.md) eingerichtet hat.
+
 Darunter folgen **Die Kiste für heute** (zufällige Alben), **Zuletzt gehört** und **Neu hinzugefügt**.
 
 ## Gefällt mir und Gefällt mir nicht
@@ -60,4 +62,4 @@ Willst du Songs wieder zulassen, öffne **Einstellungen › Wiedergabe** und wä
 
 ## Neue Musik automatisch laden
 
-Unter **Einstellungen › Wiedergabe** gibt es **Neue Musik für Mixe automatisch laden**. Ist das an, werden bis zu 3 Alben pro Woche aus deinen Wochentipps geladen und in deine Mixe und Radios eingebaut. Das lässt sich nur einschalten, wenn du keine Wunsch-Limits hast und dein Admin [Downloads](../admin/downloads.md) eingerichtet hat.
+Unter **Einstellungen › Wiedergabe** gibt es **Neue Musik für Mixe automatisch laden**. Ist das an, werden bis zu 3 Alben pro Woche aus deinen Wochentipps geladen und in deine Mixe und Radios eingebaut. Das lässt sich nur einschalten, wenn du keine Wunsch-Limits hast.

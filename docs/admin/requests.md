@@ -1,6 +1,6 @@
 # Requests and new releases
 
-This page is for deciding who may get new music: approvals, limits, monitored artists and automatic downloads. What people do is described in [Requesting music](../user/requests.md). Searching and downloading must be set up, see [Downloads](downloads.md). Without it, wishes only wait.
+This page is for deciding who may get new music: approvals, limits, monitored artists and automatic downloads. What people do is described in [Requesting music](../user/requests.md). Searching and downloading must be set up, see [Downloads](downloads.md). Until Prowlarr and a download client are set up, Fjolka hides the **Requests** tab, this section and everything else that is only there to get new music.
 
 ![Administration, requests](../screenshots/admin-requests.png)
 

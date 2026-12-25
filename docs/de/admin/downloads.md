@@ -107,7 +107,7 @@ Prüfe unter **Import**, dass die Bibliothek als beschreibbar und der Download-O
 | **Verschieben** | Dateien werden kopiert und dann aus dem Download-Ordner entfernt. Ein Torrent verliert seine Dateien. | Usenet |
 | **Hardlink** | Kein zusätzlicher Platz. Klappt nur, wenn die Tags schon stimmen und beide Ordner auf demselben Mount liegen. Sonst kopiert Fjolka. | |
 
-> **Note:** Zwei getrennte Docker-Volumes wie im Beispiel oben sind zwei Mounts, dort gibt es keine Hardlinks. Für Hardlinks bindest du einen gemeinsamen Oberordner ein, zum Beispiel `/srv/data:/data`, und setzt `FJOLKA_MUSIC_DIR=/data/music` und `FJOLKA_DOWNLOADS_DIR=/data/downloads`. Entscheide das vor dem ersten Scan: Mit einem neuen Bibliothekspfad hält Fjolka alle Songs für neu.
+> **Hinweis:** Zwei getrennte Docker-Volumes wie im Beispiel oben sind zwei Mounts, dort gibt es keine Hardlinks. Für Hardlinks bindest du einen gemeinsamen Oberordner ein, zum Beispiel `/srv/data:/data`, und setzt `FJOLKA_MUSIC_DIR=/data/music` und `FJOLKA_DOWNLOADS_DIR=/data/downloads`. Entscheide das vor dem ersten Scan: Mit einem neuen Bibliothekspfad hält Fjolka alle Songs für neu.
 
 Weitere Einstellungen auf derselben Karte:
 
@@ -116,6 +116,7 @@ Weitere Einstellungen auf derselben Karte:
 - **Diese Tags entfernen:** Download-Reste, die beim Import verschwinden.
 - **Nach dem Import aus dem Client entfernen** (standardmäßig aus): für Usenet-Downloads und verschobene Torrents, samt Dateien. Kopierte Torrents bleiben immer.
 - **Nach dem Import aus dem SABnzbd-Verlauf löschen** (standardmäßig aus): löscht den Verlaufseintrag endgültig. Braucht den API-Schlüssel.
+- **Unvollständige Downloads automatisch löschen** (standardmäßig an): siehe [Was auf deine Prüfung wartet](#was-auf-deine-prüfung-wartet).
 
 ## 7. Das erste Album holen
 
@@ -129,7 +130,9 @@ Weitere Einstellungen auf derselben Karte:
 
 Ein Import läuft nur dann von selbst, wenn jeder Titel eine Datei hat, jede Datei einen Titel, die Zahl der CDs passt und die Übereinstimmung mindestens 80 % ist. Auch ein Album, das schon in der Bibliothek ist, eine schon vorhandene oder eine unlesbare Datei hält ihn an. Fjolka überschreibt nie eine Datei.
 
-Hat Fjolka das Release selbst gewählt und es passt nicht, probiert es zuerst das nächste, bis zu fünf. Sonst erscheint der Download im Tab **Downloads** unter **Import prüfen**, mit Gründen und einem Vergleich Titel für Titel:
+Hat Fjolka das Release selbst gewählt und es fehlen eindeutig Songs des Albums, löscht es den Download mit seinen Dateien, sperrt das Release für dieses Album und probiert das nächste. Gibt es nur unvollständige, steht beim Album **Nur unvollständige gefunden** und Fjolka sucht einmal am Tag erneut. Willst du selbst entscheiden, schalte unter **Import** die Option **Unvollständige Downloads automatisch löschen** aus.
+
+Passt ein von Fjolka gewähltes Release aus einem anderen Grund nicht, wird es zurückgelegt und das nächste probiert, bis zu fünf. Von dir gewählte Releases warten immer auf dich. Alles, was dich braucht, erscheint im Tab **Downloads** unter **Import prüfen**, mit Gründen und einem Vergleich Titel für Titel:
 
 - **Mit diesem Release importieren:** übernimmt, was passt.
 - **Anderes Release suchen:** mit einer anderen MusicBrainz-Veröffentlichung vergleichen.

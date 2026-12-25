@@ -208,6 +208,7 @@ export type WantedDetail =
   | ""
   | "no_results"
   | "only_rejected"
+  | "only_incomplete"
   | "search_error"
   | "send_failed"
   | "not_configured"

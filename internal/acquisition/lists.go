@@ -126,8 +126,9 @@ type Wanted struct {
 	// Status is wanted, searching, downloading, imported or failed.
 	Status string `json:"status"`
 	// Detail says why an album waits or failed: no_results, only_rejected,
-	// search_error, send_failed, not_configured, download_failed, cancelled,
-	// trying_next (a release didn't fit, the next one is searched).
+	// only_incomplete (releases with songs missing were deleted, nothing else
+	// turned up), search_error, send_failed, not_configured, download_failed,
+	// cancelled, trying_next (a release didn't fit, the next one is searched).
 	Detail string `json:"detail"`
 	// Attempts is the number of fruitless searches; NextSearchAt when the next is due.
 	Attempts     int        `json:"attempts"`

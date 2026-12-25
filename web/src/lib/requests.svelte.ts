@@ -4,7 +4,30 @@ import { api, ApiError, type AcqRequest, type RequestsInfo } from "./api";
 import { prefs } from "./prefs.svelte";
 import { toast } from "./toast.svelte";
 
+const CONFIGURED_KEY = "fjolka.downloadsConfigured";
+
+function storedConfigured(): boolean | null {
+  try {
+    const v = localStorage.getItem(CONFIGURED_KEY);
+    return v === "true" ? true : v === "false" ? false : null;
+  } catch {
+    return null;
+  }
+}
+
 class Requests {
+  /**
+   * Whether the server has Prowlarr and a download client; null if never learned.
+   * Stored, so the navigation doesn't flicker on start. It is the same for
+   * everybody on the server, so it isn't kept per person.
+   */
+  configured = $state<boolean | null>(storedConfigured());
+
+  /** Music outside the library can be had: what shows the parts of the app made for that. */
+  get usable(): boolean {
+    return this.configured === true;
+  }
+
   /** Rules and quota of the signed-in person; null until loaded. */
   info = $state<RequestsInfo | null>(null);
 
@@ -13,6 +36,13 @@ class Requests {
       this.info = await api.requestsInfo();
     } catch {
       /* the page works without; request buttons then fail with a message */
+      return;
+    }
+    this.configured = this.info.downloadsConfigured;
+    try {
+      localStorage.setItem(CONFIGURED_KEY, String(this.configured));
+    } catch {
+      /* private mode */
     }
   }
 

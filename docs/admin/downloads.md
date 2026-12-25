@@ -116,6 +116,7 @@ Other settings on the same card:
 - **Remove these tags:** download leftovers that are removed on import.
 - **Remove from the client after the import** (off by default): for Usenet downloads and moved torrents, with their files. Copied torrents are never removed.
 - **Delete from the SABnzbd history after the import** (off by default): deletes the history entry for good. Needs the API key.
+- **Delete incomplete downloads automatically** (on by default): see [What waits for review](#what-waits-for-review).
 
 ## 7. Get the first album
 
@@ -129,7 +130,9 @@ Other settings on the same card:
 
 An import runs by itself only if every track has a file, every file has a track, the number of discs fits and the match is at least 80 %. An album that is already in your library, a file that exists already, or an unreadable file also stops it. Fjolka never overwrites a file.
 
-If Fjolka picked the release itself and it does not fit, it first tries the next one, up to five. Otherwise it appears under **Review imports** on the **Downloads** tab, with the reasons and a track-by-track comparison:
+If Fjolka picked the release itself and songs of the album are clearly missing, it deletes the download with its files, blocks the release for this album and tries the next one. If only incomplete ones turn up, the album shows **Only incomplete ones found** and is searched again once a day. To decide yourself, switch off **Delete incomplete downloads automatically** under **Import**.
+
+If a release Fjolka picked does not fit for another reason, it is set aside and the next one is tried, up to five. Releases you picked yourself always wait for you. Everything that needs you appears under **Review imports** on the **Downloads** tab, with the reasons and a track-by-track comparison:
 
 - **Import with this release:** takes what fits.
 - **Find another release:** compare with a different MusicBrainz release.

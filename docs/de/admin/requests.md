@@ -1,6 +1,6 @@
 # Anfragen und Neuerscheinungen
 
-Auf dieser Seite legst du fest, wer neue Musik bekommt: Freigaben, Limits, beobachtete Künstler und automatische Downloads. Was die Personen tun, steht unter [Musik anfragen](../user/requests.md). Suche und Download müssen eingerichtet sein, siehe [Downloads](downloads.md). Ohne das warten Wünsche nur.
+Auf dieser Seite legst du fest, wer neue Musik bekommt: Freigaben, Limits, beobachtete Künstler und automatische Downloads. Was die Personen tun, steht unter [Musik anfragen](../user/requests.md). Suche und Download müssen eingerichtet sein, siehe [Downloads](downloads.md). Bis Prowlarr und ein Download-Client eingerichtet sind, blendet Fjolka den Tab **Wünsche**, diesen Abschnitt und alles andere aus, was nur für neue Musik da ist.
 
 ![Verwaltung, Wünsche](../../screenshots/admin-requests-de.png)
 
@@ -55,7 +55,7 @@ Der Tab **Neuerscheinungen** zeigt **Demnächst** und **Neu erschienen** der beo
 
 Jede Person sieht auf der Entdecken-Seite ein Release-Radar und wöchentliche Tipps zu Alben außerhalb der Bibliothek. Beides kann man dort wünschen, mit denselben Regeln.
 
-> **Note:** Wer weder Freigabe noch Wochenlimit hat, das gilt auch für Admins, bekommt bis zu 3 Alben pro Woche aus seinen Tipps automatisch geladen. Dafür müssen Downloads eingerichtet sein. Jede Person kann das unter **Einstellungen › Wiedergabe** mit **Neue Musik für Mixe automatisch laden** ausschalten. Willst du es bei einem Mitglied verhindern, verlange eine Freigabe oder setz ein Wochenlimit.
+> **Hinweis:** Wer weder Freigabe noch Wochenlimit hat, das gilt auch für Admins, bekommt bis zu 3 Alben pro Woche aus seinen Tipps automatisch geladen. Dafür müssen Downloads eingerichtet sein. Jede Person kann das unter **Einstellungen › Wiedergabe** mit **Neue Musik für Mixe automatisch laden** ausschalten. Willst du es bei einem Mitglied verhindern, verlange eine Freigabe oder setz ein Wochenlimit.
 
 ## Neuzugänge
 

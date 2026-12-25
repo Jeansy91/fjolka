@@ -96,6 +96,12 @@ Nach der Korrektur drücke **Bibliothek scannen** unter **Verwaltung › Bibliot
 
 **Lösung:** Binde den Download-Ordner in Fjolka ein, trage dann beim Client unter **Verwaltung › Downloads** die **Pfadzuordnung (optional)** ein und drücke **Verbindung testen**. Siehe [Downloads](downloads.md) und [acquisition.md](../../acquisition.md#folders-containers-and-permissions).
 
+## Die Wünsche fehlen im Menü
+
+**Ursache:** Fjolka blendet Wünsche, Release-Radar und die Suche außerhalb der Bibliothek aus, bis Downloads eingerichtet sind. Gelöscht wird nichts.
+
+**Lösung:** Richte unter **Verwaltung › Downloads** Prowlarr und mindestens einen Download-Client ein und schalte beide an, siehe [Downloads](downloads.md).
+
 ## Chromecasts werden nicht gefunden
 
 **Ursache:** Ein Container im Standardnetz von Docker empfängt keinen Multicast. Oder du bist nicht im Heimnetz.

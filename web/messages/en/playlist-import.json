@@ -100,6 +100,7 @@
   "pgap_not_found": "Not found",
   "pgap_hint_matching": "The song is being matched against your library.",
   "pgap_hint_missing": "The song is not in the library. You can wish for the album.",
+  "pgap_hint_missing_only": "The song is not in the library.",
   "pgap_hint_requested": "Your wish is waiting for an admin to approve it.",
   "pgap_hint_wanted": "The album is queued and will be searched soon.",
   "pgap_hint_searching": "Fjolka is searching for the album.",

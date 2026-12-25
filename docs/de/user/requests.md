@@ -1,6 +1,8 @@
 # Musik anfragen
 
-Fehlt etwas, wünsch es dir. Fjolka sammelt die Wünsche und holt die Musik in die Bibliothek, wenn dein Admin Downloads eingerichtet hat.
+Fehlt etwas, wünsch es dir. Fjolka sammelt die Wünsche und holt die Musik in die Bibliothek.
+
+> **Hinweis:** **Wünsche** siehst du nur, wenn dein Admin [Downloads](../admin/downloads.md) eingerichtet hat.
 
 ![Die Seite Wünsche](../../screenshots/requests-de.png)
 

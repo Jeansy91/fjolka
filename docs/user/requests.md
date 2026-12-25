@@ -1,6 +1,8 @@
 # Requesting music
 
-If something is missing, wish for it. Fjolka collects wishes and, if your admin has set up downloads, fetches the music and adds it to the library.
+If something is missing, wish for it. Fjolka collects wishes and fetches the music into the library.
+
+> **Note:** You only see **Requests** if your admin has set up [downloads](../admin/downloads.md).
 
 ![The requests page](../screenshots/requests.png)
 

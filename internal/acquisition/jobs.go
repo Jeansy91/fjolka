@@ -365,6 +365,15 @@ func (s *Service) searchAlbum(ctx context.Context, mbid string) error {
 			outcome = searchOutcome{revert: true}
 		}
 	}
+	// An incomplete release was deleted before: say so, and look again tomorrow.
+	// Not after a query failed, which may have hidden a complete one.
+	if !w.Upgrade && !partial {
+		if only, err := s.hasIncomplete(ctx, mbid); err != nil {
+			return err
+		} else if only {
+			outcome.detail, outcome.wait = "only_incomplete", incompleteRetry
+		}
+	}
 	s.log.Info("no usable release found", "album", w.Title, "artist", w.Artist, "found", len(list), "next", outcome.wait)
 	return nil
 }

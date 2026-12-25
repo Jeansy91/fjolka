@@ -347,21 +347,23 @@
               <a class="btn btn-secondary" href="/disliked">{m.disliked_show()}</a>
             </div>
           </section>
-          <section class="card">
-            <h2>{m.nav_discover()}</h2>
-            <label class="option" class:on={canFetch && session.user.discoveryFetch}>
-              <input
-                type="checkbox"
-                checked={canFetch && session.user.discoveryFetch}
-                disabled={!canFetch || fetchBusy}
-                onchange={(e) => setFetch(e.currentTarget.checked)}
-              />
-              <span>
-                <strong>{m.fetch_label()}</strong>
-                <small class="muted">{canFetch ? m.fetch_hint() : m.fetch_unavailable()}</small>
-              </span>
-            </label>
-          </section>
+          {#if requests.usable}
+            <section class="card">
+              <h2>{m.nav_discover()}</h2>
+              <label class="option" class:on={canFetch && session.user.discoveryFetch}>
+                <input
+                  type="checkbox"
+                  checked={canFetch && session.user.discoveryFetch}
+                  disabled={!canFetch || fetchBusy}
+                  onchange={(e) => setFetch(e.currentTarget.checked)}
+                />
+                <span>
+                  <strong>{m.fetch_label()}</strong>
+                  <small class="muted">{canFetch ? m.fetch_hint() : m.fetch_unavailable()}</small>
+                </span>
+              </label>
+            </section>
+          {/if}
         {/if}
       {:else if active === "password"}
         <section class="card">

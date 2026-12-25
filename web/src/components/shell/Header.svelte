@@ -3,6 +3,7 @@
   import { m } from "../../lib/paraglide/messages.js";
   import { router } from "../../lib/router.svelte";
   import { downloads } from "../../lib/downloads.svelte";
+  import { requests } from "../../lib/requests.svelte";
   import Icon from "../ui/Icon.svelte";
   import SearchBox from "./SearchBox.svelte";
   import ProfileMenu from "./ProfileMenu.svelte";
@@ -19,7 +20,7 @@
     },
     { href: "/radio", label: m.nav_radio(), active: router.route.name === "radio" },
     { href: "/playlists", label: m.nav_playlists(), active: router.route.name === "playlists" || router.route.name === "playlist" || router.route.name === "imports" || router.route.name === "importDetail" },
-    { href: "/requests", label: m.nav_requests(), active: ["requests", "requestArtist"].includes(router.route.name) },
+    ...(requests.usable ? [{ href: "/requests", label: m.nav_requests(), active: ["requests", "requestArtist"].includes(router.route.name) }] : []),
   ]);
   const tabs = $derived(downloads.offline ? allTabs.filter((t) => offlineTabs.includes(t.href)) : allTabs);
 

@@ -20,7 +20,6 @@
 
   const admin = $derived(session.isAdmin);
   const online = $derived(requests.info?.online ?? true);
-  const configured = $derived(requests.info?.downloadsConfigured ?? true);
 
   // Search
   let query = $state("");
@@ -160,7 +159,7 @@
     {#if tab === "wishes"}
       <RequestsWishes {admin} {online} onchange={loadCounts} />
     {:else if tab === "wanted"}
-      <RequestsWanted {admin} {online} {configured} onchange={loadCounts} />
+      <RequestsWanted {admin} {online} onchange={loadCounts} />
     {:else if tab === "downloads"}
       <RequestsDownloads {admin} {online} onchange={loadCounts} />
     {:else if tab === "releases"}

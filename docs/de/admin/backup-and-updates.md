@@ -26,7 +26,7 @@ Der Server darf dabei weiterlaufen. Der zweite Befehl scheitert mit „No such f
 
 ## Wiederherstellen
 
-> **Note:** Dabei wird die aktuelle Datenbank ersetzt.
+> **Hinweis:** Dabei wird die aktuelle Datenbank ersetzt.
 
 ```sh
 docker compose stop fjolka

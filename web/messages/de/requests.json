@@ -15,6 +15,8 @@
   "req_filter_empty": "Nichts in dieser Ansicht.",
   "req_releases_empty": "Keine neuen oder kommenden Veröffentlichungen beobachteter Künstler.",
   "req_title": "Wünsche",
+  "req_off": "Wünsche und Downloads sind auf diesem Server nicht eingerichtet.",
+  "req_off_member": "Ein Admin kann sie einrichten.",
   "req_intro": "Such nach Musik, die noch nicht in deiner Bibliothek ist, und wünsch sie dir. Freigegebene Wünsche sammeln sich hier.",
   "req_search_label": "Musik außerhalb der Bibliothek suchen",
   "req_search_placeholder": "Künstler oder Album",

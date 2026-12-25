@@ -2,6 +2,7 @@
   import { m } from "../lib/paraglide/messages.js";
   import { api, type ArtistDetail, type SimilaritySource } from "../lib/api";
   import { player } from "../lib/player.svelte";
+  import { requests } from "../lib/requests.svelte";
   import { prefs } from "../lib/prefs.svelte";
   import { RowScroll } from "../lib/rowScroll.svelte";
   import { toast } from "../lib/toast.svelte";
@@ -210,7 +211,7 @@
       </section>
     {/if}
 
-    {#if artist.mbid && !downloads.offline}
+    {#if artist.mbid && !downloads.offline && requests.usable}
       <MissingAlbums artistId={artist.id} name={artist.name} />
     {/if}
 

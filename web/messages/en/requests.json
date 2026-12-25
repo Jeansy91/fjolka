@@ -15,6 +15,8 @@
   "req_filter_empty": "Nothing in this view.",
   "req_releases_empty": "No new or upcoming releases of monitored artists.",
   "req_title": "Requests",
+  "req_off": "Requests and downloads are not set up on this server.",
+  "req_off_member": "An admin can set them up.",
   "req_intro": "Find music that isn't in your library yet and make a wish. Approved wishes are collected here.",
   "req_search_label": "Search for music to wish for",
   "req_search_placeholder": "Artist or album",

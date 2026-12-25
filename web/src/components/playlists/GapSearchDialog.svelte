@@ -30,8 +30,8 @@
   const source = $derived([gap.artists.join(", "), gap.title].filter(Boolean).join(" – "));
   const subtitle = $derived(m.gsearch_source({ song: gap.album ? `${source} (${gap.album})` : source }));
   const current = $derived(result?.current ?? null);
-  const canWish = $derived(!!current && current.status === "none");
-  const canIndexers = $derived(session.isAdmin && (requests.info?.downloadsConfigured ?? false) && !!current && current.status !== "library");
+  const canWish = $derived(requests.usable && !!current && current.status === "none");
+  const canIndexers = $derived(session.isAdmin && requests.usable && !!current && current.status !== "library");
 
   async function search(q: string) {
     ctrl?.abort();

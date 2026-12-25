@@ -96,6 +96,12 @@ After a fix press **Scan library** under **Administration › Library**.
 
 **Fix:** mount the download folder into Fjolka, then set **Path mapping (optional)** in the client's settings under **Administration › Downloads** and press **Test connection**. See [Downloads](downloads.md) and [acquisition.md](../acquisition.md#folders-containers-and-permissions).
 
+## Requests are missing from the menu
+
+**Cause:** Fjolka hides requests, the release radar and searches outside the library until downloads are set up. Nothing is deleted.
+
+**Fix:** under **Administration › Downloads**, set up and enable Prowlarr and at least one download client, see [Downloads](downloads.md).
+
 ## Chromecast devices are not found
 
 **Cause:** a container in Docker's default network receives no multicast. Or you are outside your home network.

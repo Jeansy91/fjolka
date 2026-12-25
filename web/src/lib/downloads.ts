@@ -132,6 +132,8 @@ export function wantedChip(w: WantedAlbum, admin = false): { tone: Tone; label: 
       return { tone: "info", label: m.dl_s_no_results() };
     case "only_rejected":
       return { tone: "info", label: m.dl_s_only_rejected() };
+    case "only_incomplete":
+      return { tone: "info", label: m.dl_s_only_incomplete() };
     case "search_error":
       return { tone: "muted", label: m.dl_s_search_error() };
     case "send_failed":

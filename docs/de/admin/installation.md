@@ -65,7 +65,7 @@ Erzeuge beide Werte mit den Befehlen aus den Kommentaren. Das Datenbankpasswort 
 
 `FJOLKA_SECRET_KEY` verschlüsselt gespeicherte Passwörter für Handy-Apps und Download-Clients. Er ist freiwillig: Ohne ihn erzeugt Fjolka selbst einen Schlüssel und legt ihn in der Datenbank ab. Mit eigenem Schlüssel ist es sicherer. Bewahre ihn bei deinen Sicherungen auf.
 
-> **Note:** Eine Variable aus `.env` kommt nur bei Fjolka an, wenn die `compose.yaml` sie unter `environment` weitergibt. Siehe [Konfiguration](configuration.md#wie-einstellungen-beim-server-ankommen).
+> **Hinweis:** Eine Variable aus `.env` kommt nur bei Fjolka an, wenn die `compose.yaml` sie unter `environment` weitergibt. Siehe [Konfiguration](configuration.md#wie-einstellungen-beim-server-ankommen).
 
 ## Starten und das Admin-Konto anlegen
 
