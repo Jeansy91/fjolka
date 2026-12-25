@@ -35,6 +35,9 @@ type fakeReleases struct {
 	down     bool
 	lookups  []string
 	requests int
+	// queries are the searches; those containing failing are answered with 500.
+	queries []string
+	failing string
 }
 
 func (f *fakeReleases) setDown(v bool) {
@@ -70,6 +73,12 @@ func newFakeReleases(t *testing.T, rels ...*musicbrainz.Release) *fakeReleases {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"release-count": len(list), "releases": list})
 		case r.URL.Path == "/ws/2/release" && r.URL.Query().Get("query") != "":
+			q := r.URL.Query().Get("query")
+			f.queries = append(f.queries, q)
+			if f.failing != "" && strings.Contains(q, f.failing) {
+				http.Error(w, "busy", http.StatusInternalServerError)
+				return
+			}
 			list := []musicbrainz.Release{}
 			for _, rel := range f.releases {
 				if fakeHit(r.URL.Query().Get("query"), rel) {

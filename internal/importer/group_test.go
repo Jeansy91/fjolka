@@ -188,6 +188,8 @@ func TestParseFolderName(t *testing.T) {
 		{"BlasterJaxx-XX Files EP-16BIT-44-KHZ-WEB-FLAC-2017-WALKMAN", "music", "BlasterJaxx", "XX Files EP", 2017},
 		{"Bibi Blocksberg-Folge 61 Der Flaschengeist-16BIT-44-KHZ-WEB-FLAC-2018-WALKMAN", "", "Bibi Blocksberg", "Folge 61 Der Flaschengeist", 2018},
 		{"die aerzte-Devil (Debil Re Release)-DE-16BIT-WEB-FLAC-1983-JAMBALLA", "", "die aerzte", "Devil (Debil Re Release)", 1983},
+		{"AURORA-Cure For Me (Vintage Culture Remix)-16BIT-44-KHZ-WEB-FLAC-2021-WALKMAN", "music", "AURORA", "Cure For Me (Vintage Culture Remix)", 2021},
+		{"Lady Gaga - Paparazzi (The Remixes) (2009)(CDM)[FLAC][MP3]", "", "Lady Gaga", "Paparazzi (The Remixes)", 2009},
 		{"Dire Straits-Communique-CD-FLAC-1979-BUDDHA-FTP", "music", "Dire Straits", "Communique", 1979},
 		// Ordinary names with hyphens stay whole.
 		{"Songs of the Semi-Automatic Age-Part Two", "Band", "Band", "Songs of the Semi-Automatic Age-Part Two", 0},
@@ -197,6 +199,27 @@ func TestParseFolderName(t *testing.T) {
 		artist, album, year := ParseFolderName(c.name, c.parent)
 		if artist != c.artist || album != c.album || year != c.year {
 			t.Errorf("%s: %q %q %d", c.name, artist, album, year)
+		}
+	}
+}
+
+func TestFolderNamesAboveFormatFolders(t *testing.T) {
+	for _, c := range []struct{ dir, artist, album string }{
+		{"Lady Gaga - Paparazzi (The Remixes) (2009)(CDM)[FLAC][MP3]/FLAC", "Lady Gaga", "Paparazzi (The Remixes)"},
+		{"Lady Gaga - Paparazzi (The Remixes) (2009)(CDM)[FLAC][MP3]/MP3", "Lady Gaga", "Paparazzi (The Remixes)"},
+		{"Radiohead/Kid A/FLAC 24bit-96kHz", "Radiohead", "Kid A"},
+		{"Radiohead/Kid A/[320]/CD1", "Radiohead", "Kid A"},
+		{"Radiohead - Kid A/WEB", "Radiohead", "Kid A"},
+		// Albums that only look alike.
+		{"Adele/25", "Adele", "25"},
+		{"Prince/1999", "Prince", "1999"},
+		{"Band/Web of Lies", "Band", "Web of Lies"},
+		// Nothing above to go to.
+		{"FLAC", "", "FLAC"},
+	} {
+		g := Group{Root: "/dl", Dir: "/dl/" + c.dir}
+		if artist, album, _ := g.FolderNames(); artist != c.artist || album != c.album {
+			t.Errorf("%s: %q %q", c.dir, artist, album)
 		}
 	}
 }

@@ -73,8 +73,9 @@ func Umlauts(s string) (string, bool) {
 }
 
 // titleForms are the ways a title may be written: as it is and without its
-// edition notes, each also without a leading artist name.
-func titleForms(title, artist string) []string {
+// edition notes, each also without a leading artist name: one of artists
+// followed by punctuation or a wider gap (a ":" lost from a tag).
+func titleForms(title string, artists ...string) []string {
 	out := []string{title}
 	add := func(s string) {
 		if strings.TrimSpace(s) != "" && !slices.Contains(out, s) {
@@ -83,8 +84,11 @@ func titleForms(title, artist string) []string {
 	}
 	add(stripEdition(title))
 	add(BaseTitle(title))
-	if artist != "" {
-		lead := regexp.MustCompile(`(?i)^\s*` + regexp.QuoteMeta(artist) + `\s*[,:|\-–—]\s*`)
+	for _, artist := range artists {
+		if artist == "" {
+			continue
+		}
+		lead := regexp.MustCompile(`(?i)^\s*` + regexp.QuoteMeta(artist) + `(\s*[,:|\-–—]\s*|\s{2,})`)
 		for _, f := range slices.Clone(out) {
 			add(lead.ReplaceAllString(f, ""))
 		}
@@ -151,11 +155,11 @@ func wordDice(a, b string) float64 {
 }
 
 // looseTitle compares two album titles tolerantly, 0 when their numbers
-// contradict each other. artist is the album's, which either title may start with.
-func looseTitle(a, b, artist string) float64 {
+// contradict each other. Either title may start with one of artists.
+func looseTitle(a, b string, artists ...string) float64 {
 	best := 0.0
-	for _, x := range titleForms(a, artist) {
-		for _, y := range titleForms(b, artist) {
+	for _, x := range titleForms(a, artists...) {
+		for _, y := range titleForms(b, artists...) {
 			if contradict(x, y) {
 				continue
 			}
@@ -214,7 +218,8 @@ func RankGroups(a Album, releases []musicbrainz.Release) []GroupCandidate {
 			continue
 		}
 		artist := looseArtist(a.Artist, r.ArtistCredit)
-		title := looseTitle(a.Title, r.Title, a.Artist)
+		// "A x B: Title" starts with the release's whole credit.
+		title := looseTitle(a.Title, r.Title, a.Artist, musicbrainz.CreditName(r.ArtistCredit))
 		if artist < minArtist || title < minLooseTitle {
 			continue
 		}

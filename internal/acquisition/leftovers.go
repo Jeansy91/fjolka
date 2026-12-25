@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -115,6 +116,12 @@ const (
 const (
 	leftoverQuiet = 10 * time.Minute
 	leftoverRetry = 30 * time.Second
+	// leftoverRetryMax caps the pause, which doubles while lookups fail.
+	leftoverRetryMax = 15 * time.Minute
+	// leftoverTries is how often a lookup is tried while others succeed.
+	leftoverTries = 4
+	// leftoverGiveUp without a single successful lookup pauses the scan.
+	leftoverGiveUp = 24 * time.Hour
 )
 
 // leftoverState is what the service keeps in memory for leftovers.
@@ -127,6 +134,9 @@ type leftoverState struct {
 	scanMu sync.Mutex
 	cancel context.CancelFunc
 	done   chan struct{}
+	// stopped is set when an admin stops the running scan; without it, a
+	// cancelled scan is one the server's shutdown interrupted.
+	stopped *atomic.Bool
 
 	// use is the last answer about files in use, shared by one batch of imports.
 	useMu sync.Mutex
@@ -135,6 +145,8 @@ type leftoverState struct {
 
 	// quiet and retry are for tests: 0 means the default, negative none.
 	quiet, retry time.Duration
+	// wait replaces the pause after a failed lookup in tests.
+	wait func(context.Context, time.Duration) error
 }
 
 func orDefault(d, def time.Duration) time.Duration {

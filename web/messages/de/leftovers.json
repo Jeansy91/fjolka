@@ -27,6 +27,7 @@
   "lo_scan_bad_names": "{n} Ordner haben Dateinamen mit unlesbaren Zeichen und wurden ausgelassen. Benenne die Dateien um, dann findet die nächste Suche sie.",
   "lo_scan_bad_names_one": "1 Ordner hat Dateinamen mit unlesbaren Zeichen und wurde ausgelassen. Benenne die Dateien um, dann findet die nächste Suche sie.",
   "lo_scan_musicbrainz": "MusicBrainz ist gerade nicht erreichbar. Setze die Suche später fort.",
+  "lo_scan_waiting": "MusicBrainz ist gerade überlastet. Fjolka versucht es von selbst weiter.",
   "lo_scan_error": "Fehler: {error}",
   "lo_clients_down": "Nicht erreichbar: {names}. Deshalb kann Fjolka nicht sicher sagen, welche Dateien dort noch benutzt werden.",
   "lo_views": "Ansichten",

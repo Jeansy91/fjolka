@@ -775,6 +775,10 @@ func TestLeftoverMusicBrainzDownAndRestart(t *testing.T) {
 	ctx := context.Background()
 	old(t, filepath.Join(e.dl, "okc"), lOKC, ".flac", 3)
 	e.fake.setDown(true)
+	// The pauses move the clock until the scan gives up.
+	now := time.Now()
+	e.svc.now = func() time.Time { return now }
+	e.svc.leftovers.wait = func(context.Context, time.Duration) error { now = now.Add(time.Hour); return nil }
 	o := e.scanLeft(t)
 	if o.Scan.Status != "paused" || o.Scan.Error != ErrMusicBrainzDown {
 		t.Fatalf("scan: %+v", o.Scan)
@@ -785,13 +789,9 @@ func TestLeftoverMusicBrainzDownAndRestart(t *testing.T) {
 	}
 	it := e.one(t, "fits")
 	e.exec(t, `UPDATE leftover_items SET status = 'importing'`)
-	e.exec(t, `UPDATE leftover_scan SET status = 'running'`)
 	e.svc.resetLeftovers(ctx)
 	if d := e.item(t, it.ID); d.Status != "open" || d.Error != "interrupted" {
 		t.Errorf("item: %+v", d.LeftoverItem)
-	}
-	if o, _ := e.svc.Leftovers(ctx); o.Scan.Status != "paused" {
-		t.Errorf("scan: %+v", o.Scan)
 	}
 	if strings.Contains(e.item(t, it.ID).ErrorDetail, e.dl) {
 		t.Error("path in the error")

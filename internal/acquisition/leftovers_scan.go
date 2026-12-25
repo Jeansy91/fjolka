@@ -12,12 +12,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/jeansy91/fjolka/internal/downloadclient"
 	"github.com/jeansy91/fjolka/internal/importer"
+	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/metadata"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/release"
@@ -206,7 +208,8 @@ func (s *Service) forgetUse() {
 // ---- the scan ----------------------------------------------------------------
 
 // StartLeftoverScan starts a scan, or goes on with a stopped one: items that
-// didn't change keep their match. It runs until it is done, stopped or base ends.
+// didn't change keep their match, and it keeps its start time, so what it has
+// looked up already is not asked again. It runs until it is done, stopped or base ends.
 func (s *Service) StartLeftoverScan(ctx, base context.Context) error {
 	if !s.online || s.mb == nil {
 		return ErrLeftoverOffline
@@ -228,23 +231,51 @@ func (s *Service) StartLeftoverScan(ctx, base context.Context) error {
 		}
 	}
 	var seq int64
+	var since time.Time
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO leftover_scan (id, seq, status, started_at) VALUES (1, 1, 'running', $1)
 		ON CONFLICT (id) DO UPDATE SET seq = leftover_scan.seq + 1, status = 'running', phase = 'files', done = 0, total = 0, busy = 0, bad_names = 0,
-		       error = '', clients_down = '{}', started_at = $1, finished_at = NULL
-		RETURNING seq`, s.now()).Scan(&seq)
+		       error = '', clients_down = '{}', finished_at = NULL,
+		       started_at = CASE WHEN leftover_scan.status IN ('paused', 'running') THEN leftover_scan.started_at ELSE $1 END
+		RETURNING seq, started_at`, s.now()).Scan(&seq, &since)
 	if err != nil {
 		return err
 	}
 	sctx, cancel := context.WithCancel(base)
 	done := make(chan struct{})
-	l.cancel, l.done = cancel, done
+	stopped := &atomic.Bool{}
+	l.cancel, l.done, l.stopped = cancel, done, stopped
 	go func() {
 		defer close(done)
 		defer cancel()
-		s.runLeftoverScan(sctx, seq)
+		s.runLeftoverScan(sctx, seq, since, stopped)
 	}()
 	return nil
+}
+
+// resumeLeftoverScan goes on, after a restart, with a scan that was running or
+// that gave up on MusicBrainz. One an admin stopped stays stopped. ctx ends
+// with the server.
+func (s *Service) resumeLeftoverScan(ctx context.Context) {
+	var status, code string
+	err := s.pool.QueryRow(ctx, `SELECT status, error FROM leftover_scan WHERE id = 1`).Scan(&status, &code)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
+			s.log.Warn("resume leftover scan", "err", logsafe.Err(err))
+		}
+		return
+	}
+	if status != "running" && (status != "paused" || code != ErrMusicBrainzDown) {
+		return
+	}
+	err = s.StartLeftoverScan(ctx, ctx)
+	if err == nil || errors.Is(err, ErrLeftoverBusy) {
+		return
+	}
+	s.log.Info("leftover scan not resumed", "err", logsafe.Err(err))
+	if _, err := s.pool.Exec(ctx, `UPDATE leftover_scan SET status = 'paused' WHERE id = 1 AND status = 'running'`); err != nil && ctx.Err() == nil {
+		s.log.Warn("resume leftover scan", "err", logsafe.Err(err))
+	}
 }
 
 // StopLeftoverScan stops a running scan and waits until it has stopped.
@@ -252,6 +283,9 @@ func (s *Service) StopLeftoverScan() {
 	l := &s.leftovers
 	l.scanMu.Lock()
 	cancel, done := l.cancel, l.done
+	if l.stopped != nil {
+		l.stopped.Store(true)
+	}
 	l.scanMu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -259,7 +293,7 @@ func (s *Service) StopLeftoverScan() {
 	}
 }
 
-func (s *Service) runLeftoverScan(ctx context.Context, seq int64) {
+func (s *Service) runLeftoverScan(ctx context.Context, seq int64, since time.Time, stopped *atomic.Bool) {
 	status, code := "done", ""
 	defer func() {
 		if p := recover(); p != nil {
@@ -267,6 +301,9 @@ func (s *Service) runLeftoverScan(ctx context.Context, seq int64) {
 			status, code = "failed", "scan_failed"
 		}
 		if ctx.Err() != nil {
+			if !stopped.Load() {
+				return // shutting down: it stays "running" and is resumed
+			}
 			status, code = "paused", ""
 		}
 		_, err := s.pool.Exec(context.WithoutCancel(ctx), `UPDATE leftover_scan SET status = $2, error = $3, finished_at = $4 WHERE id = 1 AND seq = $1`,
@@ -275,7 +312,7 @@ func (s *Service) runLeftoverScan(ctx context.Context, seq int64) {
 			s.log.Warn("record leftover scan", "err", err)
 		}
 	}()
-	again, err := s.scanLeftoverFiles(ctx, seq)
+	again, err := s.scanLeftoverFiles(ctx, seq, since)
 	if err == nil {
 		err = s.matchLeftovers(ctx, seq, again)
 	}
@@ -295,7 +332,7 @@ func (s *Service) scanProgress(ctx context.Context, seq int64, phase string, don
 
 // scanLeftoverFiles groups the files of all downloads folders and updates the
 // items. It returns the items looked up before that are due again.
-func (s *Service) scanLeftoverFiles(ctx context.Context, seq int64) (again []int64, err error) {
+func (s *Service) scanLeftoverFiles(ctx context.Context, seq int64, since time.Time) (again []int64, err error) {
 	use, err := s.inUse(ctx)
 	if err != nil {
 		return nil, err
@@ -344,7 +381,7 @@ func (s *Service) scanLeftoverFiles(ctx context.Context, seq int64) (again []int
 				return nil, err
 			}
 		} else {
-			id, err := s.upsertLeftover(ctx, seq, g, use)
+			id, err := s.upsertLeftover(ctx, seq, since, g, use)
 			if err != nil {
 				return nil, err
 			}
@@ -416,7 +453,7 @@ func signature(files []leftoverFile) string {
 
 // upsertLeftover records a group. It returns the ID of an item that was looked
 // up before and is due again, else 0.
-func (s *Service) upsertLeftover(ctx context.Context, seq int64, g importer.Group, use *leftoverUse) (int64, error) {
+func (s *Service) upsertLeftover(ctx context.Context, seq int64, since time.Time, g importer.Group, use *leftoverUse) (int64, error) {
 	s.leftovers.mu.Lock()
 	defer s.leftovers.mu.Unlock()
 	files, ok := statFiles(g.Root, g.Files)
@@ -478,8 +515,8 @@ func (s *Service) upsertLeftover(ctx context.Context, seq int64, g importer.Grou
 	}
 	id = old.ID
 	// Without a match, better names (of a newer version) count, and the item is
-	// looked up again. Not right after the last time: a resumed scan would ask
-	// everything twice.
+	// looked up again. Not right after the last time, and not twice by a scan
+	// that was interrupted (since is when it first started).
 	unmatched := old.Release == ""
 	changed := old.UpdatedAt
 	again := int64(0)
@@ -487,7 +524,7 @@ func (s *Service) upsertLeftover(ctx context.Context, seq int64, g importer.Grou
 		if _, err := s.pool.Exec(ctx, `UPDATE leftover_items SET artist = $2, album = $3, year = $4 WHERE id = $1`, id, g.Artist, g.Album, g.Year); err != nil {
 			return 0, err
 		}
-		if !used && old.LookedUp && old.Status == LeftoverOpen && s.now().Sub(changed) >= lookAgainAfter {
+		if !used && old.LookedUp && old.Status == LeftoverOpen && changed.Before(since) && s.now().Sub(changed) >= lookAgainAfter {
 			again = id
 		}
 	}
@@ -565,60 +602,122 @@ func (s *Service) matchLeftovers(ctx context.Context, seq int64, again []int64) 
 	if err := s.scanProgress(ctx, seq, "match", 0, len(ids)); err != nil {
 		return err
 	}
-	failures := 0
-	for i := 0; i < len(ids); i++ {
+	return s.lookupQueue(ctx, seq, ids)
+}
+
+// lookupQueue looks the items up. A failed one goes to the end of the queue
+// after a pause that doubles up to leftoverRetryMax; a success starts it over.
+// An item that fails leftoverTries times while others succeed is left as it is
+// for a later scan. The scan gives up only after leftoverGiveUp without any
+// success.
+func (s *Service) lookupQueue(ctx context.Context, seq int64, queue []int64) error {
+	type failed struct {
+		tries int
+		first int // successes before its first failure
+	}
+	total, done, successes := len(queue), 0, 0
+	fails := map[int64]*failed{}
+	start := orDefault(s.leftovers.retry, leftoverRetry)
+	pause, lastSuccess, waiting := start, s.now(), false
+	// away keeps the scan's error up to date while it runs.
+	away := func(v bool) error {
+		if v == waiting {
+			return nil
+		}
+		code := ""
+		if v {
+			code = ErrMusicBrainzDown
+		}
+		waiting = v
+		_, err := s.pool.Exec(ctx, `UPDATE leftover_scan SET error = $2 WHERE id = 1 AND seq = $1`, seq, code)
+		return err
+	}
+	for len(queue) > 0 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := s.matchNew(ctx, ids[i])
-		if errors.Is(err, errMusicBrainzAway) {
-			if failures++; failures >= 3 {
+		id := queue[0]
+		queue = queue[1:]
+		asked, err := s.matchNew(ctx, id)
+		switch {
+		case errors.Is(err, errMusicBrainzAway):
+			f := fails[id]
+			if f == nil {
+				f = &failed{first: successes}
+				fails[id] = f
+			}
+			f.tries++
+			// The last item has no others to succeed, so earlier ones count.
+			if f.tries >= leftoverTries && (successes > f.first || len(queue) == 0 && successes > 0) {
+				break // dropped
+			}
+			queue = append(queue, id)
+			if s.now().Sub(lastSuccess) >= leftoverGiveUp {
 				return errMusicBrainzAway
 			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(orDefault(s.leftovers.retry, leftoverRetry)):
+			if err := away(true); err != nil {
+				return err
 			}
-			i--
+			if err := s.leftoverPause(ctx, pause); err != nil {
+				return err
+			}
+			pause = min(2*pause, leftoverRetryMax)
 			continue
-		}
-		if err != nil {
+		case err != nil:
 			return err
+		case asked:
+			successes++
+			pause, lastSuccess = start, s.now()
+			if err := away(false); err != nil {
+				return err
+			}
 		}
-		failures = 0
-		if err := s.scanProgress(ctx, seq, "match", i+1, len(ids)); err != nil {
+		done++
+		if err := s.scanProgress(ctx, seq, "match", done, total); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// matchNew looks one new item up. MusicBrainz is asked without the lock.
-func (s *Service) matchNew(ctx context.Context, id int64) error {
-	r, err := s.leftover(ctx, id)
-	if errors.Is(err, ErrNotFound) {
+func (s *Service) leftoverPause(ctx context.Context, d time.Duration) error {
+	if s.leftovers.wait != nil {
+		return s.leftovers.wait(ctx, d)
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
 		return nil
 	}
+}
+
+// matchNew looks one new item up. MusicBrainz is asked without the lock. asked
+// is false when there was nothing to ask it.
+func (s *Service) matchNew(ctx context.Context, id int64) (asked bool, err error) {
+	r, err := s.leftover(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if r.untyped() {
 		if err := s.learnType(ctx, r, true); err != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return false, ctx.Err()
 			}
 			s.log.Debug("leftover type lookup failed", "err", err)
-			return errMusicBrainzAway
+			return false, errMusicBrainzAway
 		}
-		return nil
+		return true, nil
 	}
 	if !r.due() || !unchanged(r) {
-		return nil
+		return false, nil
 	}
 	src, err := importer.ScanFiles(r.Dir, r.abs())
 	if err != nil {
-		return nil
+		return false, nil
 	}
 	var matches []importer.Match
 	if len(src.Files) > 0 {
@@ -626,27 +725,28 @@ func (s *Service) matchNew(ctx context.Context, id int64) error {
 		defer cancel()
 		if matches, err = s.lookupLeftover(lctx, r, src.Files); err != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return false, ctx.Err()
 			}
 			s.log.Debug("leftover lookup failed", "err", err)
-			return errMusicBrainzAway
+			return false, errMusicBrainzAway
 		}
+		asked = true
 	}
 	s.leftovers.mu.Lock()
 	defer s.leftovers.mu.Unlock()
 	now, err := s.leftover(ctx, id)
 	if errors.Is(err, ErrNotFound) {
-		return nil
+		return asked, nil
 	}
 	if err != nil {
-		return err
+		return asked, err
 	}
 	if !now.due() || now.Sig != r.Sig {
-		return nil
+		return asked, nil
 	}
 	now.setMatches(matches, src)
 	now.Status = LeftoverOpen
-	return s.saveMatch(ctx, now)
+	return asked, s.saveMatch(ctx, now)
 }
 
 // The limits of a release group that was found by a rough name.
