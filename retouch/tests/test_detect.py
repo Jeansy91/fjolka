@@ -197,3 +197,68 @@ def test_soft_style_no_false_positives():
     covers.append(jpeg((rng.random((300, 300, 3)) > 0.5).astype(np.uint8) * 255, 70))
     for i, img in enumerate(covers):
         assert not detect(img), f"false positive on look-alike {i}"
+
+
+# --- the wider "PARENTAL GUIDANCE / EXPLICIT LYRICS" variant ---------------------------------
+
+GUIDANCE_CASES = [
+    ("gradient", "bl", 56, False, 300),
+    ("flat", "br", 60, True, 300),
+    ("noise", "tl", 70, False, 300),
+    ("stripes", "tr", 90, False, 500),
+    ("dark", "bl", 56, False, 300),
+    ("light", "br", 110, True, 600),
+    ("noise", "br", 130, False, 640),
+    ("flat", "tl", 214, False, 1184),
+    ("gradient", "br", 180, True, 1000),
+    ("stripes", "bl", 220, False, 1200),
+]
+
+
+@pytest.mark.parametrize("kind,corner,wd,inv,size", GUIDANCE_CASES)
+def test_detects_guidance_logo(kind, corner, wd, inv, size):
+    from synth import jpeg, render_guidance_logo
+
+    rng = np.random.default_rng(zlib.crc32((kind + corner).encode()))
+    img, truth = paste_logo(make_background(kind, size, rng), render_guidance_logo(wd, 2.0, inv), corner, 0.03)
+    boxes = detect(jpeg(img, 70))
+    assert boxes, "guidance logo not found"
+    b = boxes[0]
+    # The box may be padded, but it must not leave part of the logo behind.
+    assert iou((b.x, b.y, b.w, b.h), truth) > 0.5, (b, truth)
+    tx, ty, tw, th = truth
+    inside = max(0, min(b.x + b.w, tx + tw) - max(b.x, tx)) * max(0, min(b.y + b.h, ty + th) - max(b.y, ty))
+    assert inside > 0.93 * tw * th, (b, truth)
+    assert len(boxes) == 1, boxes
+
+
+def test_guidance_style_no_false_positives():
+    """Look-alikes of the wide layout: the three bands without text or with irregular marks."""
+    from synth import jpeg
+
+    rng = np.random.default_rng(13)
+    covers = []
+    for i, (w, size) in enumerate([(56, 300), (80, 300), (110, 500), (200, 1000)] * 4):
+        im = Image.fromarray(make_background(KINDS[i % len(KINDS)], size, rng))
+        d = ImageDraw.Draw(im)
+        h = w // 2
+        x, y = 10, size - h - 10
+        bg, fg = ((0, 0, 0), (255, 255, 255)) if i % 3 else ((255, 255, 255), (0, 0, 0))
+        d.rectangle([x, y, x + w, y + h], fill=bg)
+        d.rectangle([x, y + int(0.27 * h), x + w, y + int(0.72 * h)], fill=fg)
+        if i // 4 % 2:  # irregular blobs in all three bands
+            for top, bottom, colour in ((0.08, 0.2, fg), (0.34, 0.66, bg), (0.8, 0.92, fg)):
+                px = x + 0.04 * w
+                while px < x + 0.92 * w:
+                    bw = rng.uniform(0.02, 0.22) * w
+                    d.rectangle([px, y + top * h, min(px + bw, x + 0.96 * w), y + bottom * h], fill=colour)
+                    px += bw + rng.uniform(0.02, 0.12) * w
+        covers.append(jpeg(np.asarray(im), 70))
+    for n in range(4):
+        im = Image.fromarray(make_background("dark", 300, rng))
+        d = ImageDraw.Draw(im)
+        for row, text in enumerate(["PARENTS", "GUIDEBOOK", "EXPLAINED LATER"] * 2):
+            d.text((12, 20 + row * (26 + 3 * n)), text, font=ImageFont.load_default(size=20 + 5 * n), fill=(255, 255, 255))
+        covers.append(jpeg(np.asarray(im), 70))
+    for i, img in enumerate(covers):
+        assert not detect(img), f"false positive on wide look-alike {i}"

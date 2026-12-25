@@ -21,6 +21,8 @@ confirmation.
   edges and verifies its structure. For the small, soft logo of real covers (no thin inner
   border, blurred text) a second path looks for the dark / bright / dark band layout and the
   regular rhythm of the lettering anywhere in the image, then fits the box to the white band.
+  The older, wider UK variant "Parental Guidance / Explicit Lyrics" (about 2:1) is searched
+  for in a pass of its own, by the thin black and white rows between its heavy lettering.
   Plain covers return no box.
 - `POST /inpaint?x&y&w&h`: removes the box with LaMa (ONNX Runtime, CPU only). To stay
   sharp it never shrinks the cover: it cuts a context window around the logo at native
@@ -32,7 +34,9 @@ confirmation.
   sharpening lifts the fill to about half the detail measured next to the mask (capped, so no
   new specks appear); and where the cover is grainy the fill gets matching grain. Optional
   `&method=patch` fills from real pixels around the box instead of LaMa (see below).
-- `GET /health`: `ready` is false while the model is downloading.
+- `GET /health`: `ready` is false while the model is downloading. `detector` is the version of
+  the detection (an integer); it is raised when the detection changes, so that covers without a
+  finding are looked at again.
 
 ## Enable
 
@@ -106,7 +110,7 @@ and takes 0.1-0.5 s at 300 px covers and about 3 s at 1000 px, with no model nee
 
 ## Cost
 
-CPU only, no GPU needed (amd64 and arm64 images). Detection takes roughly 0.1-0.2 s per
+CPU only, no GPU needed (amd64 and arm64 images). Detection takes roughly 0.2-0.5 s per
 cover. Inpainting is one 512x512 LaMa pass: about 2.5 s on a 4-core x86 sandbox; expect
 a few seconds on a modern desktop CPU and roughly 5-10 s on a Raspberry Pi 5. Memory is around
 1 GB while the model is loaded. Requests are serialized.

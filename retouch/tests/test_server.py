@@ -57,7 +57,7 @@ def api():
 
 def test_health_and_detect_and_inpaint(api):
     with urllib.request.urlopen(api + "/health") as r:
-        assert json.load(r) == {"ok": True, "ready": True, "model": "lama-fp32"}
+        assert json.load(r) == {"ok": True, "ready": True, "model": "lama-fp32", "detector": 2}
     img, box = paste_logo(make_background("gradient", 700, np.random.default_rng(2)), render_logo(120), "br")
     st, body = _post(api + "/detect", _png(img))
     d = json.loads(body)

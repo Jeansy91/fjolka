@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Upgrade notes
 
-- Database migrations 0041 to 0045 run automatically on start. Use "Search again" in the download folder once afterwards.
+- Database migrations 0041 to 0046 run automatically on start. Use "Search again" in the download folder once afterwards.
 - **Waiting imports with missing songs are checked again after the update, and clearly incomplete ones are deleted with their files** (migration 0045). The new setting is on by default and this first check can't be switched off beforehand. To keep such a download, import it with a release of your choice under "Review imports" before you update.
 - Migration 0044 moves open "duplicate tags" findings of the library cleanup that are only an ID3v2.3 tag or an ID3v1 block to "Ignored", where they can be put back.
 
@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **The older "Parental Guidance / Explicit Lyrics" logo is found too**, as well as some "Parental Advisory" logos that were missed so far. Covers checked before the update are looked at again by the next cover check or logo scan. This needs the new retouch image (`fjolka-retouch`) as well.
 - **A stopped library cleanup run can be continued and undone.** Songs it did not reach stay open instead of being marked "stopped", and a run that was interrupted can be undone like a finished one. Temporary files it left next to songs are removed at the next start.
 - **Library cleanup renames files whose name differs only in upper and lower case.** On a music folder that ignores case (a Windows drive), every such rename was refused with "already exists", as the target is the file itself. Files and folders now get the new spelling, lyrics files (`.lrc`, `.txt`) come along, and names that block each other (02 wants the name of 01, two files swap names) are renamed in the order that works. A rename that a dying server left half done is finished or taken back on the next start. Database migration 0042.
 - **A library scan no longer loses likes and playlist entries over the case of a path.** When the path in the database and the name on disk differed only in upper and lower case, the scan added the song again and deleted the old entry with its likes, playlist entries and plays. It now takes over the spelling of the disk, and joins songs that are in the database twice already.
