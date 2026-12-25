@@ -38,7 +38,7 @@
   let reload = $state(0);
 
   let menuOpen = $state(false);
-  let tip = $state<"blend" | "share" | null>(null);
+  let tip = $state<"blend" | "share" | "sync" | "fetch" | null>(null);
   let renaming = $state(false);
   let deleting = $state(false);
   let finding = $state(false);
@@ -211,6 +211,17 @@
     try {
       imp = await api.syncImport(imp.id);
       toast.show(m.pimport_now_started());
+    } catch (e) {
+      toast.show(importErrorText(e));
+    }
+  }
+
+  async function searchAgain() {
+    if (!imp) return;
+    try {
+      imp = await api.searchImportAgain(imp.id);
+      toast.show(m.pimport_search_again_started());
+      await refreshGaps();
     } catch (e) {
       toast.show(importErrorText(e));
     }
@@ -571,16 +582,6 @@
                   {#if imp}
                     <hr />
                     {#if imp.refreshable}
-                      <button role="menuitemcheckbox" aria-checked={imp.sync} type="button" onclick={() => changeImport({ sync: !imp!.sync })}>
-                        <span class="tick" aria-hidden="true">{#if imp.sync}<Icon name="check" size={16} />{/if}</span>{m.pimport_menu_sync()}
-                      </button>
-                    {/if}
-                    {#if imp.canFetch}
-                      <button role="menuitemcheckbox" aria-checked={imp.fetchMissing} type="button" onclick={() => changeImport({ fetchMissing: !imp!.fetchMissing })}>
-                        <span class="tick" aria-hidden="true">{#if imp.fetchMissing}<Icon name="check" size={16} />{/if}</span>{m.pimport_menu_fetch()}
-                      </button>
-                    {/if}
-                    {#if imp.refreshable}
                       <button
                         role="menuitem"
                         type="button"
@@ -590,6 +591,9 @@
                           syncNow();
                         }}><Icon name="restore" />{m.pimport_menu_now()}</button
                       >
+                    {/if}
+                    {#if imp.counts.missing + imp.counts.notFound + imp.counts.queued > 0}
+                      <button role="menuitem" type="button" disabled={imp.working} onclick={() => { menuOpen = false; searchAgain(); }}><Icon name="search" />{m.pimport_search_again()}</button>
                     {/if}
                     <button
                       role="menuitem"
@@ -661,6 +665,48 @@
                 <div class="tip card" role="note">{m.playlist_share_hint()}</div>
               {/if}
             </div>
+            {#if imp?.refreshable}
+              <div class="opt" data-tip-root>
+                <span class="opt-icon" aria-hidden="true"><Icon name="restore" size={18} /></span>
+                <span class="opt-title" id="sync-label">{m.pimport_menu_sync()}</span>
+                <button
+                  type="button"
+                  class="tip-btn"
+                  aria-label={m.playlist_more_about({ name: m.pimport_menu_sync() })}
+                  aria-expanded={tip === "sync"}
+                  onclick={() => (tip = tip === "sync" ? null : "sync")}
+                >
+                  <Icon name="info" size={16} />
+                </button>
+                <button type="button" class="switch" role="switch" aria-checked={imp.sync} aria-labelledby="sync-label" onclick={() => changeImport({ sync: !imp!.sync })}>
+                  <span class="knob"></span>
+                </button>
+                {#if tip === "sync"}
+                  <div class="tip card" role="note">{m.pimport_sync_hint()}</div>
+                {/if}
+              </div>
+            {/if}
+            {#if imp?.canFetch}
+              <div class="opt" data-tip-root>
+                <span class="opt-icon" aria-hidden="true"><Icon name="download" size={18} /></span>
+                <span class="opt-title" id="fetch-label">{m.pimport_menu_fetch()}</span>
+                <button
+                  type="button"
+                  class="tip-btn"
+                  aria-label={m.playlist_more_about({ name: m.pimport_menu_fetch() })}
+                  aria-expanded={tip === "fetch"}
+                  onclick={() => (tip = tip === "fetch" ? null : "fetch")}
+                >
+                  <Icon name="info" size={16} />
+                </button>
+                <button type="button" class="switch" role="switch" aria-checked={imp.fetchMissing} aria-labelledby="fetch-label" onclick={() => changeImport({ fetchMissing: !imp!.fetchMissing })}>
+                  <span class="knob"></span>
+                </button>
+                {#if tip === "fetch"}
+                  <div class="tip card" role="note">{m.pimport_fetch_hint()}</div>
+                {/if}
+              </div>
+            {/if}
           </div>
           {#if suggestionsFailed && active}
             <p class="muted opt-note">{m.playlist_suggestions_failed()}</p>
@@ -852,13 +898,6 @@
     border: 0;
     background: var(--fj-line);
   }
-  .tick {
-    width: 24px;
-    flex-shrink: 0;
-    display: inline-flex;
-    justify-content: center;
-  }
-
   .chip {
     display: inline-flex;
     align-items: center;

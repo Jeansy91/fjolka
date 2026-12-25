@@ -96,6 +96,6 @@ When you import favorites, **Mark as liked songs in Fjolka** gives each song a h
 
 The playlist shows each missing song greyed out with its state, such as **Missing**, **Downloading** or **Not found**. **Wish for album** asks for it. The search button (**Search manually**) lets you pick the right song or album yourself.
 
-**Playlists › Imports** lists all your imports, including favorites without a playlist. In the playlist menu you can switch **Sync with the original daily**, choose **Sync now** or **Unlink from the original**. Songs you removed yourself do not come back.
+**Playlists › Imports** lists all your imports, including favorites without a playlist. At the top of the playlist you can switch **Sync with the original daily** and, without request limits, **Load missing albums automatically**. The playlist menu has **Search for missing songs again**, **Sync now** and **Unlink from the original**. Songs you removed yourself do not come back.
 
 More detail: [Playlist import](../playlist-import.md).

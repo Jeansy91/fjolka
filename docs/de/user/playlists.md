@@ -96,6 +96,6 @@ Fjolka liest nur die Songlisten. Ein Export lässt sich nicht abgleichen. Lädst
 
 Die Playlist zeigt fehlende Songs ausgegraut mit ihrem Stand, etwa **Fehlt**, **Lädt** oder **Nicht gefunden**. **Album wünschen** fragt es an. Mit dem Suchknopf (**Manuell suchen**) wählst du selbst den richtigen Song oder das richtige Album.
 
-**Playlists › Übernahmen** listet alle Übernahmen, auch Favoriten ohne Playlist. Im Menü der Playlist kannst du **Täglich mit dem Original abgleichen** ein- oder ausschalten, **Jetzt abgleichen** oder **Verknüpfung lösen**. Songs, die du selbst entfernt hast, kommen nicht wieder.
+**Playlists › Übernahmen** listet alle Übernahmen, auch Favoriten ohne Playlist. Oben in der Playlist schaltest du **Täglich mit dem Original abgleichen** ein oder aus, ohne Wunsch-Limits auch **Fehlende Alben automatisch laden**. Im Menü der Playlist stehen **Fehlende Songs erneut suchen**, **Jetzt abgleichen** und **Verknüpfung lösen**. Songs, die du selbst entfernt hast, kommen nicht wieder.
 
 Mehr Details: [Playlist import](../../playlist-import.md) (englisch).
