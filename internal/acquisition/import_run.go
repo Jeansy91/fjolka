@@ -252,7 +252,7 @@ func (s *Service) planImport(ctx context.Context, j importJob, tpl *importer.Tem
 		plan.up = up
 	}
 	if !resume && plan.up == nil {
-		if in, err := s.inLibrary(ctx, j.MBID, plan.rel); err != nil {
+		if in, err := s.inLibrary(ctx, j.MBID, plan.rel, j.chosenByHand()); err != nil {
 			return none, retryOutcome(retryLibrary, "database")
 		} else if in {
 			return none, rep.stop(Reason{Code: ReasonInLibrary})

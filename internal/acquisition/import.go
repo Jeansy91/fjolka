@@ -17,7 +17,6 @@ import (
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/release"
 	"github.com/jeansy91/fjolka/internal/scanner"
-	"github.com/jeansy91/fjolka/internal/textnorm"
 )
 
 // More download states, see migration 0015.
@@ -475,17 +474,6 @@ func commonDir(paths []string) string {
 	return dir
 }
 
-// inLibrary reports whether the library has the album already: by the
-// release group, by the release, or by artist and title.
-func (s *Service) inLibrary(ctx context.Context, group string, rel *musicbrainz.Release) (bool, error) {
-	key := textnorm.Fold(musicbrainz.CreditName(rel.ArtistCredit)) + "\x1f" + textnorm.Fold(rel.Title)
-	var hit bool
-	err := s.pool.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM albums WHERE release_group_mbid = $1::uuid OR mbid = $2::uuid OR album_key = $3 OR album_key = 'mb:' || $2)`,
-		group, rel.ID, key).Scan(&hit)
-	return hit, err
-}
-
 var (
 	errNoRelease  = errors.New("musicbrainz has no release of this album")
 	errWrongGroup = errors.New("release of another album")
@@ -507,7 +495,18 @@ func (s *Service) findMatches(ctx context.Context, j importJob, files []importer
 			return nil, err
 		}
 		if !strings.EqualFold(rel.ReleaseGroup.ID, j.MBID) {
-			return nil, errWrongGroup
+			// MusicBrainz may have merged the wanted group into the release's;
+			// it then answers for the old ID with the new one.
+			g, err := s.mb.ReleaseGroupByID(ctx, j.MBID)
+			if errors.Is(err, musicbrainz.ErrNotFound) {
+				return nil, errWrongGroup
+			}
+			if err != nil {
+				return nil, err
+			}
+			if !strings.EqualFold(g.ID, rel.ReleaseGroup.ID) {
+				return nil, errWrongGroup
+			}
 		}
 		return []importer.Match{importer.Evaluate(files, rel)}, nil
 	}
@@ -711,6 +710,9 @@ func (s *Service) requeueImport(ctx context.Context, id int64, release *string) 
 
 // DiscardImport gives up on a blocked download: the release is blocklisted,
 // removed from its client (with the files) and the album is searched again.
+// When the import was stopped because the album is in the library, another
+// release would end the same way: the album is not searched again, as after
+// CancelDownload.
 func (s *Service) DiscardImport(ctx context.Context, id int64) error {
 	d, ref, clientID, err := s.downloadRef(ctx, id)
 	if err != nil {
@@ -719,11 +721,53 @@ func (s *Service) DiscardImport(ctx context.Context, id int64) error {
 	if d.Status != DownloadImportBlocked {
 		return ErrNotBlocked
 	}
+	var raw []byte
+	if err := s.pool.QueryRow(ctx, `SELECT import_report FROM downloads WHERE id = $1`, id).Scan(&raw); err != nil {
+		return err
+	}
+	var rep ImportReport
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &rep)
+	}
+	if slices.ContainsFunc(rep.Reasons, func(r Reason) bool { return r.Code == ReasonInLibrary }) {
+		return s.discardInLibrary(ctx, d, ref, clientID)
+	}
 	if !s.downloadFailed(ctx, activeRef{id: d.ID, mbid: d.MBID, clientID: clientID, ref: ref, status: d.Status}, errDiscarded) {
 		return ErrNotBlocked
 	}
 	s.removeDropped(ctx, []clientItem{{clientID, ref}})
 	s.Kick()
+	return nil
+}
+
+// discardInLibrary discards a download of an album the library has.
+func (s *Service) discardInLibrary(ctx context.Context, d Download, ref string, clientID *int64) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	tag, err := tx.Exec(ctx, `UPDATE downloads SET status = 'failed', error = $2, speed = 0, eta = -1, updated_at = $3 WHERE id = $1 AND status = 'import_blocked'`,
+		d.ID, errDiscarded, s.now())
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotBlocked
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE wanted_albums SET status = 'failed', status_detail = 'cancelled', status_changed_at = $2
+		 WHERE release_group_mbid = $1 AND status IN `+ActiveWantedSQL, d.MBID, s.now()); err != nil {
+		return err
+	}
+	dropped, err := s.dropSetAside(ctx, tx, d.MBID)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.removeDropped(ctx, append(dropped, clientItem{clientID, ref}))
 	return nil
 }
 

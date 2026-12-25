@@ -76,6 +76,7 @@
   "imp_discard": "Discard",
   "imp_discard_aria": "Discard the download of {title}",
   "imp_discard_confirm": "Delete the download with its files from the client and look for another release?",
+  "imp_discard_confirm_owned": "Delete the download with its files from the client? The album is in the library already and is not searched again.",
   "imp_discard_yes": "Yes, discard",
   "imp_toast_queued": "The import starts in a moment.",
   "imp_cover": "Save the cover",
