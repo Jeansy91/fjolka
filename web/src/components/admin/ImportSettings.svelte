@@ -14,6 +14,7 @@
   let template = $state("");
   let removeFromClient = $state(false);
   let clearHistory = $state(false);
+  let deleteIncomplete = $state(true);
   let cover = $state<ImportCover>("folder");
   let tagRemove = $state<string[]>([]);
   let tagUnknown = $state(true);
@@ -31,6 +32,7 @@
     template = i.template;
     removeFromClient = i.removeFromClient;
     clearHistory = i.clearHistory;
+    deleteIncomplete = i.deleteIncomplete;
     cover = i.cover;
     tagRemove = [...i.tagRemove];
     tagUnknown = i.tagRemoveUnknown;
@@ -43,6 +45,7 @@
         template.trim() !== info.template ||
         removeFromClient !== info.removeFromClient ||
         clearHistory !== info.clearHistory ||
+        deleteIncomplete !== info.deleteIncomplete ||
         cover !== info.cover ||
         tagUnknown !== info.tagRemoveUnknown ||
         JSON.stringify(tagRemove) !== JSON.stringify(info.tagRemove) ||
@@ -76,7 +79,7 @@
     busy = true;
     msg = "";
     try {
-      apply(await api.setImportSettings({ modeTorrent, modeUsenet, template: template.trim(), removeFromClient, clearHistory, cover, tagRemove, tagRemoveUnknown: tagUnknown, replacements: $state.snapshot(repl) }));
+      apply(await api.setImportSettings({ modeTorrent, modeUsenet, template: template.trim(), removeFromClient, clearHistory, deleteIncomplete, cover, tagRemove, tagRemoveUnknown: tagUnknown, replacements: $state.snapshot(repl) }));
       toast.show(m.saved());
     } catch (err) {
       msg = err instanceof ApiError && err.status === 400 ? m.dl_err_invalid({ message: err.message }) : m.error_generic();
@@ -95,6 +98,7 @@
       template: i.template,
       removeFromClient: i.removeFromClient,
       clearHistory: i.clearHistory,
+      deleteIncomplete: i.deleteIncomplete,
       cover: i.cover,
       tagRemove: [...i.tagRemove],
       tagRemoveUnknown: i.tagRemoveUnknown,
@@ -327,6 +331,14 @@
       <span>
         {m.imp_clear_history()}
         <small class="muted">{m.imp_clear_history_hint()}</small>
+      </span>
+    </label>
+
+    <label class="check">
+      <input type="checkbox" bind:checked={deleteIncomplete} />
+      <span>
+        {m.imp_delete_incomplete()}
+        <small class="muted">{m.imp_delete_incomplete_hint()}</small>
       </span>
     </label>
 

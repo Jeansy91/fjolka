@@ -462,6 +462,7 @@ func TestImportHardlinkFallsBackToCopyWhenTagsChange(t *testing.T) {
 
 func TestImportBlocksIncompleteAndReviews(t *testing.T) {
 	e := newImportEnv(t)
+	e.keepIncomplete(t)
 	ctx := context.Background()
 	files := map[string]string{"01 airbag.flac": "Airbag", "02 paranoid android.flac": "Paranoid Android"} // Karma Police is missing
 	dir := e.rip(t, "release", files)
@@ -528,6 +529,7 @@ func TestImportBlocksIncompleteAndReviews(t *testing.T) {
 
 func TestImportDiscardSearchesAgain(t *testing.T) {
 	e := newImportEnv(t)
+	e.keepIncomplete(t)
 	ctx := context.Background()
 	dir := e.rip(t, "release", map[string]string{"01 foo.flac": "Foo", "02 bar.flac": "Bar"})
 	id := e.completed(t, "torrent", dir)
@@ -554,6 +556,7 @@ func TestImportDiscardSearchesAgain(t *testing.T) {
 
 func TestImportRecheck(t *testing.T) {
 	e := newImportEnv(t)
+	e.keepIncomplete(t)
 	ctx := context.Background()
 	dir := e.rip(t, "release", map[string]string{"01 airbag.flac": "Airbag"})
 	id := e.completed(t, "torrent", dir)

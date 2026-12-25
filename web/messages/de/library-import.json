@@ -26,6 +26,8 @@
   "imp_remove_hint": "Usenet-Downloads und verschobene Torrents werden mitsamt Dateien aus dem Client gelöscht. Kopierte Torrents bleiben dort und seeden weiter.",
   "imp_clear_history": "Nach dem Import aus dem SABnzbd-Verlauf löschen",
   "imp_clear_history_hint": "Löscht den Eintrag des importierten Downloads endgültig. Ohne diese Einstellung bleibt er im Verlauf oder landet ab SABnzbd 4.3 im Archiv. Braucht den API-Schlüssel, mit dem NZB-Schlüssel geht es nicht.",
+  "imp_delete_incomplete": "Unvollständige Downloads automatisch löschen",
+  "imp_delete_incomplete_hint": "Fehlen einem Download eindeutig Songs des Albums, löscht Fjolka ihn mit seinen Dateien, sperrt das Release für dieses Album und sucht weiter. Gibt es nur unvollständige, sucht Fjolka einmal am Tag erneut. Von dir selbst gewählte Releases warten weiter unter „Import prüfen“.",
   "imp_map_title": "Pfadzuordnung (optional)",
   "imp_map_hint": "Läuft der Client in einem anderen Container, sieht er den Download-Ordner unter einem anderen Pfad als Fjolka. Links der Pfad aus Sicht des Clients, rechts derselbe Ordner aus Sicht von Fjolka. Beim Testen prüft Fjolka, ob er ihn lesen kann.",
   "imp_map_remote": "Pfad im Download-Client",
