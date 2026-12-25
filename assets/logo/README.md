@@ -13,6 +13,7 @@ and discovery.
 | `fjolka-wordmark.svg` | The wordmark alone in one colour (`currentColor`). |
 | `png/icon-192.png`, `png/icon-512.png` | Raster app icons. |
 | `png/icon-maskable-512.png` | Full-bleed icon with safe zone, for PWA `maskable` icons. |
+| `png/social-preview.png` | 1280 × 640 link preview for the GitHub repository (Settings, General, Social preview). |
 
 The web app uses `web/public/favicon.svg`, `web/public/apple-touch-icon.png` and an inline
 copy of the icon in `LogoMark.svelte` that follows the active theme.
