@@ -45,6 +45,9 @@ type Acquirer interface {
 	// QueueAlbums makes the albums wanted for the person and returns the MBIDs
 	// that are wanted and not yet imported (also those somebody else wanted).
 	QueueAlbums(ctx context.Context, userID int64, albums []acquisition.Album) ([]string, error)
+	// RetryAlbums searches again for wanted albums that are not on their way.
+	// It does not check CanFetch.
+	RetryAlbums(ctx context.Context, mbids []string) error
 }
 
 // Service imports playlists. It is safe for concurrent use.
@@ -206,12 +209,13 @@ type Import struct {
 	Counts       Counts     `json:"counts"`
 	// Working is true while songs are looked up or the source is read again.
 	Working bool `json:"working"`
-	// CanFetch: missing albums are loaded automatically for this person (no
-	// request limits, downloads set up) and the import's fetchMissing is on.
+	// CanFetch: albums can be loaded for this person without asking (no request
+	// limits, downloads set up), whether fetchMissing is on or not.
 	CanFetch bool `json:"canFetch"`
 	// QueuedAlbums are the albums that are wanted (and not yet imported) for the
 	// missing songs; MissingAlbums the albums nobody asked for yet. With
-	// CanFetch, those follow automatically, MaxQueuedAlbums at a time.
+	// CanFetch and FetchMissing, those follow automatically, MaxQueuedAlbums at
+	// a time.
 	QueuedAlbums  int `json:"queuedAlbums"`
 	MissingAlbums int `json:"missingAlbums"`
 }
@@ -562,7 +566,7 @@ func (s *Service) fill(ctx context.Context, r *importRow) error {
 	}
 	r.Working = r.Counts.Pending > 0 || r.Counts.Resolving > 0 || r.syncRequested
 	r.Refreshable = !noSync(r.Provider, r.Ref)
-	if s.acq != nil && r.FetchMissing {
+	if s.acq != nil {
 		ok, err := s.acq.CanFetch(ctx, r.userID)
 		if err != nil {
 			return err
@@ -729,7 +733,8 @@ func (s *Service) Update(ctx context.Context, userID, id int64, sync, fetchMissi
 	if sync != nil && *sync && noSync(provider, ref) {
 		return ErrNoSync
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE playlist_imports SET sync = coalesce($3, sync), fetch_missing = coalesce($4, fetch_missing) WHERE id = $1 AND user_id = $2`,
+	if _, err := s.pool.Exec(ctx, `UPDATE playlist_imports SET sync = coalesce($3, sync), fetch_missing = coalesce($4, fetch_missing),
+		       search_requested = search_requested AND coalesce($4, true) WHERE id = $1 AND user_id = $2`,
 		id, userID, sync, fetchMissing); err != nil {
 		return err
 	}

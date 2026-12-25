@@ -91,6 +91,32 @@ func (s *Service) QueueAlbums(ctx context.Context, userID int64, albums []Album)
 	return out, rows.Err()
 }
 
+// RetryAlbums searches again for the release groups that are wanted but not on
+// their way: given up, gone from the library again, or waiting for the next
+// search. Albums in the library or with a download in progress (also one that
+// waits for an admin's decision) are left alone. Failed releases stay blocked,
+// so another one is tried. It does not check CanFetch; the caller does.
+func (s *Service) RetryAlbums(ctx context.Context, mbids []string) error {
+	// An album that was imported before starts over like a new wish (see apply).
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE wanted_albums w SET status = '`+WantedStatusWanted+`', status_detail = '', search_attempts = 0, next_search_at = NULL, upgrade = false,
+		       last_searched_at = CASE WHEN w.status = '`+WantedStatusImported+`' THEN NULL ELSE w.last_searched_at END,
+		       upgrade_retry_at = CASE WHEN w.status = '`+WantedStatusImported+`' THEN NULL ELSE w.upgrade_retry_at END,
+		       status_changed_at = $2
+		 WHERE w.release_group_mbid = ANY($1::uuid[])
+		   AND w.status IN ('`+WantedStatusFailed+`', '`+WantedStatusImported+`', '`+WantedStatusWanted+`')
+		   AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.release_group_mbid = w.release_group_mbid)
+		   AND NOT EXISTS (SELECT 1 FROM downloads d WHERE d.release_group_mbid = w.release_group_mbid AND d.status IN `+ActiveDownloadSQL+`)`,
+		mbids, s.now())
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		s.Kick()
+	}
+	return nil
+}
+
 // AlbumOfGroup turns a MusicBrainz release group into an Album.
 func AlbumOfGroup(g musicbrainz.ReleaseGroup) Album { return albumFromGroup(g) }
 

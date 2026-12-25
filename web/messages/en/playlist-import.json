@@ -47,6 +47,8 @@
   "pimport_menu_now": "Sync now",
   "pimport_menu_forget": "Unlink from the original",
   "pimport_now_started": "Syncing.",
+  "pimport_search_again": "Search for missing songs again",
+  "pimport_search_again_started": "Searching for missing songs again.",
   "pimport_forget_title": "Unlink from {provider}?",
   "pimport_forget_body": "The playlist and its songs stay. Missing songs are no longer looked up or loaded, and new songs of the original are no longer added.",
   "pimport_forget_confirm": "Unlink",
