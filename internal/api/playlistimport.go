@@ -38,6 +38,7 @@ func (s *Server) playlistImportRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/playlist-import/{id}", s.authed(s.pimportRoute(s.updateImport)))
 	mux.HandleFunc("DELETE /api/playlist-import/{id}", s.authed(s.pimportRoute(s.detachImport)))
 	mux.HandleFunc("POST /api/playlist-import/{id}/sync", s.authed(s.pimportRoute(s.syncImport)))
+	mux.HandleFunc("POST /api/playlist-import/{id}/search", s.authed(s.pimportRoute(s.searchImportAgain)))
 }
 
 // pimportRoute answers 404 when the server has no playlist import.
@@ -523,6 +524,34 @@ func (s *Server) syncImport(w http.ResponseWriter, r *http.Request) {
 	}
 	u := currentUser(r)
 	if err := s.pimport.RequestSync(r.Context(), u.ID, id); err != nil {
+		s.importFail(w, r, err)
+		return
+	}
+	imp, err := s.pimport.Get(r.Context(), u.ID, id)
+	if err != nil {
+		s.importFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(imp)
+}
+
+// searchImportAgain searches once more for every song that isn't there yet:
+// songs not found are looked up again and, for people who may, missing albums
+// are loaded and failed ones tried again. It answers at once (202); the work is
+// in the background.
+//
+//	POST /api/playlist-import/{id}/search → 202 the import
+func (s *Server) searchImportAgain(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	u := currentUser(r)
+	if err := s.pimport.SearchAgain(r.Context(), u.ID, id); err != nil {
 		s.importFail(w, r, err)
 		return
 	}

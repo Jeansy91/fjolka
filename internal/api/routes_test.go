@@ -145,6 +145,7 @@ var routeTable = []struct {
 	{"PATCH /api/playlist-import/{id}", session, notFound},
 	{"DELETE /api/playlist-import/{id}", session, notFound},
 	{"POST /api/playlist-import/{id}/sync", session, notFound},
+	{"POST /api/playlist-import/{id}/search", session, notFound},
 	{"GET /api/albums/{id}/cover/candidates", admin, notFound},
 	{"GET /api/tracks/{id}/lyrics", session, ""},
 	{"POST /api/tracks/lookup", session, ""},

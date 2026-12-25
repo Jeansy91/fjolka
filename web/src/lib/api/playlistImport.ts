@@ -104,7 +104,7 @@ export interface PlaylistImport {
   counts: { resolving: number; pending: number; matched: number; missing: number; queued: number; notFound: number; removed: number };
   /** Songs are still being looked up or synced. */
   working: boolean;
-  /** Missing albums are loaded automatically for this person. */
+  /** This person may have missing albums loaded; whether that happens is `fetchMissing`. */
   canFetch: boolean;
   queuedAlbums: number;
   missingAlbums: number;
@@ -241,6 +241,8 @@ export default {
   chooseGap: (id: number, position: number, choice: { songId: number } | { recordingMbid: string; releaseGroupMbid: string }) =>
     request<void>("PUT", `/api/playlist-import/gaps/${id}/${position}`, choice),
   syncImport: (id: number) => request<PlaylistImport>("POST", `/api/playlist-import/${id}/sync`),
+  /** Looks for the songs that are not there once more (202). */
+  searchImportAgain: (id: number) => request<PlaylistImport>("POST", `/api/playlist-import/${id}/search`),
   /** Forgets the source; the playlist stays. */
   forgetImport: (id: number) => request<void>("DELETE", `/api/playlist-import/${id}`),
 };

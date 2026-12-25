@@ -80,6 +80,15 @@ type fakeAcq struct {
 	can    map[int64]bool
 	queued []acquisition.Album
 	users  []int64
+	// retried are the albums of every RetryAlbums call.
+	retried [][]string
+}
+
+func (f *fakeAcq) RetryAlbums(_ context.Context, mbids []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.retried = append(f.retried, mbids)
+	return nil
 }
 
 func (f *fakeAcq) CanFetch(_ context.Context, id int64) (bool, error) {

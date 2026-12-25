@@ -91,7 +91,7 @@ Rows have one of these states: `pending` (not looked up yet), `matched`, `missin
 
 ## Loading missing albums
 
-Only for people **without request limits** (admins, or members whose approval is off and whose weekly limit is unlimited) and with downloads set up, the same rule as the weekly discovery fetch, and only while the import's `fetchMissing` switch is on (default). The albums become wanted albums with the source `playlist`: no request is created, nothing counts against a quota. Albums that are in the library or wanted already are skipped. At most **50 albums per import** are outstanding at a time; as they arrive, the next ones follow, in the order of the list.
+Only for people **without request limits** (admins, or members whose approval is off and whose weekly limit is unlimited) and with downloads set up, the same rule as the weekly discovery fetch, and only while the import's `fetchMissing` switch is on (default) or once after "Search again" (below). The albums become wanted albums with the source `playlist`: no request is created, nothing counts against a quota. Albums that are in the library or wanted already are skipped. At most **50 albums per import** are outstanding at a time; as they arrive, the next ones follow, in the order of the list.
 
 Everybody else sees the song as `missing` with its album (`releaseGroup`) and can wish for it like any other album. Songs of an album that somebody wished for count as `queued`.
 
@@ -100,6 +100,10 @@ When an album is imported, the job puts its songs in the playlist after the near
 ## Keeping in sync
 
 `sync` reads the source again every day and appends songs that are new (matched by the service's song id, else title and artist) to the end of the playlist. "Match now" (`POST /api/playlist-import/{id}/sync`) does it right away. A failed read is recorded in `lastError` and tried again after two hours. Deleting the playlist deletes the import; "forget source" (`DELETE /api/playlist-import/{id}`) keeps the playlist.
+
+## Search again
+
+`POST /api/playlist-import/{id}/search` searches once more for every song that isn't there yet. Songs that were `not_found` are looked up again; answers of MusicBrainz (and YouTube titles that were not found) kept for more than an hour are asked anew. For people who may load albums (see above), the albums of `missing` songs are loaded once even with `fetchMissing` off, and wanted albums that are not on their way are searched again: given up ones too, with another release, as failed releases stay blocked. A download that waits for an admin's decision is left alone. `missing` and `queued` songs keep their album.
 
 ## Settings
 
@@ -127,7 +131,7 @@ All routes need a signed-in person and only see their own imports. Errors are `{
 
 | Route | |
 |---|---|
-| `GET /api/playlist-import/providers` | `{"items": [{"id", "name", "example", "file", "library": "account"\|"profile"\|"archive"\|"", "search": "ready"\|"account"\|""}], "canFetch": bool, "online": bool}` |
+| `GET /api/playlist-import/providers` | `{"items": [{"id", "name", "example", "file", "library": "account"\|"profile"\|"archive"\|"", "search": "ready"\|"account"\|""}], "canFetch": bool, "online": bool}`; `canFetch` (here and in an import): albums can be loaded for you without asking (no request limits, downloads set up), whatever the import's `fetchMissing` says |
 | `GET /api/playlists/search?q=&limit=` | own and public playlists whose name contains every word of `q`, own first, then by name: `{"items": [playlist as in GET /api/playlists], "total": n}`; `limit` 50 by default, at most 200 |
 | `GET /api/playlist-import/search/{provider}?q=` | playlists at a service: `{"items": [{"provider", "providerName", "ref", "name", "owner", "imageUrl", "url", "trackCount", "playlistId"}]}`, at most 20; `trackCount` 0 and `owner` "" mean unknown, `playlistId` is your playlist of an earlier import (else 0), `url` is what `preview` and `POST /api/playlist-import` take. `search_unsupported` (404), `offline` (503), `account_required` (409), `rate_limited` (429), `provider_unreachable` (502); `q` over 200 characters: 400 |
 | `GET /api/playlist-import/library/{provider}` | the person's library at a service: `{"provider", "mode", "connected", "account", "imageUrl", "sources": [{"ref", "kind": "favorites"\|"playlist"\|"library", "name", "imageUrl", "url", "trackCount", "importable", "updatable", "imported", "importId", "playlistId"}], "skipped", "skippedCount", "truncated", "uploadedAt"}`; not connected: `connected` false and no sources |
@@ -143,6 +147,7 @@ All routes need a signed-in person and only see their own imports. Errors are `{
 | `PUT /api/playlist-import/gaps/{id}/{position}` `{"songId"}` or `{"recordingMbid", "releaseGroupMbid"}` | assigns the row, `204`. `songId`: a song of the library; the row is matched and the background job puts the song in place. Recording and album: the server asks MusicBrainz (or its cache) for the recording, checks that the album is one it is on and takes the album data from there, not from the client; then it decides like the automatic lookup: song with that recording in the library or on that album: matched; the album is in the library but the song is not: `not_found` (keeps the album); else `missing` (the album is loaded if the import has `fetchMissing` and the person may). An album that the row was queued for before is left alone. Rows that are in the playlist already can't be changed (`not_editable`, 409); `release_group_mismatch` (422), `recording_not_found` (404), `400` for bad ids; the errors of `candidates` apply too |
 | `PATCH /api/playlist-import/{id}` `{"sync"?, "fetchMissing"?}` | the import |
 | `POST /api/playlist-import/{id}/sync` | `202`, the import (`working` is true until done) |
+| `POST /api/playlist-import/{id}/search` | `202`, the import: searches again for all songs that are not there yet |
 | `DELETE /api/playlist-import/{id}` | `204`, forgets the source, keeps the playlist |
 | `GET /api/playlists/{id}/import` | the import of a playlist, 404 if it was not imported; `GET /api/playlists/{id}` also has it as `import` |
 
