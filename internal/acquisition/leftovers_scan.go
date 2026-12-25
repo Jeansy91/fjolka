@@ -1,6 +1,7 @@
 package acquisition
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -274,9 +275,9 @@ func (s *Service) runLeftoverScan(ctx context.Context, seq int64) {
 			s.log.Warn("record leftover scan", "err", err)
 		}
 	}()
-	err := s.scanLeftoverFiles(ctx, seq)
+	again, err := s.scanLeftoverFiles(ctx, seq)
 	if err == nil {
-		err = s.matchLeftovers(ctx, seq)
+		err = s.matchLeftovers(ctx, seq, again)
 	}
 	switch {
 	case errors.Is(err, errMusicBrainzAway):
@@ -292,14 +293,15 @@ func (s *Service) scanProgress(ctx context.Context, seq int64, phase string, don
 	return err
 }
 
-// scanLeftoverFiles groups the files of all downloads folders and updates the items.
-func (s *Service) scanLeftoverFiles(ctx context.Context, seq int64) error {
+// scanLeftoverFiles groups the files of all downloads folders and updates the
+// items. It returns the items looked up before that are due again.
+func (s *Service) scanLeftoverFiles(ctx context.Context, seq int64) (again []int64, err error) {
 	use, err := s.inUse(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := s.pool.Exec(ctx, `UPDATE leftover_scan SET clients_down = $2 WHERE id = 1 AND seq = $1`, seq, use.down); err != nil {
-		return err
+		return nil, err
 	}
 	roots := s.leftoverRoots()
 	lib := s.resolvedLibrary()
@@ -319,7 +321,7 @@ func (s *Service) scanLeftoverFiles(ctx context.Context, seq int64) error {
 		})
 		if err != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return nil, ctx.Err()
 			}
 			s.log.Warn("could not read a downloads folder", "root", root, "err", err)
 			continue
@@ -328,24 +330,30 @@ func (s *Service) scanLeftoverFiles(ctx context.Context, seq int64) error {
 		groups = append(groups, g...)
 	}
 	if err := s.scanProgress(ctx, seq, "files", 0, len(groups)); err != nil {
-		return err
+		return nil, err
 	}
 	busy := 0
 	for i, g := range groups {
 		if err := ctx.Err(); err != nil {
-			return err
+			return nil, err
 		}
 		if g.Busy {
 			busy++
 			// Not listed, but what an admin ignored stays ignored.
 			if _, err := s.pool.Exec(ctx, `UPDATE leftover_items SET seen_scan = $2 WHERE item_key = $1 AND status = 'ignored'`, itemKey(g), seq); err != nil {
-				return err
+				return nil, err
 			}
-		} else if err := s.upsertLeftover(ctx, seq, g, use); err != nil {
-			return err
+		} else {
+			id, err := s.upsertLeftover(ctx, seq, g, use)
+			if err != nil {
+				return nil, err
+			}
+			if id != 0 {
+				again = append(again, id)
+			}
 		}
 		if err := s.scanProgress(ctx, seq, "files", i+1, len(groups)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	// What is not there any more; rows of a folder that couldn't be read (or is
@@ -359,10 +367,10 @@ func (s *Service) scanLeftoverFiles(ctx context.Context, seq int64) error {
 	if _, err := s.pool.Exec(ctx, `
 		DELETE FROM leftover_items WHERE status IN ('new', 'open', 'ignored') AND seen_scan < $1 AND (root = ANY($2) OR NOT root = ANY($3))`,
 		seq, walked, configured); err != nil {
-		return err
+		return nil, err
 	}
 	_, err = s.pool.Exec(ctx, `UPDATE leftover_scan SET busy = $2, bad_names = $3 WHERE id = 1 AND seq = $1`, seq, busy, badNames)
-	return err
+	return again, err
 }
 
 func itemKey(g importer.Group) string { return g.Root + "\x1f" + g.Dir + "\x1f" + g.Key }
@@ -406,12 +414,14 @@ func signature(files []leftoverFile) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *Service) upsertLeftover(ctx context.Context, seq int64, g importer.Group, use *leftoverUse) error {
+// upsertLeftover records a group. It returns the ID of an item that was looked
+// up before and is due again, else 0.
+func (s *Service) upsertLeftover(ctx context.Context, seq int64, g importer.Group, use *leftoverUse) (int64, error) {
 	s.leftovers.mu.Lock()
 	defer s.leftovers.mu.Unlock()
 	files, ok := statFiles(g.Root, g.Files)
 	if !ok {
-		return nil // moved away meanwhile
+		return 0, nil // moved away meanwhile
 	}
 	sig := signature(files)
 	key := itemKey(g)
@@ -420,18 +430,18 @@ func (s *Service) upsertLeftover(ctx context.Context, seq int64, g importer.Grou
 		old, err = nil, nil
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if old != nil && (old.Status == LeftoverQueued || old.Status == LeftoverImporting) {
 		_, err := s.pool.Exec(ctx, `UPDATE leftover_items SET seen_scan = $2 WHERE id = $1`, old.ID, seq)
-		return err
+		return 0, err
 	}
 	used := use.uses(g.Root, g.Dir, g.Files)
 	var id int64
 	if old == nil || old.Sig != sig {
 		src, err := importer.ScanFiles(g.Dir, g.Files)
 		if err != nil {
-			return nil // gone meanwhile
+			return 0, nil // gone meanwhile
 		}
 		var size, ms int64
 		for _, f := range files {
@@ -442,7 +452,7 @@ func (s *Service) upsertLeftover(ctx context.Context, seq int64, g importer.Grou
 		}
 		raw, err := json.Marshal(files)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		verdict, status := "", LeftoverNew
 		if used {
@@ -455,7 +465,7 @@ func (s *Service) upsertLeftover(ctx context.Context, seq int64, g importer.Grou
 				INSERT INTO leftover_items (item_key, root, dir, files, sig, file_count, size, duration_ms, format, unreadable, artist, album, year,
 				       status, verdict, seen_scan, created_at, updated_at, best_format)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $17, $18)`, args...)
-			return err
+			return 0, err
 		}
 		_, err = s.pool.Exec(ctx, `
 			UPDATE leftover_items SET root = $2, dir = $3, files = $4, sig = $5, file_count = $6, size = $7, duration_ms = $8, format = $9,
@@ -464,9 +474,27 @@ func (s *Service) upsertLeftover(ctx context.Context, seq int64, g importer.Grou
 			       auto = false, pairs = 0, quality = 0, report = NULL, library_album_id = NULL, library_tracks = 0, library_format = '',
 			       error = '', error_detail = '', import_dir = '', summary = NULL, retry_at = NULL
 			 WHERE item_key = $1 AND status IN ('new', 'open', 'ignored')`, args...)
-		return err
+		return 0, err
 	}
 	id = old.ID
+	// Without a match, better names (of a newer version) count, and the item is
+	// looked up again. Not right after the last time: a resumed scan would ask
+	// everything twice.
+	unmatched := old.Release == ""
+	changed := old.UpdatedAt
+	again := int64(0)
+	if unmatched {
+		if _, err := s.pool.Exec(ctx, `UPDATE leftover_items SET artist = $2, album = $3, year = $4 WHERE id = $1`, id, g.Artist, g.Album, g.Year); err != nil {
+			return 0, err
+		}
+		if !used && old.LookedUp && old.Status == LeftoverOpen && s.now().Sub(changed) >= lookAgainAfter {
+			again = id
+		}
+	}
+	// A match from before audiobooks were told apart: ask what it is.
+	if !used && old.untyped() {
+		again = id
+	}
 	status, errCode := old.Status, ""
 	if old.Error == errInterrupted {
 		errCode = errInterrupted
@@ -485,7 +513,7 @@ func (s *Service) upsertLeftover(ctx context.Context, seq int64, g importer.Grou
 	default:
 		c, err := s.classify(ctx, old)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		old.apply(c)
 		if status != LeftoverIgnored {
@@ -493,18 +521,38 @@ func (s *Service) upsertLeftover(ctx context.Context, seq int64, g importer.Grou
 		}
 	}
 	if err := s.saveClass(ctx, old); err != nil {
-		return err
+		return 0, err
 	}
 	_, err = s.pool.Exec(ctx, `UPDATE leftover_items SET status = $2, error = $3, error_detail = '', seen_scan = $4 WHERE id = $1`, id, status, errCode, seq)
-	return err
+	if err == nil && unmatched {
+		// Only a lookup counts as a change of an item without a match.
+		_, err = s.pool.Exec(ctx, `UPDATE leftover_items SET updated_at = $2 WHERE id = $1`, id, changed)
+	}
+	return again, err
 }
 
 // ---- matching ----------------------------------------------------------------
 
 var errMusicBrainzAway = errors.New("musicbrainz is not answering")
 
-// matchLeftovers looks up the new items at MusicBrainz, one after the other.
-func (s *Service) matchLeftovers(ctx context.Context, seq int64) error {
+// lookAgainAfter is how old the last lookup of an item without a match has to
+// be before a scan repeats it.
+const lookAgainAfter = time.Hour
+
+// leftoverLookupTimeout is longer than lookupTimeout: comparing several groups
+// takes many requests, and a busy MusicBrainz makes each of them wait. A
+// lookup cut off here starts from the beginning.
+const leftoverLookupTimeout = 10 * time.Minute
+
+// due reports whether matchNew may look an item up: a new one, or an open one
+// that has no match.
+func (r *leftoverRow) due() bool {
+	return r.Status == LeftoverNew || (r.Status == LeftoverOpen && r.Release == "" && r.Verdict != VerdictInUse)
+}
+
+// matchLeftovers looks up the new items at MusicBrainz, one after the other,
+// then those of again.
+func (s *Service) matchLeftovers(ctx context.Context, seq int64, again []int64) error {
 	rows, err := s.pool.Query(ctx, `SELECT id FROM leftover_items WHERE status = 'new' AND seen_scan = $1 ORDER BY lower(artist), lower(album), id`, seq)
 	if err != nil {
 		return err
@@ -513,6 +561,7 @@ func (s *Service) matchLeftovers(ctx context.Context, seq int64) error {
 	if err != nil {
 		return err
 	}
+	ids = append(ids, again...)
 	if err := s.scanProgress(ctx, seq, "match", 0, len(ids)); err != nil {
 		return err
 	}
@@ -554,7 +603,17 @@ func (s *Service) matchNew(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if r.Status != LeftoverNew || !unchanged(r) {
+	if r.untyped() {
+		if err := s.learnType(ctx, r, true); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			s.log.Debug("leftover type lookup failed", "err", err)
+			return errMusicBrainzAway
+		}
+		return nil
+	}
+	if !r.due() || !unchanged(r) {
 		return nil
 	}
 	src, err := importer.ScanFiles(r.Dir, r.abs())
@@ -563,7 +622,7 @@ func (s *Service) matchNew(ctx context.Context, id int64) error {
 	}
 	var matches []importer.Match
 	if len(src.Files) > 0 {
-		lctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+		lctx, cancel := context.WithTimeout(ctx, leftoverLookupTimeout)
 		defer cancel()
 		if matches, err = s.lookupLeftover(lctx, r, src.Files); err != nil {
 			if ctx.Err() != nil {
@@ -582,7 +641,7 @@ func (s *Service) matchNew(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if now.Status != LeftoverNew || now.Sig != r.Sig {
+	if !now.due() || now.Sig != r.Sig {
 		return nil
 	}
 	now.setMatches(matches, src)
@@ -590,9 +649,19 @@ func (s *Service) matchNew(ctx context.Context, id int64) error {
 	return s.saveMatch(ctx, now)
 }
 
+// The limits of a release group that was found by a rough name.
+const (
+	// looseGroups is how many of them are compared with the files.
+	looseGroups = 3
+	// looseQuality is the least mean score of the matched files.
+	looseQuality = 0.6
+)
+
 // lookupLeftover finds the release group of an item (by the release ID in the
 // tags, else by searching the names of the tags and of the folder) and
-// compares the files with its releases, best first. No result is no error.
+// compares the files with its releases, best first. When the names don't
+// settle it, the files decide between the plausible groups. No result is no
+// error.
 func (s *Service) lookupLeftover(ctx context.Context, r *leftoverRow, files []importer.File) ([]importer.Match, error) {
 	group := ""
 	tagged := map[string]int{}
@@ -614,33 +683,34 @@ func (s *Service) lookupLeftover(ctx context.Context, r *leftoverRow, files []im
 			group = rel.ReleaseGroup.ID
 		}
 	}
+	var plausible []metadata.GroupCandidate
 	if group == "" {
-		folderArtist, folderAlbum, _ := r.group().FolderNames()
-		tried := map[string]bool{}
-		for _, n := range [][2]string{{r.Artist, r.Album}, {folderArtist, folderAlbum}} {
-			artist, album := n[0], n[1]
-			if album == "" || metadata.IsUnknown(album) || tried[artist+"\x1f"+album] {
-				continue
-			}
-			tried[artist+"\x1f"+album] = true
-			info := metadata.Album{Title: album, Artist: artist, Year: r.Year, Tracks: len(files)}
-			q := "release:" + musicbrainz.Quote(album)
-			if !info.Various() {
-				q += " AND artist:" + musicbrainz.Quote(artist)
-			}
-			found, err := s.mb.SearchReleases(ctx, q, 25)
-			if err != nil {
-				return nil, err
-			}
-			if best, ok := metadata.BestRelease(info, found); ok {
-				group = best.Release.ReleaseGroup.ID
-				break
-			}
+		var err error
+		if group, plausible, err = s.searchGroups(ctx, r, len(files)); err != nil {
+			return nil, err
 		}
 	}
-	if group == "" {
-		return nil, nil
+	if group != "" {
+		return s.compareGroup(ctx, group, files)
 	}
+	var best []importer.Match
+	for _, c := range plausible[:min(len(plausible), looseGroups)] {
+		matches, err := s.compareGroup(ctx, c.Group, files)
+		if err != nil {
+			return nil, err
+		}
+		matches = checkLoose(matches, files)
+		if len(matches) > 0 && (best == nil || importer.Better(matches[0], best[0])) {
+			best = matches
+		}
+		if best != nil && best[0].Auto() && best[0].Confidence >= 0.95 {
+			break
+		}
+	}
+	return best, nil
+}
+
+func (s *Service) compareGroup(ctx context.Context, group string, files []importer.File) ([]importer.Match, error) {
 	lib, err := s.libraryAlbumOf(ctx, group)
 	if err != nil {
 		return nil, err
@@ -650,6 +720,107 @@ func (s *Service) lookupLeftover(ctx context.Context, r *leftoverRow, files []im
 		return nil, nil
 	}
 	return matches, err
+}
+
+// checkLoose drops the matches of a roughly found group that don't fit at
+// least half of the files well enough, and marks as unproven those without
+// lengths to compare for at least half of the pairs: names alone must not be
+// enough.
+func checkLoose(matches []importer.Match, files []importer.File) []importer.Match {
+	var out []importer.Match
+	for _, m := range matches {
+		if len(m.Pairs) == 0 || len(m.Pairs)*2 < len(files) || m.Quality < looseQuality {
+			continue
+		}
+		known := 0
+		for _, p := range m.Pairs {
+			if files[p.File].DurationMS > 0 && m.Tracks[p.Track].LengthMS > 0 {
+				known++
+			}
+		}
+		m.Unproven = known*2 < len(m.Pairs)
+		out = append(out, m)
+	}
+	return out
+}
+
+// searchGroups searches the names of an item. It returns the release group the
+// names settle, else the plausible ones, likeliest first.
+func (s *Service) searchGroups(ctx context.Context, r *leftoverRow, tracks int) (string, []metadata.GroupCandidate, error) {
+	folderArtist, folderAlbum, _ := r.group().FolderNames()
+	var names []metadata.Album
+	for _, n := range [][2]string{{r.Artist, r.Album}, {folderArtist, folderAlbum}} {
+		a := metadata.Album{Artist: n[0], Title: n[1], Year: r.Year, Tracks: tracks}
+		if a.Title != "" && !metadata.IsUnknown(a.Title) && !slices.Contains(names, a) {
+			names = append(names, a)
+		}
+	}
+	asked := map[string]bool{}
+	var all []musicbrainz.Release
+	search := func(q string) ([]musicbrainz.Release, error) {
+		if q == "" || asked[q] {
+			return nil, nil
+		}
+		asked[q] = true
+		found, err := s.mb.SearchReleases(ctx, q, 25)
+		all = append(all, found...)
+		return found, err
+	}
+	// The whole title as a phrase, also without its edition notes; only when
+	// that settles nothing, its words in any order.
+	try := func(names []metadata.Album) (string, error) {
+		for _, a := range names {
+			for _, title := range []string{a.Title, metadata.BaseTitle(a.Title)} {
+				info := a
+				info.Title = title
+				q := "release:" + musicbrainz.Quote(title)
+				if !info.Various() {
+					q += " AND artist:" + musicbrainz.Quote(info.Artist)
+				}
+				found, err := search(q)
+				if err != nil {
+					return "", err
+				}
+				if best, ok := metadata.BestRelease(info, found); ok {
+					return best.Release.ReleaseGroup.ID, nil
+				}
+			}
+		}
+		for _, a := range names {
+			if !a.Various() {
+				if _, err := search(metadata.LooseQuery(metadata.BaseTitle(a.Title), a.Artist)); err != nil {
+					return "", err
+				}
+			}
+		}
+		return "", nil
+	}
+	group, err := try(names)
+	if err != nil || group != "" {
+		return group, nil, err
+	}
+	if len(all) == 0 {
+		var spelled []metadata.Album
+		for _, a := range names {
+			if artist, ok := metadata.Umlauts(a.Artist); ok {
+				a.Artist = artist
+				spelled = append(spelled, a)
+			}
+		}
+		if group, err = try(spelled); err != nil || group != "" {
+			return group, nil, err
+		}
+	}
+	var out []metadata.GroupCandidate
+	for _, a := range names {
+		for _, c := range metadata.RankGroups(a, all) {
+			if !slices.ContainsFunc(out, func(x metadata.GroupCandidate) bool { return x.Group == c.Group }) {
+				out = append(out, c)
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b metadata.GroupCandidate) int { return cmp.Compare(b.Score, a.Score) })
+	return "", out, nil
 }
 
 // setMatches puts the comparison into the row, the best match first.
@@ -666,6 +837,8 @@ func (r *leftoverRow) setMatches(matches []importer.Match, src importer.Source) 
 		reason(Reason{Code: ReasonNoRelease})
 		return
 	}
+	audio := spoken(matches[0].Release)
+	r.Report.Audiobook = &audio
 	for i, m := range matches {
 		r.Report.Candidates = append(r.Report.Candidates, candidateOf(m, src.Files, i == 0))
 	}
@@ -682,6 +855,9 @@ func (r *leftoverRow) setMatches(matches []importer.Match, src importer.Source) 
 	}
 	if best.DiscMismatch {
 		reason(Reason{Code: ReasonDiscMismatch})
+	}
+	if best.Unproven {
+		reason(Reason{Code: ReasonNoLengths})
 	}
 	if best.Confidence < importer.Confident {
 		reason(Reason{Code: ReasonLowConfidence, N: int(best.Confidence*100 + 0.5)})

@@ -22,6 +22,7 @@ import (
 
 	"github.com/jeansy91/fjolka/internal/edition"
 	"github.com/jeansy91/fjolka/internal/importer"
+	"github.com/jeansy91/fjolka/internal/metadata"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/release"
 	"github.com/jeansy91/fjolka/internal/textnorm"
@@ -46,6 +47,9 @@ const (
 	VerdictUnsure    = "unsure"
 	VerdictUnknown   = "unknown"
 	VerdictInUse     = "in_use"
+	// VerdictAudiobook: an audiobook or audio drama. Only an admin who chooses
+	// the release in the dialog imports one.
+	VerdictAudiobook = "audiobook"
 )
 
 // LeftoverTrashDir is the folder in a downloads folder that receives removed files.
@@ -486,6 +490,59 @@ type classification struct {
 
 // classify compares a looked up item with the library as it is now.
 func (s *Service) classify(ctx context.Context, r *leftoverRow) (classification, error) {
+	c, err := s.compareLibrary(ctx, r)
+	// What may be an audiobook must not be sorted in without a look.
+	if r.Report.Audiobook == nil && (c.verdict == VerdictFits || c.verdict == VerdictBetter) {
+		c.verdict = VerdictUnsure
+	}
+	return c, err
+}
+
+// spoken reports whether a release is an audiobook or an audio drama.
+func spoken(rel *musicbrainz.Release) bool {
+	return slices.ContainsFunc(rel.ReleaseGroup.SecondaryTypes, func(t string) bool {
+		return strings.EqualFold(t, "Audiobook") || strings.EqualFold(t, "Audio drama")
+	})
+}
+
+// untyped reports whether a match doesn't say yet if it is an audiobook.
+func (r *leftoverRow) untyped() bool {
+	return (r.Status == LeftoverOpen || r.Status == LeftoverIgnored) && r.Release != "" && r.Report.Audiobook == nil
+}
+
+// learnType asks MusicBrainz once what a match from before audiobooks were
+// told apart is, and records it. With reclassify the verdict follows.
+func (s *Service) learnType(ctx context.Context, r *leftoverRow, reclassify bool) error {
+	rel, err := s.mb.Release(ctx, r.Release)
+	if errors.Is(err, musicbrainz.ErrNotFound) {
+		return nil // stays untyped: never fits
+	}
+	if err != nil {
+		return err
+	}
+	s.leftovers.mu.Lock()
+	defer s.leftovers.mu.Unlock()
+	now, err := s.leftover(ctx, r.ID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil || !now.untyped() || now.Release != r.Release {
+		return err
+	}
+	audio := spoken(rel)
+	now.Report.Audiobook = &audio
+	if reclassify && now.Verdict != VerdictInUse {
+		c, err := s.classify(ctx, now)
+		if err != nil {
+			return err
+		}
+		now.apply(c)
+	}
+	return s.saveClass(ctx, now)
+}
+
+// compareLibrary is the verdict by what the library has.
+func (s *Service) compareLibrary(ctx context.Context, r *leftoverRow) (classification, error) {
 	best := bestCandidate(r.Report)
 	if r.Release == "" || best == nil {
 		return classification{verdict: VerdictUnknown}, nil
@@ -495,7 +552,12 @@ func (s *Service) classify(ctx context.Context, r *leftoverRow) (classification,
 		return classification{}, err
 	}
 	out := classification{verdict: VerdictUnsure, lib: lib}
-	if r.Unreadable > 0 {
+	if a := r.Report.Audiobook; a != nil && *a {
+		out.verdict = VerdictAudiobook
+		return out, nil
+	}
+	// Found by a rough name and not checked by lengths: an admin looks.
+	if r.Unreadable > 0 || slices.ContainsFunc(r.Report.Reasons, func(x Reason) bool { return x.Code == ReasonNoLengths }) {
 		return out, nil
 	}
 	if len(lib.tracks) == 0 {
@@ -608,7 +670,7 @@ func (s *Service) Leftovers(ctx context.Context) (LeftoverOverview, error) {
 	} else if !s.online || s.mb == nil {
 		o.State = string(ErrLeftoverOffline)
 	}
-	for _, k := range []string{VerdictFits, VerdictBetter, VerdictDuplicate, VerdictUnsure, VerdictUnknown, VerdictInUse, LeftoverIgnored, LeftoverQueued, LeftoverImported} {
+	for _, k := range []string{VerdictFits, VerdictBetter, VerdictDuplicate, VerdictUnsure, VerdictUnknown, VerdictAudiobook, VerdictInUse, LeftoverIgnored, LeftoverQueued, LeftoverImported} {
 		o.Counts[k] = LeftoverCount{}
 	}
 	var sc LeftoverScan
@@ -741,7 +803,7 @@ func (r *leftoverRow) item() LeftoverItem {
 // leftoverView is the condition of a view of the list.
 func leftoverView(view string) (string, bool) {
 	switch view {
-	case VerdictFits, VerdictBetter, VerdictDuplicate, VerdictUnsure, VerdictUnknown, VerdictInUse:
+	case VerdictFits, VerdictBetter, VerdictDuplicate, VerdictUnsure, VerdictUnknown, VerdictAudiobook, VerdictInUse:
 		return `status = 'open' AND verdict = '` + view + `'`, true
 	case LeftoverIgnored, LeftoverImported:
 		return `status = '` + view + `'`, true
@@ -835,21 +897,8 @@ func (s *Service) SearchLeftover(ctx context.Context, id int64, q string) ([]Lef
 		default:
 			found = []musicbrainz.Release{*rel}
 		}
-	} else {
-		query := ""
-		if q != "" {
-			query = SearchQuery(q, "release", "artist")
-		} else if r.Album != "" {
-			query = "release:" + musicbrainz.Quote(r.Album)
-			if r.Artist != "" {
-				query += " AND artist:" + musicbrainz.Quote(r.Artist)
-			}
-		}
-		if query != "" {
-			if found, err = s.mb.SearchReleases(ctx, query, 25); err != nil {
-				return nil, ErrUnavailable
-			}
-		}
+	} else if found, err = s.searchFreely(ctx, r, q); err != nil {
+		return nil, ErrUnavailable
 	}
 	out := []LeftoverRelease{}
 	for _, rel := range found {
@@ -863,6 +912,49 @@ func (s *Service) SearchLeftover(ctx context.Context, id int64, q string) ([]Lef
 		out = append(out, x)
 	}
 	return out, nil
+}
+
+// minSearchScore keeps the far-off results of an any-word search out; scores
+// are relative to the best one.
+const minSearchScore = 50
+
+// searchFreely searches for q, or for the artist and album of the item when q
+// is empty. When every word has to match and nothing does, the item's artist
+// (if q names it) with any of the other words is tried, then any word at all.
+func (s *Service) searchFreely(ctx context.Context, r *leftoverRow, q string) ([]musicbrainz.Release, error) {
+	query := ""
+	if q != "" {
+		query = SearchQuery(q, "release", "artist")
+	} else if r.Album != "" {
+		query = "release:" + musicbrainz.Quote(r.Album)
+		if r.Artist != "" {
+			query += " AND artist:" + musicbrainz.Quote(r.Artist)
+		}
+		q = strings.TrimSpace(r.Artist + " " + r.Album)
+	}
+	if query == "" {
+		return nil, nil
+	}
+	found, err := s.mb.SearchReleases(ctx, query, 25)
+	if err != nil || len(found) > 0 {
+		return found, err
+	}
+	if a := r.Artist; a != "" && !metadata.IsUnknown(a) && !metadata.IsVarious(a) && len(q) > len(a) && strings.EqualFold(q[:len(a)], a) {
+		if query = metadata.LooseQuery(q[len(a):], a); query != "" {
+			if found, err = s.mb.SearchReleases(ctx, query, 25); err != nil || len(found) > 0 {
+				return found, err
+			}
+		}
+	}
+	words := metadata.LooseQuery(q, "")
+	if words == "" {
+		return nil, nil
+	}
+	group := strings.TrimPrefix(words, "release:")
+	if found, err = s.mb.SearchReleases(ctx, words+" OR artist:"+group, 25); err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(found, func(x musicbrainz.Release) bool { return x.Score < minSearchScore }), nil
 }
 
 // MatchLeftover compares the files of an item with the release an admin chose.
@@ -926,7 +1018,10 @@ func (s *Service) IgnoreLeftovers(ctx context.Context, ids []int64, ignore bool)
 	defer s.leftovers.mu.Unlock()
 	q := `UPDATE leftover_items SET status = 'ignored', error = '', error_detail = '', updated_at = $2 WHERE id = ANY($1) AND status IN ('new', 'open')`
 	if !ignore {
-		q = `UPDATE leftover_items SET status = CASE WHEN looked_up OR verdict = 'in_use' THEN 'open' ELSE 'new' END, updated_at = $2 WHERE id = ANY($1) AND status = 'ignored'`
+		// A match that doesn't say if it is an audiobook doesn't come back as fitting.
+		q = `UPDATE leftover_items SET status = CASE WHEN looked_up OR verdict = 'in_use' THEN 'open' ELSE 'new' END, updated_at = $2,
+		       verdict = CASE WHEN verdict IN ('fits', 'better') AND (report ? 'audiobook') IS NOT TRUE THEN 'unsure' ELSE verdict END
+		       WHERE id = ANY($1) AND status = 'ignored'`
 	}
 	_, err := s.pool.Exec(ctx, q, ids, s.now())
 	return err

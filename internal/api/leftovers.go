@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/jeansy91/fjolka/internal/acquisition"
+	"github.com/jeansy91/fjolka/internal/httppace"
 )
 
 // leftoverFail maps errors of the leftovers to HTTP answers.
@@ -102,7 +103,7 @@ func (s *Server) leftoverSearch(w http.ResponseWriter, r *http.Request) {
 		s.leftoverFail(w, r, acquisition.ErrBadFilter)
 		return
 	}
-	releases, err := s.acq.SearchLeftover(r.Context(), id, q)
+	releases, err := s.acq.SearchLeftover(httppace.Interactive(r.Context()), id, q)
 	if err != nil {
 		s.leftoverFail(w, r, err)
 		return
@@ -122,7 +123,7 @@ func (s *Server) leftoverMatch(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	d, err := s.acq.MatchLeftover(r.Context(), id, in.Release)
+	d, err := s.acq.MatchLeftover(httppace.Interactive(r.Context()), id, in.Release)
 	if err != nil {
 		s.leftoverFail(w, r, err)
 		return
@@ -142,7 +143,7 @@ func (s *Server) leftoverImport(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	n, err := s.acq.ImportLeftovers(r.Context(), in.IDs, in.View, in.Release)
+	n, err := s.acq.ImportLeftovers(httppace.Interactive(r.Context()), in.IDs, in.View, in.Release)
 	if err != nil {
 		s.leftoverFail(w, r, err)
 		return

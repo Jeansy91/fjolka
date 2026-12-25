@@ -74,9 +74,11 @@ const maxRetryWait = 2 * time.Minute
 
 // The limits for requests a person waits for (httppace.Interactive).
 const (
-	interactiveRetries   = 2
+	interactiveRetries   = 4
 	interactiveBackoff   = time.Second
 	interactiveRetryWait = 5 * time.Second
+	// interactiveTotalWait is the most all pauses of one request add up to.
+	interactiveTotalWait = 12 * time.Second
 	interactiveTimeout   = 10 * time.Second
 )
 
@@ -560,10 +562,10 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 	u := c.base + path + "?" + raw
 
 	retries, wait, maxWait := c.retries, c.backoff, maxRetryWait
-	var timeout time.Duration
+	var timeout, budget, waited time.Duration
 	if httppace.IsInteractive(ctx) {
 		retries, wait, maxWait = min(retries, interactiveRetries), min(wait, interactiveBackoff), interactiveRetryWait
-		timeout = c.interactiveTimeout
+		timeout, budget = c.interactiveTimeout, interactiveTotalWait
 	}
 	for attempt := 0; ; attempt++ {
 		if err := c.pacer.Wait(ctx); err != nil {
@@ -580,13 +582,13 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 		default:
 			return fmt.Errorf("musicbrainz: %s", text)
 		}
-		if attempt >= retries {
+		// The longer of Retry-After and the growing back-off: a busy server
+		// often says "1" for much longer than that.
+		d := min(max(after, wait), maxWait)
+		if attempt >= retries || (budget > 0 && waited+d > budget) {
 			return fmt.Errorf("%w: %s", ErrUnavailable, text)
 		}
-		d := wait
-		if after > 0 {
-			d = min(after, maxWait)
-		}
+		waited += d
 		wait *= 2
 		select {
 		case <-time.After(d):

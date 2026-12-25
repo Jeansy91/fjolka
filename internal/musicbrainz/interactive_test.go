@@ -12,7 +12,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/httppace"
 )
 
-// A person waiting gets two retries with short pauses, whatever the server says.
+// A person waiting gets a few retries with short pauses, whatever the server says.
 func TestInteractiveRetries(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -25,7 +25,7 @@ func TestInteractiveRetries(t *testing.T) {
 	for _, tc := range []struct {
 		ctx  context.Context
 		want int32
-	}{{httppace.Interactive(context.Background()), 3}, {context.Background(), 5}} {
+	}{{httppace.Interactive(context.Background()), 5}, {context.Background(), 5}} {
 		calls.Store(0)
 		_, err := c.SearchArtists(tc.ctx, "x", 1)
 		if !errors.Is(err, ErrUnavailable) || calls.Load() != tc.want {

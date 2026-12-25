@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Database migration 0041 runs automatically on start. Use "Search again" in the download folder once afterwards.
+
 ### Changed
 
 - **The brightness button in the header opens a menu.** In the web app, choose System, Light or Dark there and on the sign-in page; before, the button only switched between light and dark, and System was reachable only in Settings.
@@ -13,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **More music in the download folder is recognised.** Edition notes, small differences in titles, "ae" for "ä" and scene folder names with spaces no longer prevent a match; when several releases share a name, the files decide. Items without a match are looked up again by the next scan.
+- **Audiobooks and audio dramas are not sorted into the library.** They get their own view "Audiobooks" in the download folder, where you can delete or ignore them.
+- **Manual search in the download folder** shows results when not every word matches.
+- **A busy MusicBrainz** is retried for longer, and the download folder says what went wrong instead of "Something went wrong", also while Fjolka restarts.
 - The "Lossless" tag on the album page is flush with the text above when it wraps onto its own line.
 - **The queue is no longer cut off on phones.** With the browser's address bar showing, the top of the queue with its title and buttons ended up outside the visible page.
 

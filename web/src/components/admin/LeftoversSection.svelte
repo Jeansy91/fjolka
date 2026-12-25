@@ -14,7 +14,7 @@
   import "./leftovers.css";
 
   const PAGE = 50;
-  const main: LeftoverView[] = ["fits", "better", "duplicate", "unsure", "unknown"];
+  const main: LeftoverView[] = ["fits", "better", "duplicate", "unsure", "unknown", "audiobook"];
   const other: LeftoverView[] = ["in_use", "ignored", "queued", "imported", "trash"];
   const label: Record<LeftoverView, () => string> = {
     fits: () => m.lo_v_fits(),
@@ -22,6 +22,7 @@
     duplicate: () => m.lo_v_duplicate(),
     unsure: () => m.lo_v_unsure(),
     unknown: () => m.lo_v_unknown(),
+    audiobook: () => m.lo_v_audiobook(),
     in_use: () => m.lo_v_in_use(),
     ignored: () => m.lo_v_ignored(),
     queued: () => m.lo_v_queued(),
@@ -34,6 +35,7 @@
     duplicate: () => m.lo_h_duplicate(),
     unsure: () => m.lo_h_unsure(),
     unknown: () => m.lo_h_unknown(),
+    audiobook: () => m.lo_h_audiobook(),
     in_use: () => m.lo_h_in_use(),
     ignored: () => m.lo_h_ignored(),
     queued: () => m.lo_h_queued(),

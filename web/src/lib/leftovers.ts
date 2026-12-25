@@ -41,7 +41,23 @@ export function leftoverErrorText(code: string): string {
 
 /** A failed request as a sentence. */
 export function leftoverFailure(e: unknown): string {
+  // fetch failed, or a proxy answered for a server that is down or restarting.
+  if (e instanceof TypeError || (e instanceof ApiError && !e.code && e.status >= 502 && e.status <= 504)) return m.lo_err_unreachable();
   switch (e instanceof ApiError ? e.code : "") {
+    case "musicbrainz_unavailable":
+      return m.lo_err_musicbrainz();
+    case "changed":
+      return m.lo_e_changed();
+    case "in_use":
+      return m.lo_e_in_use();
+    case "client_unreachable":
+      return m.lo_e_client_unreachable();
+    case "downloads_not_found":
+      return m.lo_state_downloads_not_found();
+    case "not_found":
+      return m.lo_err_not_found();
+    case "bad_id":
+      return m.lo_err_bad_id();
     case "busy":
       return m.lo_err_busy();
     case "offline":
