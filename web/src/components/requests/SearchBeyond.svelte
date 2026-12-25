@@ -18,7 +18,7 @@
 
   // What Deezer and MusicBrainz know for the search text and the library doesn't
   // have: artists, albums and songs, each with a way to wish for them. Without
-  // acquisition, offline, or when both fail, nothing is shown.
+  // downloads set up, offline, or when both fail, nothing is shown.
   let {
     q,
     type = "all",
@@ -45,7 +45,7 @@
     }
     requests.loadInfo().finally(() => (ready = true));
   });
-  const available = $derived(ready && !!requests.info && requests.info.online);
+  const available = $derived(ready && requests.usable && !!requests.info && requests.info.online);
   const online = $derived(requests.info?.online ?? true);
 
   const apiType = { artists: "artists", albums: "albums", songs: "tracks" } as const;
@@ -78,7 +78,7 @@
   const titleMatches = (list: { title: string }[]) => list.filter((x) => matchesTitle(q, x.title)).length;
 
   $effect(() => {
-    busy = !ready || pending;
+    busy = (!ready && requests.configured !== false) || pending;
     count = total;
   });
 

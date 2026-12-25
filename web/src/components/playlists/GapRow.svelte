@@ -15,7 +15,7 @@
       case "matching":
         return { label: m.pgap_matching(), hint: m.pgap_hint_matching(), tone: "info" };
       case "missing":
-        return { label: m.pgap_missing(), hint: m.pgap_hint_missing(), tone: "info" };
+        return { label: m.pgap_missing(), hint: onwish ? m.pgap_hint_missing() : m.pgap_hint_missing_only(), tone: "info" };
       case "requested":
         return { label: m.pgap_requested(), hint: m.pgap_hint_requested(), tone: "wait" };
       case "wanted":

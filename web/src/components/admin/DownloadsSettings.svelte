@@ -3,6 +3,7 @@
   import { m } from "../../lib/paraglide/messages.js";
   import { api, ApiError, type ConnectionTest, type DownloadClient, type FormatInfo, type ProwlarrConfig, type QualityProfile } from "../../lib/api";
   import { testMessage } from "../../lib/downloads";
+  import { requests } from "../../lib/requests.svelte";
   import { toast } from "../../lib/toast.svelte";
   import ClientDialog from "./ClientDialog.svelte";
   import ImportSettings from "./ImportSettings.svelte";
@@ -37,6 +38,8 @@
       applyConfig(await api.setProwlarr({ url: url.trim(), apiKey: apiKey.trim() || undefined, enabled }));
       keyNeeded = false;
       msg = m.saved();
+      // The rest of the app shows or hides what needs downloads.
+      requests.loadInfo();
     } catch (err) {
       keyNeeded = err instanceof ApiError && err.code === "secret_required";
       msg = keyNeeded ? m.dl_secret_required() : err instanceof ApiError && err.status === 400 ? m.dl_err_invalid({ message: err.message }) : err instanceof ApiError && err.code === "no_secret_key" ? m.dl_err_no_key() : m.error_generic();
@@ -78,6 +81,7 @@
     try {
       await api.deleteDownloadClient(c.id);
       confirmDelete = null;
+      requests.loadInfo();
       await loadClients();
     } catch {
       toast.show(m.error_generic());
@@ -87,6 +91,7 @@
     editing = null;
     toast.show(m.saved());
     loadClients();
+    requests.loadInfo();
   };
 
   // Profiles

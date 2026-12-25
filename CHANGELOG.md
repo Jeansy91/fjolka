@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Features that aren't set up are hidden.** Without Prowlarr and a download client, the web app no longer shows the Requests tab, the release radar, the weekly list, search hits from outside the library, missing albums on artist pages, wish buttons in imported playlists or the request settings. Nothing is deleted, and everything is back once downloads are set up. See [docs/acquisition.md](docs/acquisition.md).
 - **A new icon.** A play button shaped as a mountain, with the midnight sun rising behind it, replaces the tree of bars in the web app, in the Android app, in Android Auto and in the notification.
 - **The library cleanup is much faster on network folders.** Writing tags and the check work on up to four files at once, and a file is copied to the server's temporary folder (`/tmp`), changed there and written back once. That folder needs room for a few songs.
 - **MP3 files with ID3v2.3 or ID3v1 tags are left alone.** The cleanup no longer lists them under "duplicate tags" when that is all: ordinary players read them. Files with other tag problems are still listed and fixed completely.

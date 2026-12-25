@@ -29,11 +29,13 @@
   import Settings from "./views/Settings.svelte";
   import Admin from "./views/Admin.svelte";
   import Login from "./views/Login.svelte";
+  import RequestsOff from "./views/RequestsOff.svelte";
   import { session } from "./lib/session.svelte";
   import { player } from "./lib/player.svelte";
   import { cast } from "./lib/cast.svelte";
   import { devices } from "./lib/devices.svelte";
   import { downloads } from "./lib/downloads.svelte";
+  import { requests } from "./lib/requests.svelte";
 
   const route = $derived(router.route);
   // Pages that are nothing without the server.
@@ -43,6 +45,10 @@
   // Offline there is nothing to discover: the start page is what is on the phone.
   $effect(() => {
     if (session.state === "ready" && downloads.offline && route.name === "discover") router.go("/library/downloads", true);
+  });
+  // Whether downloads are set up decides what the app shows.
+  $effect(() => {
+    if (session.state === "ready" && !downloads.offline) untrack(() => requests.loadInfo());
   });
   // Without a session the music stops and the queue is forgotten. With one, the
   // Cast receiver setting is read (it needs a session), and what played before a
@@ -104,6 +110,8 @@
         <ImportView id={route.id} />
       {:else if route.name === "playlist"}
         <PlaylistView id={route.id} />
+      {:else if (route.name === "requests" || route.name === "requestArtist") && requests.configured === false}
+        <RequestsOff />
       {:else if route.name === "requests"}
         <Requests q={route.q} tab={route.tab} />
       {:else if route.name === "requestArtist"}

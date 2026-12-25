@@ -14,7 +14,7 @@
   import ReleaseSearchDialog from "./ReleaseSearchDialog.svelte";
   import StatusChip from "../ui/StatusChip.svelte";
 
-  let { admin, online, configured, onchange }: { admin: boolean; online: boolean; configured: boolean; onchange: () => void } = $props();
+  let { admin, online, onchange }: { admin: boolean; online: boolean; onchange: () => void } = $props();
 
   let filter = $state<ListFilter>("");
   const list = new PagedItems<WantedAlbum>((limit, cursor) => api.wanted({ filter, limit, cursor }));
@@ -72,9 +72,6 @@
 <div class="panel">
   <section aria-labelledby="req-wanted">
     <h2 class="section-title" id="req-wanted">{m.req_wanted()}</h2>
-    {#if admin && !configured && (list.items?.length || filter)}
-      <p class="note">{m.dl_setup_hint()} <a class="link" href="/admin/downloads">{m.dl_setup_link()}</a></p>
-    {/if}
     <div class="filters" role="group" aria-label={m.req_filter_label()}>
       {#each filters as f (f.id)}
         <button type="button" aria-pressed={filter === f.id} onclick={() => (filter = f.id)}>{f.label}</button>

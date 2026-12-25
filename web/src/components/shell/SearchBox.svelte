@@ -21,8 +21,8 @@
   $effect(() => {
     if (!requests.info) requests.loadInfo();
   });
-  // Acquisition (and the server being online) decides whether MusicBrainz can be searched.
-  const beyond = $derived(!!requests.info?.online && !downloads.offline);
+  // Downloads being set up (and the server being online) decides whether MusicBrainz can be searched.
+  const beyond = $derived(requests.usable && !!requests.info?.online && !downloads.offline);
 
   // Debounced live results; stale requests are aborted.
   $effect(() => {

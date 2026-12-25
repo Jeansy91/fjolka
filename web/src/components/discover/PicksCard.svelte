@@ -47,11 +47,15 @@
     return all.filter((l) => l.length);
   }
 
+  // Without downloads there is no tile for music outside the library. Derived, so
+  // that learning they are set up does not fetch the tiles again.
+  const off = $derived(requests.configured === false);
+
   // Everything is waited for before the tiles fill, so it does not jump.
   $effect(() => {
     const ctrl = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    const wished = untrack(() => weekly.load());
+    const wished = off ? undefined : untrack(() => weekly.load());
     Promise.all([
       api.freshAlbums(7, ctrl.signal).catch(() => []),
       api.rediscoverAlbums(5, ctrl.signal).catch(() => []),
@@ -59,7 +63,7 @@
     ]).then(([fresh, old]) => {
       clearTimeout(timer);
       if (ctrl.signal.aborted) return;
-      const canWish = weekly.phase === "ok" && (requests.info?.online ?? true);
+      const canWish = requests.usable && weekly.phase === "ok" && (requests.info?.online ?? true);
       const outside = canWish ? (weekly.data?.items.filter((i) => i.status === "none") ?? []) : [];
       lists = sort(fresh, old, outside);
       index = { fresh: 0, rediscover: 0, outside: 0 };
@@ -80,7 +84,8 @@
   // As in the styles below.
   const phone = $derived(windowWidth <= 720);
   const gap = $derived(phone ? 16 : 24);
-  const count = $derived(lists ? lists.length : 3);
+  const skeletons = $derived(off ? 2 : 3);
+  const count = $derived(lists ? lists.length : skeletons);
   const fit = $derived(Math.max(1, fitColumns(width, MIN, gap)));
   const scrolls = $derived(count > fit);
   // On a phone the row reaches to the screen edges, which shows the peek.
@@ -220,7 +225,7 @@
           </div>
         {/each}
       {:else}
-        {#each Array(3) as _, i (i)}<div class="find skeleton" aria-hidden="true"></div>{/each}
+        {#each Array(skeletons) as _, i (i)}<div class="find skeleton" aria-hidden="true"></div>{/each}
       {/if}
     </div>
   </section>

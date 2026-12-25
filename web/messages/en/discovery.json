@@ -130,7 +130,7 @@
   "reason_fetched_plain": "Fetched for you",
   "fetch_label": "Load new music for my mixes automatically",
   "fetch_hint": "Up to 3 albums a week from your weekly picks are downloaded and mixed into your mixes and radios.",
-  "fetch_unavailable": "Only available without request limits and with downloads set up.",
+  "fetch_unavailable": "Only available without request limits.",
   "themes_title": "Genres & themes",
   "themes_new": "Create a theme",
   "themes_new_sub": "Metal, children's songs, Christmas …",

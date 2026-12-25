@@ -148,7 +148,6 @@
   "dl_secret_saved": "Gespeichert. Leer lassen, um es zu behalten.",
   "dl_seeders": "{n} Seeder",
   "dl_seeders_unknown": "Seeder unbekannt",
-  "dl_setup_hint": "Suchen und Laden sind noch nicht eingerichtet, Wünsche warten deshalb nur.",
   "dl_setup_link": "Downloads einrichten",
   "dl_test": "Verbindung testen",
   "dl_test_invalid": "Gib zuerst Adresse und Schlüssel ein.",

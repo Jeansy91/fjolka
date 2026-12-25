@@ -12,6 +12,7 @@
   import RowArrows from "../components/ui/RowArrows.svelte";
   import ThemesRow from "../components/discover/ThemesRow.svelte";
   import UpNext from "../components/player/UpNext.svelte";
+  import { requests } from "../lib/requests.svelte";
   import { session } from "../lib/session.svelte";
 
   import { discoveryRange } from "../lib/discoveryRange.svelte";
@@ -164,9 +165,11 @@
 
       <ThemesRow />
 
-      <ReleaseRadar />
+      {#if requests.usable}
+        <ReleaseRadar />
 
-      <WeeklyDiscovery />
+        <WeeklyDiscovery />
+      {/if}
 
       {#if crate.length}
         <section class="row">
