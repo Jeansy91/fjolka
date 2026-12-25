@@ -115,8 +115,8 @@
       {/if}
       <div class="btns">
         {#if imp.refreshable}<button type="button" class="btn btn-secondary" disabled={imp.working} onclick={now}><Icon name="restore" size={16} />{m.pimport_menu_now()}</button>{/if}
+        {#if canSearchAgain}<button type="button" class="btn btn-secondary" disabled={imp.working} onclick={searchAgain}><Icon name="search" size={16} />{m.pimport_search_again()}</button>{/if}
         <button type="button" class="btn btn-secondary" onclick={forget}><Icon name="close" size={16} />{m.pimport_menu_forget()}</button>
-        {#if canSearchAgain}<button type="button" class="btn btn-flat search-again" disabled={imp.working} onclick={searchAgain}><Icon name="search" size={16} />{m.pimport_search_again()}</button>{/if}
       </div>
       <p class="muted note">{m.ovw_forget_hint()}</p>
     </div>

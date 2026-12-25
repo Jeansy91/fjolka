@@ -214,14 +214,6 @@ html:has(dialog[open]) {
   border: 2px solid var(--fj-text);
   color: var(--fj-text);
 }
-/* A quiet button without a border: a flat, see-through fill that takes on the ground underneath. */
-.btn-flat {
-  background: color-mix(in srgb, var(--fj-text) 8%, transparent);
-  color: var(--fj-text);
-}
-.btn-flat:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--fj-text) 14%, transparent);
-}
 .btn:disabled {
   opacity: 0.5;
   cursor: default;

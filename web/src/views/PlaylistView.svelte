@@ -216,17 +216,9 @@
     }
   }
 
-  // The import whose missing songs were asked for again: the button stays while that search runs, even
-  // if no song counts as missing in the meantime.
-  let searchedAgain = $state(0);
-  const canSearchAgain = $derived(
-    !!imp && (imp.counts.missing + imp.counts.notFound + imp.counts.queued > 0 || (imp.working && searchedAgain === imp.id)),
-  );
-
   async function searchAgain() {
     if (!imp) return;
     try {
-      searchedAgain = imp.id;
       imp = await api.searchImportAgain(imp.id);
       toast.show(m.pimport_search_again_started());
       await refreshGaps();
@@ -605,6 +597,9 @@
                         }}><Icon name="restore" />{m.pimport_menu_now()}</button
                       >
                     {/if}
+                    {#if imp.counts.missing + imp.counts.notFound + imp.counts.queued > 0}
+                      <button role="menuitem" type="button" disabled={imp.working} onclick={() => { menuOpen = false; searchAgain(); }}><Icon name="search" />{m.pimport_search_again()}</button>
+                    {/if}
                     <button
                       role="menuitem"
                       type="button"
@@ -695,12 +690,6 @@
                   <div class="tip card" role="note">{m.pimport_sync_hint()}</div>
                 {/if}
               </div>
-            {/if}
-            {#if canSearchAgain && imp}
-              <button type="button" class="btn btn-flat search-again" disabled={imp.working} onclick={searchAgain}>
-                <Icon name="search" size={18} />
-                {m.pimport_search_again()}
-              </button>
             {/if}
           </div>
           {#if suggestionsFailed && active}
@@ -982,14 +971,6 @@
     font-weight: 600;
     text-decoration: underline;
     text-underline-offset: 3px;
-  }
-  /* The pill sticks out to the left, so its icon sits in the same column as those of the rows. */
-  .search-again {
-    align-self: flex-start;
-    max-width: calc(100% + 12px);
-    margin-left: -12px;
-    padding: 0 16px 0 12px;
-    font-size: 14px;
   }
   .opt-note {
     margin: 0;
