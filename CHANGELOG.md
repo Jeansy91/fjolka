@@ -14,10 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Singles are removed once their songs are on an album.** After an import, a single whose songs are all on an album of the same artist goes to the trash, and its likes, plays, playlist entries and ratings move to the album's tracks. Each one can be restored until the trash is emptied. The library cleanup has a new category "Singles" for those already in the library. The automatic removal is on by default and can be switched off under Administration, Clean up library. New endpoints under `/api/cleanup/singles`. Database migration 0043.
 - **Make a cover square.** Admins can turn a cover that isn't square into a square one in the web app: keep the section you want, with drag and zoom (which also cuts away scan edges), or stretch the picture. It is in the cover menu of an album, and on the rows with such findings in the cover check and the import review. Files in the music folder stay unchanged. New endpoint `POST /api/albums/{id}/cover/square`.
-- **Real duplicates in the library cleanup.** File names has a filter "Duplicates": files that can't be renamed because another file has the name, or because the folder holds the song in another format. Both files are shown side by side with format, length and size; keep one, for a song or a whole folder. The other goes to the trash, and its likes, plays, playlist entries and ratings move to the kept one. This can be undone until the trash is emptied. New endpoint `POST /api/cleanup/duplicates`.
-
-### Added
-
+- **Real duplicates in the library cleanup.** File names has a filter "Duplicates": files that can't be renamed because another file has the name, or because the folder holds the song in another format. Both files are shown side by side with format, length and size; keep one, for a song or a whole folder. The other goes to the trash, and its likes, plays, playlist entries and ratings move to the kept one. The last run can be undone until the trash is emptied. New endpoint `POST /api/cleanup/duplicates`.
+- **Keep the recommended file of every duplicate at once.** `POST /api/cleanup/duplicates` takes `keep: "recommended"`, which keeps the better file of each pair, and `all: true` for every open duplicate. Pairs that differ in length or can't be compared are left open. The list shows the folder of each file and says when both have the same quality.
 - **Imported Usenet downloads can be deleted from the SABnzbd history.** A new setting under Administration, Downloads, Import deletes the entry permanently after the import, also from the history archive of SABnzbd 4.3 and newer. It is off by default, works with or without "Remove from the client after the import" and needs the API key. See [docs/acquisition.md](docs/acquisition.md#modes).
 
 ### Changed
@@ -40,6 +38,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The "Lossless" tag on the album page is flush with the text above when it wraps onto its own line.
 - **The queue is no longer cut off on phones.** With the browser's address bar showing, the top of the queue with its title and buttons ended up outside the visible page.
 - **Similar artists from your listening history are calculated again** when the library holds two spellings of the same artist. Before, the calculation stopped with an error.
+- **The server no longer crashes when you look at duplicates while the library cleanup works.**
+- **Keeping one file of a duplicate is much faster on large libraries.** Only the folders concerned are read again, not the whole library.
+- **A cleanup finding whose file is gone is skipped** instead of being reported as failed.
+- **The library cleanup page loads faster with a full trash** on a network drive. The trash is no longer counted again on every refresh.
 
 ## [0.4.0] - 2026-12-24
 

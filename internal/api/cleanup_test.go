@@ -80,6 +80,24 @@ func TestCleanupEndpoints(t *testing.T) {
 			t.Errorf("keep %s: %d, want %d", keep, res.StatusCode, want)
 		}
 	}
+	// Exactly one of ids, from and to, or all.
+	for _, c := range []struct {
+		body map[string]any
+		want int
+	}{
+		{map[string]any{"all": true, "keep": cleanup.KeepRecommended}, http.StatusConflict},
+		{map[string]any{"ids": []int64{1}, "keep": cleanup.KeepRecommended}, http.StatusConflict},
+		{map[string]any{"keep": cleanup.KeepRecommended}, http.StatusBadRequest},
+		{map[string]any{"all": false, "ids": []int64{}, "keep": cleanup.KeepSource}, http.StatusBadRequest},
+		{map[string]any{"all": true, "ids": []int64{1}, "keep": cleanup.KeepSource}, http.StatusBadRequest},
+		{map[string]any{"all": true, "from": "a", "keep": cleanup.KeepSource}, http.StatusBadRequest},
+		{map[string]any{"ids": []int64{1}, "to": "b", "keep": cleanup.KeepSource}, http.StatusBadRequest},
+		{map[string]any{"all": true, "keep": "both"}, http.StatusBadRequest},
+	} {
+		if res := send(t, client, "POST", srv.URL+"/api/cleanup/duplicates", c.body); res.StatusCode != c.want {
+			t.Errorf("%v: %d, want %d", c.body, res.StatusCode, c.want)
+		}
+	}
 	var list struct {
 		Items []struct {
 			ID   int64

@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -159,12 +161,35 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	return st, nil
 }
 
-// trashInfo counts what is in the trash folder (it is never large: only orphans go there).
+// trashMaxAge is how old the trash numbers may get while a run fills it.
+const trashMaxAge = 30 * time.Second
+
+// trashCache keeps the numbers of the trash folder: counting them stats every
+// file in it, which takes seconds on a network mount.
+type trashCache struct {
+	// changes counts the jobs that may have changed the trash.
+	changes atomic.Uint64
+
+	mu   sync.Mutex // held while counting, so only one request does it
+	info Trash
+	at   time.Time // zero: never counted
+	seen uint64    // changes when info was counted
+}
+
+// trashInfo counts what is in the trash folder. It counts again when a job has
+// ended since the last time, and every trashMaxAge while a run or undo works.
 func (s *Service) trashInfo() Trash {
-	var t Trash
 	if s.root == "" {
-		return t
+		return Trash{}
 	}
+	c := &s.trash
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	seen := c.changes.Load()
+	if job := s.Running(); !c.at.IsZero() && seen == c.seen && (job != "apply" && job != "undo" || s.now().Sub(c.at) < trashMaxAge) {
+		return c.info
+	}
+	var t Trash
 	_ = filepath.WalkDir(filepath.Join(s.root, TrashDir), func(_ string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
 			return nil
@@ -175,6 +200,7 @@ func (s *Service) trashInfo() Trash {
 		}
 		return nil
 	})
+	c.info, c.at, c.seen = t, s.now(), seen
 	return t
 }
 

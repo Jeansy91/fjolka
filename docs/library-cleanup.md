@@ -32,6 +32,7 @@ Renames that block each other (02 → 01, or two files swapping names) are order
 
 A rename finding is a duplicate when another file has the target name (`exists`) or the target folder holds the title in another audio format (`other_format`). Duplicates are listed under "Doppelt" and are not part of "Alle anwenden".
 The admin keeps one file; the other goes to the trash with its lyrics (which move to the kept file when it has none). Likes, plays, playlists and ratings move to the kept track (`internal/trackdata`), and the kept file takes the target name, keeping its extension.
+One file can be kept for a single song, for everything between two folders, or for every open duplicate at once. Instead of one of the two sides, "recommended" keeps the better file of each pair: lossless before lossy, then bit depth and sample rate, or format and bit rate. At equal quality the file at the target name stays, also when the other is more than 10 % larger at nearly the same length (embedded covers make that difference, not the sound). The side is decided when the run gets to the item; a pair that can't be compared is left open.
 Files whose lengths differ by more than 3 seconds are only settled one by one, after a confirmation. Undo brings back file, track and the data as it was; fetched lyrics and playlists you edited since stay as you left them, mixes and similarity are rebuilt.
 
 ## Singles
@@ -82,6 +83,8 @@ A finding is a snapshot: after changing the import settings, scan again.
 - Before applying, the library scanner is held back (`Scanner.Hold`) so it cannot see half-moved files and drop tracks; an apply waits for a running scan and vice versa.
 - Safety is the importer's: regular files only (no links), the real parent folder must be inside the library, nothing is overwritten (link then remove, no rename over an existing file), tags are written to a temporary copy that is verified, then renamed.
   A failure marks that finding `failed` with a reason and the run goes on.
+- A run that renamed files ends with a scan of the library. A run that settled duplicates reads only the folders of the discarded and the kept files (the whole library with more than 50 of them, or when a file lay directly in the library folder).
+- A finding whose file is gone is skipped, not failed.
 - Every step is logged in `cleanup_undo`. **Rückgängig machen** reverts the last finished run: renames, written lyrics files, trashed files, removed folders, removed tags (written back from the log) and added tags (removed again, unless their value changed since).
   Not undoable: embedded cover changes and the removal of duplicate containers.
 - After "Tags entfernen" the lyrics findings of the same track are settled (`with_tags`), because the `.lrc` was written by that step.
@@ -94,4 +97,4 @@ The `.txt` rule is a heuristic (track number at the start of the name, audio pre
 ## API (admin)
 
 `GET /api/cleanup` (status, counts, last run, trash), `POST /scan {checkCover}`, `/scan/pause`, `/scan/resume`, `GET /items?category&status&offset&limit`, `POST /ignore {ids, ignore}`,
-`POST /apply {category, ids}` (no ids: all pending, without duplicates), `GET /singles`, `PUT /singles {auto}`, `POST /singles/{id}/restore`, `GET /items?category=rename&status=duplicate` (both files compared), `POST /duplicates {ids, keep, differentLength}` or `{from, to, keep}`, `POST /undo`, `POST /trash/empty`. Errors: `busy`, `scan_running`, `library_not_found`, `library_not_writable`, `nothing_to_do`.
+`POST /apply {category, ids}` (no ids: all pending, without duplicates), `GET /singles`, `PUT /singles {auto}`, `POST /singles/{id}/restore`, `GET /items?category=rename&status=duplicate` (both files compared), `POST /duplicates {ids, keep, differentLength}`, `{from, to, keep}` or `{all: true, keep}` (`keep`: `source`, `target` or `recommended`; exactly one of the three selectors), `POST /undo`, `POST /trash/empty`. Errors: `busy`, `scan_running`, `library_not_found`, `library_not_writable`, `nothing_to_do`.

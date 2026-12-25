@@ -26,8 +26,15 @@ const (
 
 // Which file of a duplicate to keep.
 const (
-	KeepSource = "source" // the file the item would rename
-	KeepTarget = "target" // the file at the target
+	KeepSource      = "source"      // the file the item would rename
+	KeepTarget      = "target"      // the file at the target
+	KeepRecommended = "recommended" // for each item the one that suggest picks
+)
+
+// Why a run leaves a duplicate open.
+const (
+	openDifferentLength = "different_length" // the two files differ in length
+	openUnreadable      = "unreadable"       // the files can't be compared
 )
 
 // lengthTolerance is how far the lengths of two recordings of one title may
@@ -124,7 +131,9 @@ func (s *Service) side(ctx context.Context, p string) (Side, error) {
 
 // suggest picks the file of better quality: lossless before lossy, then the
 // quality order of the releases, then the bit rate (lossless: bit depth and
-// sample rate). Equals keep the file that is at the target already.
+// sample rate). Equals keep the file that is at the target already, also when
+// one of them is much larger at nearly the same length: that is what embedded
+// covers and the like do, not the sound.
 func suggest(source, target Side) string {
 	pick := func(better bool) string {
 		if better {
@@ -154,6 +163,9 @@ func suggest(source, target Side) string {
 	// Averages of one quality wobble by a few kbit/s.
 	return pick(source.Bitrate > target.Bitrate+16)
 }
+
+// canCompare reports whether enough is known about both files to recommend one.
+func canCompare(d *Duplicate) bool { return d.Source.DurationMS > 0 && d.Target.DurationMS > 0 }
 
 // compare describes the duplicate of a rename item; nil when nothing stands in
 // the way any more.
@@ -196,21 +208,24 @@ func (s *Service) markConflict(ctx context.Context, itemID int64, kind string) {
 	_, _ = s.pool.Exec(ctx, `UPDATE cleanup_items SET detail = detail || jsonb_build_object('conflict', $2::text) WHERE id = $1`, itemID, kind)
 }
 
-// Resolution is what an admin decided about duplicates: the items, or all
-// between two folders.
+// Resolution is what an admin decided about duplicates: the items, all between
+// two folders, or all there are. Exactly one of the three is set.
 type Resolution struct {
 	IDs      []int64
 	From, To string // folders below the library, "" for the top
-	Keep     string // KeepSource or KeepTarget
+	All      bool   // every open duplicate of the current plan
+	Keep     string // KeepSource, KeepTarget or KeepRecommended
 	// DifferentLength allows items whose two files differ in length; it needs
-	// a confirmation and never applies to a whole folder.
+	// a confirmation and only applies to items given by ID.
 	DifferentLength bool
 }
 
 type resolving struct {
-	keep            string
-	trashed         int
-	differentLength int
+	keep string
+	// differentLengthToo settles items whose files differ in length.
+	differentLengthToo bool
+	trashed            int
+	differentLength    int
 }
 
 func folderOf(rel string) string {
@@ -223,8 +238,15 @@ func folderOf(rel string) string {
 // Resolve keeps one file of each duplicate and moves the other into the trash.
 // It runs like Apply and is undone like it.
 func (s *Service) Resolve(ctx context.Context, req Resolution) (int64, error) {
-	byFolder := len(req.IDs) == 0
-	if req.Keep != KeepSource && req.Keep != KeepTarget || len(req.IDs) > 20000 || byFolder && req.From == req.To && req.From == "" {
+	byID, byFolder := len(req.IDs) > 0, req.From != "" || req.To != ""
+	selectors := 0
+	for _, given := range []bool{byID, byFolder, req.All} {
+		if given {
+			selectors++
+		}
+	}
+	knownKeep := req.Keep == KeepSource || req.Keep == KeepTarget || req.Keep == KeepRecommended
+	if !knownKeep || len(req.IDs) > 20000 || selectors != 1 {
 		return 0, ErrBadRequest
 	}
 	ids := req.IDs
@@ -251,17 +273,24 @@ func (s *Service) Resolve(ctx context.Context, req Resolution) (int64, error) {
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	res := &resolving{keep: req.Keep}
+	res := &resolving{keep: req.Keep, differentLengthToo: byID && req.DifferentLength}
 	var chosen []int64
 	for _, it := range list {
 		var d struct{ From, To string }
 		if json.Unmarshal(it.detail, &d) != nil || byFolder && (folderOf(d.From) != req.From || folderOf(d.To) != req.To) {
 			continue
 		}
-		cmp, err := s.compare(ctx, it.trackID, it.detail)
-		if err == nil && cmp != nil && cmp.LengthDiffers && (byFolder || !req.DifferentLength) {
-			res.differentLength++
-			continue
+		// Comparing hundreds of pairs takes long on a network mount: with all,
+		// only the run does it.
+		if !req.All {
+			cmp, err := s.compare(ctx, it.trackID, it.detail)
+			if err == nil && cmp != nil && cmp.LengthDiffers && !res.differentLengthToo {
+				res.differentLength++
+				continue
+			}
+			if req.Keep == KeepRecommended && (err != nil || cmp == nil || !canCompare(cmp)) {
+				continue
+			}
 		}
 		chosen = append(chosen, it.id)
 	}
@@ -293,7 +322,7 @@ func (r *runner) resolve(ctx context.Context, it pendingItem) outcome {
 		cur = spelled
 	}
 	if _, err := s.regularFile(cur); err != nil {
-		return failed(err)
+		return unusable(err)
 	}
 	other, _ := s.counterpart(cur, to)
 	if other == "" {
@@ -302,8 +331,29 @@ func (r *runner) resolve(ctx context.Context, it pendingItem) outcome {
 	if _, err := s.regularFile(other); err != nil {
 		return failed(err)
 	}
+	// The files are compared now: they may have changed since the request.
+	cmp, err := s.compare(ctx, it.trackID, it.detail)
+	recommended := r.res.keep == KeepRecommended
+	switch {
+	case err != nil && recommended && !errors.Is(err, os.ErrNotExist):
+		s.log.Warn("library cleanup: could not compare a duplicate", "file", s.relOf(cur), "err", err)
+		return skipped(openUnreadable)
+	case err != nil:
+		return unusable(err)
+	case cmp == nil:
+		return skipped("changed")
+	case recommended && !canCompare(cmp):
+		return skipped(openUnreadable)
+	case cmp.LengthDiffers && !r.res.differentLengthToo:
+		r.res.differentLength++
+		return skipped(openDifferentLength)
+	}
+	keep := r.res.keep
+	if recommended {
+		keep = cmp.Suggest
+	}
 	loser, keeper := other, cur
-	if r.res.keep == KeepTarget {
+	if keep == KeepTarget {
 		loser, keeper = cur, other
 	}
 	// One file under two names (a hard link) is not a pair to choose from.
@@ -321,17 +371,10 @@ func (r *runner) resolve(ctx context.Context, it pendingItem) outcome {
 	r.res.trashed++
 	// Scanning the folder settles track counts and albums that are empty now.
 	r.coverDirs[filepath.Dir(keeper)] = true
-	if r.res.keep == KeepTarget {
+	if keep == KeepTarget {
 		return applied()
 	}
-	if r.res.keep == KeepSource {
-		// Yet another file in the way stays a duplicate.
-		if next, kind := s.counterpart(cur, to); next != "" {
-			s.markConflict(context.WithoutCancel(ctx), it.id, kind)
-			return failedMsg(kind)
-		}
-	}
-	if r.res.keep == KeepSource {
+	if keep == KeepSource {
 		// Yet another file in the way stays a duplicate.
 		if next, kind := s.counterpart(cur, to); next != "" {
 			s.markConflict(context.WithoutCancel(ctx), it.id, kind)

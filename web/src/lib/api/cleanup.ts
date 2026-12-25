@@ -82,6 +82,8 @@ export interface CleanupSide {
 }
 
 export type CleanupKeep = "source" | "target";
+/** "recommended" keeps the suggested file of each duplicate. */
+export type CleanupChoice = CleanupKeep | "recommended";
 
 export interface CleanupDuplicate {
   /** exists: the name is taken; other_format: the target folder has the title in another format. */
@@ -127,8 +129,8 @@ export interface CleanupSingles {
   removed: CleanupRemovedSingle[];
 }
 
-/** Items by id, or all between two folders. Different lengths need ids and differentLength. */
-export type CleanupResolution = { keep: CleanupKeep } & ({ ids: number[]; differentLength?: boolean } | { from: string; to: string });
+/** Items by id, all between two folders, or all open duplicates. Different lengths need ids and differentLength. */
+export type CleanupResolution = { keep: CleanupChoice } & ({ ids: number[]; differentLength?: boolean } | { from: string; to: string } | { all: true });
 
 export default {
   cleanupStatus: (signal?: AbortSignal) => get<CleanupStatus>("/api/cleanup", signal),

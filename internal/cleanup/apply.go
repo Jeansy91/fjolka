@@ -31,6 +31,15 @@ func skipped(why string) outcome   { return outcome{StatusSkipped, why} }
 func failed(err error) outcome     { return outcome{StatusFailed, asError(err)} }
 func failedMsg(msg string) outcome { return outcome{StatusFailed, msg} }
 
+// unusable is the outcome when the file of an item can't be worked on. One that
+// is gone leaves nothing to do: the item is skipped, not failed.
+func unusable(err error) outcome {
+	if errors.Is(err, os.ErrNotExist) {
+		return skipped("missing")
+	}
+	return failed(err)
+}
+
 // runner carries one run.
 type runner struct {
 	s        *Service
@@ -138,8 +147,12 @@ func (r *runner) run(ctx context.Context, scanID int64, ids []int64, release fun
 	counts := map[string]int{}
 	done, nfailed := 0, 0
 	var waits []pendingItem // blocked renames, tried again after the others
-	s.lists = map[string]map[string][]string{}
+	s.lists.start()
 	setItem := func(it pendingItem, out outcome) {
+		// A duplicate the run did not dare to settle stays one.
+		if out.status == StatusSkipped && (out.msg == openDifferentLength || out.msg == openUnreadable) {
+			out.status = StatusPending
+		}
 		_, _ = s.pool.Exec(fin, `UPDATE cleanup_items SET status = $2, error = $3, run_id = $4 WHERE id = $1`, it.id, out.status, out.msg, r.runID)
 	}
 	process := func(it pendingItem) {
@@ -217,22 +230,9 @@ func (r *runner) run(ctx context.Context, scanID int64, ids []int64, release fun
 		}
 	}
 	r.finishMoves(fin)
-	s.lists = nil
+	s.lists.stop()
 	release()
-	// Let the library scanner see covers and disc numbers that appeared; renamed files were
-	// remapped in the database and need no re-reading.
-	if s.scan != nil && (r.category == CatCover || r.category == CatRename || len(r.coverDirs) > 0) {
-		for d := range r.coverDirs {
-			if err := s.scan(fin, d, true); err != nil {
-				s.log.Warn("library cleanup: scan of a folder failed, the next scan will find it", "err", err)
-			}
-		}
-		if r.category == CatRename {
-			if err := s.scan(fin, s.root, false); err != nil {
-				s.log.Warn("library cleanup: scan after renaming failed, the next scan will do it", "err", err)
-			}
-		}
-	}
+	r.scanAfter(fin)
 	trashed, differentLength := 0, 0
 	if r.res != nil {
 		trashed, differentLength = r.res.trashed, r.res.differentLength
@@ -250,6 +250,110 @@ func (r *runner) run(ctx context.Context, scanID int64, ids []int64, release fun
 	s.finalExec(fin, `UPDATE cleanup_runs SET status = $2, done = $3, failed = $4, summary = $5, finished_at = now() WHERE id = $1`, r.runID, status, done, nfailed, summary)
 }
 
+// maxScanDirs is how many folders a run that settled duplicates scans one by
+// one; above it the whole library is scanned.
+const maxScanDirs = 50
+
+// scanAfter lets the library scanner see what the run changed: covers and disc
+// numbers that appeared are read again. Renamed files were remapped in the
+// database and need no re-reading, but a run of renames ends with a scan of the
+// library. That takes minutes on a large one, so a run that settled duplicates
+// scans only the folders it touched.
+func (r *runner) scanAfter(ctx context.Context) {
+	s := r.s
+	if s.scan == nil {
+		return
+	}
+	full := r.category == CatRename
+	dirs := map[string]bool{} // folder -> read unchanged files again
+	for d := range r.coverDirs {
+		dirs[d] = true
+	}
+	if r.res != nil {
+		if touched, ok := r.touched(ctx); ok {
+			dirs, full = touched, false
+		}
+	}
+	for d, reread := range dirs {
+		if err := s.scan(ctx, d, reread); err != nil {
+			s.log.Warn("library cleanup: scan of a folder failed, the next scan will find it", "err", err)
+		}
+	}
+	if full {
+		if err := s.scan(ctx, s.root, false); err != nil {
+			s.log.Warn("library cleanup: scan after renaming failed, the next scan will do it", "err", err)
+		}
+	}
+}
+
+// touched are the folders that the discarded and the kept files lay in, before
+// and after a move, none inside another, each with whether its files are read
+// again. ok is false when the whole library is to be scanned: there are too
+// many folders, or a file lay directly in the library folder.
+func (r *runner) touched(ctx context.Context) (map[string]bool, bool) {
+	s := r.s
+	all := map[string]bool{}
+	for d := range r.coverDirs {
+		all[d] = true
+	}
+	// Only the folders of covers are read again.
+	add := func(dir string) { all[dir] = r.coverDirs[dir] }
+	for src, dsts := range r.moved {
+		add(src)
+		for d := range dsts {
+			add(d)
+		}
+	}
+	if _, root := all[s.root]; root || len(all) > maxScanDirs {
+		return nil, false
+	}
+	exists := func(dir string) bool {
+		_, err := os.Stat(dir)
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	there := map[string]bool{}
+	for d, reread := range all {
+		d = s.realPath(d) // the scanner takes the spelling it is given
+		if !exists(d) {
+			// The scanner can't look at a folder that is gone. Tracks left below
+			// it are dropped by a scan of the nearest folder that is still there.
+			var left bool
+			if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tracks WHERE starts_with(path, $1))`, d+string(filepath.Separator)).Scan(&left); err != nil {
+				s.log.Warn("library cleanup: could not look up the tracks of a folder", "err", err)
+				return nil, false
+			}
+			if !left {
+				continue
+			}
+			for d != s.root && !exists(d) {
+				d = filepath.Dir(d)
+			}
+			if d == s.root {
+				continue // not worth a scan of everything: the next one does it
+			}
+		}
+		there[d] = there[d] || reread
+	}
+	// A scan of a folder covers the folders in it.
+	paths := make([]string, 0, len(there))
+	for d := range there {
+		paths = append(paths, d)
+	}
+	sort.Strings(paths) // a folder comes before what is in it
+	out := map[string]bool{}
+next:
+	for _, d := range paths {
+		for up := d; up != s.root && up != filepath.Dir(up); up = filepath.Dir(up) {
+			if _, ok := out[up]; ok {
+				out[up] = out[up] || there[d]
+				continue next
+			}
+		}
+		out[d] = there[d]
+	}
+	return out, true
+}
+
 // finalPauses are the waits between the tries of the last write of a run; a
 // database that restarts needs about half a minute.
 var finalPauses = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second}
@@ -257,6 +361,7 @@ var finalPauses = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second,
 // finalExec is the write that says a run has ended. Losing it would leave the
 // run "running", so it is tried a few times.
 func (s *Service) finalExec(ctx context.Context, sql string, args ...any) {
+	s.trash.changes.Add(1) // the files are moved; who sees the run ended counts anew
 	_, err := s.pool.Exec(ctx, sql, args...)
 	for i := 0; err != nil && i < len(finalPauses) && s.baseCtx.Err() == nil; i++ {
 		time.Sleep(finalPauses[i])
@@ -350,7 +455,7 @@ func (r *runner) rename(ctx context.Context, it pendingItem) outcome {
 		return skipped("changed")
 	}
 	if _, err := s.regularFile(cur); err != nil {
-		return failed(err)
+		return unusable(err)
 	}
 	before := cur
 	to, err = r.alignDirs(ctx, it.id, to)
@@ -590,7 +695,7 @@ func (r *runner) rewrite(ctx context.Context, it pendingItem) outcome {
 		return skipped("track_gone")
 	}
 	if _, err := s.regularFile(cur); err != nil {
-		return failed(err)
+		return unusable(err)
 	}
 	pol := importer.TagPolicy{KeepAliases: true}
 	if r.category == CatTags {
@@ -672,7 +777,7 @@ func (r *runner) fill(ctx context.Context, it pendingItem) outcome {
 		return skipped("track_gone")
 	}
 	if _, err := s.regularFile(cur); err != nil {
-		return failed(err)
+		return unusable(err)
 	}
 	var date string
 	if err := s.pool.QueryRow(ctx, `SELECT al.original_date FROM tracks t JOIN albums al ON al.id = t.album_id WHERE t.id = $1`, it.trackID).Scan(&date); err != nil {
@@ -806,7 +911,7 @@ func (r *runner) extractLyrics(ctx context.Context, it pendingItem) outcome {
 		return skipped("track_gone")
 	}
 	if _, err := r.s.regularFile(cur); err != nil {
-		return failed(err)
+		return unusable(err)
 	}
 	tags, err := taglib.ReadTags(cur)
 	if err != nil {
@@ -940,7 +1045,9 @@ func (r *runner) folder(_ context.Context, it pendingItem) outcome {
 	if err := s.parentInside(dir); err != nil {
 		return failed(err)
 	}
-	if err := os.Remove(dir); err != nil { // fails while anything is inside
+	err = os.Remove(dir) // fails while anything is inside
+	s.forget(dir)
+	if err != nil {
 		return skipped("not_empty")
 	}
 	r.record(it.id, "rmdir", it.path, "", nil)

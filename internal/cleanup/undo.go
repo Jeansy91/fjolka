@@ -87,7 +87,7 @@ func (s *Service) undoRun(runID int64, cat string, release func()) {
 	}
 	_, _ = s.pool.Exec(ctx, `UPDATE cleanup_runs SET total = $2 WHERE id = $1`, runID, len(ops))
 	r := &runner{s: s, runID: runID, coverDirs: map[string]bool{}, inUse: map[string]bool{}}
-	s.lists = map[string]map[string][]string{}
+	s.lists.start()
 	restored, failedN := 0, 0
 	items := map[int64]bool{}
 	i := 0
@@ -116,7 +116,7 @@ func (s *Service) undoRun(runID int64, cat string, release func()) {
 	if cat == CatRename && failedN == 0 {
 		_, _ = s.pool.Exec(ctx, `UPDATE cleanup_items SET status = 'pending', error = '', run_id = NULL WHERE run_id = $1 AND status = 'applied'`, runID)
 	}
-	s.lists = nil
+	s.lists.stop()
 	release()
 	if s.scan != nil {
 		for d := range r.coverDirs {
@@ -211,7 +211,7 @@ func (r *runner) revert(ctx context.Context, o undoOp) error {
 			return fmt.Errorf("%s is not there to rename", o.new)
 		}
 		err = s.caseRename(ctx, from, to, true, func() error { return s.remapDir(ctx, from, to) })
-		clear(s.lists)
+		s.lists.clear()
 		return err
 	case "merge":
 		if err := s.unmerge(ctx, o.data); err != nil {
@@ -267,7 +267,7 @@ func (r *runner) revert(ctx context.Context, o undoOp) error {
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(p, 0o755); err != nil {
+		if err := s.mkdirAll(p); err != nil {
 			return err
 		}
 		return s.parentInside(p)
