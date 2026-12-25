@@ -285,19 +285,24 @@ func (s *SABnzbd) List(ctx context.Context, f Query) ([]Item, error) {
 }
 
 // Remove does nothing with an NZB key, which may not delete.
-func (s *SABnzbd) Remove(ctx context.Context, ref string, deleteFiles bool) error {
+func (s *SABnzbd) Remove(ctx context.Context, ref string, opts RemoveOptions) error {
 	if kind, err := s.keyType(ctx); err != nil {
 		return err
 	} else if kind == keyNZB {
 		return nil
 	}
 	del := "0"
-	if deleteFiles {
+	if opts.DeleteFiles {
 		del = "1"
 	}
 	var firstErr error
 	for _, mode := range []string{"queue", "history"} {
-		err := s.call(ctx, url.Values{"mode": {mode}, "name": {"delete"}, "value": {ref}, "del_files": {del}}, nil, nil)
+		p := url.Values{"mode": {mode}, "name": {"delete"}, "value": {ref}, "del_files": {del}}
+		if mode == "history" && opts.PurgeHistory {
+			// Versions before 4.3 have no archive and ignore the parameter.
+			p.Set("archive", "0")
+		}
+		err := s.call(ctx, p, nil, nil)
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}

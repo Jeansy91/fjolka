@@ -335,7 +335,7 @@ treated as having a full key.
 With the NZB key Fjolka runs in add-only mode:
 
 - It sends downloads as usual, but never calls queue, history or delete. Removing a download in
-  Fjolka (cancel, import with "remove from client") only drops Fjolka's own record; the job stays in SABnzbd.
+  Fjolka (cancel, import with "remove from client" or "delete from the SABnzbd history") only drops Fjolka's own record; the job stays in SABnzbd.
 - The category isn't checked by the test.
 - **Fjolka finds finished downloads in the completed folder.** Enter the **Fertig-Ordner** (completed
   folder) in the client dialog, as Fjolka sees it and including SABnzbd's category subfolder, for
@@ -468,7 +468,7 @@ off, only `/` and NUL are replaced (what Linux needs). The live preview and the 
 
 ### Modes
 
-Administration, Downloads, Import (admin; stored as `import.mode_torrent`, `import.mode_usenet`, `import.template`, `import.remove_from_client`, `import.cover`, `import.tag_remove`, `import.tag_remove_unknown`, `import.replacements`):
+Administration, Downloads, Import (admin; stored as `import.mode_torrent`, `import.mode_usenet`, `import.template`, `import.remove_from_client`, `import.clear_history`, `import.cover`, `import.tag_remove`, `import.tag_remove_unknown`, `import.replacements`):
 
 | Mode | What happens | Default for |
 |------|--------------|-------------|
@@ -478,6 +478,11 @@ Administration, Downloads, Import (admin; stored as `import.mode_torrent`, `impo
 
 "Remove from the client after the import" (off by default) takes Usenet downloads and moved torrents out of the client, with their files.
 Copied torrents are never removed.
+
+"Delete from the SABnzbd history after the import" (`import.clear_history`, off by default) permanently deletes the history entry of an imported Usenet download.
+Since SABnzbd 4.3 deleting a history entry only moves it to the history archive; Fjolka sends `archive=0` for this setting, which older versions ignore.
+The two settings are independent: with only this one on, the job is deleted from SABnzbd without asking it to delete files. It applies only to successfully imported downloads, not to
+cancelled, set aside or failed ones, and never to torrents. SABnzbd's own duplicate detection relies on its history, so it no longer recognizes a purged download.
 
 ### Safe against crashes
 
@@ -504,7 +509,7 @@ Members see "Wird importiert" and then "In der Bibliothek" on their wishes, noth
 
 | Endpoint | |
 |----------|-|
-| `GET`/`PUT /api/settings/import` | `{modeTorrent, modeUsenet, template, removeFromClient, cover}` plus `library: {path, status: ok\|not_found\|not_writable\|not_set}` |
+| `GET`/`PUT /api/settings/import` | `{modeTorrent, modeUsenet, template, removeFromClient, clearHistory, cover}` plus `library: {path, status: ok\|not_found\|not_writable\|not_set}` |
 | `POST /api/settings/import/preview` | `{template}` gives `{ok, error?, single, multi, many, special, reissue}`, example paths |
 | `GET /api/imports` | Blocked imports with `report: {reasons, files, candidates: [{mbid, confidence, rows ...}]}` |
 | `POST /api/downloads/{id}/import` | `{releaseMbid}`: import with this release |

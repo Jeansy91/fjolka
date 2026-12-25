@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/jeansy91/fjolka/internal/downloadclient"
 	"github.com/jeansy91/fjolka/internal/prowlarr"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
@@ -107,7 +108,7 @@ func (s *Service) removeDropped(ctx context.Context, items []clientItem) {
 		if err != nil || used {
 			continue
 		}
-		s.removeFromClient(ctx, it.client, it.ref, true)
+		s.removeFromClient(ctx, it.client, it.ref, downloadclient.RemoveOptions{DeleteFiles: true})
 	}
 }
 

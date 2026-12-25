@@ -17,6 +17,7 @@ const (
 	SettingImportModeUsenet       = "import.mode_usenet"
 	SettingImportTemplate         = "import.template"
 	SettingImportRemoveFromClient = "import.remove_from_client"
+	SettingImportClearHistory     = "import.clear_history"
 	SettingImportCover            = "import.cover"
 	SettingImportTagRemove        = "import.tag_remove"         // JSON array of tag names
 	SettingImportTagRemoveUnknown = "import.tag_remove_unknown" // "1" or "0"
@@ -34,6 +35,9 @@ type ImportSettings struct {
 	// RemoveFromClient takes a download out of its client after the import.
 	// Torrents only when their files were moved, because copied ones keep seeding.
 	RemoveFromClient bool `json:"removeFromClient"`
+	// ClearHistory permanently deletes the entry of an imported Usenet download
+	// from SABnzbd's history. It does not depend on RemoveFromClient.
+	ClearHistory bool `json:"clearHistory"`
 	// Cover is where the cover goes: folder (cover.jpg), embedded (in every
 	// file) or both.
 	Cover string `json:"cover"`
@@ -102,6 +106,11 @@ func (s *Service) ImportSettings(ctx context.Context) (ImportSettings, error) {
 		return out, err
 	}
 	out.RemoveFromClient = rm == "1"
+	clearHistory, err := s.settings.Get(ctx, SettingImportClearHistory, "0")
+	if err != nil {
+		return out, err
+	}
+	out.ClearHistory = clearHistory == "1"
 	if out.Cover, err = s.settings.Get(ctx, SettingImportCover, importer.CoverEmbedded); err != nil {
 		return out, err
 	}
@@ -191,6 +200,7 @@ type ImportInput struct {
 	ModeUsenet       *string                `json:"modeUsenet"`
 	Template         *string                `json:"template"`
 	RemoveFromClient *bool                  `json:"removeFromClient"`
+	ClearHistory     *bool                  `json:"clearHistory"`
 	Cover            *string                `json:"cover"`
 	TagRemove        *[]string              `json:"tagRemove"`
 	TagRemoveUnknown *bool                  `json:"tagRemoveUnknown"`
@@ -260,6 +270,13 @@ func (s *Service) SetImportSettings(ctx context.Context, in ImportInput) (Import
 			v = "1"
 		}
 		err = errors.Join(err, store(SettingImportRemoveFromClient, v))
+	}
+	if in.ClearHistory != nil {
+		v := "0"
+		if *in.ClearHistory {
+			v = "1"
+		}
+		err = errors.Join(err, store(SettingImportClearHistory, v))
 	}
 	if err != nil {
 		return ImportInfo{}, err

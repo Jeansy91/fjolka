@@ -248,8 +248,9 @@ func qbState(s string) State {
 	return Downloading
 }
 
-func (q *QBittorrent) Remove(ctx context.Context, ref string, deleteFiles bool) error {
-	form := url.Values{"hashes": {ref}, "deleteFiles": {fmt.Sprint(deleteFiles)}}
+// Remove deletes the torrent; there is no history to purge.
+func (q *QBittorrent) Remove(ctx context.Context, ref string, opts RemoveOptions) error {
+	form := url.Values{"hashes": {ref}, "deleteFiles": {fmt.Sprint(opts.DeleteFiles)}}
 	_, err := q.text(ctx, http.MethodPost, "/api/v2/torrents/delete", "application/x-www-form-urlencoded", []byte(form.Encode()))
 	return err
 }

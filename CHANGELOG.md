@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Imported Usenet downloads can be deleted from the SABnzbd history.** A new setting under Administration, Downloads, Import deletes the entry permanently after the import, also from the history archive of SABnzbd 4.3 and newer. It is off by default, works with or without "Remove from the client after the import" and needs the API key. See [docs/acquisition.md](docs/acquisition.md#modes).
+
 ### Changed
 
 - **The releases to compare are listed as rows of equal width.** When checking an import or a leftover in the web app, each release takes the full width, with title and details on the left and the match on the right.

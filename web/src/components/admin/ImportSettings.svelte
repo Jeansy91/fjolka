@@ -13,6 +13,7 @@
   let modeUsenet = $state<ImportMode>("move");
   let template = $state("");
   let removeFromClient = $state(false);
+  let clearHistory = $state(false);
   let cover = $state<ImportCover>("folder");
   let tagRemove = $state<string[]>([]);
   let tagUnknown = $state(true);
@@ -29,6 +30,7 @@
     modeUsenet = i.modeUsenet;
     template = i.template;
     removeFromClient = i.removeFromClient;
+    clearHistory = i.clearHistory;
     cover = i.cover;
     tagRemove = [...i.tagRemove];
     tagUnknown = i.tagRemoveUnknown;
@@ -40,6 +42,7 @@
         modeUsenet !== info.modeUsenet ||
         template.trim() !== info.template ||
         removeFromClient !== info.removeFromClient ||
+        clearHistory !== info.clearHistory ||
         cover !== info.cover ||
         tagUnknown !== info.tagRemoveUnknown ||
         JSON.stringify(tagRemove) !== JSON.stringify(info.tagRemove) ||
@@ -73,7 +76,7 @@
     busy = true;
     msg = "";
     try {
-      apply(await api.setImportSettings({ modeTorrent, modeUsenet, template: template.trim(), removeFromClient, cover, tagRemove, tagRemoveUnknown: tagUnknown, replacements: $state.snapshot(repl) }));
+      apply(await api.setImportSettings({ modeTorrent, modeUsenet, template: template.trim(), removeFromClient, clearHistory, cover, tagRemove, tagRemoveUnknown: tagUnknown, replacements: $state.snapshot(repl) }));
       toast.show(m.saved());
     } catch (err) {
       msg = err instanceof ApiError && err.status === 400 ? m.dl_err_invalid({ message: err.message }) : m.error_generic();
@@ -91,6 +94,7 @@
       modeUsenet: i.modeUsenet,
       template: i.template,
       removeFromClient: i.removeFromClient,
+      clearHistory: i.clearHistory,
       cover: i.cover,
       tagRemove: [...i.tagRemove],
       tagRemoveUnknown: i.tagRemoveUnknown,
@@ -315,6 +319,14 @@
       <span>
         {m.imp_remove()}
         <small class="muted">{m.imp_remove_hint()}</small>
+      </span>
+    </label>
+
+    <label class="check">
+      <input type="checkbox" bind:checked={clearHistory} />
+      <span>
+        {m.imp_clear_history()}
+        <small class="muted">{m.imp_clear_history_hint()}</small>
       </span>
     </label>
 
