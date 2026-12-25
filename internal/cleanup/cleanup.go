@@ -138,7 +138,8 @@ type Service struct {
 
 	disk fileSystem
 	// lists caches folder listings during a run or an undo (see names).
-	lists map[string]map[string][]string
+	lists listings
+	trash trashCache
 
 	mu      sync.Mutex
 	busy    string // "scan", "apply", "undo", "trash" or ""
@@ -212,6 +213,7 @@ func (s *Service) begin(job string) error {
 }
 
 func (s *Service) end() {
+	s.trash.changes.Add(1)
 	s.mu.Lock()
 	s.busy, s.cancel = "", nil
 	s.mu.Unlock()

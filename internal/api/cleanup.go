@@ -154,24 +154,27 @@ func (s *Server) cleanupApply(w http.ResponseWriter, r *http.Request) {
 }
 
 // cleanupDuplicates keeps one file of each duplicate and moves the other to the
-// trash: the items "ids", or all between the folders "from" and "to" of the
-// library. Files whose lengths differ are only settled by id with
-// "differentLength".
+// trash: the items "ids", all between the folders "from" and "to" of the
+// library, or with "all" every open one. Exactly one of the three is given.
+// "keep" is "source", "target" or "recommended" (the better file of each pair).
+// Files whose lengths differ are only settled by id with "differentLength".
 //
 //	POST /api/cleanup/duplicates {"ids": [1], "keep": "source", "differentLength": false}
 //	POST /api/cleanup/duplicates {"from": "A/Old", "to": "A/New", "keep": "target"}
+//	POST /api/cleanup/duplicates {"all": true, "keep": "recommended"}
 func (s *Server) cleanupDuplicates(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		IDs             []int64 `json:"ids"`
 		From            string  `json:"from"`
 		To              string  `json:"to"`
+		All             bool    `json:"all"`
 		Keep            string  `json:"keep"`
 		DifferentLength bool    `json:"differentLength"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	req := cleanup.Resolution{IDs: in.IDs, From: in.From, To: in.To, Keep: in.Keep, DifferentLength: in.DifferentLength}
+	req := cleanup.Resolution{IDs: in.IDs, From: in.From, To: in.To, All: in.All, Keep: in.Keep, DifferentLength: in.DifferentLength}
 	if _, err := s.cleanup.Resolve(s.baseCtx, req); err != nil {
 		s.cleanupFail(w, r, err)
 		return

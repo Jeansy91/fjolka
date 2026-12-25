@@ -1,6 +1,6 @@
 // Duplicates of the library cleanup, as the page shows them.
 
-import type { CleanupItem, CleanupSide } from "./api/cleanup.ts";
+import type { CleanupDuplicate, CleanupItem, CleanupSide } from "./api/cleanup.ts";
 
 export interface FolderPair {
   /** Folders below the library, "" for the top. */
@@ -37,4 +37,45 @@ export function formatLabel(s: CleanupSide, locale: string): string {
     parts.push(`${s.bitrate} kbit/s`);
   }
   return parts.join(" · ");
+}
+
+export interface PathSegment {
+  name: string;
+  differs: boolean;
+}
+
+/**
+ * The segments of two folders, marking those the other one does not have at
+ * that place. The longest common sequence is taken as equal, so that an
+ * additional folder does not mark everything after it.
+ */
+export function diffFolders(a: string, b: string): [PathSegment[], PathSegment[]] {
+  const split = (folder: string) => (folder ? folder.split("/").map((name) => ({ name, differs: true })) : []);
+  const x = split(a);
+  const y = split(b);
+  // len[i][j] is the length of the longest common sequence of x from i and y from j.
+  const len = Array.from({ length: x.length + 1 }, () => new Array<number>(y.length + 1).fill(0));
+  for (let i = x.length - 1; i >= 0; i--) {
+    for (let j = y.length - 1; j >= 0; j--) {
+      len[i][j] = x[i].name === y[j].name ? len[i + 1][j + 1] + 1 : Math.max(len[i + 1][j], len[i][j + 1]);
+    }
+  }
+  for (let i = 0, j = 0; i < x.length && j < y.length; ) {
+    if (x[i].name === y[j].name) x[i++].differs = y[j++].differs = false;
+    else if (len[i + 1][j] >= len[i][j + 1]) i++;
+    else j++;
+  }
+  return [x, y];
+}
+
+/**
+ * Whether neither file is the better one: same format and length, and for lossy
+ * files a bit rate within 16 kbit/s (averages of one quality wobble), for
+ * lossless ones the same bit depth and sample rate.
+ */
+export function sameQuality(d: Pick<CleanupDuplicate, "source" | "target" | "lengthDiffers">): boolean {
+  const { source: a, target: b } = d;
+  if (d.lengthDiffers || a.format.toLowerCase() !== b.format.toLowerCase() || a.lossless !== b.lossless) return false;
+  if (a.lossless) return a.bitDepth === b.bitDepth && a.sampleRate === b.sampleRate;
+  return a.bitrate > 0 && b.bitrate > 0 && Math.abs(a.bitrate - b.bitrate) <= 16;
 }

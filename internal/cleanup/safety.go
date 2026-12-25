@@ -118,12 +118,14 @@ func (s *Service) moveInto(src, dst string) error {
 
 func (s *Service) mkdirAll(dir string) error {
 	// Folders that get made change the listings above them.
+	var made []string
 	for d := dir; d != s.root && importer.Under(s.root, d); d = filepath.Dir(d) {
 		if _, err := s.disk.Lstat(d); err == nil {
 			break
 		}
-		s.forget(d)
+		made = append(made, d)
 	}
+	defer s.forget(made...)
 	return s.disk.MkdirAll(dir, 0o755)
 }
 
@@ -135,8 +137,9 @@ func (s *Service) removeEmptyParents(dir string) {
 		if err != nil || !fi.IsDir() {
 			return
 		}
+		err = s.disk.Remove(dir)
 		s.forget(dir)
-		if s.disk.Remove(dir) != nil {
+		if err != nil {
 			return
 		}
 		dir = filepath.Dir(dir)

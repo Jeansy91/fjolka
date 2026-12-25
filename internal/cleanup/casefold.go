@@ -40,13 +40,15 @@ func (osFS) MkdirAll(d string, perm os.FileMode) error { return os.MkdirAll(d, p
 // --- names on disk ---------------------------------------------------------
 
 // Listing folders is slow on a network mount, and a run asks for the same
-// ones for every file. While a run has a cache (s.lists, keyed by the folder in
-// lower case, then by its spelling) everything that changes a folder forgets it.
+// ones for every file. While a run has a cache (s.lists, see listings)
+// everything that changes a folder forgets it, after the change.
+
+// names lists dir. The result is shared and must not be changed.
 
 func (s *Service) names(dir string) ([]string, error) {
 	dir = filepath.Clean(dir)
-	key := strings.ToLower(dir)
-	if n, ok := s.lists[key][dir]; ok {
+	n, gen, ok := s.lists.get(dir)
+	if ok {
 		return n, nil
 	}
 	entries, err := s.disk.ReadDir(dir)
@@ -57,21 +59,12 @@ func (s *Service) names(dir string) ([]string, error) {
 	for i, e := range entries {
 		names[i] = e.Name()
 	}
-	if s.lists != nil {
-		if s.lists[key] == nil {
-			s.lists[key] = map[string][]string{}
-		}
-		s.lists[key][dir] = names
-	}
+	s.lists.put(dir, names, gen)
 	return names, nil
 }
 
 // forget drops the cached listings of the folders that hold the paths.
-func (s *Service) forget(paths ...string) {
-	for _, p := range paths {
-		delete(s.lists, strings.ToLower(filepath.Dir(p)))
-	}
-}
+func (s *Service) forget(paths ...string) { s.lists.forget(paths...) }
 
 // listed reports whether the folder of p has an entry of exactly this name.
 func (s *Service) listed(p string) (bool, error) {
@@ -571,7 +564,7 @@ func (r *runner) recaseDir(ctx context.Context, itemID int64, from, to string) e
 		return fmt.Errorf("%w: %s", os.ErrExist, filepath.Base(to))
 	}
 	err := s.caseRename(ctx, from, to, true, func() error { return s.remapDir(context.WithoutCancel(ctx), from, to) })
-	clear(s.lists) // every listing below has a new path
+	s.lists.clear() // every listing below has a new path
 	if errors.Is(err, errInUse) {
 		r.inUse[strings.ToLower(from)] = true
 	}

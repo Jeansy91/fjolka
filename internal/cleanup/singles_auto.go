@@ -393,7 +393,7 @@ func (s *Service) removeAuto(ctx context.Context, albumID int64) error {
 		return err
 	}
 	r := &runner{s: s, runID: runID, category: CatSingles, moved: map[string]map[string]bool{}, coverDirs: map[string]bool{}, inUse: map[string]bool{}}
-	s.lists = map[string]map[string][]string{}
+	s.lists.start()
 	status, done, nfailed := "done", len(m.pairs), 0
 	if err := r.removeSingle(fin, 0, m); err != nil {
 		status, done, nfailed = "failed", 0, 1
@@ -401,7 +401,7 @@ func (s *Service) removeAuto(ctx context.Context, albumID int64) error {
 	} else {
 		s.log.Info("library cleanup: removed a single that is on an album", "artist", m.single.artist, "single", m.single.title, "album", m.pairs[0].album.title)
 	}
-	s.lists = nil
+	s.lists.stop()
 	s.finalExec(fin, `UPDATE cleanup_runs SET status = $2, done = $3, failed = $4, finished_at = now() WHERE id = $1`, runID, status, done, nfailed)
 	release()
 	release = func() {}

@@ -423,7 +423,7 @@
           <div class="row"><button type="button" class="btn btn-secondary" onclick={loadSingles}>{m.retry()}</button></div>
         {/if}
       {:else if filter === "duplicate"}
-        <DuplicateList items={list.items} disabled={busy || !!running || !libOk} onresolve={resolve} onignore={(id) => ignore([id], true)} />
+        <DuplicateList items={list.items} total={duplicatesOf(category)} disabled={busy || !!running || !libOk} onresolve={resolve} onignore={(id) => ignore([id], true)} />
       {:else}
       {#if list.items.length > 0}
         <label class="check small all">
