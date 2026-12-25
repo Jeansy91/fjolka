@@ -4,7 +4,7 @@ import { request, get, qs } from "./http";
 import type { ImportItem, ImportReason } from "./downloads";
 
 /** Music in the downloads folder that isn't in the library (admins). */
-export type LeftoverView = "fits" | "better" | "duplicate" | "unsure" | "unknown" | "in_use" | "ignored" | "queued" | "imported" | "trash";
+export type LeftoverView = "fits" | "better" | "duplicate" | "unsure" | "unknown" | "audiobook" | "in_use" | "ignored" | "queued" | "imported" | "trash";
 export type LeftoverState = "ok" | "no_downloads_dir" | "downloads_not_found" | "downloads_not_writable" | "library_not_writable" | "library_not_found" | "offline";
 
 export interface LeftoverScan {
@@ -46,7 +46,7 @@ export interface LeftoverItem {
   format: string;
   formatLabel: string;
   status: "new" | "open" | "queued" | "importing" | "imported" | "trashed" | "ignored";
-  verdict: "fits" | "better" | "duplicate" | "unsure" | "unknown" | "in_use" | "";
+  verdict: "fits" | "better" | "duplicate" | "unsure" | "unknown" | "audiobook" | "in_use" | "";
   match: null | {
     release: string;
     releaseGroup: string;

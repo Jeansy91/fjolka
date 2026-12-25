@@ -47,7 +47,7 @@
   const name = $derived(leftoverName(it));
   const year = $derived(String(it.year || it.match?.date || "").slice(0, 4).replace(/^0$/, ""));
   const format = $derived(it.formatLabel || it.format);
-  const open = $derived(view === "fits" || view === "better" || view === "duplicate" || view === "unsure" || view === "unknown");
+  const open = $derived(view === "fits" || view === "better" || view === "duplicate" || view === "unsure" || view === "unknown" || view === "audiobook");
   const aria = (action: string) => m.lo_a_aria({ action, name });
 </script>
 
@@ -95,8 +95,8 @@
           <button type="button" class="btn btn-primary btn-row" disabled={busy || !canImport} aria-label={aria(label)} onclick={onimport}>{label}</button>
         {:else if view === "duplicate"}
           <button type="button" class="btn btn-primary btn-row" disabled={busy || !canMove} aria-label={aria(m.lo_a_delete())} onclick={() => onask(true)}>{m.lo_a_delete()}</button>
-        {:else if view === "unsure" || view === "unknown"}
-          {@const label = view === "unsure" ? m.lo_a_check() : m.lo_a_assign()}
+        {:else if view === "unsure" || view === "unknown" || view === "audiobook"}
+          {@const label = view === "unknown" ? m.lo_a_assign() : m.lo_a_check()}
           <button type="button" class="btn btn-primary btn-row" disabled={busy} aria-label={aria(label)} onclick={onopen}>{label}</button>
         {:else if view === "ignored"}
           <button type="button" class="btn btn-flat btn-row" disabled={busy} aria-label={aria(m.lo_a_unignore())} onclick={() => onignore(false)}>{m.lo_a_unignore()}</button>

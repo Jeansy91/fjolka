@@ -206,3 +206,11 @@ func TestNaturalOrder(t *testing.T) {
 		t.Errorf("order: %v", got)
 	}
 }
+
+func TestTitleScoreSpelledUmlauts(t *testing.T) {
+	for _, c := range [][2]string{{"Claudia hat 'nen Schaeferhund", "Claudia hat 'nen Schäferhund"}, {"Zu spaet", "Zu spät"}} {
+		if got := titleScore(c[0], c[1]); got != 1 {
+			t.Errorf("%q and %q: %v", c[0], c[1], got)
+		}
+	}
+}

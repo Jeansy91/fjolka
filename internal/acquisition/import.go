@@ -43,6 +43,7 @@ const (
 	ReasonOffline          = "offline"           // online lookups are switched off
 	ReasonNoRelease        = "no_release"        // MusicBrainz has no release of the album
 	ReasonLowConfidence    = "low_confidence"    // N: percent
+	ReasonNoLengths        = "no_lengths"        // found by a rough name, too few lengths to check it
 	ReasonMissingTracks    = "missing_tracks"    // N tracks without a file
 	ReasonExtraFiles       = "extra_files"       // N files without a track
 	ReasonDiscMismatch     = "disc_mismatch"     // the files come from another number of discs
@@ -111,6 +112,10 @@ type ImportReport struct {
 	// Files is the number of audio files in the download.
 	Files      int               `json:"files"`
 	Candidates []ImportCandidate `json:"candidates,omitempty"`
+	// Audiobook says whether the matched release is an audiobook or an audio
+	// drama; nil when nothing was matched or it was matched before this was
+	// recorded. Only leftovers use it.
+	Audiobook *bool `json:"audiobook,omitempty"`
 }
 
 // ImportItem is a blocked import for the review list.
