@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Upgrade notes
 
-- Database migrations 0041 to 0047 run automatically on start. Use "Search again" in the download folder once afterwards.
+- Database migrations 0041 to 0048 run automatically on start. Use "Search again" in the download folder once afterwards.
 - **Waiting imports with missing songs are checked again after the update, and clearly incomplete ones are deleted with their files** (migration 0045). The new setting is on by default and this first check can't be switched off beforehand. To keep such a download, import it with a release of your choice under "Review imports" before you update.
 - Migration 0044 moves open "duplicate tags" findings of the library cleanup that are only an ID3v2.3 tag or an ID3v1 block to "Ignored", where they can be put back.
 
@@ -49,6 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **The download folder search no longer stops when MusicBrainz is busy.** It tries again by itself with growing pauses, skips an item that keeps failing, and continues after a restart of Fjolka. A search you stopped stays stopped. It pauses only after 24 hours without any answer.
 - **More music in the download folder is recognised.** Edition notes, small differences in titles, "ae" for "ä", scene folder names with spaces, "Artist x Artist: Title" and folders named only "FLAC" or "MP3" no longer prevent a match; when several releases share a name, the files decide. Items without a match are looked up again by the next scan.
 - **Audiobooks and audio dramas are not sorted into the library.** They get their own view "Audiobooks" in the download folder, where you can delete or ignore them.
+- **The suggested database password works every time.** `.env.example` recommended a command whose result can contain `/`, which kept the server from starting. It now suggests letters and digits only.
 - **Manual search in the download folder** shows results when not every word matches.
 - **A busy MusicBrainz** is retried for longer, and the download folder says what went wrong instead of "Something went wrong", also while Fjolka restarts.
 - The "Lossless" tag on the album page is flush with the text above when it wraps onto its own line.
@@ -58,7 +59,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Keeping one file of a duplicate is much faster on large libraries.** Only the folders concerned are read again, not the whole library.
 - **A cleanup finding whose file is gone is skipped** instead of being reported as failed.
 - **The library cleanup page loads faster with a full trash** on a network drive. The trash is no longer counted again on every refresh.
-- **The suggested database password works every time.** `.env.example` recommended a command whose result can contain `/`, which kept the server from starting. It now suggests letters and digits only.
+- **The older "Parental Guidance / Explicit Lyrics" logo is found too**, as well as some "Parental Advisory" logos that were missed so far. Covers checked before the update are looked at again by the next cover check or logo scan. This needs the new retouch image (`fjolka-retouch`) as well.
 
 ## [0.4.0] - 2026-12-24
 

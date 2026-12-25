@@ -102,8 +102,9 @@ type Service struct {
 	mu      sync.Mutex
 	st      Progress
 	health  struct {
-		at    time.Time
-		ready bool
+		at       time.Time
+		ready    bool
+		detector int
 	}
 
 	processed, queued, proposed, failed atomic.Int64
@@ -140,24 +141,40 @@ func (s *Service) Enabled() bool { return s != nil && s.client != nil }
 
 // Available reports whether the service answers and has loaded its model.
 func (s *Service) Available(ctx context.Context) bool {
+	ready, _ := s.probe(ctx)
+	return ready
+}
+
+// DetectorVersion returns the version of the service's logo detector, 0 while
+// the service isn't available. A 'none' result of an older version is outdated.
+func (s *Service) DetectorVersion(ctx context.Context) int {
+	_, v := s.probe(ctx)
+	return v
+}
+
+// probe asks for the health of the service, or reuses a recent answer.
+func (s *Service) probe(ctx context.Context) (ready bool, detector int) {
 	if !s.Enabled() {
-		return false
+		return false, 0
 	}
 	s.mu.Lock()
 	if time.Since(s.health.at) < healthTTL {
-		ok := s.health.ready
+		ready, detector = s.health.ready, s.health.detector
 		s.mu.Unlock()
-		return ok
+		return ready, detector
 	}
 	s.mu.Unlock()
 	h, err := s.client.Health(ctx)
-	ok := err == nil && h.OK && h.Ready
+	ready = err == nil && h.OK && h.Ready
+	if ready {
+		detector = max(h.Detector, 1) // services that don't say are version 1
+	}
 	if ctx.Err() == nil {
 		s.mu.Lock()
-		s.health.at, s.health.ready = time.Now(), ok
+		s.health.at, s.health.ready, s.health.detector = time.Now(), ready, detector
 		s.mu.Unlock()
 	}
-	return ok
+	return ready, detector
 }
 
 // Dir returns the directory of the retouched covers, "" if there is none.
@@ -314,6 +331,8 @@ type result struct {
 	box    *Box
 	image  string
 	err    string
+	// detector is the version that detected; 0 (no detection) stores 1.
+	detector int
 }
 
 // save upserts the row of an album for the cover revision the work was done
@@ -330,9 +349,9 @@ func (s *Service) save(ctx context.Context, a albumState, r result) error {
 	}
 	tag, err := s.pool.Exec(ctx, `
 		INSERT INTO cover_retouch (album_id, status, base_source, base_path, base_url, base_release_mbid, base_clean, base_manual,
-		                           base_checked_at, base_rev, box_x, box_y, box_w, box_h, score, image_path, error, checked_at, updated_at)
+		                           base_checked_at, base_rev, box_x, box_y, box_w, box_h, score, image_path, error, detector, checked_at, updated_at)
 		SELECT al.id, $3, al.art_source, al.art_path, al.art_url, al.art_release_mbid, al.art_clean, al.art_manual,
-		       al.art_checked_at, al.art_rev, $4::int, $5::int, $6::int, $7::int, $8::real, nullif($9, ''), nullif($10, ''), now(), now()
+		       al.art_checked_at, al.art_rev, $4::int, $5::int, $6::int, $7::int, $8::real, nullif($9, ''), nullif($10, ''), $11::int, now(), now()
 		  FROM albums al
 		 WHERE al.id = $1 AND al.art_rev = $2 AND al.art_source IS DISTINCT FROM 'retouch'
 		ON CONFLICT (album_id) DO UPDATE SET
@@ -340,9 +359,9 @@ func (s *Service) save(ctx context.Context, a albumState, r result) error {
 		       base_url = EXCLUDED.base_url, base_release_mbid = EXCLUDED.base_release_mbid, base_clean = EXCLUDED.base_clean,
 		       base_manual = EXCLUDED.base_manual, base_checked_at = EXCLUDED.base_checked_at, base_rev = EXCLUDED.base_rev,
 		       box_x = EXCLUDED.box_x, box_y = EXCLUDED.box_y, box_w = EXCLUDED.box_w, box_h = EXCLUDED.box_h,
-		       score = EXCLUDED.score, image_path = EXCLUDED.image_path, error = EXCLUDED.error,
+		       score = EXCLUDED.score, image_path = EXCLUDED.image_path, error = EXCLUDED.error, detector = EXCLUDED.detector,
 		       checked_at = EXCLUDED.checked_at, updated_at = EXCLUDED.updated_at`,
-		a.id, a.rev, r.status, x, y, w, h, score, r.image, r.err)
+		a.id, a.rev, r.status, x, y, w, h, score, r.image, r.err, max(r.detector, 1))
 	if err != nil {
 		return err
 	}
@@ -387,14 +406,17 @@ func (s *Service) Detect(ctx context.Context, id int64) (Proposal, error) {
 
 // detect stores 'found' with the best box, or 'none'.
 func (s *Service) detect(ctx context.Context, a albumState, img []byte) error {
+	// Asked before detecting: if the service is updated in between, the result
+	// counts as older than it is and the cover is just looked at again.
+	v := s.DetectorVersion(ctx)
 	d, err := s.client.Detect(ctx, img)
 	if err != nil {
 		return err
 	}
 	if b := bestBox(d.Boxes); b != nil {
-		return s.save(ctx, a, result{status: StatusFound, box: b})
+		return s.save(ctx, a, result{status: StatusFound, box: b, detector: v})
 	}
-	return s.save(ctx, a, result{status: StatusNone})
+	return s.save(ctx, a, result{status: StatusNone, detector: v})
 }
 
 // Render paints over box on the album's current cover and stores the result

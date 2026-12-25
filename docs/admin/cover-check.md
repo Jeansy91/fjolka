@@ -47,7 +47,7 @@ A cover is open again when it changes or the album is imported again.
 
 ## Retouch (optional)
 
-Fjolka first looks for a cover without the logo. Retouching is the fallback: a separate service finds the logo and paints over it. The original is always kept.
+Fjolka first looks for a cover without the logo. Retouching is the fallback: a separate service finds the logo, also the older "Parental Guidance" one, and paints over it. The original is always kept.
 
 ### Set it up
 

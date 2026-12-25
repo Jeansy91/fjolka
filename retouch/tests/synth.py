@@ -83,7 +83,7 @@ def paste_logo(bg: np.ndarray, logo: Image.Image, corner: str, margin_frac: floa
     return out, (x, y, lw, lh)
 
 
-def _stretched_text(text: str, w: int, h: int, fill: int, bg: int, ink: float = 0.8) -> Image.Image:
+def _stretched_text(text: str, w: int, h: int, fill: int, bg: int, ink: float = 0.8, stroke: int = 3) -> Image.Image:
     """Bold letters in equal cells across w x h, like the monospaced-looking lettering of the real logo.
 
     Every glyph is cropped to its ink and stretched to `ink` of its cell width, so the letters
@@ -96,7 +96,7 @@ def _stretched_text(text: str, w: int, h: int, fill: int, bg: int, ink: float = 
         if ch == " ":
             continue
         probe = Image.new("L", (400, 400), bg)
-        ImageDraw.Draw(probe).text((40, 40), ch, font=font, fill=fill, stroke_width=3, stroke_fill=fill)
+        ImageDraw.Draw(probe).text((40, 40), ch, font=font, fill=fill, stroke_width=stroke, stroke_fill=fill)
         ys, xs = np.nonzero(np.asarray(probe) != bg)
         glyph = probe.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
         gw = max(2, min(int(cell * ink), int(glyph.width * h / glyph.height * 1.25)))  # an "I" stays narrow
@@ -125,6 +125,32 @@ def render_real_logo(width: int, aspect: float = 1.45, inverted: bool = False, b
     put("ADVISORY", 0.07, 0.93, 0.32, 0.65, 0, 255)
     put("PARENTAL", 0.12, 0.88, 0.075, 0.215, 255, 0, 0.55)
     put("EXPLICIT CONTENT", 0.08, 0.92, 0.76, 0.915, 255, 0, 0.8)
+    a = np.asarray(im.resize((width, int(round(width / aspect))), Image.LANCZOS), np.float32)
+    if blur > 0:
+        a = cv2.GaussianBlur(a, (0, 0), blur)
+    if inverted:
+        a = 255.0 - a
+    return Image.fromarray(np.repeat(np.clip(a, 0, 255).astype(np.uint8)[..., None], 3, axis=2))
+
+
+def render_guidance_logo(width: int, aspect: float = 2.0, inverted: bool = False, blur: float = 0.7) -> Image.Image:
+    """A logo like the older "PARENTAL GUIDANCE / EXPLICIT LYRICS" one (not a copy of the artwork).
+
+    Wider than the Advisory logo, without any border line: large white "PARENTAL" on black,
+    very heavy black "GUIDANCE" on a white band across the full width, white "EXPLICIT LYRICS".
+    """
+    ss = 6
+    w = width * ss
+    h = int(w / aspect)
+    im = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(im).rectangle([0, int(0.27 * h), w - 1, int(0.72 * h)], fill=255)
+
+    def put(text, x0, x1, y0, y1, fill, bg, ink, stroke=7):
+        im.paste(_stretched_text(text, int((x1 - x0) * w), int((y1 - y0) * h), fill, bg, ink, stroke), (int(x0 * w), int(y0 * h)))
+
+    put("PARENTAL", 0.03, 0.97, 0.05, 0.215, 255, 0, 0.85, 14)
+    put("GUIDANCE", 0.025, 0.975, 0.31, 0.68, 0, 255, 0.7, 9)
+    put("EXPLICIT LYRICS", 0.03, 0.97, 0.775, 0.94, 255, 0, 0.75, 11)
     a = np.asarray(im.resize((width, int(round(width / aspect))), Image.LANCZOS), np.float32)
     if blur > 0:
         a = cv2.GaussianBlur(a, (0, 0), blur)

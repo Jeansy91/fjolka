@@ -47,7 +47,7 @@ Ein Cover ist wieder offen, wenn es sich ändert oder das Album erneut importier
 
 ## Retusche (optional)
 
-Fjolka sucht zuerst ein Cover ohne Logo. Retuschieren ist der Ausweg: Ein eigener Dienst findet das Logo und übermalt es. Das Original bleibt immer erhalten.
+Fjolka sucht zuerst ein Cover ohne Logo. Retuschieren ist der Ausweg: Ein eigener Dienst findet das Logo, auch das ältere „Parental Guidance“, und übermalt es. Das Original bleibt immer erhalten.
 
 ### Einrichten
 

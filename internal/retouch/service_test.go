@@ -526,3 +526,88 @@ func TestLoadCoverRejectsNonImages(t *testing.T) {
 		t.Fatal("non-image cover accepted")
 	}
 }
+
+func TestScanNewerDetector(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	missed := e.album(t, "Missed", testImage(t, false), ".jpg")
+	rejected := e.album(t, "Rejected", testImage(t, false), ".jpg")
+	if _, err := e.pool.Exec(ctx, `INSERT INTO cover_retouch (album_id, status, base_rev) VALUES ($1, 'rejected', 0)`, rejected); err != nil {
+		t.Fatal(err)
+	}
+	// restart drops the cached health answer.
+	restart := func() {
+		e.svc = New(Options{Pool: e.pool, Client: NewClient(e.srv.URL, nil), Dir: e.dir, MusicDir: e.music, FFmpeg: "ffmpeg",
+			Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	}
+	// scan returns the number of detections of one run.
+	scan := func() int32 {
+		t.Helper()
+		before := e.detects.Load()
+		if err := e.svc.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		st, err := e.svc.Status(ctx)
+		if err != nil || st.Counts.Pending != 0 {
+			t.Fatalf("pending after the scan: %+v %v", st.Counts, err)
+		}
+		return e.detects.Load() - before
+	}
+	check := func(id int64, status string, detector int) {
+		t.Helper()
+		var s string
+		var v int
+		if err := e.pool.QueryRow(ctx, `SELECT status, detector FROM cover_retouch WHERE album_id = $1`, id).Scan(&s, &v); err != nil {
+			t.Fatal(err)
+		}
+		if s != status || v != detector {
+			t.Errorf("album %d: %s by %d, want %s by %d", id, s, v, status, detector)
+		}
+	}
+
+	// A service that doesn't say its version is version 1.
+	e.setNoLogo(true)
+	if v := e.svc.DetectorVersion(ctx); v != 1 {
+		t.Errorf("version: %d", v)
+	}
+	if n := scan(); n != 1 {
+		t.Fatalf("first scan: %d", n)
+	}
+	check(missed, StatusNone, 1)
+	e.setDetector(1)
+	restart()
+	if n := scan(); n != 0 {
+		t.Errorf("same version: %d", n)
+	}
+
+	e.setDetector(2)
+	e.setReady(false)
+	restart()
+	if st, err := e.svc.Status(ctx); err != nil || st.Counts.Pending != 0 || e.svc.DetectorVersion(ctx) != 0 {
+		t.Errorf("not ready: %+v %v", st.Counts, err)
+	}
+	e.setReady(true)
+	restart()
+	if st, err := e.svc.Status(ctx); err != nil || st.Counts.Pending != 1 {
+		t.Errorf("newer version: %+v %v", st.Counts, err)
+	}
+	// Still no logo: remembered for the new version.
+	if n := scan(); n != 1 {
+		t.Errorf("newer version: %d detections", n)
+	}
+	check(missed, StatusNone, 2)
+	if n := scan(); n != 0 {
+		t.Errorf("second scan: %d", n)
+	}
+
+	e.setDetector(3)
+	e.setNoLogo(false)
+	restart()
+	if n := scan(); n != 1 {
+		t.Errorf("version 3: %d detections", n)
+	}
+	if p, err := e.svc.Proposal(ctx, missed); err != nil || p.Status != StatusReady {
+		t.Errorf("missed: %+v %v", p, err)
+	}
+	check(rejected, StatusRejected, 1)
+}
