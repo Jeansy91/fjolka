@@ -309,3 +309,23 @@ func TestJunkTagsRemoved(t *testing.T) {
 		}
 	}
 }
+
+func TestNeedsCleaning(t *testing.T) {
+	v1 := TagProblem{Code: ProblemID3v1}
+	v23 := TagProblem{Code: ProblemID3v2Old, Detail: "2.3"}
+	for _, c := range []struct {
+		format   string
+		problems []TagProblem
+		want     bool
+	}{
+		{"mp3", nil, false},
+		{"mp3", []TagProblem{v1, v23}, false},
+		{"mp3", []TagProblem{{Code: ProblemID3v2Old, Detail: "2.2"}}, true},
+		{"mp3", []TagProblem{v23, {Code: ProblemAPE}}, true},
+		{"flac", []TagProblem{v1}, true},
+	} {
+		if got := (TagReport{Format: c.format, Problems: c.problems}).NeedsCleaning(); got != c.want {
+			t.Errorf("%s %v: %v", c.format, c.problems, got)
+		}
+	}
+}

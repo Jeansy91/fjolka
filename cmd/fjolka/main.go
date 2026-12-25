@@ -192,7 +192,7 @@ func run(log *slog.Logger) error {
 	}
 	// Before anything imports or scans: it finishes renames a dying server left behind.
 	cleaning, err := cleanup.New(ctx, cleanup.Options{
-		Pool: pool, LibraryDir: cfg.MusicDir, Log: log, Images: images, Settings: settings.New(pool),
+		Pool: pool, LibraryDir: cfg.MusicDir, Log: log, Images: images, Settings: settings.New(pool), TempDir: filepath.Join(os.TempDir(), "fjolka-cleanup"), // not the cache folder: that may be a slow mount as well
 		Config: func(ctx context.Context) (cleanup.Config, error) {
 			c, tpl, err := importTemplate(ctx, acq)
 			if err != nil {

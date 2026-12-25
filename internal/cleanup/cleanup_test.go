@@ -189,6 +189,8 @@ func (e *env) messy() {
 	// An MP3 with ID3v2.3 and a stale ID3v1, named as the template wants.
 	e.audio("Radiohead/OK Computer (1997)/02 Paranoid Android.mp3", map[string]string{"title": "Paranoid Android", "artist": "Radiohead", "album": "OK Computer", "date": "1997", "track": "2"},
 		"-id3v2_version", "3", "-write_id3v1", "1")
+	// An APE block on top makes its containers a finding.
+	e.appendAPE("Radiohead/OK Computer (1997)/02 Paranoid Android.mp3")
 	// A lyrics file that belongs, one without audio, a text that isn't lyrics.
 	e.write("Radiohead/OK Computer (1997)/02 Paranoid Android.lrc", "[00:01.00]rain down\n")
 	e.write("Radiohead/OK Computer (1997)/99 Gone.lrc", "[00:01.00]nobody\n")
@@ -432,20 +434,16 @@ func TestApplyTagsLyricsContainersAndUndo(t *testing.T) {
 		t.Error("the database doesn't know the new size")
 	}
 
-	// Containers: one ID3v2.4 tag, no ID3v1.
-	e.apply(CatContainers)
+	// The tag run left one ID3v2.4 tag, so the containers are done as well.
+	if n := e.count(`SELECT count(*) FROM cleanup_items WHERE category = 'containers' AND status = 'skipped' AND error = 'with_tags'`); n != 1 {
+		t.Errorf("%d containers findings settled", n)
+	}
 	rep, err := importer.InspectTags(e.path(mp3))
 	if err != nil || !rep.Clean() {
 		t.Errorf("containers: %v %v", rep, err)
 	}
 	if tagsOf(t, e.path(mp3))["TITLE"][0] != "Paranoid Android" {
 		t.Error("tags lost while fixing the containers")
-	}
-
-	// Undo the container run: nothing to revert for it.
-	if err := e.svc.Undo(ctx); err == nil {
-		// Container changes aren't revertible, so there is no undo log for it.
-		t.Error("undo of a run without log accepted")
 	}
 
 	// A fresh scan finds everything done; then the tag run can be undone.

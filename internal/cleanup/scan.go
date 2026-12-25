@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -374,20 +376,9 @@ func (s *Service) tracksPhase(ctx context.Context, scanID, cursor int64, cfg Con
 		if len(batch) == 0 {
 			return nil
 		}
-		var found []item
-		skipped := 0
-		for _, r := range batch {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			its, ok := s.inspect(r, cfg, names)
-			if !ok {
-				skipped++
-			}
-			found = append(found, its...)
-			if s.pause > 0 {
-				time.Sleep(s.pause)
-			}
+		found, skipped := s.inspectAll(ctx, batch, cfg, names)
+		if ctx.Err() != nil {
+			return ctx.Err() // the batch is looked at again when resumed
 		}
 		last := batch[len(batch)-1].id
 		if err := s.store(ctx, scanID, found, last, len(batch), skipped); err != nil {
@@ -395,6 +386,38 @@ func (s *Service) tracksPhase(ctx context.Context, scanID, cursor int64, cfg Con
 		}
 		cursor = last
 	}
+}
+
+// inspectAll judges the tracks of a batch, several at a time, and returns what
+// was found in the order of the batch. names is only read. It stops early when
+// ctx is cancelled; the result is incomplete then.
+func (s *Service) inspectAll(ctx context.Context, batch []trackRow, cfg Config, names map[string]string) (found []item, skipped int) {
+	results := make([][]item, len(batch))
+	judged := make([]bool, len(batch))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range max(s.workers, 1) {
+		wg.Go(func() {
+			for ctx.Err() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= len(batch) {
+					return
+				}
+				results[i], judged[i] = s.inspect(batch[i], cfg, names)
+				if s.pause > 0 {
+					time.Sleep(s.pause)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for i := range batch {
+		if !judged[i] {
+			skipped++
+		}
+		found = append(found, results[i]...)
+	}
+	return found, skipped
 }
 
 // store writes the findings of a batch and moves the cursor in one transaction,
@@ -480,8 +503,8 @@ func (s *Service) inspect(r trackRow, cfg Config, names map[string]string) (out 
 		out = append(out, item{CatTags, r.id, rel, det})
 	}
 
-	// Tag containers.
-	if rep, err := importer.InspectTags(p); err == nil && !rep.Clean() {
+	// Tag containers. What ordinary players read past is left alone.
+	if rep, err := importer.InspectTagsOf(p, tags); err == nil && rep.NeedsCleaning() {
 		probs := make([]map[string]string, 0, len(rep.Problems))
 		for _, pr := range rep.Problems {
 			probs = append(probs, map[string]string{"code": pr.Code, "detail": pr.Detail})

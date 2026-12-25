@@ -23,7 +23,8 @@ type undoOp struct {
 	data     []byte
 }
 
-// Undo reverts the last run that changed something: renamed files go back (the
+// Undo reverts the last run that changed something, also one that was stopped
+// or interrupted: renamed files go back (the
 // database follows, so plays and likes stay), removed tags are written again and
 // added ones removed unless they were changed since,
 // lyrics files that were created are deleted, moved orphans return from the
@@ -36,7 +37,7 @@ func (s *Service) Undo(ctx context.Context) error {
 	var runID int64
 	var cat string
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, category FROM cleanup_runs WHERE kind = 'apply' AND status = 'done'
+		SELECT id, category FROM cleanup_runs WHERE kind = 'apply' AND status IN ('done', 'failed')
 		   AND id = (SELECT max(id) FROM cleanup_runs WHERE kind = 'apply') AND EXISTS (SELECT 1 FROM cleanup_undo u WHERE u.run_id = cleanup_runs.id)`).Scan(&runID, &cat)
 	if err != nil {
 		return ErrNothingToDo
@@ -186,6 +187,9 @@ func (r *runner) revert(ctx context.Context, o undoOp) error {
 		from = s.realPath(from)
 		// Folders keep their spelling here; "rename_dir" steps change it back.
 		to = filepath.Join(s.realPath(filepath.Dir(to)), filepath.Base(to))
+		if s.isBack(from, to) {
+			return s.remapBack(ctx, from, to) // the database may still lag
+		}
 		if _, err := s.regularFile(from); err != nil {
 			return err
 		}
@@ -255,6 +259,9 @@ func (r *runner) revert(ctx context.Context, o undoOp) error {
 		if err != nil {
 			return err
 		}
+		if s.isBack(from, to) {
+			return nil
+		}
 		if _, err := s.regularFile(from); err != nil {
 			return err
 		}
@@ -286,10 +293,12 @@ func (r *runner) revert(ctx context.Context, o undoOp) error {
 		if len(d.Removed) == 0 && len(d.Added) == 0 {
 			return nil
 		}
-		if _, err := s.regularFile(p); err != nil {
+		w, err := s.openWork(ctx, p)
+		if err != nil {
 			return err
 		}
-		tags, err := taglib.ReadTags(p)
+		defer w.close()
+		tags, err := taglib.ReadTags(w.read())
 		if err != nil {
 			return err
 		}
@@ -317,9 +326,19 @@ func (r *runner) revert(ctx context.Context, o undoOp) error {
 		if !changed {
 			return nil
 		}
-		return r.rewriteFile(ctx, p, merged)
+		return r.rewriteFile(ctx, w, merged, nil)
 	}
 	return nil
+}
+
+// isBack reports whether the file of a move from to to from is at to already:
+// a server died between logging the step and doing it, or while undoing it.
+func (s *Service) isBack(from, to string) bool {
+	if _, err := s.disk.Lstat(from); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	_, err := s.regularFile(to)
+	return err == nil
 }
 
 // remapBack is remapPath for an undone rename: the track whose file is at from
