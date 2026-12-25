@@ -237,6 +237,10 @@ MusicBrainz release was chosen for the import), no one is asked yet:
 5. An **upgrade** is never put before an admin this way: the set aside releases are removed and the upgrade is given up
    (`upgrade_none`). The library keeps what it has.
 
+A misfit that is **only a single** is not set aside. When an album or EP was wanted and a release the job chose has one to three files, each shorter than
+15 minutes and together at most half of the smallest release compared (at least 4 tracks), it is deleted at the client with its files (`failed`, `error = single`)
+and the next release is tried. It stays blocked like a misfit. After every 5 singles the best set aside release goes to an admin; without one the search backs off.
+
 Misfits and discarded releases don't count towards the 3 failures. **Retry** with "clear blocklist" leaves them blocked; an
 admin can still take one in the manual search. Cancelling a download or removing the album also removes set aside downloads
 from their clients. A torrent another download uses too is left in the client.

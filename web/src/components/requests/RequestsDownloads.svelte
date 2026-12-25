@@ -65,6 +65,8 @@
         return m.dl_reason_not_in_complete_folder();
       case "misfit":
         return m.dl_reason_misfit();
+      case "single":
+        return m.dl_reason_single();
       case "import_discarded":
         return m.dl_reason_import_discarded();
       default:

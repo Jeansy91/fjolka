@@ -37,13 +37,14 @@ const (
 )
 
 // AlbumStates tells which of the release groups are wanted (there is a wanted
-// album, whatever its status) or requested (anybody's album request is
+// album that is not "imported": one that is, but has left the library, is not
+// wanted any more) or requested (anybody's album request is
 // pending), as StatusWanted or StatusRequested; wanted wins. Other groups are
 // not in the map. The library is not looked at: callers rank it first.
 func AlbumStates(ctx context.Context, pool *pgxpool.Pool, ids []string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, q := range []struct{ sql, status string }{
-		{`SELECT release_group_mbid::text FROM wanted_albums WHERE release_group_mbid = ANY($1::uuid[])`, StatusWanted},
+		{`SELECT release_group_mbid::text FROM wanted_albums WHERE release_group_mbid = ANY($1::uuid[]) AND status <> '` + WantedStatusImported + `'`, StatusWanted},
 		{`SELECT release_group_mbid::text FROM requests WHERE kind = 'album' AND status = '` + RequestPending + `' AND release_group_mbid = ANY($1::uuid[])`, StatusRequested},
 	} {
 		rows, err := pool.Query(ctx, q.sql, ids)

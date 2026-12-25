@@ -2,7 +2,7 @@
 
 Administration, **Bibliothek aufräumen** (admin only) applies the rules of the importer to files that are in the library already: names, tags, lyrics, cover, stray files.
 The principle is **preview first**: a scan only reads and writes a plan into the database; files change only when an admin clicks "Anwenden", and the last run can be undone.
-Code: `internal/cleanup`, API `internal/api/cleanup.go`, UI `web/src/components/admin/CleanupSection.svelte`, tables from migrations `0018_library_cleanup.sql`, `0030_original_year.sql` and `0042_cleanup_case_renames.sql`.
+Code: `internal/cleanup`, API `internal/api/cleanup.go`, UI `web/src/components/admin/CleanupSection.svelte`, tables from migrations `0018_library_cleanup.sql`, `0030_original_year.sql`, `0042_cleanup_case_renames.sql` and `0043_album_singles.sql`.
 The rules come from the import settings (template, replacement table, tag removal list, cover mode, see [acquisition.md](acquisition.md)), so the importer and the cleanup always agree.
 
 ## Categories
@@ -10,6 +10,7 @@ The rules come from the import settings (template, replacement table, tag remova
 | Category | Finding | Apply |
 |----------|---------|-------|
 | Dateinamen (`rename`) | File or folder differs from the template (`NN Title`, folder with the artist's *current* MusicBrainz name, see below) | Moves the file; `.lrc`, cover and other files of the folder follow when all audio left it; plays, likes, playlists stay (the path in the database is updated); empty old folders go |
+| Singles (`singles`) | A single whose songs are all on an album, see [Singles](#singles) | Moves the single to the trash; likes, plays, playlists and ratings move to the album's tracks |
 | Tags ergänzen (`fill`) | `ORIGINALDATE` or `ORIGINALYEAR` is missing and known, or a value sits under another spelling (`ORIG YEAR`, `DISC`, ...) and the standard tag is missing | Adds the tags, existing values are never overwritten; the only tags removed are the spellings carried over |
 | Tags entfernen (`tags`) | Tags from the removal list (or unknown ones when enabled), and other spellings of standard tags | Rewrites the tags; other spellings move to the standard tag; lyrics are written to `.lrc` first |
 | Doppelte Tags (`containers`) | More than one tag container (ID3v1, APE, two ID3v2, ...) | Leaves exactly one (ID3v2.4 for MP3) |
@@ -33,6 +34,23 @@ A rename finding is a duplicate when another file has the target name (`exists`)
 The admin keeps one file; the other goes to the trash with its lyrics (which move to the kept file when it has none). Likes, plays, playlists and ratings move to the kept track (`internal/trackdata`), and the kept file takes the target name, keeping its extension.
 Files whose lengths differ by more than 3 seconds are only settled one by one, after a confirmation. Undo brings back file, track and the data as it was; fetched lyrics and playlists you edited since stay as you left them, mixes and similarity are rebuilt.
 
+## Singles
+
+Fjolka may download a single as long as its songs are on no album. Once an album with them is in the library, the single goes. A single is removable only when all of this holds:
+
+- MusicBrainz calls its release group a Single (unknown type: never).
+- **Every** track is on an album of the same album artist; different tracks may be on different albums. A B-side, remix, live version or an edit of another length keeps the whole single.
+- The album's type is Album, without the secondary types Live, Remix, DJ-mix, Demo, Interview, Spokenword, Audiobook, Audio drama or Mixtape/Street. Compilations and soundtracks count.
+- The same song: same recording ID, or same title and artist; in both cases the lengths are at most 5 seconds apart. One album track serves only one track of the single.
+- Nothing gets worse: a lossless track needs a lossless one, and a clean version never replaces an explicit or unmarked one.
+
+The single's files go to the trash, with its cover and other files of its folder; they never move to the album's folder. A folder with other music in it, and pictures and `artist.nfo` of an artist folder, stay.
+
+**Preview:** the scan lists singles that are in the library, for the admin to apply (and undo like any run). It looks up release group types at MusicBrainz for singles and albums that would make a finding.
+
+**Automatically after an import** (on by default, setting `cleanup.singles_auto`): the imported folder is queued (`singles_queue`, survives restarts) and checked: singles that the new album covers, and the new release itself when it is a single covered already. Older singles without a new album are only listed by the scan. While a scan or another cleanup job runs, the check waits.
+Each removed single is a run of its own that can be restored until the trash is emptied; it doesn't affect undoing the admin's last run. A restored single, or one ignored in the current plan, is not removed automatically.
+
 ## Original release year
 
 File names use `{original_year}`, the year the album first came out. The scan determines it per album in the phase `years` and stores it in `albums.original_date`:
@@ -53,7 +71,7 @@ Old albums under `Eskimo Callboy/...` therefore get a rename finding into `Elect
 
 ## Scan
 
-`POST /api/cleanup/scan` starts a background scan at low priority. It works in phases (names, years, tracks, folders), reads tracks in keyset batches of 200 ordered by id and stores the position in the same transaction as the findings.
+`POST /api/cleanup/scan` starts a background scan at low priority. It works in phases (names, years, tracks, folders; singles are found at the start of the last one), reads tracks in keyset batches of 200 ordered by id and stores the position in the same transaction as the findings.
 Memory stays flat, so 70,000 tracks on a Raspberry Pi 5 are fine: the scan can be **paused**, and after a restart a running scan is marked paused and **resumed** where it stopped, without duplicate findings.
 Progress (phase, done of total, skipped) is shown in the UI. Files outside the library, missing or unreadable ones are skipped and counted. The scan never changes a file.
 A finding is a snapshot: after changing the import settings, scan again.
@@ -76,4 +94,4 @@ The `.txt` rule is a heuristic (track number at the start of the name, audio pre
 ## API (admin)
 
 `GET /api/cleanup` (status, counts, last run, trash), `POST /scan {checkCover}`, `/scan/pause`, `/scan/resume`, `GET /items?category&status&offset&limit`, `POST /ignore {ids, ignore}`,
-`POST /apply {category, ids}` (no ids: all pending, without duplicates), `GET /items?category=rename&status=duplicate` (both files compared), `POST /duplicates {ids, keep, differentLength}` or `{from, to, keep}`, `POST /undo`, `POST /trash/empty`. Errors: `busy`, `scan_running`, `library_not_found`, `library_not_writable`, `nothing_to_do`.
+`POST /apply {category, ids}` (no ids: all pending, without duplicates), `GET /singles`, `PUT /singles {auto}`, `POST /singles/{id}/restore`, `GET /items?category=rename&status=duplicate` (both files compared), `POST /duplicates {ids, keep, differentLength}` or `{from, to, keep}`, `POST /undo`, `POST /trash/empty`. Errors: `busy`, `scan_running`, `library_not_found`, `library_not_writable`, `nothing_to_do`.

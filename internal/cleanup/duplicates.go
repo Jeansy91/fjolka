@@ -314,7 +314,7 @@ func (r *runner) resolve(ctx context.Context, it pendingItem) outcome {
 	if err := s.pool.QueryRow(ctx, `SELECT coalesce(max(id), 0) FROM cleanup_undo WHERE run_id = $1`, r.runID).Scan(&mark); err != nil {
 		return failed(err)
 	}
-	if err := r.discard(ctx, it.id, loser, keeper); err != nil {
+	if err := r.discard(ctx, it.id, loser, keeper, true); err != nil {
 		r.rollback(context.WithoutCancel(ctx), mark)
 		return failed(err)
 	}
@@ -359,8 +359,9 @@ func (r *runner) resolve(ctx context.Context, it pendingItem) outcome {
 
 // discard moves the file loser into the trash and gives what people did with
 // its track to the file keeper. An intent spans it: until the database has
-// followed, a restart brings the file back.
-func (r *runner) discard(ctx context.Context, itemID int64, loser, keeper string) error {
+// followed, a restart brings the file back. With follow, the other files of the
+// loser's folder may go to the keeper's (see finishMoves).
+func (r *runner) discard(ctx context.Context, itemID int64, loser, keeper string, follow bool) error {
 	s := r.s
 	trash := filepath.Join(s.root, TrashDir)
 	if fi, err := s.disk.Lstat(trash); err == nil && !fi.IsDir() {
@@ -406,7 +407,7 @@ func (r *runner) discard(ctx context.Context, itemID int64, loser, keeper string
 		r.lyricsLeft += left
 	}
 	// Covers and the like follow when no audio is left in the folder.
-	if from := filepath.Dir(loser); from != filepath.Dir(keeper) {
+	if from := filepath.Dir(loser); follow && from != filepath.Dir(keeper) {
 		if r.moved[from] == nil {
 			r.moved[from] = map[string]bool{}
 		}

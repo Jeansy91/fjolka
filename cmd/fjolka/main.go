@@ -192,7 +192,7 @@ func run(log *slog.Logger) error {
 	}
 	// Before anything imports or scans: it finishes renames a dying server left behind.
 	cleaning, err := cleanup.New(ctx, cleanup.Options{
-		Pool: pool, LibraryDir: cfg.MusicDir, Log: log, Images: images,
+		Pool: pool, LibraryDir: cfg.MusicDir, Log: log, Images: images, Settings: settings.New(pool),
 		Config: func(ctx context.Context) (cleanup.Config, error) {
 			c, tpl, err := importTemplate(ctx, acq)
 			if err != nil {
@@ -208,6 +208,8 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("library cleanup: %w", err)
 	}
+	// Singles whose songs an imported album brought are removed (see RunSingles).
+	acq.SetOnAlbum(cleaning.AlbumArrived)
 	// Searches wanted albums and follows downloads; Prowlarr and the clients are set up in the web app.
 	go acq.Run(ctx)
 	// Watches monitored artists for new releases, and builds the release radar and weekly discovery lists.
@@ -238,6 +240,8 @@ func run(log *slog.Logger) error {
 	})
 	chain.coverCheck = covers
 	chain.connect()
+	// Also works off what a restart left in the queue.
+	go cleaning.RunSingles(ctx)
 	go chain.scanLoop(ctx, cfg)
 
 	app := api.New(ctx, api.Deps{

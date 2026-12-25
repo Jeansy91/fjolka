@@ -114,6 +114,23 @@ func (s *Service) notifyImported() {
 	}
 }
 
+// SetOnAlbum registers a function that is called with the folder of each album
+// an import put into the library. It must return quickly.
+func (s *Service) SetOnAlbum(f func(ctx context.Context, albumDir string)) {
+	s.mu.Lock()
+	s.onAlbum = f
+	s.mu.Unlock()
+}
+
+func (s *Service) notifyAlbum(ctx context.Context, albumDir string) {
+	s.mu.Lock()
+	f := s.onAlbum
+	s.mu.Unlock()
+	if f != nil {
+		f(ctx, albumDir)
+	}
+}
+
 // SearchQuery builds a Lucene query in which every word of text has to match
 // one of the fields, with the special characters escaped.
 func SearchQuery(text string, fields ...string) string { return searchQuery(text, fields...) }

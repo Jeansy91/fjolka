@@ -8,10 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Upgrade notes
 
-- Database migrations 0041 and 0042 run automatically on start. Use "Search again" in the download folder once afterwards.
+- Database migrations 0041 to 0043 run automatically on start. Use "Search again" in the download folder once afterwards.
 
 ### Added
 
+- **Singles are removed once their songs are on an album.** After an import, a single whose songs are all on an album of the same artist goes to the trash, and its likes, plays, playlist entries and ratings move to the album's tracks. Each one can be restored until the trash is emptied. The library cleanup has a new category "Singles" for those already in the library. The automatic removal is on by default and can be switched off under Administration, Clean up library. New endpoints under `/api/cleanup/singles`. Database migration 0043.
 - **Make a cover square.** Admins can turn a cover that isn't square into a square one in the web app: keep the section you want, with drag and zoom (which also cuts away scan edges), or stretch the picture. It is in the cover menu of an album, and on the rows with such findings in the cover check and the import review. Files in the music folder stay unchanged. New endpoint `POST /api/albums/{id}/cover/square`.
 - **Real duplicates in the library cleanup.** File names has a filter "Duplicates": files that can't be renamed because another file has the name, or because the folder holds the song in another format. Both files are shown side by side with format, length and size; keep one, for a song or a whole folder. The other goes to the trash, and its likes, plays, playlist entries and ratings move to the kept one. This can be undone until the trash is emptied. New endpoint `POST /api/cleanup/duplicates`.
 
@@ -21,6 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **A single downloaded by accident is deleted right away.** When an album or EP was wanted and the download holds only one to three short songs of it, Fjolka deletes it with its files, blocks the release for this album and tries the next one, instead of keeping it for a decision. After five in a row the search pauses. Releases picked by hand still wait for you.
+- **Albums that left the library can be requested again.** The search no longer shows them as wanted.
 - **The releases to compare are listed as rows of equal width.** When checking an import or a leftover in the web app, each release takes the full width, with title and details on the left and the match on the right.
 - **The brightness button in the header opens a menu.** In the web app, choose System, Light or Dark there and on the sign-in page; before, the button only switched between light and dark, and System was reachable only in Settings.
 - **Covers no longer load again and again.** In the web app, covers and artist photos seen before appear at once when you come back to a page, without placeholder and fade. Covers from the music folder are shown from the browser's cache after a day too and checked in the background (not in Safari, which asks first). Songs loaded ahead no longer push covers out of the browser's cache. The Android app keeps the page's images in a store of its own (up to 200 MB, the least recently used go first), because the WebView's cache is small. See [docs/android.md](docs/android.md#images-of-the-page).

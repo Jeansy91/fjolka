@@ -94,6 +94,7 @@
   "dl_reason_cancelled": "Cancelled. Search again when you are ready.",
   "dl_reason_failed": "Downloads failed too often. Search again when you are ready.",
   "dl_reason_misfit": "Didn't fit, blocked for this album",
+  "dl_reason_single": "Was only a single, deleted and blocked for this album",
   "dl_reason_import_discarded": "Discarded, blocked for this album",
   "dl_rej_blocklisted": "Failed before, blocked",
   "dl_rej_compilation": "Compilation",

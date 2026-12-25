@@ -55,7 +55,12 @@ func (s *Service) StartScan(ctx context.Context, checkCover bool) error {
 		defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 		if _, err = tx.Exec(ctx, `DELETE FROM cleanup_scans`); err == nil {
 			// Keep the undo log of the last few runs.
-			_, err = tx.Exec(ctx, `DELETE FROM cleanup_runs WHERE id NOT IN (SELECT id FROM cleanup_runs ORDER BY id DESC LIMIT 5)`)
+			_, err = tx.Exec(ctx, `DELETE FROM cleanup_runs WHERE kind <> 'auto' AND id NOT IN (SELECT id FROM cleanup_runs WHERE kind <> 'auto' ORDER BY id DESC LIMIT 5)`)
+		}
+		if err == nil {
+			// Removed singles stay until the trash is emptied, restored ones for good.
+			_, err = tx.Exec(ctx, `DELETE FROM cleanup_runs r WHERE r.kind = 'auto' AND r.status IN ('done', 'failed') AND NOT r.summary ? 'restoring'
+				AND NOT EXISTS (SELECT 1 FROM cleanup_undo u WHERE u.run_id = r.id)`)
 		}
 		if err == nil {
 			err = tx.QueryRow(ctx, `
@@ -191,6 +196,9 @@ func (s *Service) runScan(ctx context.Context, id int64) error {
 		if _, err := s.pool.Exec(ctx, `UPDATE cleanup_scans SET phase = 'folders' WHERE id = $1`, id); err != nil {
 			return err
 		}
+	}
+	if err := s.singlesPhase(ctx, id); err != nil {
+		return err
 	}
 	return s.foldersPhase(ctx, id, cfg, checkCover)
 }
