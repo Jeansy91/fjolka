@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **Singles are removed once their songs are on an album.** After an import, a single whose songs are all on an album of the same artist goes to the trash, and its likes, plays, playlist entries and ratings move to the album's tracks. Each one can be restored until the trash is emptied. The library cleanup has a new category "Singles" for those already in the library. The automatic removal is on by default and can be switched off under Administration, Clean up library. New endpoints under `/api/cleanup/singles`. Database migration 0043.
+- **Make a cover square.** Admins can turn a cover that isn't square into a square one in the web app: keep the section you want, with drag and zoom (which also cuts away scan edges), or stretch the picture. It is in the cover menu of an album, and on the rows with such findings in the cover check and the import review. Files in the music folder stay unchanged. New endpoint `POST /api/albums/{id}/cover/square`.
 - **Real duplicates in the library cleanup.** File names has a filter "Duplicates": files that can't be renamed because another file has the name, or because the folder holds the song in another format. Both files are shown side by side with format, length and size; keep one, for a song or a whole folder. The other goes to the trash, and its likes, plays, playlist entries and ratings move to the kept one. This can be undone until the trash is emptied. New endpoint `POST /api/cleanup/duplicates`.
 
 ### Added

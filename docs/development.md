@@ -154,6 +154,7 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/albums/{id}/cover/candidates` | Covers the album could have, live: the local one and online ones, see below |
 | `PUT /api/albums/{id}/cover` | Admin: `{"candidate": "<id>"}`, `{"source": "local"}` or `{"source": "auto"}` |
 | `POST /api/albums/{id}/cover/upload` | Admin: multipart with `file` (JPEG, PNG or WebP, 20 MB), answers like `PUT`; errors `unsupported_image` (415) and `image_too_large` (413) |
+| `POST /api/albums/{id}/cover/square` | Admin: make the current cover square, `{"mode": "crop"\|"stretch", "x", "y", "size", "rev"}`; `x`, `y`, `size` are the section to keep in pixels of the upright picture (`crop` only), `rev` is the `coverRev` that was looked at. The result is stored like an upload, scaled to `maxSize`; files in the music folder stay unchanged. Answers like `PUT`; errors `cover_changed` (409) and 400 for a section outside the picture |
 | `GET/PUT /api/settings/artwork` | Admin: `{"preference": "clean"\|"fill"\|"local", "maxSize": 0\|500\|600\|800\|1000\|1200\|1400}` (PUT takes either or both), plus `fanart` (key set) and `online`. `maxSize` is the longest edge in px that downloaded covers are scaled to (0 = no limit) |
 | `POST /api/artwork/run` | Admin: run the artwork job now |
 | `POST /api/artwork/shrink` | Admin: downscale stored downloaded covers to `maxSize` in the background (progress in `artwork.shrink` of the metadata status) |
@@ -264,6 +265,10 @@ Behind a restrictive proxy these hosts must be reachable.
 Changing it drops earlier automatic decisions and runs the job again. Covers picked by an
 admin ("Change cover" in the album menu) are never replaced automatically until the admin
 chooses "Automatic" again.
+
+An admin can also make the current cover square ("Make square" in the album menu, in the
+cover check and in the import review), by cropping or stretching it. The result counts as a
+picture picked by hand.
 
 **Job.** After matching (scan, then match, then artwork; also `POST /api/artwork/run`) the job
 handles albums with a release group that were never checked, and, under `clean`, albums

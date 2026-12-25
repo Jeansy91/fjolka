@@ -12,6 +12,7 @@
   import Cover from "../components/library/Cover.svelte";
   import CoverPicker from "../components/library/CoverPicker.svelte";
   import RetouchDialog from "../components/library/RetouchDialog.svelte";
+  import SquareCoverDialog from "../components/library/SquareCoverDialog.svelte";
   import Icon from "../components/ui/Icon.svelte";
   import TrackMenu from "../components/library/TrackMenu.svelte";
   import LosslessTag from "../components/library/LosslessTag.svelte";
@@ -30,6 +31,7 @@
   let album = $state<AlbumDetail | null>(null);
   let status = $state<"loading" | "ok" | "missing" | "error">("loading");
   let picking = $state(false);
+  let squaring = $state(false);
   let retouching = $state(false);
   let showInfo = $state(false);
 
@@ -91,9 +93,10 @@
   // Cover actions (admins): one action is a direct button, several open a menu.
   const coverActions = $derived.by(() => {
     if (!album || !session.isAdmin || downloads.offline) return [];
-    const list: { icon: "image" | "wand" | "restore"; label: string; run: () => void }[] = [
+    const list: { icon: "image" | "crop" | "wand" | "restore"; label: string; run: () => void }[] = [
       { icon: "image", label: m.cover_change(), run: () => (picking = true) },
     ];
+    if (album.hasCover) list.push({ icon: "crop", label: m.square_action(), run: () => (squaring = true) });
     if (retouch.ready && album.hasCover && !album.coverRetouched) list.push({ icon: "wand", label: m.retouch_remove_logo(), run: () => (retouching = true) });
     if (album.coverRetouched) list.push({ icon: "restore", label: m.retouch_restore(), run: restoreOriginal });
     return list;
@@ -409,6 +412,22 @@
         album.coverRev = c.coverRev;
         album.hasCover = c.hasCover;
         album.coverRetouched = false; // any pick replaces the retouched image
+      }
+    }}
+  />
+{/if}
+
+{#if squaring && album}
+  <SquareCoverDialog
+    albumId={album.id}
+    title={album.title}
+    rev={Math.max(album.coverRev, covers.rev(album.id, album.coverRev) ?? 0)}
+    onclose={() => (squaring = false)}
+    onchanged={(c) => {
+      if (album) {
+        album.coverRev = c.coverRev;
+        album.hasCover = c.hasCover;
+        album.coverRetouched = false; // the retouched image is replaced
       }
     }}
   />
