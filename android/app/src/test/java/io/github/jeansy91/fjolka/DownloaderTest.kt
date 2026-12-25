@@ -8,6 +8,7 @@ import okio.Buffer
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -15,6 +16,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Loading the files: whole or not at all. */
 @RunWith(RobolectricTestRunner::class)
@@ -143,6 +149,63 @@ class DownloaderTest {
         app.load()
         assertEquals(3, app.streams().size)
         assertEquals(SongRow.FAILED, row().state)
+    }
+
+    @Test
+    fun a503WithoutRetryAfterCounts() {
+        app.streamStatus = { 503 }
+        want()
+        app.load()
+        assertEquals(3, app.streams().size)
+        assertEquals(SongRow.FAILED, row().state)
+    }
+
+    @Test
+    fun aBusyServerIsAskedAgainAndNothingCounts() {
+        // More refusals than a song has tries.
+        val after = ConcurrentLinkedQueue(listOf("7", "0", "120", "soon"))
+        val pauses = CopyOnWriteArrayList<Long>()
+        Fjolka.retryPause = { pauses.add(it) }
+        app.handler = { request ->
+            if (!request.path.endsWith("/stream")) null else after.poll()?.let { answer(503, "", "Retry-After" to it) }
+        }
+        want()
+        app.load()
+        assertEquals(listOf(7000L, 1000L, 30_000L, 2000L), pauses)
+        assertEquals(5, app.streams().size)
+        assertTrue(app.seen.none { it.path == "/api/health" })
+        assertEquals(listOf(1L), app.onPhone())
+    }
+
+    @Test
+    fun downloadsSayTheyCanWait() {
+        val priorities = CopyOnWriteArrayList<String?>()
+        app.handler = {
+            if (it.path.endsWith("/stream")) priorities.add(it.headers["X-Fjolka-Priority"])
+            null
+        }
+        want()
+        app.load()
+        assertEquals(listOf("background"), priorities)
+    }
+
+    @Test
+    fun sixSongsLoadAtTheSameTime() {
+        app.album(3, *(1L..6L).map(::song).toTypedArray())
+        // No stream is answered before all six were asked for.
+        val arrived = CountDownLatch(6)
+        val alone = AtomicBoolean()
+        app.handler = {
+            if (it.path.endsWith("/stream")) {
+                arrived.countDown()
+                if (!arrived.await(5, TimeUnit.SECONDS)) alone.set(true)
+            }
+            null
+        }
+        want()
+        app.load()
+        assertFalse(alone.get())
+        assertEquals((1L..6L).toList(), app.onPhone())
     }
 
     @Test
