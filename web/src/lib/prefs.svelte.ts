@@ -64,10 +64,6 @@ class Prefs {
     document.documentElement.dataset.mode = mode;
   }
 
-  toggleMode() {
-    this.setMode(this.mode === "light" ? "dark" : "light");
-  }
-
   setLosslessTags(on: boolean) {
     this.losslessTags = on;
     write("fjolka.losslessTags", on ? "on" : "off");
