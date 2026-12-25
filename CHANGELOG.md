@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Upgrade notes
 
-- Database migrations 0041 to 0046 run automatically on start. Use "Search again" in the download folder once afterwards.
+- Database migrations 0041 to 0048 run automatically on start. Use "Search again" in the download folder once afterwards.
 - **Waiting imports with missing songs are checked again after the update, and clearly incomplete ones are deleted with their files** (migration 0045). The new setting is on by default and this first check can't be switched off beforehand. To keep such a download, import it with a release of your choice under "Review imports" before you update.
 - Migration 0044 moves open "duplicate tags" findings of the library cleanup that are only an ID3v2.3 tag or an ID3v1 block to "Ignored", where they can be put back.
 
