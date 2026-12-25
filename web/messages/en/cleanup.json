@@ -99,7 +99,7 @@
   "cl_trash": "Trash",
   "cl_trash_info": "{n} files ({size}) in .fjolka-trash",
   "cl_trash_empty": "Empty the trash",
-  "cl_trash_confirm": "Empty the trash for good? These files are gone then and can’t be brought back, not even with “Undo”.",
+  "cl_trash_confirm": "Empty the trash for good? These files are gone then and can’t be brought back, not even with “Undo”. Deleted albums can’t be restored afterwards.",
   "cl_trash_none": "The trash is empty.",
   "cl_err_busy": "Something else is running. Wait until it has finished.",
   "cl_err_scan_running": "The library is being scanned. Try again in a moment.",
@@ -156,5 +156,10 @@
   "cl_singles_restore_gone": "There is nothing left to bring back here.",
   "cl_singles_removed_empty": "No single has been removed automatically yet.",
   "cl_run_singles_one": "1 single removed.",
-  "cl_run_singles": "{n} singles removed."
+  "cl_run_singles": "{n} singles removed.",
+  "cl_albums_title": "Deleted albums",
+  "cl_albums_hint": "You can restore them until the trash is emptied.",
+  "cl_albums_by": "deleted by {name}",
+  "cl_albums_restore": "Restore",
+  "cl_albums_restore_aria": "Restore {title}"
 }

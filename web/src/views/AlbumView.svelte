@@ -21,6 +21,7 @@
   import AlbumCard from "../components/library/AlbumCard.svelte";
   import InfoDialog from "../components/library/InfoDialog.svelte";
   import NotFound from "./NotFound.svelte";
+  import DeleteAlbumDialog from "../components/library/DeleteAlbumDialog.svelte";
   import { downloads } from "../lib/downloads.svelte";
   import DownloadButton from "../components/library/DownloadButton.svelte";
   import OfflineNotice from "../components/ui/OfflineNotice.svelte";
@@ -34,6 +35,8 @@
   let squaring = $state(false);
   let retouching = $state(false);
   let showInfo = $state(false);
+  // The album the delete dialog is about; the page may show another one by then.
+  let deleting = $state.raw<AlbumDetail | null>(null);
 
   // Only admins can retouch; ask once whether the optional service is there.
   $effect(() => {
@@ -307,7 +310,12 @@
             </button>
           {/if}
           <DownloadButton kind="album" id={album.id} name={album.title} />
-          <TrackMenu tracks={album.tracks} label={album.title} oninfo={() => (showInfo = true)} />
+          <TrackMenu
+            tracks={album.tracks}
+            label={album.title}
+            oninfo={() => (showInfo = true)}
+            ondelete={session.isAdmin && !downloads.offline ? () => (deleting = album) : undefined}
+          />
         </div>
       </div>
     </header>
@@ -399,6 +407,10 @@
 
 {#if showInfo && album}
   <InfoDialog title={m.album_info()} subtitle={album.title} rows={infoRows} links={infoLinks} unmatched={m.info_mb_album_unmatched()} onclose={() => (showInfo = false)} />
+{/if}
+
+{#if deleting}
+  <DeleteAlbumDialog album={deleting} onclose={() => (deleting = null)} />
 {/if}
 
 {#if picking && album}

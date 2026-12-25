@@ -133,13 +133,14 @@ func (s *Service) RestoreSingle(ctx context.Context, runID int64) error {
 
 // recoverSingles takes back what a server that died in the middle of an
 // automatic removal (or restore) had done, after recoverRenames has settled the
-// file that was on its way.
+// file that was on its way. Albums an admin deleted work the same way: a
+// deletion is taken back, a restore finished.
 func (s *Service) recoverSingles(ctx context.Context) error {
 	// Without the library the files can't be moved; the next start tries again.
 	if s.writable() != nil {
 		return nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id FROM cleanup_runs WHERE kind = $1 AND status = 'running' ORDER BY id DESC`, runAuto)
+	rows, err := s.pool.Query(ctx, `SELECT id FROM cleanup_runs WHERE kind IN ($1, $2) AND status = 'running' ORDER BY id DESC`, runAuto, runDelete)
 	if err != nil {
 		return err
 	}
@@ -153,7 +154,7 @@ func (s *Service) recoverSingles(ctx context.Context) error {
 		}
 		r := &runner{s: s, runID: id, coverDirs: map[string]bool{}, inUse: map[string]bool{}}
 		r.rollback(ctx, 0)
-		if _, err := s.pool.Exec(ctx, `UPDATE cleanup_runs SET status = CASE WHEN summary ? 'restoring' THEN 'undone' ELSE 'failed' END, finished_at = coalesce(finished_at, now()) WHERE id = $1`, id); err != nil {
+		if _, err := s.pool.Exec(ctx, endedRun, id); err != nil {
 			return err
 		}
 	}

@@ -2,7 +2,7 @@
 
 Administration, **Bibliothek aufräumen** (admin only) applies the rules of the importer to files that are in the library already: names, tags, lyrics, cover, stray files.
 The principle is **preview first**: a scan only reads and writes a plan into the database; files change only when an admin clicks "Anwenden", and the last run can be undone.
-Code: `internal/cleanup`, API `internal/api/cleanup.go`, UI `web/src/components/admin/CleanupSection.svelte`, tables from migrations `0018_library_cleanup.sql`, `0030_original_year.sql`, `0042_cleanup_case_renames.sql`, `0043_album_singles.sql` and `0044_cleanup_harmless_containers.sql`.
+Code: `internal/cleanup`, API `internal/api/cleanup.go`, UI `web/src/components/admin/CleanupSection.svelte`, tables from migrations `0018_library_cleanup.sql`, `0030_original_year.sql`, `0042_cleanup_case_renames.sql`, `0043_album_singles.sql`, `0044_cleanup_harmless_containers.sql` and `0046_album_delete.sql`.
 The rules come from the import settings (template, replacement table, tag removal list, cover mode, see [acquisition.md](acquisition.md)), so the importer and the cleanup always agree.
 
 ## Categories
@@ -57,6 +57,19 @@ The single's files go to the trash, with its cover and other files of its folder
 **Automatically after an import** (on by default, setting `cleanup.singles_auto`): the imported folder is queued (`singles_queue`, survives restarts) and checked: singles that the new album covers, and the new release itself when it is a single covered already. Older singles without a new album are only listed by the scan. While a scan or another cleanup job runs, the check waits.
 Each removed single is a run of its own that can be restored until the trash is emptied; it doesn't affect undoing the admin's last run. A restored single, or one ignored in the current plan, is not removed automatically.
 
+## Deleting an album
+
+Admins can delete an album from the library (menu "⋯" on the album page) and restore it under Administration, Clean up library. Its audio files go to `.fjolka-trash/<run>` with their lyrics files; cover and other files of a folder follow when no music is left in it (files of the artist stay). An artist with nothing else goes too.
+Nothing is deleted for good until the trash is emptied. Until then the album can be restored with likes, dislikes, ratings, bookmarks, playlist and theme entries, plays and lyrics:
+
+- A playlist entry returns to its place, or to the end of the list when something else is there by now. What people changed since stays.
+- When the artist or album has been loaded again meanwhile, the restored songs join it. When a file of the same name is in the library again, the restore is refused (`already_there`) and nothing changes.
+- A deletion or restore is all or nothing, also when the server dies in between (the next start takes a deletion back and finishes a restore).
+
+The files of all tracks must be inside the library folder (`file_problem` otherwise); a file that is missing already is no obstacle. While an import of the album is being written, deleting answers `busy`.
+
+**Not downloaded again:** the album's release group leaves the wanted list, its running downloads leave their client, and release checks, older albums of monitored artists, the weekly list, its automatic loading and playlist imports skip it (table `deleted_albums`). A request by a person, an import or a restore lifts that. An album without MusicBrainz release group can't be blocked. While another album of the same release group is in the library (two copies), nothing is blocked and it stays wanted.
+
 ## Original release year
 
 File names use `{original_year}`, the year the album first came out. The scan determines it per album in the phase `years` and stores it in `albums.original_date`:
@@ -105,4 +118,4 @@ The `.txt` rule is a heuristic (track number at the start of the name, audio pre
 ## API (admin)
 
 `GET /api/cleanup` (status, counts, last run, trash), `POST /scan {checkCover}`, `/scan/pause`, `/scan/resume`, `GET /items?category&status&offset&limit`, `POST /ignore {ids, ignore}`,
-`POST /apply {category, ids}` (no ids: all pending, without duplicates), `GET /singles`, `PUT /singles {auto}`, `POST /singles/{id}/restore`, `GET /items?category=rename&status=duplicate` (both files compared), `POST /duplicates {ids, keep, differentLength}`, `{from, to, keep}` or `{all: true, keep}` (`keep`: `source`, `target` or `recommended`; exactly one of the three selectors), `POST /undo`, `POST /trash/empty`. Errors: `busy`, `scan_running`, `library_not_found`, `library_not_writable`, `nothing_to_do`.
+`GET /api/albums/{id}/deletion` (what would go), `DELETE /api/albums/{id}`, `GET /albums` (deleted ones), `POST /albums/{id}/restore`, `POST /apply {category, ids}` (no ids: all pending, without duplicates), `GET /singles`, `PUT /singles {auto}`, `POST /singles/{id}/restore`, `GET /items?category=rename&status=duplicate` (both files compared), `POST /duplicates {ids, keep, differentLength}`, `{from, to, keep}` or `{all: true, keep}` (`keep`: `source`, `target` or `recommended`; exactly one of the three selectors), `POST /undo`, `POST /trash/empty`. Errors: `busy`, `scan_running`, `library_not_found`, `library_not_writable`, `nothing_to_do`, `already_there`, `file_problem`.

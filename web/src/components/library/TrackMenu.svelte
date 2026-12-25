@@ -16,7 +16,8 @@
   import PlaylistNameDialog from "../playlists/PlaylistNameDialog.svelte";
 
   // `onremove` adds "Remove from playlist" (set by the playlist page),
-  // `oninfo` adds "Album info" (set by the album page).
+  // `oninfo` adds "Album info" (set by the album page), `ondelete` "Delete album"
+  // (set by the album page for admins).
   // `current` is the player bar: the song is already playing, so it can't be queued,
   // and `extra` are entries of the bar itself, above the song's (which may be none).
   let {
@@ -24,6 +25,7 @@
     label,
     onremove,
     oninfo,
+    ondelete,
     current = false,
     extra = [],
   }: {
@@ -31,6 +33,7 @@
     label: string;
     onremove?: () => void;
     oninfo?: () => void;
+    ondelete?: () => void;
     current?: boolean;
     extra?: { icon: ComponentProps<typeof Icon>["name"]; label: string; hint?: string; onpick: () => void }[];
   } = $props();
@@ -153,6 +156,11 @@
     oninfo?.();
   }
 
+  function deleteAlbum() {
+    hide(true);
+    ondelete?.();
+  }
+
   function remove() {
     hide();
     onremove?.();
@@ -243,6 +251,10 @@
       {/if}
       {#if oninfo}
         <button role="menuitem" type="button" onclick={info}><Icon name="info" />{m.album_info()}</button>
+      {/if}
+      {#if ondelete}
+        <div class="sep" role="separator"></div>
+        <button role="menuitem" type="button" onclick={deleteAlbum}><Icon name="trash" />{m.album_delete()}</button>
       {/if}
     </div>
   {/if}

@@ -393,6 +393,71 @@ class Player {
     else if (removed) this.station.refill();
   }
 
+  /**
+   * The album was deleted: its songs leave the queue. If the current one is one
+   * of them, the next remaining song takes over, paused if the player was.
+   */
+  dropAlbum(albumId: number) {
+    const gone = (t: Track) => t.album.id === albumId;
+    const current = this.current;
+    if (!current || !this.queue.some(gone)) return;
+    const play = this.wantPlay;
+    // What was heard of it still counts.
+    if (gone(current)) this.report(false);
+    if (this.queue.every(gone)) return this.empty();
+    const { current: moved } = this.list.removeWhere(gone);
+    // Before the skip, so the app and the server get the queue without them.
+    this.queueChanged();
+    if (!moved) return void this.station.refill();
+    // Nothing follows: stay on the last song that is left, paused.
+    const follows = this.index < this.queue.length;
+    this.goOn(follows ? this.index : this.queue.length - 1, follows && play);
+  }
+
+  // Another song has to replace the current one, which is no longer in the queue.
+  private goOn(index: number, play: boolean) {
+    // Another tab has the receiver: only choose the song, play takes it back.
+    const standingBy = cast.connected && !this.receiver.owned && !play;
+    if (!this.remote && !standingBy) return this.load(index, play);
+    if (this.remote) this.takeOver();
+    this.select(index);
+    this.listenedMs = 0;
+    this.startedAt = new Date().toISOString();
+    this.currentTime = 0;
+    this.playing = this.wantPlay = play;
+    // A new start: the server's "next" and "jump" would always play.
+    if (this.remote) void this.server.start(0, play);
+    this.store.saveProgress();
+    this.station.refill();
+  }
+
+  // Nothing is left to play: stop, without giving up what `reset` gives up.
+  private empty() {
+    const owned = this.store.owns;
+    if (this.remote) {
+      this.server.stop();
+      this.leaveRemote();
+      setSteering(false);
+    }
+    this.stopRadio();
+    this.replaced++;
+    this.unblock?.();
+    this.returning.cancel();
+    this.receiver.stop();
+    this.silence();
+    this.list.clear();
+    this.context = "";
+    this.broken = false;
+    this.wantPlay = false;
+    this.currentTime = 0;
+    this.duration = 0;
+    this.store.cancel();
+    // Else a reload would look for songs that are gone.
+    if (owned) this.store.clear();
+    if (!this.native && "mediaSession" in navigator) navigator.mediaSession.metadata = null;
+    this.onSave?.();
+  }
+
   private skipPast() {
     const play = this.wantPlay;
     // At the end of the queue "next" stops there.

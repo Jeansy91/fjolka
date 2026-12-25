@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -156,5 +158,71 @@ func TestCleanupOff(t *testing.T) {
 	loginAdmin(t, srv)
 	if res := send(t, client, "GET", srv.URL+"/api/cleanup", nil); res.StatusCode != http.StatusNotFound {
 		t.Errorf("without a service: %d", res.StatusCode)
+	}
+}
+
+func TestAlbumDeletionEndpoints(t *testing.T) {
+	var pool *pgxpool.Pool
+	srv, _ := setupWith(t, func(d *Deps, p *pgxpool.Pool, log *slog.Logger) {
+		pool = p
+		svc, err := cleanup.New(context.Background(), cleanup.Options{Pool: p, LibraryDir: d.MusicDir, Log: log, Pause: -1, Hold: d.Scanner.Hold})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Cleanup = svc
+	})
+	loginAdmin(t, srv)
+	var album int64
+	if err := pool.QueryRow(context.Background(), `SELECT id FROM albums WHERE title = 'Album 2'`).Scan(&album); err != nil {
+		t.Fatal(err)
+	}
+	if res := send(t, client, "POST", srv.URL+"/api/users", map[string]string{"username": "anna", "password": "anna-password", "displayName": "Anna", "role": "user"}); res.StatusCode >= 300 {
+		t.Fatalf("create user: %d", res.StatusCode)
+	}
+	anna := newClient(t)
+	if res := send(t, anna, "POST", srv.URL+"/api/auth/login", map[string]string{"username": "anna", "password": "anna-password"}); res.StatusCode != 200 {
+		t.Fatalf("login: %d", res.StatusCode)
+	}
+	path := fmt.Sprintf("%s/api/albums/%d", srv.URL, album)
+	for _, c := range []struct{ method, url string }{
+		{"GET", path + "/deletion"}, {"DELETE", path}, {"GET", srv.URL + "/api/cleanup/albums"}, {"POST", srv.URL + "/api/cleanup/albums/1/restore"},
+	} {
+		if res := send(t, anna, c.method, c.url, nil); res.StatusCode != http.StatusForbidden {
+			t.Errorf("member %s %s: %d", c.method, c.url, res.StatusCode)
+		}
+	}
+	var preview struct{ Tracks, Bytes, Playlists, Likes int }
+	getJSON(t, path+"/deletion", &preview)
+	if preview.Tracks != 1 || preview.Bytes <= 0 {
+		t.Errorf("preview: %+v", preview)
+	}
+	if res := send(t, client, "DELETE", srv.URL+"/api/albums/999999", nil); res.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown album: %d", res.StatusCode)
+	}
+	res := send(t, client, "DELETE", path, nil)
+	var done struct {
+		ID         int64 `json:"id"`
+		ArtistGone bool  `json:"artistGone"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&done); err != nil || res.StatusCode != http.StatusOK || done.ID == 0 || !done.ArtistGone {
+		t.Fatalf("delete: %d %+v %v", res.StatusCode, done, err)
+	}
+	var list struct {
+		Removed []cleanup.DeletedAlbum `json:"removed"`
+	}
+	getJSON(t, srv.URL+"/api/cleanup/albums", &list)
+	if len(list.Removed) != 1 || list.Removed[0].ID != done.ID || list.Removed[0].RemovedBy == "" {
+		t.Fatalf("list: %+v", list)
+	}
+	res = send(t, client, "POST", fmt.Sprintf("%s/api/cleanup/albums/%d/restore", srv.URL, done.ID), nil)
+	var back struct {
+		AlbumID int64 `json:"albumId"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&back); err != nil || res.StatusCode != http.StatusOK || back.AlbumID != album {
+		t.Fatalf("restore: %d %+v %v", res.StatusCode, back, err)
+	}
+	res = send(t, client, "POST", fmt.Sprintf("%s/api/cleanup/albums/%d/restore", srv.URL, done.ID), nil)
+	if res.StatusCode != http.StatusConflict {
+		t.Errorf("restore twice: %d", res.StatusCode)
 	}
 }

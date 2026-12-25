@@ -57,11 +57,12 @@ func (s *Service) StartScan(ctx context.Context, checkCover bool) error {
 		defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 		if _, err = tx.Exec(ctx, `DELETE FROM cleanup_scans`); err == nil {
 			// Keep the undo log of the last few runs.
-			_, err = tx.Exec(ctx, `DELETE FROM cleanup_runs WHERE kind <> 'auto' AND id NOT IN (SELECT id FROM cleanup_runs WHERE kind <> 'auto' ORDER BY id DESC LIMIT 5)`)
+			_, err = tx.Exec(ctx, `DELETE FROM cleanup_runs WHERE kind NOT IN ('auto', 'delete') AND id NOT IN (SELECT id FROM cleanup_runs WHERE kind NOT IN ('auto', 'delete') ORDER BY id DESC LIMIT 5)`)
 		}
 		if err == nil {
-			// Removed singles stay until the trash is emptied, restored ones for good.
-			_, err = tx.Exec(ctx, `DELETE FROM cleanup_runs r WHERE r.kind = 'auto' AND r.status IN ('done', 'failed') AND NOT r.summary ? 'restoring'
+			// Removed singles and deleted albums stay until the trash is emptied,
+			// restored singles for good.
+			_, err = tx.Exec(ctx, `DELETE FROM cleanup_runs r WHERE (r.kind = 'auto' AND r.status IN ('done', 'failed') AND NOT r.summary ? 'restoring' OR r.kind = 'delete' AND r.status <> 'running')
 				AND NOT EXISTS (SELECT 1 FROM cleanup_undo u WHERE u.run_id = r.id)`)
 		}
 		if err == nil {

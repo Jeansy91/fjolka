@@ -531,16 +531,7 @@ func (r *runner) trashRest(ctx context.Context, itemID int64, dir, artist string
 		if !e.Type().IsRegular() || strings.HasPrefix(name, ".") || artistfiles.IsNFO(name) || artistFolder && artistfiles.IsArtistFile(name) {
 			continue
 		}
-		from := filepath.Join(dir, name)
-		to := filepath.Join(s.root, TrashDir, itoa(r.runID), filepath.FromSlash(s.relOf(from)))
-		// Logged first, so a server that dies here knows about the file.
-		var step int64
-		if err := s.pool.QueryRow(ctx, `INSERT INTO cleanup_undo (run_id, item_id, op, old_path, new_path) VALUES ($1, $2, 'trash', $3, $4) RETURNING id`,
-			r.runID, itemID, s.relOf(from), s.relOf(to)).Scan(&step); err != nil {
-			return err
-		}
-		if err := s.moveInto(from, to); err != nil {
-			_, _ = s.pool.Exec(ctx, `DELETE FROM cleanup_undo WHERE id = $1`, step)
+		if err := r.trashFile(ctx, itemID, filepath.Join(dir, name)); err != nil {
 			return err
 		}
 	}
@@ -550,5 +541,22 @@ func (r *runner) trashRest(ctx context.Context, itemID int64, dir, artist string
 		return r.trashRest(ctx, itemID, parent, artist)
 	}
 	s.removeEmptyParents(dir)
+	return nil
+}
+
+// trashFile moves one file into the trash folder of this run.
+func (r *runner) trashFile(ctx context.Context, itemID int64, from string) error {
+	s := r.s
+	to := filepath.Join(s.root, TrashDir, itoa(r.runID), filepath.FromSlash(s.relOf(from)))
+	// Logged first, so a server that dies here knows about the file.
+	var step int64
+	if err := s.pool.QueryRow(ctx, `INSERT INTO cleanup_undo (run_id, item_id, op, old_path, new_path) VALUES ($1, $2, 'trash', $3, $4) RETURNING id`,
+		r.runID, itemID, s.relOf(from), s.relOf(to)).Scan(&step); err != nil {
+		return err
+	}
+	if err := s.moveInto(from, to); err != nil {
+		_, _ = s.pool.Exec(ctx, `DELETE FROM cleanup_undo WHERE id = $1`, step)
+		return err
+	}
 	return nil
 }

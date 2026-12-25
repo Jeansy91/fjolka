@@ -34,8 +34,8 @@ func (s *Service) CanFetch(ctx context.Context, userID int64) (bool, error) {
 }
 
 // QueueAlbums makes release groups wanted for a person (source playlist),
-// skipping the ones that are in the library or wanted already, and wakes the
-// download job. It does not check CanFetch; the caller does. It returns the
+// skipping the ones that are in the library, wanted already or deleted by an
+// admin, and wakes the download job. It does not check CanFetch; the caller does. It returns the
 // MBIDs that are wanted now and not yet imported, whether this call added them
 // or somebody else had: the caller can tell its songs "on the way".
 func (s *Service) QueueAlbums(ctx context.Context, userID int64, albums []Album) ([]string, error) {
@@ -62,6 +62,7 @@ func (s *Service) QueueAlbums(ctx context.Context, userID int64, albums []Album)
 			INSERT INTO wanted_albums (release_group_mbid, title, artist_mbid, artist_name, primary_type, first_release_date, requested_by, source)
 			SELECT $1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8
 			 WHERE NOT EXISTS (SELECT 1 FROM albums al WHERE al.release_group_mbid = $1::uuid)
+			   AND NOT EXISTS (SELECT 1 FROM deleted_albums d WHERE d.release_group_mbid = $1::uuid)
 			ON CONFLICT (release_group_mbid) DO UPDATE SET source = excluded.source, requested_by = excluded.requested_by
 			 WHERE wanted_albums.source = 'catalog' AND wanted_albums.status <> 'imported'`,
 			strings.ToLower(a.MBID), a.Title, a.ArtistMBID, a.Artist, a.PrimaryType, a.FirstReleaseDate, userID, SourcePlaylist)

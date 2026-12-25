@@ -8,12 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Upgrade notes
 
-- Database migrations 0041 to 0045 run automatically on start. Use "Search again" in the download folder once afterwards.
+- Database migrations 0041 to 0046 run automatically on start. Use "Search again" in the download folder once afterwards.
 - **Waiting imports with missing songs are checked again after the update, and clearly incomplete ones are deleted with their files** (migration 0045). The new setting is on by default and this first check can't be switched off beforehand. To keep such a download, import it with a release of your choice under "Review imports" before you update.
 - Migration 0044 moves open "duplicate tags" findings of the library cleanup that are only an ID3v2.3 tag or an ID3v1 block to "Ignored", where they can be put back.
 
 ### Added
 
+- **Admins can delete albums.** The files go to the trash of the library, and until it is emptied the album can be restored with its likes, playlist entries, plays and ratings. A deleted album is not downloaded again automatically; requesting it brings it back. New endpoints `DELETE /api/albums/{id}`, `GET /api/albums/{id}/deletion` and `/api/cleanup/albums`. See [docs/library-cleanup.md](docs/library-cleanup.md#deleting-an-album). Database migration 0046.
 - **Incomplete downloads are deleted and searched again.** When a release the search chose is clearly missing songs of the album, Fjolka deletes it with its files, blocks it for this album and tries the next one instead of putting it before you. If only incomplete ones turn up, it looks again once a day. Releases picked by hand still wait for you. The setting "Delete incomplete downloads automatically" under Administration, Downloads, Import is on by default. See [docs/acquisition.md](docs/acquisition.md#releases-that-dont-fit).
 - **Singles are removed once their songs are on an album.** After an import, a single whose songs are all on an album of the same artist goes to the trash, and its likes, plays, playlist entries and ratings move to the album's tracks. Each one can be restored until the trash is emptied. The library cleanup has a new category "Singles" for those already in the library. The automatic removal is on by default and can be switched off under Administration, Clean up library. New endpoints under `/api/cleanup/singles`. Database migration 0043.
 - **Make a cover square.** Admins can turn a cover that isn't square into a square one in the web app: keep the section you want, with drag and zoom (which also cuts away scan edges), or stretch the picture. It is in the cover menu of an album, and on the rows with such findings in the cover check and the import review. Files in the music folder stay unchanged. New endpoint `POST /api/albums/{id}/cover/square`.

@@ -3,15 +3,18 @@
   // nothing; every change to a file is made here by an explicit click.
   import { m } from "../../lib/paraglide/messages.js";
   import JobProgress from "../ui/JobProgress.svelte";
-  import { api, ApiError, cleanupCategories, type CleanupCategory, type CleanupItem, type CleanupResolution, type CleanupSingleDetail, type CleanupSingles, type CleanupStatus } from "../../lib/api";
+  import { api, ApiError, cleanupCategories, type CleanupCategory, type CleanupItem, type CleanupRemovedAlbum, type CleanupResolution, type CleanupSingleDetail, type CleanupSingles, type CleanupStatus } from "../../lib/api";
+  import { libraryChanged, restoreProblem } from "../../lib/albumDeletion";
   import { commonAlbum } from "../../lib/cleanupSingles";
   import { fileSize, number } from "../../lib/format";
   import { OffsetItems } from "../../lib/paged.svelte";
   import { createPoller, type Poller } from "../../lib/poll";
   import { prefs } from "../../lib/prefs.svelte";
+  import { router } from "../../lib/router.svelte";
   import { toast } from "../../lib/toast.svelte";
   import Icon from "../ui/Icon.svelte";
   import Switch from "../ui/Switch.svelte";
+  import DeletedAlbums from "./DeletedAlbums.svelte";
   import DuplicateList from "./DuplicateList.svelte";
   import SinglesRemoved from "./SinglesRemoved.svelte";
 
@@ -29,6 +32,10 @@
   let singles = $state<CleanupSingles | null>(null);
   let singlesFailed = $state(false);
   let savingAuto = $state(false);
+  let deleted = $state.raw<CleanupRemovedAlbum[]>([]);
+  let deletedFailed = $state(false);
+  // Bumped to drop an older answer about the deleted albums.
+  let deletedGen = 0;
   // Bumped to drop an older answer about the singles.
   let singlesGen = 0;
   let poller: Poller | undefined;
@@ -89,6 +96,7 @@
   $effect(() => {
     let was = "";
     let first = true;
+    let trash = "";
     const p = createPoller(
       async (current) => {
         const s = await api.cleanupStatus();
@@ -96,6 +104,10 @@
         const prev = was;
         status = s;
         was = s.running;
+        // The deleted albums change with the trash, or when a run is over.
+        const inTrash = `${s.trash.files}:${s.trash.bytes}`;
+        if (first || inTrash !== trash || (prev && !s.running)) loadDeleted();
+        trash = inTrash;
         const onlySingles = !hasPlan(s) && filter !== "removed";
         if (onlySingles) {
           category = "singles";
@@ -126,6 +138,34 @@
       if (gen === singlesGen) singles = s;
     } catch {
       if (gen === singlesGen) singlesFailed = true;
+    }
+  }
+
+  async function loadDeleted() {
+    const gen = ++deletedGen;
+    try {
+      const r = await api.cleanupAlbums();
+      if (gen !== deletedGen) return;
+      deleted = r.removed;
+      deletedFailed = false;
+    } catch {
+      if (gen === deletedGen) deletedFailed = true;
+    }
+  }
+
+  async function restoreAlbum(id: number) {
+    const title = deleted.find((a) => a.id === id)?.title ?? "";
+    busy = true;
+    try {
+      const { albumId } = await api.cleanupRestoreAlbum(id);
+      libraryChanged();
+      toast.show(m.album_restored({ title }), { label: m.album_restored_open(), run: () => router.go(`/albums/${albumId}`) });
+    } catch (e) {
+      toast.show(restoreProblem(e).text);
+    } finally {
+      // Also after a refusal: the list may be out of date.
+      await Promise.all([loadDeleted(), refresh()]);
+      busy = false;
     }
   }
 
@@ -209,6 +249,7 @@
     run(async () => {
       await api.cleanupEmptyTrash();
       confirmTrash = false;
+      loadDeleted();
       // What was in the trash can't be brought back any more.
       if (category === "singles") loadSingles();
     });
@@ -529,6 +570,19 @@
     </div>
   {/if}
 
+  {#if deleted.length > 0 || deletedFailed}
+    <div class="panel">
+      <h3 class="label">{m.cl_albums_title()}</h3>
+      {#if deleted.length > 0}
+        <DeletedAlbums items={deleted} disabled={busy || !!running || !libOk} onrestore={restoreAlbum} />
+      {/if}
+      {#if deletedFailed}
+        <p class="note bad" role="alert">{m.cc_load_failed()}</p>
+        <div class="row"><button type="button" class="btn btn-secondary" onclick={loadDeleted}>{m.retry()}</button></div>
+      {/if}
+    </div>
+  {/if}
+
   {#if status && (status.trash.files > 0 || scan)}
     <div class="panel trash">
       <div>
@@ -596,6 +650,9 @@
     font-size: 13px;
     font-weight: 600;
     color: var(--fj-muted);
+  }
+  h3 {
+    margin: 0;
   }
   .scanline {
     display: flex;

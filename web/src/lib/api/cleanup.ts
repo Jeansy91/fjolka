@@ -129,6 +129,27 @@ export interface CleanupSingles {
   removed: CleanupRemovedSingle[];
 }
 
+/** What deleting an album would take with it. */
+export interface AlbumDeletionPreview {
+  tracks: number;
+  bytes: number;
+  /** Playlists with songs of the album. */
+  playlists: number;
+  likes: number;
+}
+
+/** An album that was deleted and is still in the trash. */
+export interface CleanupRemovedAlbum {
+  /** The id to restore it with. */
+  id: number;
+  title: string;
+  artist: string;
+  tracks: number;
+  bytes: number;
+  removedBy: string;
+  removedAt: string;
+}
+
 /** Items by id, all between two folders, or all open duplicates. Different lengths need ids and differentLength. */
 export type CleanupResolution = { keep: CleanupChoice } & ({ ids: number[]; differentLength?: boolean } | { from: string; to: string } | { all: true });
 
@@ -145,6 +166,11 @@ export default {
   cleanupSingles: (signal?: AbortSignal) => get<CleanupSingles>("/api/cleanup/singles", signal),
   cleanupSinglesAuto: (auto: boolean) => request<CleanupSingles>("PUT", "/api/cleanup/singles", { auto }),
   cleanupRestoreSingle: (id: number) => request<void>("POST", `/api/cleanup/singles/${id}/restore`),
+  albumDeletion: (albumId: number, signal?: AbortSignal) => get<AlbumDeletionPreview>(`/api/albums/${albumId}/deletion`, signal),
+  /** The files go to the trash; `id` is what `cleanupRestoreAlbum` takes. */
+  deleteAlbum: (albumId: number) => request<{ id: number; artistGone: boolean }>("DELETE", `/api/albums/${albumId}`),
+  cleanupAlbums: (signal?: AbortSignal) => get<{ removed: CleanupRemovedAlbum[] }>("/api/cleanup/albums", signal),
+  cleanupRestoreAlbum: (id: number) => request<{ albumId: number }>("POST", `/api/cleanup/albums/${id}/restore`),
   cleanupUndo: () => request<void>("POST", "/api/cleanup/undo"),
   cleanupEmptyTrash: () => request<void>("POST", "/api/cleanup/trash/empty"),
 };
