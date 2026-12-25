@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Database migrations 0041 and 0042 run automatically on start. Use "Search again" in the download folder once afterwards.
+
 ### Added
 
 - **Real duplicates in the library cleanup.** File names has a filter "Duplicates": files that can't be renamed because another file has the name, or because the folder holds the song in another format. Both files are shown side by side with format, length and size; keep one, for a song or a whole folder. The other goes to the trash, and its likes, plays, playlist entries and ratings move to the kept one. This can be undone until the trash is emptied. New endpoint `POST /api/cleanup/duplicates`.
@@ -18,9 +22,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- **Library cleanup renames files whose name differs only in upper and lower case.** On a music folder that ignores case (a Windows drive), every such rename was refused with "already exists", as the target is the file itself. Files and folders now get the new spelling, lyrics files (`.lrc`, `.txt`) come along, and names that block each other (02 wants the name of 01, two files swap names) are renamed in the order that works. A rename that a dying server left half done is finished or taken back on the next start. Database migration 0041.
+- **Library cleanup renames files whose name differs only in upper and lower case.** On a music folder that ignores case (a Windows drive), every such rename was refused with "already exists", as the target is the file itself. Files and folders now get the new spelling, lyrics files (`.lrc`, `.txt`) come along, and names that block each other (02 wants the name of 01, two files swap names) are renamed in the order that works. A rename that a dying server left half done is finished or taken back on the next start. Database migration 0042.
 - **A library scan no longer loses likes and playlist entries over the case of a path.** When the path in the database and the name on disk differed only in upper and lower case, the scan added the song again and deleted the old entry with its likes, playlist entries and plays. It now takes over the spelling of the disk, and joins songs that are in the database twice already.
 - **Albums you have are recognised under another MusicBrainz entry too**, when MusicBrainz merged two release groups or lists the same album twice, and are no longer imported a second time. Discarding such an import doesn't search the album again.
+- **More music in the download folder is recognised.** Edition notes, small differences in titles, "ae" for "ä" and scene folder names with spaces no longer prevent a match; when several releases share a name, the files decide. Items without a match are looked up again by the next scan.
+- **Audiobooks and audio dramas are not sorted into the library.** They get their own view "Audiobooks" in the download folder, where you can delete or ignore them.
+- **Manual search in the download folder** shows results when not every word matches.
+- **A busy MusicBrainz** is retried for longer, and the download folder says what went wrong instead of "Something went wrong", also while Fjolka restarts.
 - The "Lossless" tag on the album page is flush with the text above when it wraps onto its own line.
 - **The queue is no longer cut off on phones.** With the browser's address bar showing, the top of the queue with its title and buttons ended up outside the visible page.
 

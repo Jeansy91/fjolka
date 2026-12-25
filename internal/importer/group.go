@@ -355,9 +355,45 @@ func (g Group) FolderNames() (artist, album string, year int) {
 	return ParseFolderName(filepath.Base(g.Dir), parent)
 }
 
+// sceneParts splits a scene name with spaces, "Artist-Album Name-16BIT-WEB-
+// FLAC-2021-GRP", at the hyphens outside brackets. It is nil unless a part
+// after the album is technical or a year.
+func sceneParts(name string) []string {
+	var parts []string
+	depth, from := 0, 0
+	for i, r := range name {
+		switch r {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case '-':
+			if depth <= 0 {
+				parts = append(parts, strings.TrimSpace(name[from:i]))
+				from = i + 1
+			}
+		}
+	}
+	parts = append(parts, strings.TrimSpace(name[from:]))
+	if len(parts) < 3 || parts[0] == "" || parts[1] == "" {
+		return nil
+	}
+	for _, p := range parts[2:] {
+		ws := splitWords(p)
+		if len(ws) == 0 {
+			continue
+		}
+		if k := ws[0].key; technical(ws, 0) || (len(ws) == 1 && (reYearWord.MatchString(k) || k == "web" || k == "cd" || k == "2cd" || k == "vinyl")) {
+			return parts
+		}
+	}
+	return nil
+}
+
 // ParseFolderName reads artist, album and year from a folder name: "Artist -
-// Album (2003) [FLAC]", the scene form "Artist-Album-2003-GRP", or an album
-// folder below a folder of the artist (parent).
+// Album (2003) [FLAC]", the scene form "Artist-Album-2003-GRP" (also with
+// spaces in the names), or an album folder below a folder of the artist
+// (parent).
 func ParseFolderName(name, parent string) (artist, album string, year int) {
 	scene := !strings.Contains(name, " ")
 	name = strings.ReplaceAll(name, "_", " ")
@@ -379,6 +415,10 @@ func ParseFolderName(name, parent string) (artist, album string, year int) {
 	}
 	if p := strings.Split(clean, "-"); scene && len(p) >= 3 && year > 0 {
 		return strings.TrimSpace(p[0]), strings.TrimSpace(p[1]), year
+	}
+	// With spaces the album keeps its brackets: "(Acoustic)" belongs to it.
+	if p := sceneParts(name); !scene && p != nil {
+		return p[0], p[1], year
 	}
 	return strings.TrimSpace(strings.ReplaceAll(parent, "_", " ")), clean, year
 }

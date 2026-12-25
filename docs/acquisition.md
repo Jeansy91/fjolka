@@ -531,8 +531,23 @@ it sorted. Migration `0036_leftovers.sql`; the code is in `internal/importer/gro
   counted as busy. Directly in a downloads folder, an unfinished file only holds back the file whose name it extends or
   whose stem it shares.
 
-Each item is matched to a MusicBrainz release (by the release ID in the tags, else by the tags or the folder name)
-and compared with the library. Nothing is looked up again for files that didn't change.
+Each item is matched to a MusicBrainz release and compared with the library. A match is not looked up again while the
+files don't change. Items without a match are looked up again by a new scan, an hour after the last time at the
+earliest; ignored ones are not.
+
+Finding the release group:
+
+1. The release ID in the tags.
+2. Artist and title of the tags, then of the folder name, as a phrase, also without edition notes ("(Expanded
+   Edition)", ": Bonus Track Version", a trailing "CD"). A clear result is taken. Folder names may be in the scene
+   form, with or without spaces (`Artist-Album Name-16BIT-WEB-FLAC-2021-GRP`).
+3. Else the plausible groups of all results and of a search for the words of the title by the artist
+   (`metadata.RankGroups`): artist similarity at least 0.85 ("ae" counts as "ä"), title similarity at least 0.6,
+   numbers in both titles that don't contradict ("Folge 63" is not "Folge 114"), and no studio release for a title that
+   says "live". The files are compared with up to 3 groups and the best match wins. Such a match counts only if at
+   least half of the files have a track with a mean score of 0.6, and it is never `fits` or `better` when less than
+   half of the paired tracks have a length on both sides (`no_lengths`). Compilations and unknown artists don't get
+   this step. An artist written with "ae", "oe" or "ue" that finds nothing is searched again with umlauts.
 A library album without a release group (tagged with a release that isn't resolved yet) is also found by artist and
 title. Such an album can make an item a `duplicate` or `unsure`, never `fits` or `better`, and the item isn't imported
 (`already_in_library`).
@@ -544,10 +559,15 @@ title. Such an album can make an item a `duplicate` or `unsure`, never `fits` or
 | `duplicate` | Every track is in the library already, and no file is better than what the library has |
 | `unsure` | An admin should look: tracks missing or left over, poor match, unreadable files, or a partly matching library album |
 | `unknown` | No release found; choose one by searching or pasting a MusicBrainz link |
+| `audiobook` | The release group is an audiobook or audio drama: not sorted into the library |
 | `in_use` | Belongs to a download of Fjolka, or to any torrent of an enabled qBittorrent client (seeding torrents are never moved) |
 
 ### What an admin can do
 
+- **Audiobooks** are left out of "all fitting", "all better" and imports without a chosen release. An admin can still
+  import one by choosing the release in the dialog; they can be trashed or ignored like anything else. Matches made
+  before this was recorded are looked up once (by the next scan or before an import) and are not `fits` until then.
+- **Search** that finds nothing with every word tries the item's artist with any of the other words, then any word.
 - **Import** moves the album into the library like a finished download, one at a time. `better` replaces the library's
   version, as an [upgrade](#upgrades) does. If the library changed in the meantime so that this is no longer what was
   asked for, the item is not imported and shows its new verdict.
@@ -570,7 +590,7 @@ An import interrupted by a crash waits for the admin (`interrupted`); queued one
 |----------|-|
 | `GET /api/leftovers` | `{dirs, state, scan, clientsDown, counts, trash: {items, files, bytes}}` |
 | `POST /api/leftovers/scan`, `/scan/stop` | Start or resume (202); stop (204) |
-| `GET /api/leftovers/items?view=&offset=&limit=` | `view`: `fits`, `better`, `duplicate`, `unsure`, `unknown`, `in_use`, `ignored`, `queued`, `imported`, `trash` |
+| `GET /api/leftovers/items?view=&offset=&limit=` | `view`: `fits`, `better`, `duplicate`, `unsure`, `unknown`, `audiobook`, `in_use`, `ignored`, `queued`, `imported`, `trash` |
 | `GET /api/leftovers/items/{id}` | Item with `report` and `fileNames` |
 | `GET /api/leftovers/items/{id}/search?q=`, `POST .../match` `{release}` | Search releases; compare with one |
 | `POST /api/leftovers/import` | `{ids, release?}` or `{view: "fits"\|"better"}`: `{queued}` |

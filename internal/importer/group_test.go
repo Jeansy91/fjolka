@@ -184,6 +184,15 @@ func TestParseFolderName(t *testing.T) {
 		{"Radiohead-OK_Computer-1997-GRP", "", "Radiohead", "OK Computer", 1997},
 		{"Radiohead - 1997 - OK Computer", "", "Radiohead", "OK Computer", 1997},
 		{"OK Computer (1997)", "Radiohead", "Radiohead", "OK Computer", 1997},
+		{"AURORA-Cure For Me (Acoustic)-16BIT-44-KHZ-WEB-FLAC-2021-WALKMAN", "music", "AURORA", "Cure For Me (Acoustic)", 2021},
+		{"BlasterJaxx-XX Files EP-16BIT-44-KHZ-WEB-FLAC-2017-WALKMAN", "music", "BlasterJaxx", "XX Files EP", 2017},
+		{"Bibi Blocksberg-Folge 61 Der Flaschengeist-16BIT-44-KHZ-WEB-FLAC-2018-WALKMAN", "", "Bibi Blocksberg", "Folge 61 Der Flaschengeist", 2018},
+		{"die aerzte-Devil (Debil Re Release)-DE-16BIT-WEB-FLAC-1983-JAMBALLA", "", "die aerzte", "Devil (Debil Re Release)", 1983},
+		{"Dire Straits-Communique-CD-FLAC-1979-BUDDHA-FTP", "music", "Dire Straits", "Communique", 1979},
+		// Ordinary names with hyphens stay whole.
+		{"Songs of the Semi-Automatic Age-Part Two", "Band", "Band", "Songs of the Semi-Automatic Age-Part Two", 0},
+		{"Spider-Man Into the Spider-Verse", "Various", "Various", "Spider-Man Into the Spider-Verse", 0},
+		{"Live-in-Paris 2003 recordings", "Band", "Band", "Live-in-Paris 2003 recordings", 2003},
 	} {
 		artist, album, year := ParseFolderName(c.name, c.parent)
 		if artist != c.artist || album != c.album || year != c.year {

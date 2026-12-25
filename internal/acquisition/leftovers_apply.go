@@ -669,8 +669,6 @@ func (s *Service) ImportLeftovers(ctx context.Context, ids []int64, view, releas
 			return 0, err
 		}
 	}
-	s.leftovers.mu.Lock()
-	defer s.leftovers.mu.Unlock()
 	if view != "" {
 		rows, err := s.pool.Query(ctx, `SELECT id FROM leftover_items WHERE status = 'open' AND verdict = $1 ORDER BY lower(artist), lower(album), id`, view)
 		if err != nil {
@@ -680,6 +678,26 @@ func (s *Service) ImportLeftovers(ctx context.Context, ids []int64, view, releas
 			return 0, err
 		}
 	}
+	// Matches from before audiobooks were told apart are asked about first,
+	// without the lock. A chosen release has just been looked at.
+	if releaseID == "" && s.online && s.mb != nil {
+		for _, id := range ids {
+			it, err := s.leftover(ctx, id)
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return 0, err
+			}
+			if it.untyped() {
+				if err := s.learnType(ctx, it, false); err != nil {
+					return 0, ErrUnavailable
+				}
+			}
+		}
+	}
+	s.leftovers.mu.Lock()
+	defer s.leftovers.mu.Unlock()
 	queued := 0
 	for _, id := range ids {
 		it, err := s.leftover(ctx, id)
@@ -703,7 +721,8 @@ func (s *Service) ImportLeftovers(ctx context.Context, ids []int64, view, releas
 		}
 		// Importing would put a second copy next to an album that only its name
 		// gives away; the item says already_in_library.
-		if changed || c.lib.unresolved {
+		// An audiobook only goes in with a release the admin chose.
+		if changed || c.lib.unresolved || (releaseID == "" && c.verdict == VerdictAudiobook) {
 			continue // the admin looks again
 		}
 		if _, err := s.pool.Exec(ctx, `UPDATE leftover_items SET status = 'queued', queued_at = $2, retry_at = NULL, error = '', error_detail = '' WHERE id = $1`,
@@ -820,7 +839,9 @@ func (s *Service) importLeftover(ctx context.Context, id int64) error {
 	case ctx.Err() != nil:
 		return ctx.Err() // shutting down: it goes back into the queue
 	case out.blocked != nil:
+		audio := it.Report.Audiobook
 		it.Report = *out.blocked
+		it.Report.Audiobook = audio
 		// Shown to the admin: paths below the downloads folder, not the container's.
 		for i := range it.Report.Reasons {
 			x := &it.Report.Reasons[i]
@@ -833,7 +854,9 @@ func (s *Service) importLeftover(ctx context.Context, id int64) error {
 				it.Report.Candidates = old.Report.Candidates
 			}
 		}
-		it.Verdict = VerdictUnsure
+		if it.Verdict != VerdictAudiobook {
+			it.Verdict = VerdictUnsure
+		}
 		if err := s.saveClass(fctx, it); err != nil {
 			return err
 		}
