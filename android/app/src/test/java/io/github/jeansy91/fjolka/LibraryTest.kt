@@ -65,18 +65,30 @@ class LibraryTest {
 
     private fun ids(id: String) = children(id).value!!.map { it.mediaId }
 
+    private fun title(id: String, item: String) = item(id, item).title.toString()
+
+    private fun subtitle(id: String, item: String) = item(id, item).subtitle?.toString()
+
+    private fun item(id: String, item: String) = children(id).value!!.first { it.mediaId == item }.mediaMetadata
+
+    private fun art(id: String, item: String) = item(id, item).artworkUri.toString()
+
+    private val covers = "content://${BuildConfig.APPLICATION_ID}.covers"
+
     @Test
     fun browseTree() {
-        assertEquals(listOf("home", "playlists", "radios", "albums"), ids("root"))
+        assertEquals(listOf("home", "discover", "playlists", "albums"), ids("root"))
         assertEquals(listOf("liked", "playlist/3"), ids("playlists"))
         assertEquals(
             listOf(
-                "playlist/3/play", "playlist/3/shuffle",
-                "playlist/3/track/11/0", "playlist/3/track/12/1", "playlist/3/track/13/2",
+                null to "playlist/3/shuffle",
+                "In order" to "playlist/3/track/11/0", "In order" to "playlist/3/track/12/1", "In order" to "playlist/3/track/13/2",
             ),
-            ids("playlist/3"),
+            groups("playlist/3"),
         )
-        assertEquals(listOf("playlist/3/track/11/0"), get(browser.getChildren("playlist/3", 2, 1, null)).value!!.map { it.mediaId })
+        assertEquals("Shuffle play", title("playlist/3", "playlist/3/shuffle"))
+        assertEquals("3 songs", subtitle("playlist/3", "playlist/3/shuffle"))
+        assertEquals(listOf("playlist/3/track/12/1"), get(browser.getChildren("playlist/3", 2, 1, null)).value!!.map { it.mediaId })
     }
 
     // A play in the history; without `from`, as an older server sends it.
@@ -93,32 +105,79 @@ class LibraryTest {
     }
 
     private fun groups(id: String) = children(id).value!!.map {
-        it.mediaMetadata.extras!!.getString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE) to it.mediaId
+        it.mediaMetadata.extras?.getString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE) to it.mediaId
     }
 
     private fun mixes() {
-        app.answers["/api/mixes"] = """{"items":[{"id":2,"kind":"daily","position":0,"artists":[],"albums":[]}]}"""
-        app.answers["/api/themes"] = """{"forYou":[{"id":4,"name":"Jazz","albums":[]}],"mine":[]}"""
+        app.answers["/api/mixes"] = """{"items":[{"id":1,"kind":"discovery","position":0},
+            {"id":2,"kind":"daily","position":2,"palette":4,"artists":[{"name":"A"},{"name":"B"}]}]}"""
+        app.answers["/api/themes"] = """{"forYou":[{"id":4,"name":"Jazz"}],"mine":[{"id":5,"name":"Rock"}]}"""
+    }
+
+    private fun liked() {
+        app.answers["/api/likes"] = """{"items":${Harness.tracks(11)}}"""
+    }
+
+    @Test
+    fun theStartPageStartsWithWhatPlaysAtOnce() {
+        mixes()
+        liked()
+        history(play(12, "mix:2"), play(13, "playlist:3"))
+        assertEquals(
+            listOf(
+                "Quick start" to "mix/1", "Quick start" to "liked/shuffle", "Quick start" to "radio/track/12",
+                "Your mixes" to "mix/2", "Recently played" to "playlist/3/play",
+            ),
+            groups("home"),
+        )
+        assertEquals("Shuffle", subtitle("home", "liked/shuffle"))
+        assertEquals("Like Song 12", subtitle("home", "radio/track/12"))
+        assertEquals("Daily mix 2", title("home", "mix/2"))
+        assertEquals("A, B", subtitle("home", "mix/2"))
+        assertEquals("$covers/mix/4/2/en", art("home", "mix/2"))
+        assertTrue(art("home", "mix/1").endsWith("drawable/ic_tile_discovery"))
+
+        // With a queue: going on comes first, and the radio is that of its song.
+        app.hello()
+        app.queue(listOf(1, 2), index = 1)
+        assertEquals("resume", ids("home").first())
+        assertEquals("Song 2", subtitle("home", "resume"))
+        assertEquals("$covers/3/2", art("home", "resume"))
+        assertEquals("Like Song 2", subtitle("home", "radio/track/2"))
+    }
+
+    @Test
+    fun continuingKeepsTheQueueAndItsPlace() {
+        app.hello()
+        app.queue(listOf(1, 2), index = 1, position = 1.0, listenedMs = 1000)
+        val keys = app.controller.entries.map { it.key }
+        browser.setMediaItem(MediaItem.Builder().setMediaId("resume").build())
+        browser.prepare()
+        browser.play()
+        app.await("playing") { app.controller.player.playWhenReady }
+        assertEquals(keys, app.controller.entries.map { it.key })
+        assertEquals(1, app.controller.currentIndex)
+        assertTrue(app.controller.positionMs >= 1000)
+        assertTrue(app.reports().isEmpty())
     }
 
     @Test
     fun theStartPageShowsWhatWasPlayedNewestFirstAndOnce() {
         mixes()
+        liked()
         app.answers["/api/artists/99"] = """{"id":99,"name":"Seed","coverRev":0}"""
         history(
+            play(18, "radio:track:18"), // the Song radio above
             play(11, "playlist:3"), play(12, "playlist:3"),
             play(13, "playlist:8"), // deleted
             play(14, "search", albumId = 5), play(15, null, albumId = 5), // both stand for the album
-            play(16, "mix:2"), play(17, "mix:77"), // that mix is gone
-            play(18, "radio:artist:99"), play(19, "radio:artist:98"), // that artist too
-            play(20, "liked"), play(21, "theme:4"), play(22, "artist:7"),
+            play(16, "mix:2"), play(17, "liked"), // above already
+            play(18, "radio:artist:99"), play(19, "radio:artist:98"), // that artist is gone
+            play(21, "theme:4"), play(22, "artist:7"),
         )
         assertEquals(
-            listOf(
-                "Recently played" to "playlist/3/play", "Recently played" to "album/5/play", "Recently played" to "mix/2",
-                "Recently played" to "radio/artist/99", "Recently played" to "liked/play", "Recently played" to "theme/4",
-            ),
-            groups("home"),
+            listOf("playlist/3/play", "album/5/play", "radio/artist/99", "theme/4", "artist/7"),
+            groups("home").filter { it.first == "Recently played" }.map { it.second },
         )
     }
 
@@ -126,10 +185,192 @@ class LibraryTest {
     fun withoutHistoryOrWithAFailingRequestTheStartPageStillWorks() {
         mixes()
         history()
-        assertEquals(listOf("mix/2", "theme/4"), ids("home"))
-        app.answers.remove("/api/plays")
+        assertEquals(listOf("mix/1", "mix/2"), ids("home"))
         app.answers.remove("/api/mixes")
-        assertEquals(listOf("theme/4"), ids("home"))
+        history(play(11, "theme:5"))
+        assertEquals(listOf("radio/track/11", "theme/5"), ids("home"))
+    }
+
+    private fun station(id: Long, photo: Boolean = false, albums: Int = 2, like: String? = null) =
+        """{"kind":"artist","artist":{"id":$id,"name":"Artist $id","albumCount":$albums,"coverAlbumId":${id + 100},"coverRev":1,
+            "hasImage":$photo,"imageRev":5},"reason":{"code":"x"${if (like == null) "" else ",\"artistName\":\"$like\""}}}"""
+
+    private fun stations() {
+        app.answers["/api/radio/stations"] = """{"top":[${station(1, photo = true)},${station(2, albums = 1)},${station(3, albums = 0)}],
+            "liked":[${station(4)}],"fresh":[${station(5, like = "Nordlys")}]}"""
+    }
+
+    @Test
+    fun discoverHoldsThemesAndRadios() {
+        mixes()
+        stations()
+        assertEquals(
+            listOf(
+                "Themes" to "theme/4", "Themes" to "theme/5", "New to you" to "radio/artist/5",
+                "Your top artists" to "radio/artist/1", "Your top artists" to "radio/artist/2",
+                "Your top artists" to "radio/artist/3", "From your likes" to "radio/artist/4",
+            ),
+            groups("discover"),
+        )
+        assertEquals("$covers/theme/0", art("discover", "theme/4"))
+        assertEquals("$covers/theme/1", art("discover", "theme/5"))
+        assertEquals("Similar to Nordlys", subtitle("discover", "radio/artist/5"))
+        assertEquals(null, subtitle("discover", "radio/artist/1"))
+        assertEquals("$covers/artist/1/5", art("discover", "radio/artist/1"))
+        assertEquals("$covers/102/1", art("discover", "radio/artist/2"))
+        app.answers.remove("/api/radio/stations")
+        assertEquals(listOf("theme/4", "theme/5"), ids("discover"))
+    }
+
+    private fun list(id: Long, own: Boolean = true, albums: Int = 0) = org.json.JSONObject()
+        .put("id", id).put("name", "List $id").put("own", own).put("owner", "Mara").put("songCount", id)
+        .put(
+            "albums",
+            org.json.JSONArray((1..albums).map { org.json.JSONObject().put("id", it).put("hasCover", true).put("coverRev", 2) }),
+        )
+
+    @Test
+    fun playlistsComeInGroupsWithNothingTwice() {
+        app.answers["/api/playlists"] =
+            org.json.JSONObject().put("items", org.json.JSONArray((1L..6L).map { list(it, albums = it.toInt()) })).toString()
+        app.answers["/api/playlists/shared"] =
+            org.json.JSONObject().put("items", org.json.JSONArray(listOf(list(7, own = false), list(8, own = false)))).toString()
+        app.answers["/api/likes/summary"] = """{"total":812,"withoutPlaylist":3}"""
+        history(
+            play(1, "playlist:2"), play(2, "playlist:7"), play(3, "album:3"), play(4, "playlist:2"),
+            play(5, "liked"), play(6, "playlist:99"), play(7, "playlist:4"), play(8, "playlist:5"),
+        )
+        val recent = "Recently played"
+        val own = "Your playlists"
+        assertEquals(
+            listOf(
+                recent to "liked", recent to "playlist/2", recent to "playlist/7", recent to "playlist/4",
+                own to "playlist/1", own to "playlist/3", own to "playlist/5", own to "playlist/6",
+                "Shared playlists" to "playlist/8",
+            ),
+            groups("playlists"),
+        )
+        assertEquals("812 songs", subtitle("playlists", "liked"))
+        assertEquals("1 song", subtitle("playlists", "playlist/1"))
+        assertEquals("Mara", subtitle("playlists", "playlist/7"))
+        assertEquals("$covers/1/2", art("playlists", "playlist/3"))
+        assertEquals("$covers/collage/1/2/2/2/3/2/4/2", art("playlists", "playlist/5"))
+
+        history()
+        app.answers.remove("/api/likes/summary")
+        assertEquals(own to "liked", groups("playlists").first())
+        assertEquals(null, subtitle("playlists", "liked"))
+    }
+
+    private fun album(id: Long, year: Int? = null) =
+        """{"id":$id,"title":"Album $id","artist":{"id":1,"name":"Artist 1"},"hasCover":true,"coverRev":1,"year":$year}"""
+
+    @Test
+    fun albumsComeInGroupsWithNothingTwice() {
+        stations()
+        history(*(1L..6L).map { play(it, null, albumId = if (it == 2L) 1 else it) }.toTypedArray())
+        app.answers["/api/albums"] = """{"items":[${album(20)},${album(1)}]}"""
+        app.answers["/api/discover/rediscover"] =
+            """{"items":[{"album":${album(20)},"plays":3},{"album":${album(30)},"plays":2}]}"""
+        val recent = "Recently played"
+        assertEquals(
+            listOf(
+                recent to "album/1", recent to "album/3", recent to "album/4", recent to "album/5",
+                "New in the library" to "album/20",
+                "By artist" to "albums/artist/1", "By artist" to "albums/artist/2",
+                "Rediscover" to "album/30",
+            ),
+            groups("albums"),
+        )
+        assertEquals("2 albums", subtitle("albums", "albums/artist/1"))
+        assertEquals("1 album", subtitle("albums", "albums/artist/2"))
+        assertEquals("$covers/artist/1/5", art("albums", "albums/artist/1"))
+    }
+
+    @Test
+    fun anArtistsAlbumsAreNewestFirst() {
+        app.answers["/api/artists/1"] = """{"id":1,"name":"Artist 1","albums":[${album(2)},${album(3, 2015)},${album(4, 2024)}]}"""
+        assertEquals(listOf("album/4", "album/3", "album/2"), ids("albums/artist/1"))
+        assertEquals("2024", subtitle("albums/artist/1", "album/4"))
+        assertEquals(null, subtitle("albums/artist/1", "album/2"))
+    }
+
+    @Test
+    fun searchResultsStartWithArtistAndAlbumTiles() {
+        val artists = (1..4).joinToString(",") { """{"id":$it,"name":"A$it","hasImage":true,"imageRev":1}""" }
+        val albums = (1L..7L).joinToString(",") { album(it) }
+        app.answers["/api/search"] = """{"artists":[$artists],"albums":[$albums],"tracks":${Harness.tracks(11, 12, 13)}}"""
+        get(browser.search("song", null))
+        val found = get(browser.getSearchResult("song", 0, 100, null)).value!!
+        val rows = found.map {
+            val extras = it.mediaMetadata.extras!!
+            Triple(
+                extras.getString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE),
+                extras.getInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_SINGLE_ITEM),
+                it.mediaId,
+            )
+        }
+        val tiles = "Artists and albums"
+        val grid = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
+        val list = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+        assertEquals(
+            (1..3).map { Triple(tiles, grid, "artist/$it") } + (1..5).map { Triple(tiles, grid, "album/$it") } +
+                listOf(11 to 0, 12 to 1, 13 to 2).map { (id, at) -> Triple("Songs", list, "search/song/$id/$at") },
+            rows,
+        )
+        assertEquals("Artist", found[0].mediaMetadata.subtitle.toString())
+        assertEquals("Album · Artist 1", found[3].mediaMetadata.subtitle.toString())
+        assertEquals(false, found[0].mediaMetadata.isBrowsable)
+        assertEquals(true, found[3].mediaMetadata.isBrowsable)
+        assertEquals("$covers/artist/1/1", found[0].mediaMetadata.artworkUri.toString())
+        browser.setMediaItem(MediaItem.Builder().setMediaId("search/song/12/1").build())
+        app.await("the queue") { app.controller.entries.size == 3 }
+        assertEquals(1, app.controller.currentIndex)
+    }
+
+    private fun queueTitle() = browser.playlistMetadata.title?.toString()
+
+    @Test
+    fun theQueueIsNamedAfterWhatPlays() {
+        app.answers["/api/playlists/3"] = """{"id":3,"name":"Road","tracks":${Harness.tracks(11)}}"""
+        app.answers["/api/albums/1"] = """{"id":1,"title":"Timberline"}"""
+        app.answers["/api/mixes/2"] = """{"id":2,"kind":"daily","position":2}"""
+        app.hello()
+        // Also for what the page started.
+        app.queue(listOf(1), context = "album:1")
+        app.await("the album") { queueTitle() == "Timberline" }
+        app.queue(listOf(2), context = "mix:2")
+        app.await("the mix") { queueTitle() == "Daily mix 2" }
+        app.queue(
+            listOf(3), context = "radio:track:3",
+            radio = org.json.JSONObject().put("kind", "track").put("id", 3).put("label", "Lanterns"),
+        )
+        app.await("the radio") { queueTitle() == "Lanterns" }
+        app.queue(listOf(4), context = "liked")
+        app.await("the likes") { queueTitle() == "Liked songs" }
+        // Gone: no name, and it plays all the same.
+        app.queue(listOf(5), context = "playlist:9", play = true)
+        app.await("no name") { queueTitle() == null && app.controller.player.playWhenReady }
+        browser.setMediaItem(MediaItem.Builder().setMediaId("playlist/3/play").build())
+        app.await("the playlist") { queueTitle() == "Road" }
+    }
+
+    private fun carConnected(state: Int) {
+        Fjolka.carConnection = { state }
+        app.context.sendBroadcast(android.content.Intent("androidx.car.app.connection.action.CAR_CONNECTION_UPDATED"))
+        app.idle()
+    }
+
+    @Test
+    fun inTheCarDislikeComesLast() {
+        app.hello()
+        app.queue(listOf(1, 2))
+        app.await("the buttons") { browser.mediaButtonPreferences.size == 4 }
+        assertEquals(listOf("LIKE", "DISLIKE", "SHUFFLE", "RADIO"), buttons())
+        carConnected(2)
+        app.await("the car's order") { buttons() == listOf("LIKE", "SHUFFLE", "RADIO", "DISLIKE") }
+        carConnected(0)
+        app.await("the phone's order") { buttons() == listOf("LIKE", "DISLIKE", "SHUFFLE", "RADIO") }
     }
 
     @Test
@@ -143,7 +384,7 @@ class LibraryTest {
     @Test
     fun aLongListShowsAHundredSongsButPlaysAll() {
         app.answers["/api/playlists/3"] = """{"id":3,"tracks":${Harness.tracks(*LongArray(150) { it + 1L })}}"""
-        assertEquals(102, ids("playlist/3").size)
+        assertEquals(101, ids("playlist/3").size)
         browser.setMediaItem(MediaItem.Builder().setMediaId("playlist/3/play").build())
         app.await("the queue") { app.controller.entries.size == 150 }
     }

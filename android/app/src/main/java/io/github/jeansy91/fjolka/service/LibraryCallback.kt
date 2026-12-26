@@ -99,7 +99,9 @@ class LibraryCallback(
         params: LibraryParams?,
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
         if (prefs.origin == null) return Futures.immediateFuture(LibraryResult.ofError(setupError()))
-        return library({ tree.children(parentId) }, page, pageSize, params)
+        // Here, on the main thread: the tree loads in the background.
+        val queued = controller.current?.track
+        return library({ tree.children(parentId, queued) }, page, pageSize, params)
     }
 
     override fun onSearch(
@@ -164,8 +166,9 @@ class LibraryCallback(
     ): ListenableFuture<MediaItemsWithStartPosition> {
         val first = mediaItems.firstOrNull() ?: return Futures.immediateFailedFuture(IllegalArgumentException("nothing"))
         val query = first.requestMetadata.searchQuery
-        // "Play music": spoken without saying what, or a search for nothing.
-        val anything = query?.isBlank() ?: (first.mediaId.isEmpty() && first.requestMetadata.mediaUri == null)
+        // "Play music": spoken without saying what, or a search for nothing. And "Continue".
+        val anything = query?.isBlank()
+            ?: (first.mediaId == BrowseTree.RESUME || first.mediaId.isEmpty() && first.requestMetadata.mediaUri == null)
         if (anything) {
             return if (controller.entries.isNotEmpty()) Futures.immediateFuture(queued()) else discoveryMix()
         }

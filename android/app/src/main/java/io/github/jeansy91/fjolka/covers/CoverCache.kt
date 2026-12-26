@@ -17,31 +17,57 @@ class CoverCache(
 ) {
     /** A cover that is on the phone already, without asking the server. */
     fun cached(albumId: Long, rev: Long): File? =
-        permanent(albumId, rev) ?: origin()?.let { File(dir, name(it, albumId, rev)) }?.takeIf { it.isFile }
+        permanent(albumId, rev) ?: origin()?.let { File(dir, name(it, "$albumId-$rev")) }?.takeIf { it.isFile }
 
-    private fun name(server: String, albumId: Long, rev: Long) = "${Integer.toHexString(server.hashCode())}-$albumId-$rev"
+    // IDs of different servers mean different things.
+    private fun name(server: String, what: String) = "${Integer.toHexString(server.hashCode())}-$what"
 
-    fun get(albumId: Long, rev: Long): File {
-        permanent(albumId, rev)?.let { return it }
-        val server = origin() ?: throw FileNotFoundException("no server")
-        // Album IDs of different servers mean different albums.
-        val file = File(dir, name(server, albumId, rev))
-        if (file.isFile) {
-            file.setLastModified(System.currentTimeMillis())
-            return file
+    fun get(albumId: Long, rev: Long): File = permanent(albumId, rev)
+        ?: stored("$albumId-$rev") { server, part -> fetch("$server/api/albums/$albumId/cover?size=512&v=$rev", part) }
+
+    fun artist(id: Long, rev: Long): File =
+        stored("artist-$id-$rev") { server, part -> fetch("$server/api/artists/$id/image?size=512&v=$rev", part) }
+
+    /**
+     * Four covers in one picture. If one of them can't be had, the first that
+     * can, and the picture is tried again next time.
+     */
+    fun collage(albums: List<Pair<Long, Long>>): File {
+        val what = "collage-" + albums.joinToString("-") { (id, rev) -> "$id.$rev" }
+        existing(what)?.let { return it }
+        val covers = albums.mapNotNull { (id, rev) ->
+            try {
+                get(id, rev)
+            } catch (_: FileNotFoundException) {
+                null
+            }
         }
+        val pictures = covers.mapNotNull(Tiles::read)
+        if (pictures.size < 4) return covers.firstOrNull() ?: throw FileNotFoundException("no cover")
+        return stored(what) { _, part -> part.outputStream().use { Tiles.collage(pictures, it) } }
+    }
+
+    /** A picture the app draws itself. */
+    fun drawn(what: String, draw: (java.io.OutputStream) -> Unit): File =
+        stored(what) { _, part -> part.outputStream().use(draw) }
+
+    private fun existing(what: String): File? {
+        val file = File(dir, name(origin() ?: return null, what))
+        if (!file.isFile) return null
+        file.setLastModified(System.currentTimeMillis())
+        return file
+    }
+
+    private fun stored(what: String, make: (server: String, part: File) -> Unit): File {
+        existing(what)?.let { return it }
+        val server = origin() ?: throw FileNotFoundException("no server")
+        val file = File(dir, name(server, what))
         dir.mkdirs()
         // Written elsewhere and renamed, so that readers never see half a file.
         val part = File.createTempFile("part", null, dir)
         try {
-            val connection = http.open("$server/api/albums/$albumId/cover?size=512&v=$rev")
-            try {
-                if (connection.responseCode != 200) throw FileNotFoundException("no cover")
-                connection.inputStream.use { input -> part.outputStream().use { copy(input, it) } }
-            } finally {
-                connection.disconnect()
-            }
-            if (!part.renameTo(file)) throw FileNotFoundException("cannot store cover")
+            make(server, part)
+            if (!part.renameTo(file)) throw FileNotFoundException("cannot store picture")
         } catch (e: IOException) {
             throw FileNotFoundException(e.message)
         } finally {
@@ -49,6 +75,16 @@ class CoverCache(
         }
         trim(file)
         return file
+    }
+
+    private fun fetch(url: String, part: File) {
+        val connection = http.open(url)
+        try {
+            if (connection.responseCode != 200) throw FileNotFoundException("no picture")
+            connection.inputStream.use { input -> part.outputStream().use { copy(input, it) } }
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun copy(input: InputStream, out: java.io.OutputStream) {

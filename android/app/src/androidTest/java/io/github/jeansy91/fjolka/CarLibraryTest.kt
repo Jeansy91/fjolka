@@ -49,11 +49,11 @@ class CarLibraryTest {
         browser = await(onMain { MediaBrowser.Builder(app, token).buildAsync() })
         try {
             val tabs = browse()
-            artwork(tabs.getValue("albums"))
+            artwork(tabs.getValue("albums").filter { it.mediaId.startsWith("album/") })
             playFromPlaylist(tabs.getValue("playlists"))
             shuffle()
             search("Fjordlicht")
-            radio(tabs.getValue("radios"))
+            radio(tabs.getValue("discover").filter { it.mediaId.startsWith("radio/") })
             like()
             logState("done")
             // Time for the queue to be written to disk.
@@ -67,7 +67,7 @@ class CarLibraryTest {
     private fun browse(): Map<String, List<MediaItem>> {
         val root = value(onMain { browser.getLibraryRoot(null) })
         val tabs = children(root.mediaId)
-        assertEquals(listOf("home", "playlists", "radios", "albums"), tabs.map { it.mediaId })
+        assertEquals(listOf("home", "discover", "playlists", "albums"), tabs.map { it.mediaId })
         return tabs.associate { tab ->
             log("", tab)
             val rows = children(tab.mediaId)
@@ -97,11 +97,12 @@ class CarLibraryTest {
     }
 
     private fun playFromPlaylist(playlists: List<MediaItem>) {
-        // Shared playlists name their owner.
-        val list = playlists.firstOrNull { it.mediaId.startsWith("playlist/") && it.mediaMetadata.subtitle == null }
+        // Own playlists count their songs, shared ones name their owner.
+        val count = Regex("[0-9]+ Songs?", RegexOption.IGNORE_CASE)
+        val list = playlists.firstOrNull { it.mediaId.startsWith("playlist/") && count.matches(it.mediaMetadata.subtitle ?: "") }
         assertNotNull("no own playlist", list)
         val rows = children(list!!.mediaId)
-        assertEquals("${list.mediaId}/play", rows.firstOrNull()?.mediaId)
+        assertEquals("${list.mediaId}/shuffle", rows.firstOrNull()?.mediaId)
         val songs = rows.filter { "/track/" in it.mediaId }
         assertTrue("the playlist ${list.mediaId} is empty", songs.isNotEmpty())
         val song = songs.first()

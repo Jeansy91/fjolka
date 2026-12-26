@@ -5,6 +5,7 @@ package io.github.jeansy91.fjolka.player
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingSimpleBasePlayer
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer.PositionSupplier
 import com.google.common.util.concurrent.Futures
@@ -17,11 +18,20 @@ import com.google.common.util.concurrent.ListenableFuture
  * and reports the plays.
  */
 class SessionPlayer(private val controller: PlayerController) : ForwardingSimpleBasePlayer(controller.player) {
+    /** What the queue is called; the session shows it as the queue's title. */
+    var queueTitle: String? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidateState()
+        }
+
     override fun getState(): State {
         val state = super.getState()
         val builder = state.buildUpon()
         val commands = state.availableCommands.buildUpon()
             .removeAll(Player.COMMAND_SET_SHUFFLE_MODE, Player.COMMAND_SET_REPEAT_MODE, Player.COMMAND_SET_SPEED_AND_PITCH)
+        queueTitle?.let { builder.setPlaylistMetadata(MediaMetadata.Builder().setTitle(it).build()) }
         val entry = controller.current
         if (entry != null && !state.timeline.isEmpty) {
             commands.addAll(

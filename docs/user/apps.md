@@ -48,7 +48,14 @@ Android Auto hides apps that are not from the Play Store until you allow them. I
 3. Open "Developer settings" from the three-dot menu and switch on "Unknown sources".
 4. Connect the car. If Fjolka is missing, check "Customize launcher" in the Android Auto settings.
 
-In the car you find recently played music and mixes, playlists, radios and albums, plus search and voice. There are buttons to like, dislike, shuffle and start a radio.
+In the car there are four pages, plus search and voice:
+
+- **Start:** go on where you stopped, the discovery mix, liked songs shuffled, a radio of the current song, your daily mixes and what you heard lately.
+- **Discover:** themes and artist radios.
+- **Playlists:** recently played, your own and shared ones.
+- **Albums:** recently played, new in the library, by artist, and some to rediscover.
+
+There are buttons to like, shuffle, start a radio and dislike.
 
 **Start playing automatically** (under **Settings › Playback**, **In the car**) lets Fjolka go on where you stopped when the phone connects. To reach your server on the road, you need an `https://` address or a VPN. Ask your admin, or download music beforehand.
 

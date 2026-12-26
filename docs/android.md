@@ -6,7 +6,7 @@ The app is the web app in a WebView plus a native player. The WebView loads the 
 
 - playback goes on with the screen off and after the app was swiped away,
 - lock screen, notification, headset and Bluetooth buttons,
-- **Android Auto**: mixes, playlists, radios, albums and search on the car's display, without the phone's screen.
+- **Android Auto**: mixes, themes, radios, playlists, albums and search on the car's display, without the phone's screen.
 
 ```
  ┌───────────────────────── Android app ─────────────────────────┐
@@ -95,19 +95,22 @@ The page ignores a `state` whose `ack` is older than its last `seq`: it was sent
 
 ## In the car
 
-The tree is made for few taps and little reading:
+The tree is made for few taps and little reading. There are four tabs, all covers in groups with a heading:
 
-- **Start:** everything plays with one tap. What was heard lately (up to six, on any device), then your mixes and themes that aren't among them.
-- **Playlists:** liked songs, your own and the shared ones, as covers.
-- **Radios** and **Albums** (the latest hundred).
+- **Start:** everything plays with one tap. "Quick start" has "Continue" (the stored queue, where it stopped), the discovery mix, the liked songs shuffled and a radio of the current or last song. Then the daily mixes, then up to six other things heard lately, on any device.
+- **Discover:** everything plays with one tap. Themes, then radios: artists new to you, your top artists and artists from your likes. Without the server only the downloaded themes.
+- **Playlists:** up to four heard lately (the liked songs first), your own, the shared ones. A tap opens the list.
+- **Albums:** up to four heard lately, the eight newest, your top artists (each opens their albums, newest first) and albums to rediscover. Without the server the artists are those on the phone, and there is nothing to rediscover.
 
-Inside a playlist, an album or the liked songs come "Play", "Shuffle" and the first hundred songs; playing takes all of them. Search and "play ..." by voice find the rest.
+Inside a playlist, an album or the liked songs comes "Shuffle play" and then the first hundred songs in order; playing takes all of them. A tap on a song plays the list from there.
+
+Search shows up to three artists and five albums as tiles and then the songs; "play ..." by voice finds the rest. Under the song the car shows its artist and album. The name of what is playing (mix, theme, playlist, album, artist, radio or the liked songs) goes to the car as the title of the queue, also for queues started on the phone; whether it is shown is up to the car.
 
 ### Like and dislike
 
 The car and the notification have a like and a dislike button for the current song; one takes the other back. The server never offers a disliked song in mixes and radios again. Once the server has accepted a new dislike, the app goes on to the next song if that one is still playing, which counts as a skip; paused stays paused, and at the end of the queue it pauses. In a mix, theme or radio later entries of the same song are removed. Taking a dislike back skips nothing. If the request fails, nothing changes.
 
-The buttons are, in this order: like, dislike, shuffle, radio. Android Auto shows the first ones beside the playback controls and the rest in its overflow menu. The media controls of Android 13 and later have five places and no overflow: previous, play, next, like and dislike, so shuffle and radio are not there.
+While a car is connected the buttons are, in this order: like, shuffle, radio, dislike. Android Auto shows the first ones beside the playback controls and the rest in its overflow menu. Without a car the order is like, dislike, shuffle, radio: the media controls of Android 13 and later have five places and no overflow: previous, play, next, like and dislike, so shuffle and radio are not there. Both read the same media session, so while a car is connected the phone's controls have the car's order too.
 
 ### Shuffle
 
@@ -204,7 +207,7 @@ Debug builds never update themselves. They are signed with the key of the machin
 
 - The session cookie stays in the WebView's store. The app reads it for each request and sends it to the server's origin only, also on redirects.
 - The bridge exists only on pages of that origin; links to other sites open in the browser.
-- Covers are offered to the car and the notification by a read-only content provider that takes nothing but album numbers.
+- Covers, artist photos and the tiles the app draws are offered to the car and the notification by a read-only content provider that takes nothing but numbers and a few fixed words.
 - Plain HTTP is allowed, because many home servers have no TLS. Certificate errors are never skipped; an own certificate authority works when it is installed on the phone.
 
 ## Not there yet

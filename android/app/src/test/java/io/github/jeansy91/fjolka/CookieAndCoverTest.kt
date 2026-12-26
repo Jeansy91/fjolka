@@ -1,6 +1,10 @@
 package io.github.jeansy91.fjolka
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import io.github.jeansy91.fjolka.covers.CoverProvider
 import io.github.jeansy91.fjolka.net.CookieSource
 import io.github.jeansy91.fjolka.net.HealthCheck
@@ -9,6 +13,7 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,7 +24,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
+import kotlin.math.abs
 import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
@@ -111,5 +119,70 @@ class CookieAndCoverTest {
         assertThrows(FileNotFoundException::class.java) { provider.openFile(CoverProvider.uri(3, 2), "rw") }
         assertThrows(FileNotFoundException::class.java) { provider.openFile(CoverProvider.uri(4, 1), "r") }
         assertEquals(2, app.seen.size)
+    }
+
+    private fun provider() =
+        Robolectric.buildContentProvider(CoverProvider::class.java).create("${BuildConfig.APPLICATION_ID}.covers").get()
+
+    private fun picture(color: Int): ByteArray {
+        val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    private fun CoverProvider.bitmap(uri: Uri): Bitmap = openFile(uri, "r").use {
+        BitmapFactory.decodeStream(ParcelFileDescriptor.AutoCloseInputStream(it.dup()))
+    }
+
+    // The pixels need real drawing.
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test
+    fun fourCoversBecomeOnePictureOrTheFirstThatIsThere() {
+        val colors = listOf(Color.RED, Color.GREEN, Color.BLUE, Color.WHITE)
+        var missing = true
+        app.handler = { request ->
+            val id = request.url.pathSegments[2].toInt()
+            if (id == 4 && missing) {
+                MockResponse.Builder().code(404).build()
+            } else {
+                MockResponse.Builder().body(Buffer().write(picture(colors[id - 1]))).build()
+            }
+        }
+        val provider = provider()
+        val uri = CoverProvider.collage((1L..4L).map { it to 2L })
+        // One is missing: the first cover, and another try next time.
+        assertEquals(64, provider.bitmap(uri).width)
+        missing = false
+        val collage = provider.bitmap(uri)
+        assertEquals(512, collage.width)
+        listOf(128 to 128, 384 to 128, 128 to 384, 384 to 384).zip(colors).forEach { (at, color) ->
+            val pixel = collage.getPixel(at.first, at.second)
+            listOf(Color.red(color) to Color.red(pixel), Color.green(color) to Color.green(pixel), Color.blue(color) to Color.blue(pixel))
+                .forEach { (wanted, got) -> assertTrue("$at ${Integer.toHexString(pixel)}", abs(wanted - got) < 40) }
+        }
+        val asked = app.seen.size
+        provider.bitmap(uri)
+        assertEquals(asked, app.seen.size)
+    }
+
+    @Test
+    fun photosAreFetchedAndTilesDrawn() {
+        app.answers["/api/artists/7/image"] = "photo"
+        val provider = provider()
+        repeat(2) { provider.openFile(CoverProvider.artist(7, 3), "r").close() }
+        assertEquals(listOf("/api/artists/7/image?size=512&v=3"), app.seen.map { it.path })
+        for (uri in listOf(CoverProvider.mix(5, 12, "de"), CoverProvider.theme(0))) {
+            assertEquals("image/png", provider.getType(uri))
+            assertEquals(512, provider.bitmap(uri).width)
+        }
+        assertEquals(1, app.seen.size)
+
+        val base = "content://${BuildConfig.APPLICATION_ID}.covers"
+        listOf(
+            "artist/7", "artist/x/1", "artist/7/1/2", "collage/1/2/3/4/5/6", "collage/1/2/3/4/5/6/7/8/9/1", "collage/1/2/3/4/5/6/7/x",
+            "mix/6/1/de", "mix/1/0/de", "mix/1/100/de", "mix/1/1/fr", "mix/1/1", "mix/1/1/..%2F..", "theme/6", "theme", "theme/1/2",
+            "other/1", "theme/1?x=1", "artist/..%2F1/2",
+        ).forEach { assertThrows(it, FileNotFoundException::class.java) { provider.openFile(Uri.parse("$base/$it"), "r") } }
+        assertThrows(FileNotFoundException::class.java) { provider.openFile(CoverProvider.theme(1), "w") }
+        assertEquals(1, app.seen.size)
     }
 }

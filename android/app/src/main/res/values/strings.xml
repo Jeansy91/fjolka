@@ -13,9 +13,7 @@
     <string name="change_server">Change server</string>
     <string name="tab_home">Home</string>
     <string name="tab_playlists">Playlists</string>
-    <string name="tab_radios">Radios</string>
     <string name="tab_albums">Albums</string>
-    <string name="play">Play</string>
     <string name="recently_played">Recently played</string>
     <string name="your_mixes">Your mixes</string>
     <string name="radio">Radio</string>
@@ -24,11 +22,29 @@
     <string name="liked_songs">Liked songs</string>
     <string name="daily_mix">Daily mix %1$d</string>
     <string name="discovery_mix">Discovery mix</string>
-    <string name="themes_for_you">For you</string>
-    <string name="themes_mine">Your themes</string>
     <string name="radios_top">Your top artists</string>
     <string name="radios_liked">From your likes</string>
     <string name="radios_fresh">New to you</string>
+    <string name="tab_discover">Discover</string>
+    <string name="quick_start">Quick start</string>
+    <string name="resume">Continue</string>
+    <string name="song_radio">Song radio</string>
+    <string name="like_song">Like %1$s</string>
+    <string name="themes">Themes</string>
+    <string name="similar_to">Similar to %1$s</string>
+    <string name="daily_mix_word">Daily mix</string>
+    <string name="your_playlists">Your playlists</string>
+    <string name="shared_playlists">Shared playlists</string>
+    <string name="new_in_library">New in the library</string>
+    <string name="by_artist">By artist</string>
+    <string name="rediscover">Rediscover</string>
+    <string name="shuffle_play">Shuffle play</string>
+    <string name="in_order">In order</string>
+    <string name="search_artists_albums">Artists and albums</string>
+    <string name="artist">Artist</string>
+    <string name="album">Album</string>
+    <string name="album_by">Album · %1$s</string>
+    <string name="search_songs">Songs</string>
     <string name="like">Like</string>
     <string name="unlike">Unlike</string>
     <string name="dislike">Dislike</string>
@@ -41,5 +57,13 @@
     <plurals name="downloading_count">
         <item quantity="one">%1$d of %2$d song</item>
         <item quantity="other">%1$d of %2$d songs</item>
+    </plurals>
+    <plurals name="song_count">
+        <item quantity="one">%1$d song</item>
+        <item quantity="other">%1$d songs</item>
+    </plurals>
+    <plurals name="album_count">
+        <item quantity="one">%1$d album</item>
+        <item quantity="other">%1$d albums</item>
     </plurals>
 </resources>

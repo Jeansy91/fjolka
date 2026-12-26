@@ -7,7 +7,9 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Handler
 import android.os.Looper
@@ -27,6 +29,8 @@ import com.google.common.util.concurrent.ListenableFuture
 import io.github.jeansy91.fjolka.Fjolka
 import io.github.jeansy91.fjolka.R
 import io.github.jeansy91.fjolka.data.Prefs
+import io.github.jeansy91.fjolka.player.PlayerController
+import io.github.jeansy91.fjolka.player.Radio
 import io.github.jeansy91.fjolka.player.SessionPlayer
 import io.github.jeansy91.fjolka.ui.MainActivity
 
@@ -37,6 +41,10 @@ import io.github.jeansy91.fjolka.ui.MainActivity
  */
 class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
+
+    private var carWatcher: BroadcastReceiver? = null
+    // The context and radio the queue's title is for.
+    private var titled: Pair<String, Radio?>? = null
 
     // In the foreground for a play that Media3 hasn't seen yet.
     private var starting = false
@@ -67,24 +75,58 @@ class PlaybackService : MediaLibraryService() {
         val callback = LibraryCallback(this, tree, controller, autoplay::connected) { loading ->
             if (loading) enterForeground() else leaveForeground()
         }
-        val created = MediaLibrarySession.Builder(this, SessionPlayer(controller), callback)
+        val player = SessionPlayer(controller)
+        val created = MediaLibrarySession.Builder(this, player, callback)
             .setSessionActivity(open)
             .setMediaButtonPreferences(buttons(Shown()))
             .build()
         session = created
         var shown = Shown()
-        controller.onCurrentChanged = {
+        var car = inCar()
+        val show = {
             val track = controller.current?.track
-            val now = Shown(track?.liked == true, track?.disliked == true, controller.shuffled, controller.canShuffle)
+            val now = Shown(track?.liked == true, track?.disliked == true, controller.shuffled, controller.canShuffle, car)
             if (now != shown) {
                 shown = now
                 created.setMediaButtonPreferences(buttons(now))
             }
         }
+        controller.onCurrentChanged = {
+            show()
+            title(tree, controller, player)
+        }
         controller.onCurrentChanged?.invoke()
+        carWatcher = CarEnvironment.watch(this) {
+            car = inCar()
+            show()
+        }
         controller.beforePlay = ::enterForeground
         controller.player.addListener(whenRefused)
         Fjolka.autoAttached = { created.connectedControllers.any(created::isAutoCompanionController) }
+    }
+
+    private fun inCar(): Boolean = packageManager.hasSystemFeature(PackageManager.FEATURE_AUTOMOTIVE) ||
+        Fjolka.carConnection(this).let { it != null && it != 0 }
+
+    // Looked up whenever something else plays, also when the phone started it.
+    private fun title(tree: BrowseTree, controller: PlayerController, player: SessionPlayer) {
+        val of = controller.context to controller.radio
+        if (of == titled) return
+        titled = of
+        player.queueTitle = null
+        Fjolka.io.execute {
+            val name = try {
+                tree.name(of.first, of.second)
+            } catch (e: Exception) {
+                // Only a title: never in the way of the music.
+                Log.w(CarAutoplay.TAG, "could not name the queue", e)
+                null
+            }
+            Handler(Looper.getMainLooper()).post {
+                // Something else may play by now, or the service be gone.
+                if (session != null && titled == of) player.queueTitle = name
+            }
+        }
     }
 
     /**
@@ -155,25 +197,31 @@ class PlaybackService : MediaLibraryService() {
         val disliked: Boolean = false,
         val shuffled: Boolean = false,
         val canShuffle: Boolean = false,
+        val car: Boolean = false,
     )
 
     // The order counts: all are "overflow" buttons, so the car and the system's
     // media controls place them in this order, as many as they have room for.
-    private fun buttons(shown: Shown): List<CommandButton> = listOfNotNull(
-        button(
+    // Both read the same session: the car shows dislike last, the phone (Android 13
+    // and later has room for two) keeps it next to like.
+    private fun buttons(shown: Shown): List<CommandButton> {
+        val like = button(
             if (shown.liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED,
             LibraryCallback.LIKE, if (shown.liked) R.string.unlike else R.string.like,
-        ),
-        button(
+        )
+        val dislike = button(
             if (shown.disliked) CommandButton.ICON_THUMB_DOWN_FILLED else CommandButton.ICON_THUMB_DOWN_UNFILLED,
             LibraryCallback.DISLIKE, if (shown.disliked) R.string.undislike else R.string.dislike,
-        ),
-        button(
-            if (shown.shuffled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF,
-            LibraryCallback.SHUFFLE, if (shown.shuffled) R.string.shuffle_off else R.string.shuffle,
-        ).takeIf { shown.canShuffle },
-        button(CommandButton.ICON_RADIO, LibraryCallback.RADIO, R.string.start_radio),
-    )
+        )
+        val others = listOfNotNull(
+            button(
+                if (shown.shuffled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF,
+                LibraryCallback.SHUFFLE, if (shown.shuffled) R.string.shuffle_off else R.string.shuffle,
+            ).takeIf { shown.canShuffle },
+            button(CommandButton.ICON_RADIO, LibraryCallback.RADIO, R.string.start_radio),
+        )
+        return if (shown.car) listOf(like) + others + dislike else listOf(like, dislike) + others
+    }
 
     private fun button(icon: Int, command: SessionCommand, name: Int): CommandButton =
         CommandButton.Builder(icon).setSessionCommand(command).setDisplayName(getString(name)).build()
@@ -185,6 +233,9 @@ class PlaybackService : MediaLibraryService() {
         controller.closing()
         controller.onCurrentChanged = null
         controller.beforePlay = null
+        carWatcher?.let(::unregisterReceiver)
+        carWatcher = null
+        titled = null
         Fjolka.autoAttached = { false }
         controller.player.removeListener(whenRefused)
         starting = false

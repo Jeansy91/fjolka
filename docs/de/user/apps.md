@@ -48,7 +48,14 @@ Android Auto versteckt Apps, die nicht aus dem Play Store kommen, bis du sie erl
 3. Öffne über die drei Punkte die „Entwicklereinstellungen“ und schalte „Unbekannte Quellen“ ein.
 4. Verbinde das Auto. Fehlt Fjolka, sieh in den Android-Auto-Einstellungen unter „Launcher anpassen“ nach.
 
-Im Auto findest du zuletzt Gehörtes und Mixe, Playlists, Radios und Alben, dazu Suche und Sprachbefehle. Es gibt Knöpfe für Gefällt mir, Gefällt mir nicht, Zufall und Radio.
+Im Auto gibt es vier Seiten, dazu Suche und Sprachbefehle:
+
+- **Start:** weiterhören, wo du aufgehört hast, der Entdeckermix, Lieblingssongs zufällig, ein Radio zum aktuellen Song, deine Tagesmixe und zuletzt Gehörtes.
+- **Entdecken:** Themen und Künstler-Radios.
+- **Playlists:** zuletzt gehörte, deine eigenen und geteilte.
+- **Alben:** zuletzt gehörte, neue in der Bibliothek, nach Künstler und welche zum Wiederentdecken.
+
+Es gibt Knöpfe für Gefällt mir, Zufall, Radio und Gefällt mir nicht.
 
 Mit **Automatisch abspielen** (unter **Einstellungen › Wiedergabe**, **Im Auto**) spielt Fjolka beim Verbinden dort weiter, wo du aufgehört hast. Damit du unterwegs deinen Server erreichst, brauchst du eine `https://`-Adresse oder ein VPN. Frag deinen Admin, oder lade Musik vorher herunter.
 
