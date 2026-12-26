@@ -78,7 +78,7 @@ class SetupActivity : ComponentActivity() {
             prefs.themeBackground = null
         }
         // A fresh start: the old page and its bridge belong to the old server.
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        startActivity(Intent(this, WebActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         finish()
     }
 }

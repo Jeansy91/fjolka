@@ -37,7 +37,7 @@ test("the app is greeted and then sent the queue to start", async (t) => {
   const { app, page } = await playing(t);
   const [hello] = app.got("hello");
   assert.deepEqual(hello, { type: "hello", v: 1, userId: 1, quality: "original", transcode: true, range: 2 });
-  assert.deepEqual(app.got("theme").at(-1), { type: "theme", background: "#102030", dark: true });
+  assert.deepEqual(app.got("theme").at(-1), { type: "theme", background: "#102030", dark: true, name: "nordlicht" });
   assert.deepEqual(app.got("volume").at(-1), { type: "volume", volume: 1 });
   const [queue] = app.got("queue");
   assert.deepEqual(queue.tracks.map((s: { id: number }) => s.id), [1, 2, 3]);
@@ -80,6 +80,13 @@ test("pause, play and seek are sent; volume and settings too", async (t) => {
   await page.settle();
   assert.deepEqual(app.got("volume").at(-1), { type: "volume", volume: 0.3 });
   assert.deepEqual(app.got("settings"), [{ type: "settings", quality: "low", transcode: true, range: 2 }]);
+  app.restyle("light", "rgb(255, 255, 255)");
+  assert.deepEqual(app.got("theme").at(-1), { type: "theme", background: "#ffffff", dark: false, name: "nordlicht" });
+  // Only the colour theme changes, the background stays.
+  app.root.dataset.theme = "glut";
+  app.restyle("light", "rgb(255, 255, 255)");
+  assert.deepEqual(app.got("theme").at(-1), { type: "theme", background: "#ffffff", dark: false, name: "glut" });
+  app.root.dataset.theme = "unknown";
   app.restyle("light", "rgb(255, 255, 255)");
   assert.deepEqual(app.got("theme").at(-1), { type: "theme", background: "#ffffff", dark: false });
 });

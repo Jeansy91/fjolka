@@ -32,7 +32,7 @@ import io.github.jeansy91.fjolka.data.Prefs
 import io.github.jeansy91.fjolka.player.PlayerController
 import io.github.jeansy91.fjolka.player.Radio
 import io.github.jeansy91.fjolka.player.SessionPlayer
-import io.github.jeansy91.fjolka.ui.MainActivity
+import io.github.jeansy91.fjolka.ui.WebActivity
 
 /**
  * Keeps playback alive in the foreground and offers it to the system and to
@@ -65,7 +65,7 @@ class PlaybackService : MediaLibraryService() {
         val prefs = Prefs(this)
         val tree = BrowseTree(this, Fjolka.carApi(this)) { prefs.range }
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            this, 0, Intent(this, WebActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         setMediaNotificationProvider(

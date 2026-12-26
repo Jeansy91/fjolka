@@ -1,6 +1,7 @@
 package io.github.jeansy91.fjolka
 
 import androidx.media3.common.Player
+import io.github.jeansy91.fjolka.bridge.PageMessage
 import io.github.jeansy91.fjolka.player.SessionPlayer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -34,6 +35,27 @@ class BridgeTest {
         app.idle()
         assertTrue(app.messages.isEmpty())
         assertTrue(controller.entries.isEmpty())
+    }
+
+    @Test
+    fun theThemeNameIsOptional() {
+        fun parse(extra: String) = PageMessage.parse("""{"type":"theme","background":"#102030","dark":true$extra}""")
+        assertEquals(PageMessage.Theme("#102030", true, "glut"), parse(""","name":"glut""""))
+        assertEquals(PageMessage.Theme("#102030", true, null), parse(""))
+        assertEquals(PageMessage.Theme("#102030", true, null), parse(""","name":"sepia""""))
+        assertEquals(PageMessage.Theme("#102030", true, null), parse(""","name":1"""))
+    }
+
+    @Test
+    fun theThemeNameIsStored() {
+        fun theme() = JSONObject().put("type", "theme").put("background", "#102030").put("dark", true)
+        app.say(theme())
+        assertNull(app.prefs.themeName)
+        app.say(theme().put("name", "fjord"))
+        assertEquals("fjord", app.prefs.themeName)
+        // An older server says none.
+        app.say(theme())
+        assertEquals("fjord", app.prefs.themeName)
     }
 
     @Test

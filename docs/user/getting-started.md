@@ -42,7 +42,7 @@ Click **Search** or press `/` on your keyboard. Type an artist, album, song or p
 
 Open **Settings › Appearance**:
 
-- **Colour theme**: Nordlicht, Glut or Fjord.
+- **Colour theme**: Nordlicht, Glut or Fjord. The app icon (Android app, browser tab) follows.
 - **Brightness**: **System**, **Light** or **Dark**. **System** follows your device.
 - **Language**: **Deutsch** or **English**.
 - **Lossless tags**: marks music that is stored without loss of quality.

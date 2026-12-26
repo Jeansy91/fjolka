@@ -94,4 +94,8 @@ class Prefs(context: Context) {
     var themeDark: Boolean
         get() = store.getBoolean("themeDark", false)
         set(value) = store.edit { putBoolean("themeDark", value) }
+    /** The colour theme, for the launcher icon (see AppIcon); null until the page said one. */
+    var themeName: String?
+        get() = store.getString("themeName", null)
+        set(value) = store.edit { putString("themeName", value) }
 }

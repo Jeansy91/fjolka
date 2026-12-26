@@ -20,7 +20,7 @@ import androidx.core.app.NotificationCompat
 import io.github.jeansy91.fjolka.Fjolka
 import io.github.jeansy91.fjolka.R
 import io.github.jeansy91.fjolka.data.Prefs
-import io.github.jeansy91.fjolka.ui.MainActivity
+import io.github.jeansy91.fjolka.ui.WebActivity
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -77,7 +77,7 @@ class DownloadJob : JobService() {
             NotificationChannel(CHANNEL, getString(R.string.downloads), NotificationManager.IMPORTANCE_LOW),
         )
         val open = PendingIntent.getActivity(
-            this, 1, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            this, 1, Intent(this, WebActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CHANNEL)

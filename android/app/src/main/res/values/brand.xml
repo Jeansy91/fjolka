@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Nordlicht theme of docs/design.md; the same in light and dark. -->
+<!-- The themes of docs/design.md; the same in light and dark. block and on_block are Nordlicht's. -->
 <resources>
     <color name="block">#3DDBB0</color>
     <color name="on_block">#07251D</color>
+    <!-- Only for the launcher icon. -->
+    <color name="block_glut">#FF7A45</color>
+    <color name="on_block_glut">#2A1006</color>
+    <color name="block_fjord">#FFD23F</color>
+    <color name="on_block_fjord">#231B00</color>
 </resources>
