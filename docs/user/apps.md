@@ -26,7 +26,7 @@ New versions come from your server. In the app, go to **Settings › Apps** and 
 
 In the app, albums, playlists, liked songs, mixes and themes have a download arrow. Tap it to keep that music on the phone.
 
-**Library › Downloads** shows what is stored and how much space it takes. There you can set:
+**Settings › Downloads** in the app shows what is stored and how much space it takes. There you can set:
 
 - **Download quality** (default **Maximum**).
 - **Only on Wi-Fi** (on by default).

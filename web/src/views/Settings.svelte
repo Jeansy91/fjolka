@@ -15,6 +15,7 @@
   import GuideWizard, { type Step } from "../components/ui/GuideWizard.svelte";
   import AndroidApp from "../components/player/AndroidApp.svelte";
   import CarSettings from "../components/player/CarSettings.svelte";
+  import DownloadSettings from "../components/player/DownloadSettings.svelte";
   import SpotifySettings from "../components/playlists/SpotifySettings.svelte";
   import SectionShell from "../components/ui/SectionShell.svelte";
   import Switch from "../components/ui/Switch.svelte";
@@ -27,11 +28,13 @@
     { id: "profile", label: m.profile_section(), icon: "user" },
     { id: "appearance", label: m.appearance_section(), icon: "palette" },
     { id: "playback", label: m.playback_section(), icon: "headphones" },
+    ...(downloads.available ? [{ id: "downloads" as const, label: m.off_tab(), icon: "download" as const }] : []),
     { id: "password", label: m.password_section(), icon: "lock" },
     { id: "apps", label: m.apps_section(), icon: "phone" },
     { id: "spotify", label: m.sp_section(), icon: "link" },
   ]);
-  const active = $derived(section);
+  // A browser has no downloads; the app says in a moment that it has.
+  const active = $derived(section === "downloads" && !findNativeApp() ? "profile" : section);
 
   const qualityText: Record<Quality, () => [string, string]> = {
     original: () => [m.quality_original(), m.quality_original_hint()],
@@ -184,8 +187,8 @@
 </script>
 
 <SectionShell title={m.settings()} base="/settings" {sections} {active}>
-    <!-- The Spotify card brings its own styles. -->
-    <div style:display="contents" class:form-cards={active !== "spotify"}>
+    <!-- The Spotify card and the downloads bring their own styles. -->
+    <div style:display="contents" class:form-cards={active !== "spotify" && active !== "downloads"}>
       {#if downloads.offline && (active === "profile" || active === "password" || active === "spotify")}
         <OfflineNotice inline />
       {:else if active === "profile" && session.user}
@@ -318,15 +321,6 @@
             <p class="muted note">{m.cast_airplay_note()}</p>
           </section>
         {/if}
-        {#if downloads.available}
-          <section class="card">
-            <h2><Icon name="download" size={20} /> {m.off_tab()}</h2>
-            <p class="muted">{m.off_manage_hint()}</p>
-            <div class="row">
-              <a class="btn btn-secondary" href="/library/downloads">{m.off_manage()}</a>
-            </div>
-          </section>
-        {/if}
         {#if session.user && !downloads.offline}
           <section class="card">
             <h2><Icon name="sparkle" size={20} /> {m.blend_label()}</h2>
@@ -365,6 +359,8 @@
             </section>
           {/if}
         {/if}
+      {:else if active === "downloads"}
+        {#if downloads.available}<DownloadSettings />{/if}
       {:else if active === "password"}
         <section class="card">
           <h2>{m.change_password()}</h2>
