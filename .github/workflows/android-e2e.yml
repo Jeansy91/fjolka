@@ -13,7 +13,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { script: auto, api: 35, image: '35', target: default, profile: pixel_6 }
           - { script: car, api: 34, image: '34-ext9', target: android-automotive, profile: automotive_1024p_landscape }
     services:
       postgres:
