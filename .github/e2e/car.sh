@@ -15,16 +15,19 @@ media() { adb shell cmd media_session dispatch pause; sleep 2; adb shell am star
 down() { adb shell input swipe 512 600 512 ${1:-250} 900; sleep 4; }
 page() { shot $1-a; dump; texts; down; shot $1-b; dump; texts; down; shot $1-c; dump; texts; down; shot $1-d; dump; texts; }
 back() { adb shell input keyevent 4; sleep 5; }
-media; sleep 6; page 10-start
-say entdecken; tapt Entdecken; page 12-entdecken
-say playlists; tapt Playlists; page 14-playlists
-say alben; tapt Alben; page 16-alben
-say artist; tapt "2 Alben"; shot 17-artist; dump; texts; back; dump; texts
-tapt Playlists; tapt "Abends auf der Autobahn"; shot 18-liste; dump; texts
-say "song from the list"; tapt "Glass Harbor"; sess; shot 20-laeuft; adb shell input tap 887 471; sleep 3; shot 21-mehr; dump; texts
-media; dump; texts; back; dump; texts
-say "mix"; media; tapt Start; tapt "Entdeckermix"; sess; shot 22-mix
-media; back; dump; texts
-say search; tapt "Suchen" || tapt "Suche" || tapt "Search"; dump; texts; grep -oE 'resource-id="[^"]*search[^"]*"' u.xml | sort -u; adb shell input text nordlys; sleep 6; adb shell input keyevent 66; sleep 5; shot 30-suche; dump; texts; down; shot 31-suche; dump; texts
+until_() { local i; for i in 1 2 3 4 5 6 7 8; do dump; grep -q "text=\"$1\"" u.xml && return; down 380; done; echo "NOT FOUND: $1"; texts; }
+media; sleep 6
+say "song from a list"; tapt Playlists; tapt "Abends auf der Autobahn"; shot 18-liste; dump; texts
+tapt "Glass Harbor" || tapt "Lanterns" || tapt "Slow Signal"; sess; shot 20-laeuft; adb shell input tap 887 471; sleep 3; shot 21-mehr; dump; texts
+media; dump; texts; shot 22-danach; back; dump; texts
+for i in 1 2; do grep -q 'text="Alben"' u.xml || { back; dump; texts; }; done
+adb shell am force-stop com.android.car.media; media; dump; texts
+tapt Start; shot 10-start; dump; texts; down; shot 11-start; dump; texts
+say entdecken; tapt Entdecken; shot 12-entdecken; dump; texts; until_ "Deine Top-Künstler"; down 400; shot 13-entdecken; dump; texts
+say alben; tapt Alben; until_ "Nach Künstler"; down 300; shot 16-alben; dump; texts; until_ "2 Alben"; tapt "2 Alben"; shot 17-artist; dump; texts
+adb shell am force-stop com.android.car.media; media
+say search; adb shell input tap 815 123; sleep 5; shot 29-suche; dump; texts; adb shell input text nordlys; sleep 6; shot 30-suche; adb shell input keyevent 66; sleep 5; shot 31-suche; dump; texts; down; shot 32-suche; dump; texts
+adb shell am force-stop com.android.car.media; media
+say mix; tapt Start; until_ "Tagesmix 1"; tapt "Tagesmix 1"; sess; shot 33-mix
 adb logcat -d -b crash | grep -A25 jeansy | head -50
 emit
