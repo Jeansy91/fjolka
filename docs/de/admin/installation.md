@@ -102,7 +102,7 @@ Die Images liegen unter `ghcr.io/jeansy91/fjolka`.
 
 | Tag | Was du bekommst |
 |-----|-----------------|
-| `0.5.0` | Genau diese Version |
+| `0.5.1` | Genau diese Version |
 | `0.5` | Fehlerkorrekturen innerhalb von 0.5 |
 | `latest` | Die neueste veröffentlichte Version |
 | `edge` | Den aktuellen Entwicklungsstand |
