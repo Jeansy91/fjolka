@@ -58,7 +58,8 @@ sealed interface PageMessage {
     data object Check : PageMessage
     /** Settings of the song cache; only what is given changes. */
     data class Cache(val limit: Long?, val mobile: Boolean?, val playlists: Boolean?, val clear: Boolean) : PageMessage
-    data class Theme(val background: String, val dark: Boolean) : PageMessage
+    /** `name`: the colour theme; null from an older server or if unknown. */
+    data class Theme(val background: String, val dark: Boolean, val name: String?) : PageMessage
 
     companion object {
         private const val MAX_LENGTH = 8_000_000
@@ -67,6 +68,7 @@ sealed interface PageMessage {
         private const val MAX_CACHE = 1e12
         private val qualities = setOf("original", "max", "high", "normal", "low")
         private val kinds = setOf("album", "playlist", "liked", "mix", "theme")
+        private val themes = setOf("nordlicht", "glut", "fjord")
 
         /** Null for anything that isn't a well-formed message: it is ignored. */
         fun parse(text: String?): PageMessage? {
@@ -120,7 +122,8 @@ sealed interface PageMessage {
                 )
                 "theme" -> {
                     val color = json.getString("background")
-                    if (Regex("#[0-9a-fA-F]{6}").matches(color)) Theme(color, json.getBoolean("dark")) else null
+                    val name = (json.opt("name") as? String)?.takeIf { it in themes }
+                    if (Regex("#[0-9a-fA-F]{6}").matches(color)) Theme(color, json.getBoolean("dark"), name) else null
                 }
                 else -> null
             }

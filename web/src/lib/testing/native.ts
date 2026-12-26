@@ -40,7 +40,7 @@ export class FakeNativeApp {
   /** False: an older app that ignores what the page rated. */
   rates = true;
   /** What the page looks like to it. */
-  root = { dataset: { mode: "dark" } as Record<string, string>, lang: "en" };
+  root = { dataset: { theme: "nordlicht", mode: "dark" } as Record<string, string>, lang: "en" };
   background = "rgb(16, 32, 48)";
   /** Its downloads; null: an older app that has none. */
   downloads: Omit<NativeDownloads, "type"> | null = {

@@ -54,7 +54,7 @@ import io.github.jeansy91.fjolka.update.UpdateJob
 import java.io.ByteArrayInputStream
 
 /** The web app of the server in a WebView, with the native player behind it. */
-class MainActivity : ComponentActivity() {
+class WebActivity : ComponentActivity() {
     private lateinit var prefs: Prefs
     private lateinit var root: FrameLayout
     private var web: WebView? = null
@@ -69,6 +69,8 @@ class MainActivity : ComponentActivity() {
     /** The page on screen came from the phone's copy, not from the server. */
     @Volatile
     private var fromShell = false
+    /** An activity the app started may be on top of this one. */
+    private var covered = false
     /** A page has loaded in this WebView. */
     private var shown = false
     private val reachChanged: (Boolean) -> Unit = ::onReach
@@ -352,8 +354,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Every start ends here, startActivity and the ActivityResult launcher too.
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        super.startActivityForResult(intent, requestCode, options)
+        covered = true
+    }
+
     override fun onStart() {
         super.onStart()
+        covered = false
         if (origin.isEmpty()) return
         Fjolka.controller(this).setVisible(true)
         Fjolka.downloads(this).shown()
@@ -366,6 +376,9 @@ class MainActivity : ComponentActivity() {
             Fjolka.controller(this).setVisible(false)
             CookieManager.getInstance().flush()
             if (Fjolka.updater(this).waiting()) UpdateJob.soon(this)
+            // Only when the app is really left: changing the launcher component removes the
+            // task, and with it the page under the file chooser, the browser or a setting.
+            if (!isChangingConfigurations && !covered) AppIcon.apply(this, prefs.themeName)
         }
         super.onStop()
     }

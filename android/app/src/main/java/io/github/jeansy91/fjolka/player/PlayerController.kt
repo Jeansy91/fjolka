@@ -209,6 +209,7 @@ class PlayerController(
             is PageMessage.Theme -> {
                 prefs.themeBackground = message.background
                 prefs.themeDark = message.dark
+                message.name?.let { prefs.themeName = it }
             }
         }
         if (message is PageMessage.Command) changed()

@@ -10,7 +10,7 @@ The app is the web app in a WebView plus a native player. The WebView loads the 
 
 ```
  ┌───────────────────────── Android app ─────────────────────────┐
- │  MainActivity                      PlaybackService            │
+ │  WebActivity                       PlaybackService            │
  │  ┌──────────────────┐   bridge   ┌──────────────────────────┐ │
  │  │ WebView          │◀──────────▶│ PlayerController         │ │
  │  │ web app (server) │   (JSON)   │  queue, play reports,    │ │
@@ -78,7 +78,7 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 | `cache` | `limit?`, `mobile?`, `playlists?`, `action?` | The song cache. `limit`: bytes, 0 switches it off. `mobile`: load more of the next songs on mobile data too. `playlists`: load songs of recently played playlists. `action`: `clear` empties it. |
 | `report` | `body` | A play report (body of `POST /api/plays`) the page couldn't send. The app sends it later. |
 | `check` | | A request of the page got no answer: look whether the server is there. |
-| `theme` | `background`, `dark` | Colour (`#rrggbb`) behind the system bars, and whether it is dark. |
+| `theme` | `background`, `dark`, `name?` | Colour (`#rrggbb`) behind the system bars, and whether it is dark. `name`: the colour theme (`nordlicht`, `glut`, `fjord`) for the launcher icon; older servers don't send it. |
 
 ### App to page
 
@@ -93,6 +93,10 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 | `error` | `code`, `title?` | `skipped`: the song `title` can't be played, the next one follows. `unplayable`: it can't be played and playback stopped. `offline`: the server can't be reached, playback is paused; play tries again. `unauthorized`: the sign-in is gone. |
 
 The page ignores a `state` whose `ack` is older than its last `seq`: it was sent before the app knew what the listener wants. If a state names a `key` the page does not have, the page sends `sync`.
+
+## The launcher icon
+
+The icon takes the colours of the theme chosen in the web app. Android has no way to recolour it, so the manifest has one `activity-alias` for `.ui.WebActivity` per theme, each with its icon, and `AppIcon` enables the one that fits and disables the others. The default alias is called `.ui.MainActivity`, the name the activity had before: icons already on home screens point to that component and survive the update. The change happens when the app leaves the screen, not at the moment of choosing: the task disappears from the recents once, while music goes on; it does not happen while something the app opened (file chooser, browser, a setting) is on top. What a launcher does with an icon placed on the home screen is up to it.
 
 ## In the car
 

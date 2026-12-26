@@ -52,7 +52,7 @@ export type Notice =
   | { type: "update"; action: UpdateAction }
   | { type: "sync" }
   | { type: "rated"; id: number; liked: boolean; disliked: boolean }
-  | { type: "theme"; background: string; dark: boolean }
+  | { type: "theme"; background: string; dark: boolean; name?: string }
   | { type: "download"; kind: DownloadKind; id: number; on: boolean }
   | { type: "downloads"; action: DownloadsAction }
   | { type: "downloadSettings"; quality?: Quality; wifiOnly?: boolean; offline?: boolean }

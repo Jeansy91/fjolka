@@ -42,7 +42,7 @@ Klicke auf **Suche** oder drücke `/` auf der Tastatur. Tipp einen Künstler, ei
 
 Öffne **Einstellungen › Darstellung**:
 
-- **Farbschema**: Nordlicht, Glut oder Fjord.
+- **Farbschema**: Nordlicht, Glut oder Fjord. Das App-Icon (Android-App, Browser-Tab) passt sich an.
 - **Helligkeit**: **System**, **Hell** oder **Dunkel**. **System** folgt deinem Gerät.
 - **Sprache**: **Deutsch** oder **English**.
 - **Lossless-Schilder**: kennzeichnet Musik, die verlustfrei gespeichert ist.

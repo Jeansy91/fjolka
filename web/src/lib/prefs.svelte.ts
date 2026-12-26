@@ -32,6 +32,14 @@ function write(key: string, value: string) {
   }
 }
 
+// The tab's and home screen's icon; public/theme-init.js does the same on load.
+function showIcon(t: Theme) {
+  const suffix = t === "nordlicht" ? "" : `-${t}`;
+  // Absent in node tests.
+  document.querySelector?.('link[rel="icon"]')?.setAttribute("href", `/favicon${suffix}.svg`);
+  document.querySelector?.('link[rel="apple-touch-icon"]')?.setAttribute("href", `/apple-touch-icon${suffix}.png`);
+}
+
 class Prefs {
   theme = $state<Theme>(read("fjolka.theme", themes, "nordlicht"));
   modeChoice = $state<ModeChoice>(read("fjolka.mode", ["light", "dark", "system"] as const, "system"));
@@ -50,6 +58,7 @@ class Prefs {
   setTheme(t: Theme) {
     this.theme = t;
     document.documentElement.dataset.theme = t;
+    showIcon(t);
     write("fjolka.theme", t);
   }
 
