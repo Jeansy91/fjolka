@@ -23,6 +23,13 @@
   });
 
   const view = $derived(player.appInfo && updateView(player.appInfo));
+  const loading = $derived.by(() => {
+    const progress = player.appInfo?.progress;
+    if (!progress) return null;
+    const percent = Math.floor((progress.loaded / progress.size) * 100);
+    const loaded = fileSize(progress.loaded, prefs.locale);
+    return { percent, text: m.andapp_progress({ loaded, size: fileSize(progress.size, prefs.locale), percent: String(percent) }) };
+  });
   const stateText = $derived.by(() => {
     if (!view) return "";
     const version = player.appInfo?.newVersion;
@@ -56,6 +63,14 @@
         </div>
       {/if}
       <p role="status">{stateText}</p>
+      {#if loading}
+        <div class="loading">
+          <div class="track" role="progressbar" aria-label={stateText} aria-valuemin="0" aria-valuemax="100" aria-valuenow={loading.percent}>
+            <span style:width="{loading.percent}%"></span>
+          </div>
+          <p class="muted num">{loading.text}</p>
+        </div>
+      {/if}
       <div class="row">
         {#if view.button === "install"}
           <button type="button" class="btn btn-primary" onclick={() => player.appUpdate("install")}>{m.andapp_install()}</button>
@@ -97,6 +112,23 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+  }
+  .loading {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .track {
+    height: 8px;
+    border-radius: 4px;
+    overflow: hidden;
+    background: var(--fj-track);
+  }
+  .track span {
+    display: block;
+    height: 100%;
+    background: var(--fj-block);
+    transition: width 0.4s linear;
   }
   .allow {
     display: flex;

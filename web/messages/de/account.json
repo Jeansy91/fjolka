@@ -113,6 +113,7 @@
   "andapp_current": "Die App ist aktuell.",
   "andapp_checking": "Es wird nach einem Update gesucht …",
   "andapp_downloading": "Version {version} wird geladen …",
+  "andapp_progress": "{loaded} von {size} · {percent} %",
   "andapp_downloading_any": "Ein Update wird geladen …",
   "andapp_ready": "Version {version} ist bereit.",
   "andapp_ready_any": "Ein Update ist bereit.",

@@ -20,7 +20,7 @@ Willst du später den Server wechseln, halte das App-Symbol lange gedrückt und 
 
 ### Updates
 
-Neue Versionen kommen von deinem Server. Tippe in der App unter **Einstellungen › Apps** einmal auf **Updates erlauben**. Ist **Automatisch aktualisieren** an, installiert die App eine neue Version, wenn keine Musik läuft und sie nicht auf dem Bildschirm ist. Dort gibt es auch **Nach Update suchen** und **Jetzt installieren**.
+Neue Versionen kommen von deinem Server. Tippe in der App unter **Einstellungen › Apps** einmal auf **Updates erlauben**. Ist **Automatisch aktualisieren** an, installiert die App eine neue Version, wenn keine Musik läuft und sie nicht auf dem Bildschirm ist. Dort gibt es auch **Nach Update suchen** und **Jetzt installieren**, und beim Laden einer neuen Version zeigt ein Balken, wie viel schon da ist.
 
 ### Offline hören
 

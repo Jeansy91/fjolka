@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **The Android app shows how much of an update is loaded.** Under Settings, Apps, a bar and the amount loaded follow the download of a new version. The numbers come from the installed app, so they show from the update after this one on.
+
 ## [0.5.1] - 2026-12-26
 
 A small release for downloads in the Android app. It shows how fast songs come in, the downloads have moved to the settings, and a full cache disk or a dead connection no longer gets in the way.

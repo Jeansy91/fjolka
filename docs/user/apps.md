@@ -20,7 +20,7 @@ To change the server later, long-press the app icon and choose **Change server**
 
 ### Updates
 
-New versions come from your server. In the app, go to **Settings › Apps** and tap **Allow updates** once. With **Update automatically** on, the app installs a new version when no music plays and it is not on the screen. **Check for updates** and **Install now** are there too.
+New versions come from your server. In the app, go to **Settings › Apps** and tap **Allow updates** once. With **Update automatically** on, the app installs a new version when no music plays and it is not on the screen. **Check for updates** and **Install now** are there too, and while a new version downloads, a bar shows how much is loaded.
 
 ### Offline music
 
