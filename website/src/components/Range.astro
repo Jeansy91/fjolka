@@ -1,0 +1,60 @@
+---
+// The discovery range, working: see scripts/range.ts. The songs are made up (landing/demo.ts).
+import { copy, type Lang } from '../landing/copy'
+import { stops } from '../landing/demo'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const c = copy[lang]
+const a = c.app
+const start = 2
+---
+
+<div class="range" data-range data-labels={JSON.stringify(a.labels)} data-lines={JSON.stringify(a.lines)}>
+  <div class="range-card card">
+    <h2 id="range-name">{a.rangeName}</h2>
+    <div
+      class="map"
+      role="slider"
+      tabindex="0"
+      aria-labelledby="range-name"
+      aria-describedby="range-hint"
+      aria-valuemin="0"
+      aria-valuemax="4"
+      aria-valuenow={start}
+      aria-valuetext={`${a.labels[start]}. ${a.lines[start]}`}
+      data-you={a.you}
+    >
+    </div>
+    <div class="ends"><span>{a.labels[0]}</span><span>{a.labels[4]}</span></div>
+    <p class="now" data-now>{a.labels[start]}</p>
+    <p class="why" data-why>{a.lines[start]}</p>
+    <p class="hint" id="range-hint">{c.rangeHint}</p>
+  </div>
+  <div class="songs card">
+    <h2>{c.listTitle}</h2>
+    {
+      stops.map((songs, i) => (
+        <ul data-stop={i} hidden={i !== start}>
+          {songs.map((s) => (
+            <li>
+              <span class={`cover c${s.cover}`} aria-hidden="true" />
+              <span>
+                <b>{s.title}</b>
+                <span>{s.artist}</span>
+                <small>{s.reason[lang]}</small>
+              </span>
+            </li>
+          ))}
+        </ul>
+      ))
+    }
+    <p class="hint">{c.listNote}</p>
+  </div>
+</div>
+
+<script>
+  import '../scripts/range'
+</script>

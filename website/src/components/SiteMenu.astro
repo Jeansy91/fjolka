@@ -1,0 +1,25 @@
+---
+// Button + popover list, used for the colour-mode and language menus (no native <select>).
+// Behaviour lives in scripts/menu.ts. Items go in the default slot (role="menuitemradio").
+import { Icon } from '@astrojs/starlight/components'
+interface Props {
+  label: string
+  align?: 'start' | 'end'
+}
+const { label, align = 'end' } = Astro.props
+---
+
+<div class="site-menu" data-site-menu data-align={align}>
+  <button type="button" class="site-menu-btn" aria-haspopup="menu" aria-expanded="false">
+    <span class="sr-only">{label}: </span>
+    <slot name="button" />
+    <Icon name="down-caret" class="site-menu-caret" />
+  </button>
+  <div class="site-menu-list" role="menu" aria-label={label} hidden>
+    <slot />
+  </div>
+</div>
+
+<script>
+  import '../scripts/menu'
+</script>

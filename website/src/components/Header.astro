@@ -1,0 +1,19 @@
+---
+// Like Starlight's header, but the appearance and language menus stay visible on phones: the
+// landing page has no mobile menu they could live in.
+import Search from 'virtual:starlight/components/Search'
+import SiteTitle from 'virtual:starlight/components/SiteTitle'
+import SocialIcons from 'virtual:starlight/components/SocialIcons'
+import ThemeSelect from 'virtual:starlight/components/ThemeSelect'
+import LanguageSelect from 'virtual:starlight/components/LanguageSelect'
+---
+
+<div class="fj-header">
+  <SiteTitle />
+  <div class="fj-search"><Search /></div>
+  <div class="fj-actions">
+    <div class="fj-social"><SocialIcons /></div>
+    <ThemeSelect />
+    <LanguageSelect />
+  </div>
+</div>

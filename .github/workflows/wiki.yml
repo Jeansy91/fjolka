@@ -1,0 +1,79 @@
+name: Wiki
+
+# The GitHub wiki is generated from docs/ and overwritten on every run; edit docs/, not the wiki.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "scripts/wiki-sync/**"
+      - "website/astro.config.mjs"
+      - ".github/workflows/wiki.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "scripts/wiki-sync/**"
+      - "website/astro.config.mjs"
+      - ".github/workflows/wiki.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # Link and anchor check on pull requests: builds the wiki into a temp dir only.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: node scripts/wiki-sync/build.mjs "$RUNNER_TEMP/wiki-out"
+
+  sync:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: wiki
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Build wiki pages
+        run: node scripts/wiki-sync/build.mjs "$RUNNER_TEMP/wiki-out"
+      # The wiki repository exists only after a first page was created by hand, so a failed clone
+      # is a warning, not an error. The token is passed per command and not stored in the clone.
+      - name: Publish the wiki
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          wiki="$RUNNER_TEMP/wiki"
+          if ! git -c http.extraheader="$auth" clone --quiet "https://github.com/${GITHUB_REPOSITORY}.wiki.git" "$wiki"; then
+            echo "::warning title=Wiki not published::The wiki repository could not be cloned. If it does not exist yet, enable the wiki (Settings, General, Features) and create the first page once in the Wiki tab, then run this workflow again."
+            exit 0
+          fi
+          find "$wiki" -mindepth 1 -maxdepth 1 -not -name .git -exec rm -rf {} +
+          cp -a "$RUNNER_TEMP/wiki-out/." "$wiki/"
+          cd "$wiki"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki is up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -m "docs: sync wiki from ${GITHUB_SHA::7}"
+          git -c http.extraheader="$auth" push --quiet origin HEAD

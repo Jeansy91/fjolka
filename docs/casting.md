@@ -12,7 +12,7 @@ still comes from the browser's own audio, so the queue, radio and listening hist
 ## Chromecast through the browser: "Other device" (Chrome, Edge, Chrome on Android)
 
 1. **Serve Fjolka over HTTPS.** Google's Cast SDK only works on secure pages. Use a reverse proxy
-   (Caddy, Traefik, nginx) with a certificate, or Tailscale HTTPS. See "Exposing Fjolka" in the README.
+   (Caddy, Traefik, nginx) with a certificate, or Tailscale HTTPS. See [reverse proxy and HTTPS](admin/reverse-proxy.md).
 2. **Open Fjolka through that address**, not through `localhost` or an IP address. The Chromecast fetches the
    songs itself, so it must be able to reach the server on your network.
 3. **Put the Chromecast on the same Wi-Fi** as your device and tap "Devices" in the player bar (on phones and tablets in its "⋯" menu), then **Other device**.
@@ -66,7 +66,7 @@ filter it, so it cannot hide duplicate entries. The list of
 ### Privacy
 
 Chromecast support loads Google's sender script (`gstatic.com`) in the browser, which contacts Google. The
-switch **Chromecast** under Settings, Playback (per device, on by default) turns that off; then nothing is
+switch **Google Cast in the browser** under Settings, Playback (per device, on by default) turns that off; then nothing is
 loaded from Google. Without it, Fjolka works as before.
 
 ### Formats

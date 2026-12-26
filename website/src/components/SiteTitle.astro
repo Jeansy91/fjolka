@@ -1,0 +1,9 @@
+---
+import LogoMark from './LogoMark.astro'
+const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute
+---
+
+<a href={siteTitleHref} class="wordmark">
+  <LogoMark />
+  <span translate="no">{siteTitle}</span>
+</a>

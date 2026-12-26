@@ -25,6 +25,16 @@ services:
       FJOLKA_TRANSCODE_CACHE_SIZE: ${FJOLKA_TRANSCODE_CACHE_SIZE:-}
       # Look up missing lyrics on LRCLIB; empty = on, false = off.
       FJOLKA_LYRICS_ONLINE: ${FJOLKA_LYRICS_ONLINE:-}
+      # MusicBrainz matching and what builds on it; empty = on, false = off.
+      FJOLKA_METADATA_ONLINE: ${FJOLKA_METADATA_ONLINE:-}
+      # Deezer as second search source; empty = on, false = off.
+      FJOLKA_DEEZER_SEARCH: ${FJOLKA_DEEZER_SEARCH:-}
+      # Apple Music in the manual cover picker; empty = on, false = off. The stores are searched in this order.
+      FJOLKA_APPLE_MUSIC: ${FJOLKA_APPLE_MUSIC:-}
+      FJOLKA_APPLE_MUSIC_COUNTRY: ${FJOLKA_APPLE_MUSIC_COUNTRY:-us,de,gb,fr}
+      # Optional Last.fm API key and ListenBrainz user token.
+      FJOLKA_LASTFM_KEY: ${FJOLKA_LASTFM_KEY:-}
+      FJOLKA_LISTENBRAINZ_TOKEN: ${FJOLKA_LISTENBRAINZ_TOKEN:-}
       # Optional cover retouch service, e.g. http://retouch:8091 (profile "retouch"); empty = off.
       FJOLKA_RETOUCH_URL: ${FJOLKA_RETOUCH_URL:-}
       # Behind a reverse proxy, see docs/development.md: FJOLKA_TRUSTED_PROXIES, FJOLKA_SECURE_COOKIES.
@@ -55,7 +65,8 @@ services:
       # (FJOLKA_DOWNLOADS_DIR: /downloads/torrents:/downloads/usenet) and mount each:
       # - /srv/torrents:/downloads/torrents
       # - /mnt/usenet:/downloads/usenet
-      # Transcoded files; safe to delete, they are recreated on demand.
+      # Transcodes, thumbnails and covers. Most is recreated on demand, but uploaded and retouched
+      # covers in /cache/artwork are not: back that folder up.
       - cache:/cache
 
   postgres:

@@ -1,87 +1,152 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/fjolka-logo-dark.svg">
-    <img src="assets/logo/fjolka-logo.svg" alt="Fjolka" height="72">
-  </picture>
-</h1>
-
-[![CI](https://github.com/Jeansy91/fjolka/actions/workflows/ci.yml/badge.svg)](https://github.com/Jeansy91/fjolka/actions/workflows/ci.yml)
-[![Security](https://github.com/Jeansy91/fjolka/actions/workflows/security.yml/badge.svg)](https://github.com/Jeansy91/fjolka/actions/workflows/security.yml)
-[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
-[![Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/jeansy91)
-
 <p align="center">
-  <img src="docs/screenshots/discover-light.png" alt="Fjolka's Discover page: discovery range, fresh find, daily mixes and the queue" width="900">
+  <br>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo/fjolka-logo-dark.svg"><img src="assets/logo/fjolka-logo.svg" height="80" alt="Fjolka"></picture>
+  <br><br>
 </p>
 
-Fjolka is a self-hosted music server for your own library with a focus on discovery. It
-plays your files like any music app, and it learns from what you listen to: radios for a
-song or an artist, daily mixes, a "fresh find" and a discovery range that decides how far
-from your favourites it may stray. It stays fast with large libraries, speaks English and
-German, and works with mobile apps through the Subsonic API.
+<h3 align="center">A music server for your own library that helps you discover it.</h3>
 
 <p align="center">
-  <img src="docs/screenshots/discover-dark.png" alt="Dark theme" width="32%">
-  <img src="docs/screenshots/mix.png" alt="A daily mix" width="32%">
-  <img src="docs/screenshots/mobile-discover.png" alt="Phone layout" width="14%">
+  Self-hosted, fast with large libraries, in English and German.<br>
+  It plays your files and learns from what you listen to: radios, daily mixes and a range control<br>
+  that decides how far from your favourites it may stray. Mobile apps connect through the Subsonic API.
 </p>
 
-The screenshots show a made-up demo library.
+<p align="center">
+  <a href="#quick-start"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/docker-dark.svg"><img src="docs/badges/docker.svg" height="56" alt="Run with Docker"></picture></a>
+  &nbsp;
+  <a href="https://github.com/Jeansy91/fjolka/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/android-dark.svg"><img src="docs/badges/android.svg" height="56" alt="Android app"></picture></a>
+</p>
+
+<p align="center">
+  <a href="https://jeansy91.github.io/fjolka/">Website</a> &middot;
+  <a href="https://jeansy91.github.io/fjolka/admin/">Admin guide</a> &middot;
+  <a href="https://jeansy91.github.io/fjolka/user/">User guide</a> &middot;
+  <a href="https://github.com/Jeansy91/fjolka/wiki">Wiki</a> &middot;
+  <a href="CHANGELOG.md">Changelog</a> &middot;
+  <a href="https://github.com/Jeansy91/fjolka/issues/new/choose">Report a bug</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Jeansy91/fjolka/releases/latest"><img src="https://img.shields.io/github/v/release/Jeansy91/fjolka?sort=semver&style=flat" alt="Latest release"></a>
+  <a href="https://github.com/Jeansy91/fjolka/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Jeansy91/fjolka/ci.yml?branch=main&label=CI&style=flat" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Jeansy91/fjolka?style=flat" alt="License: AGPL-3.0"></a>
+</p>
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/discover-dark.png"><img src="docs/screenshots/discover-light.png" width="900" alt="The Discover page: discovery range, fresh find, daily mixes and the queue"></picture>
+</p>
+
+> [!NOTE]
+> Fjolka is below version 1.0. A new minor version may contain breaking changes, so read the [changelog](CHANGELOG.md) before you move to one.
 
 ## Features
 
-- Library scanner for large libraries, browse and search
-- Streaming with on-the-fly transcoding (Opus/AAC, up to 320 kbit/s)
-- Multi-user accounts with likes, listening history and an editable queue
-- Synced lyrics from `.lrc` files, embedded tags or LRCLIB
-- MusicBrainz matching, with a preference for cover art without the "Parental Advisory"
-  logo and an optional retouch of it
-- Artist biographies and photos from Wikipedia
-- `artist.nfo` and artist images in your artist folders, shared with Jellyfin and Kodi (see [docs/artist-files.md](docs/artist-files.md))
-- Similarity graph from ListenBrainz, Last.fm and your own listening
-- Song and artist radio, daily mixes and a discovery mix, with a reason for every song
-- Theme playlists: name a theme ("Metal", "Kinderlieder") and get a dynamic playlist shaped by your likes and plays, plus ready-made genre playlists
-- Discovery range control: from favourites to uncharted
-- Wishes and requests per profile, with optional admin approval and a quota
-- Downloads: Prowlarr search, qBittorrent and SABnzbd, quality profiles and upgrades
-- Import tagged from MusicBrainz and named like Picard, with cover and lyrics
-- New releases of monitored artists, release radar and a weekly discovery of albums
-  outside your library
-- Library cleanup (names, tags, covers, orphaned lyrics) and a cover check
-- Subsonic/OpenSubsonic API with per-app passwords
-- Play on Chromecast and AirPlay devices (see [docs/casting.md](docs/casting.md))
-- See what plays on your other devices, continue there or here, and control them from any of your browsers
-- German and English interface, three themes in light and dark (or following the system)
+<table>
+<tr>
+<td valign="top" width="50%">
+
+**Discover** ([guide](docs/user/discover.md))
+- Radios for a song or an artist, daily mixes and a discovery mix, with a reason for every song
+- A discovery range from favourites to uncharted
+- Theme and genre playlists shaped by your likes and plays
+- Weekly picks of albums outside your library
+
+**Library** ([guide](docs/user/library.md))
+- Scanner, browse and search for large libraries
+- [Playlists](docs/user/playlists.md), with import from Spotify, Deezer and YouTube Music
+- Synced [lyrics](docs/admin/metadata.md), artist biographies and photos
+- [MusicBrainz matching and covers](docs/admin/metadata.md), optionally [without the "Parental Advisory" logo](docs/admin/cover-check.md)
+- [Cleanup](docs/admin/cleanup.md) of names, tags, duplicates and singles
+- `artist.nfo` and images shared with Jellyfin and Kodi
+
+</td>
+<td valign="top" width="50%">
+
+**Requests and downloads** ([guide](docs/admin/requests.md))
+- Wishes per person, with optional approval and a weekly limit
+- [Prowlarr, qBittorrent and SABnzbd](docs/admin/downloads.md), quality profiles and upgrades
+- Import tagged from MusicBrainz and named like Picard
+- New releases of monitored artists and a release radar
+
+**Listening everywhere** ([guide](docs/user/devices.md))
+- Transcoding to Opus or AAC, up to 320 kbit/s
+- [Chromecast and AirPlay](docs/user/devices.md)
+- Continue on another device, or control it from your browser
+- [Android app](docs/user/apps.md) (prototype) and any Subsonic or OpenSubsonic app
+
+**People and privacy** ([guide](docs/admin/users.md))
+- Accounts with their own likes, history and mixes
+- Per-app passwords for mobile apps
+- No telemetry, online lookups can be [switched off](#privacy)
+- Three themes, light and dark
 - Images for amd64 and arm64, including Raspberry Pi 5
 
-## Planned
+</td>
+</tr>
+</table>
 
-An audio analyzer, a Spotify taste import, smart playlists, an offline PWA and an optional
-Soulseek (slskd) source. None of this is available yet; see the [roadmap](docs/roadmap.md).
+## Screenshots
+
+All screenshots show a made-up demo library.
+
+<table>
+<tr>
+<td><img src="docs/screenshots/library.png" alt="The library"></td>
+<td><img src="docs/screenshots/album.png" alt="An album page"></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/mix.png" alt="A daily mix"></td>
+<td><img src="docs/screenshots/playlist.png" alt="A playlist"></td>
+</tr>
+</table>
+
+<details>
+<summary><b>More screenshots</b></summary>
+<br>
+
+<table>
+<tr>
+<td><img src="docs/screenshots/artist.png" alt="An artist page with similar artists"></td>
+<td><img src="docs/screenshots/radio.png" alt="A radio"></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/requests.png" alt="The requests page"></td>
+<td><img src="docs/screenshots/settings-apps.png" alt="Settings, Apps: app passwords for Subsonic clients"></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/discover-glut.png" alt="The Discover page in the Glut theme"></td>
+<td><img src="docs/screenshots/discover-fjord.png" alt="The Discover page in the Fjord theme"></td>
+</tr>
+<tr>
+<td align="center"><img src="docs/screenshots/mobile-discover.png" width="200" alt="Discover on a phone"></td>
+<td align="center"><img src="docs/screenshots/mobile-player.png" width="200" alt="The player on a phone"></td>
+</tr>
+</table>
+
+</details>
 
 ## Quick start
 
 You need Docker with Compose. Create a folder with these two files.
 
-`compose.yaml`:
+`compose.yaml` (replace `/srv/music` with your music folder):
 
 ```yaml
 services:
   fjolka:
-    image: ghcr.io/jeansy91/fjolka:0.3
+    image: ghcr.io/jeansy91/fjolka:0.4
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       FJOLKA_DATABASE_URL: postgres://fjolka:${POSTGRES_PASSWORD}@postgres:5432/fjolka
+      FJOLKA_SECRET_KEY: ${FJOLKA_SECRET_KEY:-}
     ports:
       - "8090:8090"
     volumes:
-      - /srv/music:/music:ro   # your music folder, read-only (enough to listen)
-      # To import downloads, remove ":ro" above and mount your download client's folder:
-      # - /srv/downloads:/downloads
-      # See docs/acquisition.md.
+      - /srv/music:/music:ro   # read-only is enough to listen
       - cache:/cache
 
   postgres:
@@ -107,142 +172,146 @@ volumes:
 `.env`:
 
 ```sh
-POSTGRES_PASSWORD=choose-a-long-random-password
+# Letters and digits only: openssl rand -hex 24
+POSTGRES_PASSWORD=replace-with-a-long-random-password
+# Recommended, encrypts stored passwords: openssl rand -base64 32
+# FJOLKA_SECRET_KEY=
 ```
 
-Then run `docker compose up -d`. The server prints a one-time setup token to its log:
-`docker compose logs fjolka` (look for "SETUP NOT FINISHED"). Open http://localhost:8090 and
-create the admin account with that token. The first scan starts automatically.
+Start it and read the one-time setup token from the log (look for `SETUP NOT FINISHED`):
 
-Images are published at `ghcr.io/jeansy91/fjolka` with the tags `0.4.0`, `0.4` and `latest`
-(newest release); `edge` is the current development state. `0.4` follows patch releases; the
-version is below 1.0, so read the [changelog](CHANGELOG.md) before moving to a new minor version.
-
-To build from source instead, clone the repository, copy `.env.example` to `.env`, set
-`MUSIC_DIR` and run `docker compose up -d --build`. Its `compose.yaml` uses `build: .`.
-Configuration options are listed in [docs/development.md](docs/development.md#configuration).
-
-## Optional: cover retouch
-
-Many explicit albums carry the "Parental Advisory" logo on the cover. Fjolka first looks for
-a cover without it; where none exists, the optional retouch service can paint the logo out.
-It suggests a result per album, you compare before and after, and nothing changes without
-your confirmation. The original cover is always kept.
-
-The service is a separate image, `ghcr.io/jeansy91/fjolka-retouch`, for amd64 and arm64
-(Raspberry Pi 5 included). It runs on the CPU, needs no GPU and about 1 GB of memory. To
-enable it, add the service and a volume to the quick-start `compose.yaml` above, and tell
-Fjolka where to find it:
-
-```yaml
-services:
-  fjolka:
-    # ... as above, plus:
-    environment:
-      FJOLKA_RETOUCH_URL: http://retouch:8091
-
-  retouch:
-    image: ghcr.io/jeansy91/fjolka-retouch:latest
-    restart: unless-stopped
-    volumes:
-      - retouch-models:/models
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    read_only: true
-    tmpfs:
-      - /tmp
-    mem_limit: 3g
-
-volumes:
-  retouch-models:
+```sh
+docker compose up -d
+docker compose logs fjolka
 ```
 
-Then run `docker compose up -d`. The first start downloads the model (about 200 MB). When
-Administration, Library, Parental Advisory logos shows "ready", press "Check library". Fjolka has the same
-steps as a guide in that card. Do not publish the service's port: it has no authentication.
+Open <http://localhost:8090>, enter the token and create the admin account. The music folder is scanned from the start. The [installation guide](docs/admin/installation.md) explains folder permissions and writable folders.
 
-With the `compose.yaml` of this repository the service is already defined in the profile
-`retouch`: set `FJOLKA_RETOUCH_URL=http://retouch:8091` in `.env` and run
-`docker compose --profile retouch up -d`. Tags: `latest` (newest release), `edge` (`main`)
-or a version such as `0.4`, chosen with `FJOLKA_RETOUCH_TAG`. Details, limits and speed are in
-[docs/retouch.md](docs/retouch.md).
+<details>
+<summary><b>Image tags</b></summary>
 
-## Exposing Fjolka
+| Tag | Contents |
+|---|---|
+| `0.4.0` | that exact release |
+| `0.4` | patch releases of 0.4 |
+| `latest` | the newest release |
+| `edge` | the current development state |
 
-Fjolka has no TLS of its own. If it is reachable from the internet:
+Images are published at `ghcr.io/jeansy91/fjolka`.
 
-- Put it behind a reverse proxy with HTTPS.
-- Finish the setup right away. Creating the first account needs a one-time setup token that
-  only the server log shows (or `FJOLKA_SETUP_TOKEN`), so a stranger who finds the page can't
-  claim it. Or set `FJOLKA_ADMIN_USER` and `FJOLKA_ADMIN_PASSWORD` to create the admin on start.
-- Use a strong `POSTGRES_PASSWORD` and do not publish the database port.
-- Keep the optional retouch service on the internal network. It has no authentication.
+</details>
 
-## Mobile apps
+<details>
+<summary><b>Requirements</b></summary>
 
-Apps such as Symfonium, DSub, Substreamer and Feishin connect through the Subsonic API at
-`/rest`. Create an app password for each app under Settings, Apps. See
-[docs/subsonic.md](docs/subsonic.md).
+- Linux with Docker and Compose on amd64 or arm64 (Raspberry Pi 5 works)
+- A folder with your music, readable for user ID 1000
+- For requests (optional): Prowlarr and qBittorrent or SABnzbd, and a writable music folder
 
-Fjolka's own Android app with background playback and Android Auto is a prototype, see
-[docs/android.md](docs/android.md).
+</details>
 
-<p align="center">
-  <img src="docs/screenshots/settings-apps.png" alt="Settings, Apps: app passwords for Subsonic clients" width="60%">
-</p>
+<details>
+<summary><b>Configuration</b></summary>
+
+Settings are environment variables; many others are set in the web app. A variable in `.env` reaches the server only if `compose.yaml` passes it on under `environment`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FJOLKA_SCAN_INTERVAL` | `1h` | how often to look for new files, `0` = never |
+| `FJOLKA_ADMIN_USER`, `FJOLKA_ADMIN_PASSWORD` | unset | create the admin on start |
+| `FJOLKA_METADATA_ONLINE` | `true` | MusicBrainz matching and what builds on it |
+| `FJOLKA_TRANSCODE_CACHE_SIZE` | `2G` | limit for converted songs |
+
+All of them: [configuration](docs/admin/configuration.md).
+
+</details>
+
+<details>
+<summary><b>Reverse proxy and HTTPS</b></summary>
+
+Fjolka has no TLS of its own. If it is reachable from the internet, put it behind a reverse proxy with HTTPS or use a VPN, finish the setup right away and never publish the database port. Examples for Caddy, nginx and Traefik: [reverse proxy and HTTPS](docs/admin/reverse-proxy.md).
+
+</details>
+
+<details>
+<summary><b>Updates and backups</b></summary>
+
+Back up the database, your `.env` and `compose.yaml`, and the covers in `/cache/artwork` (uploaded and retouched covers cannot be recreated). Database changes are one-way, so back up before you update:
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+Commands for backup and restore: [backup and updates](docs/admin/backup-and-updates.md).
+
+</details>
+
+<details>
+<summary><b>Cover retouch (optional)</b></summary>
+
+Where no cover without the "Parental Advisory" logo exists, a second service can paint it out. It suggests a result per album, you compare before and after, and the original is kept. It runs on the CPU, needs about 1 GB of memory and has no authentication, so keep it on the internal network. Setup: [retouch.md](docs/retouch.md).
+
+</details>
+
+<details>
+<summary><b>Building from source</b></summary>
+
+```sh
+git clone https://github.com/Jeansy91/fjolka.git
+cd fjolka
+cp .env.example .env    # set MUSIC_DIR and POSTGRES_PASSWORD
+docker compose up -d --build
+```
+
+An image you build yourself does not contain the Android app. For development see [development.md](docs/development.md).
+
+</details>
 
 ## Privacy
 
-Everything works offline with your own files and your own listening. Online features are on
-by default and each one sends only what it needs:
+Everything works offline with your own files and your own listening. Online features are on by default and each one sends only what it needs. Your browser and Subsonic apps talk to your server, with the exception of the Cast script below. There is no telemetry.
 
-| Service | Used for | Switch off |
-|---------|----------|------------|
-| MusicBrainz, Cover Art Archive | IDs and cover art (album titles, artist names) | `FJOLKA_METADATA_ONLINE=false` |
-| Wikidata, Wikipedia | Artist biographies and photos | `FJOLKA_METADATA_ONLINE=false` |
-| Deezer | Search outside the library (search words); playlist import | `FJOLKA_DEEZER_SEARCH=false` (search) |
-| ListenBrainz | Similar artists, popular songs | `FJOLKA_METADATA_ONLINE=false` |
-| LRCLIB | Lyrics (title, artist, album, length) | `FJOLKA_LYRICS_ONLINE=false` |
-| Prowlarr, qBittorrent, SABnzbd | Searches and downloads, only the services you set up (album and artist names) | leave them unconfigured |
-| fanart.tv, Last.fm | Only with your API key | leave the key unset |
-| Google Cast sender script (gstatic.com) | Chromecast in Chrome and Edge, loaded by the browser, nothing is sent from the server | Settings, Playback, Chromecast switch (per device) |
+| Service | Used for and what is sent | Switch off |
+|---|---|---|
+| MusicBrainz, Cover Art Archive | IDs and covers: album titles, artist names | `FJOLKA_METADATA_ONLINE=false` |
+| Wikidata, Wikipedia | artist biographies and photos | `FJOLKA_METADATA_ONLINE=false` |
+| ListenBrainz | similar artists and popular songs | `FJOLKA_METADATA_ONLINE=false` |
+| LRCLIB | lyrics: title, artist, album, length | `FJOLKA_LYRICS_ONLINE=false` |
+| Deezer | search outside the library: search words | `FJOLKA_DEEZER_SEARCH=false` |
+| Apple Music | manual cover picker: artist and album title | `FJOLKA_APPLE_MUSIC=false` |
+| Deezer, Spotify, YouTube Music | playlist search (search words) and playlist import (links, your connected Spotify account) | `FJOLKA_METADATA_ONLINE=false` stops the search; import runs only when you use it |
+| Prowlarr, qBittorrent, SABnzbd | album and artist names, only to the services you set up | leave them unconfigured |
+| fanart.tv, Last.fm | only with your API key | leave the key unset |
+| Google Cast script (gstatic.com) | Chromecast from Chrome and Edge, loaded by the browser | Settings, Playback, **Google Cast in the browser** (per device) |
 
-The Subsonic apps and your browser talk only to your server. There is no telemetry.
-Details are in the [configuration table](docs/development.md#configuration).
+The optional retouch service downloads its model once on first start.
 
-## More screenshots
+## Planned
 
-[Album](docs/screenshots/album.png) ·
-[Artist with similar artists](docs/screenshots/artist.png) ·
-[Radio](docs/screenshots/radio.png)
+An audio analyzer, a Spotify taste import, smart playlists, an offline PWA and an optional Soulseek (slskd) source. None of this exists yet, see the [roadmap](docs/roadmap.md).
 
 ## Documentation
 
-- [Architecture](docs/architecture.md)
-- [Design](docs/design.md)
-- [Roadmap](docs/roadmap.md)
-- [Development](docs/development.md)
-- [Subsonic API](docs/subsonic.md) (connect Symfonium, DSub and other apps)
-- [Android app](docs/android.md) (prototype)
-- [Chromecast and AirPlay](docs/casting.md)
-- [Cover retouch](docs/retouch.md)
-- [Requests, downloads and import](docs/acquisition.md)
-- [Cover check](docs/covercheck.md)
-- [Library cleanup](docs/library-cleanup.md)
-- [Artist files (artist.nfo and images)](docs/artist-files.md)
+- [Admin guide](docs/admin/index.md) and [user guide](docs/user/index.md), German in [docs/de](docs/de/admin/index.md)
+- Reference: [requests, downloads and import](docs/acquisition.md), [casting](docs/casting.md), [Subsonic API](docs/subsonic.md), [Android app](docs/android.md), [playlist import](docs/playlist-import.md)
+- [Library cleanup](docs/library-cleanup.md), [cover check](docs/covercheck.md), [retouch](docs/retouch.md), [artist files](docs/artist-files.md)
+- [Architecture](docs/architecture.md), [design](docs/design.md), [development](docs/development.md), [roadmap](docs/roadmap.md)
 - [Changelog](CHANGELOG.md)
-
-Documentation is written in English.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Please report security issues privately as described in [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Security
+
+Please report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## Support
 
-If Fjolka is useful to you, you can support its development on [Ko-fi](https://ko-fi.com/jeansy91).
+Fjolka is free. If it is useful to you, you can support its development.
+
+<a href="https://ko-fi.com/jeansy91"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/kofi-dark.svg"><img src="docs/badges/kofi.svg" height="56" alt="Support on Ko-fi"></picture></a>
 
 ## License
 

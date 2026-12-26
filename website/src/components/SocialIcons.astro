@@ -1,0 +1,10 @@
+---
+// Ko-fi heart next to Starlight's GitHub link. Plain link, no widget.
+import Default from '@astrojs/starlight/components/SocialIcons.astro'
+---
+
+<a class="sponsor-link" href="https://ko-fi.com/jeansy91" rel="noopener">
+  <span class="sr-only">{Astro.locals.t('site.sponsor')}</span>
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.3A4.2 4.2 0 0 1 12 7.8a4.2 4.2 0 0 1 7.5 2.4c0 5.7-7.5 10.3-7.5 10.3z"></path></svg>
+</a>
+<Default {...Astro.props}><slot /></Default>
