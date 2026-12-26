@@ -97,8 +97,9 @@ class CarLibraryTest {
     }
 
     private fun playFromPlaylist(playlists: List<MediaItem>) {
-        // Shared playlists name their owner.
-        val list = playlists.firstOrNull { it.mediaId.startsWith("playlist/") && it.mediaMetadata.subtitle == null }
+        // Own playlists count their songs, shared ones name their owner.
+        val count = Regex("[0-9]+ Songs?", RegexOption.IGNORE_CASE)
+        val list = playlists.firstOrNull { it.mediaId.startsWith("playlist/") && count.matches(it.mediaMetadata.subtitle ?: "") }
         assertNotNull("no own playlist", list)
         val rows = children(list!!.mediaId)
         assertEquals("${list.mediaId}/shuffle", rows.firstOrNull()?.mediaId)
