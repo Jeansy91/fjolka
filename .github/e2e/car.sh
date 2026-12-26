@@ -18,12 +18,12 @@ back() { adb shell input keyevent 4; sleep 5; }
 until_() { local i; for i in 1 2 3 4 5 6 7 8; do dump; grep -q "text=\"$1\"" u.xml && return; down 260; done; echo "NOT FOUND: $1"; texts; }
 until_() { local i; for i in 1 2 3 4 5 6 7 8; do dump; grep -q "text=\"$1\"" u.xml && return; down 260; done; echo "NOT FOUND: $1"; texts; }
 again() { adb shell cmd media_session dispatch pause; adb shell am force-stop com.android.car.media; media; }
+again() { adb shell cmd media_session dispatch pause; adb shell am force-stop com.android.car.media; media; }
 media; sleep 6
-say entdecken; tapt Entdecken; until_ "Deine Top-Künstler"; down; shot 13-entdecken; dump; texts
-say alben; tapt Alben; until_ "Nach Künstler"; down; shot 16-alben; dump; texts; until_ "2 Alben"; tapt "2 Alben"; shot 17-artist; dump; texts
-again; say search; adb shell input tap 815 123; sleep 5; adb shell input text nordlys; sleep 6; adb shell input keyevent 66; sleep 5; shot 31-suche; dump; texts; down; shot 32-suche; dump; texts; down; shot 32b-suche; dump; texts
-again; say mix; tapt Start; until_ "Tagesmix 1"; tapt "Tagesmix 1"; sess; shot 33-mix; adb shell input tap 973 595; sleep 2; shot 34-mehr; adb shell input tap 973 595; sleep 2; adb shell input tap 908 124; sleep 3; shot 35-schlange; dump; texts
-again; tapt Start; shot 40-start; down 250; shot 41-start; dump; texts
-say resume; again; tapt Start; tapt Weiterhören; sess; shot 42-weiter
+tapt Playlists; tapt "Abends auf der Autobahn"; tapt Lanterns; adb shell cmd media_session dispatch next; sleep 9; sess
+again; tapt Start; shot 40-start; dump; texts
+say "continue, app alive"; adb shell input tap 185 285; sleep 7; sess; shot 42-weiter
+say "continue, app dead"; adb shell cmd media_session dispatch pause; sleep 3; adb shell am force-stop com.android.car.media; adb shell am force-stop $P; sleep 3
+adb shell am start --user $U -a android.car.intent.action.MEDIA_TEMPLATE -e android.car.intent.extra.MEDIA_COMPONENT $P/$P.service.PlaybackService >/dev/null; sleep 9; tapt Start; shot 43-start; dump; texts; sess; adb shell input tap 185 285; sleep 7; sess; shot 44-weiter
 adb logcat -d -b crash | grep -A25 jeansy | head -50
 emit
