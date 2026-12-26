@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **The Android app shows that downloads move.** While songs are loading, the Downloads page says how many are in progress, how much of them is loaded and how fast. Before it only counted finished songs, which looked stuck on a slow connection.
 
+### Changed
+
+- **The downloads of the Android app are a section of their own under Settings.** What is on the phone, the storage and the download settings are under Settings, Downloads instead of a tab of the library. Old links still work.
+
 ### Fixed
 
 - **A full disk no longer cuts off songs.** When a converted song couldn't be written to the cache, its stream stopped in the middle and hung. It now goes on without the cache.

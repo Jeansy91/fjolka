@@ -48,8 +48,6 @@
   "off_others_body": "The downloads of other profiles and servers on this device are deleted.",
   "off_empty_title": "Nothing downloaded yet",
   "off_empty_body": "Open an album or a playlist and tap the download arrow. That music then plays without a connection.",
-  "off_manage": "Manage downloads",
-  "off_manage_hint": "Music on this device, space, quality and offline mode.",
   "off_bar": "Offline: you hear your downloads",
   "off_bar_retry": "Try again",
   "off_bar_off": "Switch off",

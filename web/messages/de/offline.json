@@ -48,8 +48,6 @@
   "off_others_body": "Die Downloads anderer Profile und Server auf diesem Gerät werden gelöscht.",
   "off_empty_title": "Noch nichts heruntergeladen",
   "off_empty_body": "Öffne ein Album oder eine Playlist und tippe auf den Download-Pfeil. Die Musik läuft dann auch ohne Verbindung.",
-  "off_manage": "Downloads verwalten",
-  "off_manage_hint": "Musik auf diesem Gerät, Speicherplatz, Qualität und Offline-Modus.",
   "off_bar": "Offline: Du hörst deine Downloads",
   "off_bar_retry": "Erneut versuchen",
   "off_bar_off": "Ausschalten",

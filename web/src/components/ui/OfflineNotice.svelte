@@ -12,7 +12,7 @@
     <h2>{m.off_notice_title()}</h2>
     <p class="muted">{m.off_notice_body()}</p>
     {#if downloads.available}
-      <a class="btn btn-secondary" href="/library/downloads">{m.off_notice_link()}</a>
+      <a class="btn btn-secondary" href="/settings/downloads">{m.off_notice_link()}</a>
     {/if}
   </section>
 </div>

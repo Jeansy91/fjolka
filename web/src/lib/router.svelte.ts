@@ -2,12 +2,12 @@
 // would cost more than it saves.
 import { tick } from "svelte";
 
-export type SettingsSection = "profile" | "appearance" | "playback" | "password" | "apps" | "spotify";
-const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "password", "apps", "spotify"];
+export type SettingsSection = "profile" | "appearance" | "playback" | "downloads" | "password" | "apps" | "spotify";
+const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "downloads", "password", "apps", "spotify"];
 export type AdminSection = "library" | "covers" | "imports" | "cleanup" | "leftovers" | "requests" | "downloads" | "chromecast" | "people";
 const adminSections: AdminSection[] = ["library", "covers", "imports", "cleanup", "leftovers", "requests", "downloads", "chromecast", "people"];
-export type LibraryTab = "albums" | "artists" | "liked" | "history" | "downloads";
-const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history", "downloads"];
+export type LibraryTab = "albums" | "artists" | "liked" | "history";
+const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history"];
 
 /** The tabs of the wishes page: /requests, /requests/wanted, /requests/downloads, … */
 export type RequestsTab = "wishes" | "wanted" | "downloads" | "releases" | "monitored";
@@ -106,10 +106,17 @@ function parse(url: URL): Route {
   }
 }
 
-/** The admin sections used to be part of the settings: old links lead to /admin/…. */
+/**
+ * Pages that moved: old links lead to where they are now. The downloads of the
+ * app were a tab of the library, and the admin sections were part of the
+ * settings (a name the settings use themselves stays there).
+ */
 function moved(path: string): string {
+  const tab = /^\/library\/downloads(?=\/|\?|#|$)/.exec(path);
+  if (tab) return `/settings/downloads${path.slice(tab[0].length)}`;
   const old = /^\/settings\/([a-z]+)(?=\/|\?|#|$)/.exec(path);
-  return old && adminSections.includes(old[1] as AdminSection) ? `/admin/${old[1]}${path.slice(old[0].length)}` : path;
+  const admin = old && adminSections.includes(old[1] as AdminSection) && !settingsSections.includes(old[1] as SettingsSection);
+  return admin ? `/admin/${old[1]}${path.slice(old[0].length)}` : path;
 }
 
 /** The route of the address bar; an old address is replaced there, without a new history entry. */
