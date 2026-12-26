@@ -3,7 +3,7 @@
   // takes, and how downloading works (docs/android.md, "Offline").
   import { m } from "../../lib/paraglide/messages.js";
   import { downloads, downloadState } from "../../lib/downloads.svelte";
-  import { fileSize, number } from "../../lib/format";
+  import { fileSize, number, transferSpeed } from "../../lib/format";
   import type { DownloadItem, DownloadKind } from "../../lib/player/nativeBridge";
   import { prefs } from "../../lib/prefs.svelte";
   import { songCache } from "../../lib/songCache.svelte";
@@ -53,6 +53,15 @@
     if (downloads.status !== "running") return "";
     const sum = (pick: (i: DownloadItem) => number) => String(downloads.items.reduce((n, i) => n + pick(i), 0));
     return m.off_state_loading({ done: sum((i) => i.done), songs: sum((i) => i.songs) });
+  });
+
+  // Moves while the number of songs stands still on a slow line.
+  const transferText = $derived.by(() => {
+    const now = downloads.progress;
+    if (downloads.status !== "running" || !now) return "";
+    if (!now.active || !now.speed) return m.off_progress_waiting();
+    const amounts = { size: size(now.bytes), speed: transferSpeed(now.speed, prefs.locale) };
+    return now.active === 1 ? m.off_progress_one(amounts) : m.off_progress_many({ ...amounts, songs: number(now.active, prefs.locale) });
   });
 
   // The sizes to choose from, and whatever else the app may report.
@@ -106,6 +115,7 @@
       <span class="others" style:width="{share(downloads.others)}%"></span>
     </div>
     {#if stateText}<p class="state" role="status">{stateText}</p>{/if}
+    {#if transferText}<p class="transfer muted num">{transferText}</p>{/if}
   </section>
 
   {#if downloads.items.length}
@@ -315,6 +325,10 @@
   }
   .state {
     font-weight: 600;
+  }
+  /* Belongs to the line above. */
+  .transfer {
+    margin-top: -6px;
   }
   .list {
     list-style: none;

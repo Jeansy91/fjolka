@@ -1,5 +1,7 @@
 package io.github.jeansy91.fjolka
 
+import mockwebserver3.MockResponse
+import okio.Buffer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -259,6 +261,71 @@ class DownloadsTest {
         app.controller.skipTo(1)
         app.store.sweep(app.store.owner, app.controller.playingFile)
         assertFalse(playing.exists())
+    }
+
+    private fun progress() = messages("downloadProgress")
+
+    private fun second() {
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+    }
+
+    @Test
+    fun theProgressIsToldWhileASongComesInAndSomebodyLooks() {
+        app.album(3, song(1))
+        app.signedIn()
+        app.keep("album", 3)
+        app.controller.setVisible(true)
+        val audio = Harness.wav(seconds = 20)
+        // Slow enough to look at it on the way.
+        app.handler = {
+            if (!it.path.endsWith("/stream")) {
+                null
+            } else {
+                MockResponse.Builder().addHeader("Content-Type", "audio/wav").body(Buffer().write(audio))
+                    .throttleBody(16 * 1024, 200, TimeUnit.MILLISECONDS).build()
+            }
+        }
+        second()
+        assertTrue(progress().isEmpty())
+        val run = Thread { app.downloads.work({ false }) }.apply { start() }
+        app.await("progress") {
+            second()
+            progress().any { it.getInt("active") == 1 && it.getLong("bytes") > 0 && it.getLong("speed") > 0 }
+        }
+        // One chain only, however often it is asked for.
+        app.hello()
+        app.downloads.shown()
+        app.settle()
+        var before = progress().size
+        repeat(3) { second() }
+        assertEquals(before + 3, progress().size)
+
+        app.controller.setVisible(false)
+        second()
+        before = progress().size
+        repeat(3) { second() }
+        assertEquals(before, progress().size)
+        app.controller.setVisible(true)
+        app.downloads.shown()
+        second()
+        assertEquals(before + 1, progress().size)
+
+        app.downloads.detach(app.page)
+        before = progress().size
+        repeat(3) { second() }
+        assertEquals(before, progress().size)
+        app.hello()
+        second()
+        assertEquals(before + 1, progress().size)
+
+        app.await("the end") { !run.isAlive }
+        app.settle()
+        val last = progress().last()
+        assertEquals(listOf(0L, 0L, 0L), listOf("active", "bytes", "speed").map(last::getLong))
+        before = progress().size
+        repeat(3) { second() }
+        assertEquals(before, progress().size)
+        assertEquals(listOf(1L), app.onPhone())
     }
 
     @Test

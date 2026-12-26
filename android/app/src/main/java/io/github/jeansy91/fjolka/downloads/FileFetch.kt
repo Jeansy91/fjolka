@@ -26,7 +26,8 @@ class FileFetch(
     /**
      * `headers` may ask for the rest of `part` with a range. `accepted` is told
      * before the first byte is written; `total` is the length, -1 if unknown.
-     * `part` is left for another try unless it is of no use.
+     * `part` is left for another try unless it is of no use. `wrote` is told how
+     * many bytes were received and written.
      */
     fun load(
         url: String,
@@ -35,6 +36,7 @@ class FileFetch(
         halted: () -> Boolean,
         headers: Map<String, String> = mapOf("Accept-Encoding" to "identity"),
         discard: () -> Unit = { part.delete() },
+        wrote: (Int) -> Unit = {},
         accepted: (HttpURLConnection, total: Long) -> Unit = { _, _ -> },
     ) {
         need()
@@ -65,7 +67,7 @@ class FileFetch(
             val append = status == 206
             if (total > 0) need(total - if (append) have else 0)
             accepted(connection, total)
-            connection.inputStream.use { input -> FileOutputStream(part, append).use { copy(input, it, halted) } }
+            connection.inputStream.use { input -> FileOutputStream(part, append).use { copy(input, it, halted, wrote) } }
             val length = part.length()
             if (total >= 0 && length != total) {
                 if (length > total) discard()
@@ -93,7 +95,7 @@ class FileFetch(
         if (free() < wanted) throw NoSpace()
     }
 
-    private fun copy(input: InputStream, out: FileOutputStream, halted: () -> Boolean) {
+    private fun copy(input: InputStream, out: FileOutputStream, halted: () -> Boolean, wrote: (Int) -> Unit) {
         val buffer = ByteArray(64 * 1024)
         var since = 0L
         while (true) {
@@ -101,6 +103,7 @@ class FileFetch(
             val n = input.read(buffer)
             if (n < 0) break
             out.write(buffer, 0, n)
+            wrote(n)
             since += n
             if (since > CHECK_SPACE_EVERY) {
                 since = 0

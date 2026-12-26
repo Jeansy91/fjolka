@@ -88,7 +88,10 @@ type Service struct {
 	// one stays free for playback. With a single worker none can be kept.
 	background     chan struct{}
 	backgroundWait time.Duration // for both slots together
-	log            *slog.Logger
+	// stallTimeout is how long one write to a background client may block.
+	stallTimeout time.Duration
+	createTemp   func(dir, pattern string) (*os.File, error)
+	log          *slog.Logger
 
 	mu       sync.Mutex
 	evicting bool
@@ -113,6 +116,8 @@ func New(o Options) *Service {
 		slots:          make(chan struct{}, max(o.Workers, 1)),
 		background:     make(chan struct{}, max(o.Workers-1, 1)),
 		backgroundWait: 10 * time.Second,
+		stallTimeout:   time.Minute,
+		createTemp:     os.CreateTemp,
 	}
 	if path, err := exec.LookPath(o.FFmpeg); err == nil {
 		s.ffmpeg = path
@@ -230,7 +235,9 @@ func (s *Service) run(ctx context.Context, w http.ResponseWriter, q Request, cac
 	args = append(args, q.Format.args...)
 	args = append(args, "pipe:1")
 
-	cmd := exec.CommandContext(ctx, s.ffmpeg, args...) //nolint:gosec // fixed binary, arguments are not shell-interpreted
+	cmdCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, s.ffmpeg, args...) //nolint:gosec // fixed binary, arguments are not shell-interpreted
 	var stderr limitedBuffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -241,50 +248,80 @@ func (s *Service) run(ctx context.Context, w http.ResponseWriter, q Request, cac
 		return err
 	}
 
-	var tmp *os.File
+	tmp := &cacheWriter{log: s.log}
 	if cached != "" {
-		if tmp, err = os.CreateTemp(filepath.Join(s.cacheDir, "tmp"), "t-*"); err != nil {
+		if tmp.f, err = s.createTemp(filepath.Join(s.cacheDir, "tmp"), "t-*"); err != nil {
 			s.log.Warn("transcode cache write failed", "err", err)
-			tmp = nil
+			tmp.f = nil
 		}
 	}
-	defer func() {
-		if tmp != nil {
-			_ = tmp.Close()
-			_ = os.Remove(tmp.Name())
-		}
-	}()
+	defer tmp.drop()
 
 	w.Header().Set("Content-Type", q.Format.ContentType)
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Transcode", "live")
 
-	var dst io.Writer = &flushWriter{w: w, rc: http.NewResponseController(w)}
-	if tmp != nil {
-		dst = io.MultiWriter(dst, tmp)
+	client := &flushWriter{w: w, rc: http.NewResponseController(w)}
+	// Playback gets no write deadline: a paused player legitimately stops
+	// reading. A stalled download must not keep its slot.
+	if q.Background {
+		client.timeout = s.stallTimeout
+		// A kept-alive connection must not inherit the deadline.
+		defer func() { _ = client.rc.SetWriteDeadline(time.Time{}) }()
+	}
+	var dst io.Writer = client
+	if tmp.f != nil {
+		dst = io.MultiWriter(client, tmp)
 	}
 	n, copyErr := io.Copy(dst, stdout)
+	if copyErr != nil {
+		cancel() // nobody drains the pipe anymore, ffmpeg would block on it
+	}
 	waitErr := cmd.Wait()
-	if n == 0 && waitErr != nil && ctx.Err() == nil {
+	if n == 0 && copyErr == nil && waitErr != nil && ctx.Err() == nil {
 		s.log.Warn("transcode failed", "src", q.Source, "err", waitErr, "ffmpeg", stderr.String())
 		return ErrNoOutput
 	}
 	if copyErr != nil || waitErr != nil {
-		if ctx.Err() == nil && waitErr != nil {
+		if copyErr == nil && ctx.Err() == nil {
 			s.log.Warn("transcode failed", "src", q.Source, "err", waitErr, "ffmpeg", stderr.String())
 		}
 		return errors.Join(copyErr, waitErr)
 	}
-	if tmp != nil {
-		if err := tmp.Close(); err == nil {
-			if err := os.MkdirAll(filepath.Dir(cached), 0o750); err == nil && os.Rename(tmp.Name(), cached) == nil {
-				go s.evict()
-			}
+	if tmp.f != nil {
+		if err := tmp.f.Close(); err != nil {
+			s.log.Warn("transcode cache write failed", "err", err)
+		} else if err := os.MkdirAll(filepath.Dir(cached), 0o750); err == nil && os.Rename(tmp.f.Name(), cached) == nil {
+			go s.evict()
 		}
-		_ = os.Remove(tmp.Name()) // no-op after a successful rename
-		tmp = nil
+		tmp.drop() // removes nothing after a successful rename
 	}
 	return nil
+}
+
+// cacheWriter writes the copy for the cache. It never fails, so that a full
+// disk doesn't cut off the client: it drops the file instead.
+type cacheWriter struct {
+	f   *os.File // nil: nothing gets cached
+	log *slog.Logger
+}
+
+func (c *cacheWriter) Write(p []byte) (int, error) {
+	if c.f != nil {
+		if _, err := c.f.Write(p); err != nil {
+			c.log.Warn("transcode cache write failed", "err", err)
+			c.drop()
+		}
+	}
+	return len(p), nil
+}
+
+func (c *cacheWriter) drop() {
+	if c.f != nil {
+		_ = c.f.Close()
+		_ = os.Remove(c.f.Name())
+		c.f = nil
+	}
 }
 
 // evict deletes the least recently used files until the cache is below
@@ -348,14 +385,21 @@ func (s *Service) evict() {
 // flushWriter pushes each chunk to the client right away, so playback can
 // start before ffmpeg is done.
 type flushWriter struct {
-	w  io.Writer
-	rc *http.ResponseController
+	w       io.Writer
+	rc      *http.ResponseController
+	timeout time.Duration // per chunk, 0: none
 }
 
 func (f *flushWriter) Write(p []byte) (int, error) {
+	if f.timeout > 0 {
+		// Not every ResponseWriter supports deadlines.
+		_ = f.rc.SetWriteDeadline(time.Now().Add(f.timeout))
+	}
 	n, err := f.w.Write(p)
 	if err == nil {
-		_ = f.rc.Flush()
+		if ferr := f.rc.Flush(); !errors.Is(ferr, http.ErrNotSupported) {
+			err = ferr
+		}
 	}
 	return n, err
 }

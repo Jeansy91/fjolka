@@ -2,6 +2,7 @@ package io.github.jeansy91.fjolka.downloads
 
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.os.SystemClock
 import io.github.jeansy91.fjolka.data.Prefs
 import io.github.jeansy91.fjolka.data.Track
 import io.github.jeansy91.fjolka.net.ApiException
@@ -54,6 +55,8 @@ class Downloader(
     private val pause: (Long) -> Unit = Thread::sleep,
     /** What can give way when the phone gets full. */
     makeRoom: (Long) -> Unit = {},
+    /** Told what comes in, for the page. */
+    val meter: Meter = Meter(SystemClock::elapsedRealtime),
 ) {
     enum class Outcome { DONE, STOPPED, NO_SPACE, UNAUTHORIZED, NETWORK }
 
@@ -158,11 +161,22 @@ class Downloader(
             headers["Range"] = "bytes=$have-"
             headers["If-Range"] = validator
         }
-        files.load(url, part, track.durationMs, halted, headers, discard = { discard(part, note) }) { connection, _ ->
-            note.writeText(
-                JSONObject().put("url", url).put("signature", song.signature)
-                    .put("validator", validator(connection)).toString(),
-            )
+        var present = 0L
+        var transfer: Meter.Transfer? = null
+        try {
+            files.load(
+                url, part, track.durationMs, halted, headers,
+                discard = { discard(part, note) },
+                wrote = { count -> (transfer ?: meter.begin(present).also { transfer = it }).add(count) },
+            ) { connection, _ ->
+                if (connection.responseCode == 206) present = have
+                note.writeText(
+                    JSONObject().put("url", url).put("signature", song.signature)
+                        .put("validator", validator(connection)).toString(),
+                )
+            }
+        } finally {
+            transfer?.end()
         }
         note.delete()
         val extension = if (transcoded) "opus" else track.format.filter { it.isLetterOrDigit() }.take(5).ifEmpty { "audio" }
