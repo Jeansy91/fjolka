@@ -11,7 +11,6 @@
   import MixCard from "../components/discover/MixCard.svelte";
   import RowArrows from "../components/ui/RowArrows.svelte";
   import ThemesRow from "../components/discover/ThemesRow.svelte";
-  import UpNext from "../components/player/UpNext.svelte";
   import { requests } from "../lib/requests.svelte";
   import { session } from "../lib/session.svelte";
 
@@ -114,7 +113,7 @@
 
 <svelte:window bind:innerWidth={windowWidth} />
 
-<div class="page discover">
+<div class="page">
   <div class="main" bind:clientWidth={mainWidth} style:--cols={cols}>
     {#if failed}
       <section class="card notice">
@@ -213,17 +212,9 @@
       {/if}
     {/if}
   </div>
-
-  <UpNext />
 </div>
 
 <style>
-  .discover {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 320px;
-    gap: 24px;
-    align-items: start;
-  }
   .main {
     display: flex;
     flex-direction: column;
@@ -340,7 +331,7 @@
   }
   /* Beside the finds the range card stays small; any height to spare goes
      between its parts. */
-  @media (min-width: 1908px) {
+  @media (min-width: 1564px) {
     .intro {
       padding: 22px 26px;
       gap: 14px;
@@ -351,14 +342,9 @@
     }
   }
   /* Below this, three tiles of 300px don't fit beside the range card. */
-  @media (max-width: 1907px) {
+  @media (max-width: 1563px) {
     .top {
       grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  @media (max-width: 1000px) {
-    .discover {
-      grid-template-columns: 1fr;
     }
   }
   @media (max-width: 720px) {

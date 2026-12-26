@@ -29,7 +29,7 @@ are in [`assets/logo`](../assets/logo/README.md).
 | Area | Description |
 |------|-------------|
 | Header | Full-width bar, 72 px, hairline bottom border. Wordmark left, tabs (Discover, Library, Radio, Playlists, Requests) with a 3 px underline on the active one, then theme, brightness menu (System, Light, Dark), search and profile on the right. No pill navigation. |
-| Content | Rounded cards (18–24 px radius) on the page background. Discover: discovery range card, "Fresh find" colour block, "Tonight's crate" cover row, "Up next" panel on the right. |
+| Content | Rounded cards (18–24 px radius) on the page background. Discover: discovery range card, "Fresh find" colour block, "Tonight's crate" cover row. |
 | Player | Full-width bar, 76 px, hairline top border, surface colour. Cover and title left, play/pause, times and a 4 px progress bar in the middle, radio status right. |
 
 ## Typography

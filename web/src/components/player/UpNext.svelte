@@ -12,8 +12,8 @@
   import SuggestionChip from "../library/SuggestionChip.svelte";
   import { reasonText } from "../../lib/reasons";
 
-  // `onclose` turns the panel into the floating queue opened from the player.
-  let { onclose }: { onclose?: () => void } = $props();
+  // The floating queue opened from the player; `onclose` closes it.
+  let { onclose }: { onclose: () => void } = $props();
 
   // The whole queue is reachable, but rendered in chunks: everything up to the
   // current song plus CHUNK more; the next chunk is appended when the end
@@ -47,11 +47,10 @@
     }
   });
 
-  // When the floating queue opens, the current song is centred in it. Only
-  // there: in the side panel this must not move anything.
+  // When the queue opens, the current song is centred in it.
   let centered = false;
   $effect(() => {
-    if (!onclose || centered || !bodyEl || !items.length) return;
+    if (centered || !bodyEl || !items.length) return;
     const row = bodyEl.querySelector<HTMLElement>("li.current");
     if (!row) return;
     centered = true;
@@ -64,7 +63,7 @@
   let sheetDy = $state(0);
   let sheetDragging = $state(false);
   function sheetDown(e: PointerEvent) {
-    if (!onclose || e.button !== 0 || (e.target as HTMLElement).closest("button, a")) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button, a")) return;
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
     const startY = e.clientY;
@@ -77,7 +76,7 @@
       const dy = ev.clientY - startY;
       sheetDragging = false;
       sheetDy = 0;
-      if (ev.type === "pointerup" && dy > 60) onclose?.();
+      if (ev.type === "pointerup" && dy > 60) onclose();
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
@@ -149,20 +148,17 @@
   }
 </script>
 
-{#if onclose}
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="backdrop" style:--strip={strip ? "24px" : "0px"} onclick={onclose}></div>
-{/if}
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="backdrop" style:--strip={strip ? "24px" : "0px"} onclick={onclose}></div>
 <aside
   class="card upnext"
-  class:floating={!!onclose}
   class:dragging-sheet={sheetDragging}
   aria-label={m.queue()}
   style:transform={sheetDy ? `translateY(${sheetDy}px)` : undefined}
   style:--strip={strip ? "24px" : "0px"}
 >
   <div class="top" onpointerdown={sheetDown} role="presentation">
-    {#if onclose}<span class="grab" aria-hidden="true"></span>{/if}
+    <span class="grab" aria-hidden="true"></span>
     <div class="head">
       <h2>{m.queue()}</h2>
       <div class="head-actions">
@@ -184,9 +180,7 @@
         >
           <Icon name="shuffle" />
         </button>
-        {#if onclose}
-          <button type="button" class="icon-btn on-tint" aria-label={m.close()} onclick={onclose}><Icon name="close" /></button>
-        {/if}
+        <button type="button" class="icon-btn on-tint" aria-label={m.close()} onclick={onclose}><Icon name="close" /></button>
       </div>
     </div>
   </div>
@@ -261,9 +255,13 @@
     gap: 10px;
     min-width: 0;
     align-self: start;
-    position: sticky;
-    top: calc(var(--fj-header-h) + 28px);
-    max-height: calc(100dvh - var(--fj-header-h) - var(--fj-player-h) - 56px);
+    position: fixed;
+    right: 16px;
+    bottom: calc(var(--fj-player-h) + 12px);
+    width: min(420px, calc(100vw - 32px));
+    max-height: min(640px, calc(100dvh - var(--fj-player-h) - var(--fj-header-h) - 24px));
+    z-index: 40;
+    box-shadow: 0 24px 60px -20px rgb(0 0 0 / 0.4);
     overflow: hidden;
   }
   .top {
@@ -347,16 +345,6 @@
       transform: scaleY(1);
     }
   }
-  .floating {
-    position: fixed;
-    top: auto;
-    right: 16px;
-    bottom: calc(var(--fj-player-h) + 12px);
-    width: min(420px, calc(100vw - 32px));
-    max-height: min(640px, calc(100dvh - var(--fj-player-h) - var(--fj-header-h) - 24px));
-    z-index: 40;
-    box-shadow: 0 24px 60px -20px rgb(0 0 0 / 0.4);
-  }
   @media (max-width: 900px) {
     .backdrop {
       display: block;
@@ -365,7 +353,7 @@
       z-index: 39;
       background: rgb(0 0 0 / 0.4);
     }
-    .floating {
+    .upnext {
       left: 0;
       right: 0;
       bottom: calc(var(--fj-player-h) + var(--strip, 0px));
@@ -377,10 +365,10 @@
       padding: 8px 10px 12px 16px;
       animation: sheet-up 0.22s ease-out;
     }
-    .floating.dragging-sheet {
+    .upnext.dragging-sheet {
       transition: none;
     }
-    .floating .top {
+    .upnext .top {
       touch-action: none;
       cursor: grab;
     }
@@ -400,7 +388,7 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .floating {
+    .upnext {
       animation: none;
     }
     .bars i {
