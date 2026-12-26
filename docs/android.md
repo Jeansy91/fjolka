@@ -88,6 +88,7 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 | `app` | `version`, `autoUpdate`, `allowed`, `status`, `newVersion?` | About the app itself: after `hello` and on every change. `allowed`: Android lets Fjolka install apps. `status`: `off` (a debug build, or the server has no app), `current`, `checking`, `downloading`, `ready` (`newVersion` is there to be installed; `install` downloads it first if need be), `failed`. |
 | `downloads` | `items`, `quality`, `wifiOnly`, `forced`, `offline`, `status`, `reason`, `bytes`, `free`, `others` | After `hello` and on changes, at most once a second. Without it (an older app) the page offers no downloads. `items`: `{kind, id, title, subtitle, albums, songs, done, failed, bytes, gone}`; `albums` is `[{id, hasCover, coverRev}]` for the cover, `songs` the number wanted, `gone`: no longer on the server. `forced`: "Offline mode" is on. `offline`: the app answers instead of the server, for whatever reason. `status`: `idle`, `running`, `waiting`. `reason` while waiting: `wifi`, `network`, `space`, `unauthorized`, else null. `bytes`, `free`, `others` (downloads of other people or servers) in bytes. |
 | `downloadedSongs` | `all` or `added`, `removed` | Track IDs that are on the phone. `all` after `hello`, changes later. |
+| `downloadProgress` | `active`, `bytes`, `speed` | Once a second while a download run is under way and the app is visible, and once with zeros when the run ends. `active`: songs whose transfer delivers, `bytes`: how much of those is on the phone, `speed`: bytes per second, over the last ten seconds. An older app never sends it. |
 | `cache` | `limit`, `bytes`, `songs`, `mobile`, `playlists` | The song cache: its settings and how much is in it. After `hello` and on every change, at most once a second. |
 | `error` | `code`, `title?` | `skipped`: the song `title` can't be played, the next one follows. `unplayable`: it can't be played and playback stopped. `offline`: the server can't be reached, playback is paused; play tries again. `unauthorized`: the sign-in is gone. |
 
@@ -137,7 +138,7 @@ A download is a collection: an album, a playlist, the liked songs, a mix or a th
 - The download quality is a setting of its own (default `max`, Opus at 320 kbit/s; without ffmpeg on the server, or with `original`, the original file). It counts for new downloads. A downloaded song always plays from the phone, also online.
 - They run as Android jobs, so they go on without the app on the screen: by default only on networks without a data limit. An interrupted original goes on where it stopped, a transcode starts over. A file counts only when it is complete.
 - Collections are compared with the server when the app opens, after the page changed one, and once a day. New songs are loaded, songs that left are deleted. A collection that is gone on the server (404) stays on the phone until it is removed there, and is marked.
-- Six songs load at a time; the server keeps one ffmpeg slot free for playback.
+- Six songs load at a time; the server keeps one ffmpeg slot free for playback. While they do, the page also shows how much of them has arrived and how fast, as whole songs can take minutes on a slow line.
 - Below 500 MB of free space downloads pause.
 
 ### The cache

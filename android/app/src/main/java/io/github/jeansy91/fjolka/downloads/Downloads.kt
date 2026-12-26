@@ -74,6 +74,19 @@ class Downloads(
     private var sent: Set<Long>? = null
     private var reportedAt = -REPORT_EVERY_MS
     private var reportPlanned = false
+    private var ticking = false
+
+    // `downloadProgress` once a second, while somebody can see it.
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!working.get() || sink == null || !visible()) {
+                ticking = false
+                return
+            }
+            sendProgress(downloader.meter.snapshot())
+            main.postDelayed(this, PROGRESS_EVERY_MS)
+        }
+    }
 
     private val filesChanged: () -> Unit = {
         main.post {
@@ -115,7 +128,9 @@ class Downloads(
     }
 
     fun detach(page: PageSink) {
-        if (sink === page) sink = null
+        if (sink !== page) return
+        sink = null
+        stopTicking()
     }
 
     private fun hello(page: PageSink) {
@@ -125,6 +140,7 @@ class Downloads(
         select()
         sendSongs()
         report()
+        startTicking()
         net.execute {
             if (session() != Sync.Result.OK) return@execute
             if (!web.isShutdown) web.execute { shell.update() }
@@ -144,6 +160,7 @@ class Downloads(
     /** The app came to the screen. */
     fun shown() {
         reach.check()
+        startTicking()
         net.execute { opened() }
     }
 
@@ -311,6 +328,7 @@ class Downloads(
         // Another run is still winding down: later.
         if (!working.compareAndSet(false, true)) return true
         try {
+            main.post { startTicking() }
             select()
             if (store.owner == 0L || prefs.offlineMode) return false
             if (store.collections(store.owner).any { !it.synced }) syncAll(onlyNew = true)
@@ -334,6 +352,8 @@ class Downloads(
             }
         } finally {
             working.set(false)
+            // Before the report, so that the page hears of the end in this order.
+            main.post { endProgress() }
             report()
         }
     }
@@ -355,6 +375,31 @@ class Downloads(
             message.put("added", JSONArray(added)).put("removed", JSONArray(removed))
         }
         page.send(message.toString())
+    }
+
+    private fun startTicking() {
+        if (ticking || !working.get() || sink == null) return
+        ticking = true
+        main.postDelayed(tick, PROGRESS_EVERY_MS)
+    }
+
+    private fun stopTicking() {
+        main.removeCallbacks(tick)
+        ticking = false
+    }
+
+    private fun endProgress() {
+        // The next run has begun already.
+        if (working.get()) return
+        stopTicking()
+        sendProgress(Meter.Snapshot(0, 0, 0))
+    }
+
+    private fun sendProgress(now: Meter.Snapshot) {
+        sink?.send(
+            JSONObject().put("type", "downloadProgress").put("active", now.active)
+                .put("bytes", now.bytes).put("speed", now.speed).toString(),
+        )
     }
 
     /** `downloads` to the page, at most once a second. Any thread. */
@@ -429,6 +474,7 @@ class Downloads(
         store.onFiles.remove(filesChanged)
         reach.unlisten(reachChanged)
         sink = null
+        stopTicking()
         val pools = listOf(actions, net, web)
         pools.forEach { it.shutdownNow() }
         pools.forEach { it.awaitTermination(5, TimeUnit.SECONDS) }
@@ -441,6 +487,7 @@ class Downloads(
 
     private companion object {
         const val REPORT_EVERY_MS = 1000L
+        const val PROGRESS_EVERY_MS = 1000L
         const val SYNC_EVERY_MS = 15 * 60_000L
     }
 }

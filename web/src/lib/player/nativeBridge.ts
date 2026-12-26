@@ -154,6 +154,17 @@ export interface NativeDownloadedSongs {
   removed: number[];
 }
 
+/** What a download run is receiving right now; once a second while the app is visible. */
+export interface NativeDownloadProgress {
+  type: "downloadProgress";
+  /** Songs in transfer. */
+  active: number;
+  /** How much of them is there. */
+  bytes: number;
+  /** In bytes per second. */
+  speed: number;
+}
+
 /** The song cache: how much room it may take and what is in it. */
 export interface NativeCache {
   type: "cache";
@@ -165,7 +176,7 @@ export interface NativeCache {
   playlists: boolean;
 }
 
-export type FromApp = NativeState | NativeError | NativeAppInfo | NativeDownloads | NativeDownloadedSongs | NativeCache;
+export type FromApp = NativeState | NativeError | NativeAppInfo | NativeDownloads | NativeDownloadedSongs | NativeDownloadProgress | NativeCache;
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -260,6 +271,11 @@ export function parseMessage(data: unknown): FromApp | null {
     if (v.all !== undefined) return Array.isArray(v.all) ? { type: "downloadedSongs", all: ids(v.all), added: [], removed: [] } : null;
     if (!Array.isArray(v.added) && !Array.isArray(v.removed)) return null;
     return { type: "downloadedSongs", added: ids(v.added), removed: ids(v.removed) };
+  }
+  if (v.type === "downloadProgress") {
+    const { active, bytes, speed } = v;
+    if (![active, bytes, speed].every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0)) return null;
+    return { type: "downloadProgress", active: active as number, bytes: bytes as number, speed: speed as number };
   }
   if (v.type === "cache") {
     // Without a size it isn't clear whether the cache is on.

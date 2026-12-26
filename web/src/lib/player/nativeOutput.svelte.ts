@@ -122,7 +122,7 @@ export class NativeOutput implements DeviceOutput {
   private receive(message: FromApp) {
     if (!this.greeted) return;
     if (message.type === "error") return this.host.failed(message);
-    if (message.type === "downloads" || message.type === "downloadedSongs") return downloads.receive(message);
+    if (message.type === "downloads" || message.type === "downloadedSongs" || message.type === "downloadProgress") return downloads.receive(message);
     if (message.type === "cache") return songCache.receive(message);
     if (message.type === "app") {
       this.appInfo = message;

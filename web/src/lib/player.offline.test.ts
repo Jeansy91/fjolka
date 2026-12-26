@@ -35,6 +35,40 @@ test("downloads messages are read; rubbish is ignored", () => {
   assert.equal(message({ type: "downloadedSongs", all: "1" }), null);
 });
 
+test("download progress is read only with three numbers", () => {
+  const progress = { type: "downloadProgress", active: 6, bytes: 38_000_000, speed: 575_000 };
+  assert.deepEqual(message(progress), progress);
+  for (const bad of [{ active: -1 }, { bytes: "1" }, { speed: null }, { speed: undefined }]) assert.equal(message({ ...progress, ...bad }), null);
+});
+
+test("download progress is kept while a run is under way", async (t) => {
+  const app = new FakeNativeApp();
+  const { page } = await inApp(t, app);
+  const { downloads } = page;
+  assert.equal(downloads.progress, null);
+  const progress = async () => {
+    app.send({ type: "downloadProgress", active: 2, bytes: 500, speed: 100 });
+    await page.settle();
+    assert.deepEqual(downloads.progress, { active: 2, bytes: 500, speed: 100 });
+  };
+
+  app.sendDownloads({ status: "running" });
+  await progress();
+  app.sendDownloads({ status: "running" });
+  await page.settle();
+  assert.notEqual(downloads.progress, null);
+  for (const status of ["waiting", "idle"] as const) {
+    await progress();
+    app.sendDownloads({ status });
+    await page.settle();
+    assert.equal(downloads.progress, null);
+  }
+
+  await progress();
+  page.player.reset();
+  assert.equal(downloads.progress, null);
+});
+
 test("without a downloads message nothing is offered", async (t) => {
   const app = new FakeNativeApp();
   app.downloads = null;

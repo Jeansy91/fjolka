@@ -3,7 +3,7 @@
 // arrives here, `available` stays false and no request is treated differently.
 import { ApiError, setRequestObserver } from "./api/http";
 import type { PlayReport } from "./api";
-import type { DownloadItem, DownloadKind, NativeDownloadedSongs, NativeDownloads, Notice } from "./player/nativeBridge";
+import type { DownloadItem, DownloadKind, NativeDownloadedSongs, NativeDownloadProgress, NativeDownloads, Notice } from "./player/nativeBridge";
 import type { Quality } from "./stream.svelte";
 import { toast } from "./toast.svelte";
 import { m } from "./paraglide/messages.js";
@@ -39,6 +39,8 @@ class Downloads {
   bytes = $state(0);
   free = $state(0);
   others = $state(0);
+  /** What is coming in right now; null if the app doesn't say. */
+  progress = $state.raw<Omit<NativeDownloadProgress, "type"> | null>(null);
   private songs = $state.raw<ReadonlySet<number>>(new Set());
 
   private send: ((notice: Notice) => void) | null = null;
@@ -71,9 +73,14 @@ class Downloads {
     this.available = false;
     this.items = [];
     this.songs = new Set();
+    this.progress = null;
   }
 
-  receive(message: NativeDownloads | NativeDownloadedSongs) {
+  receive(message: NativeDownloads | NativeDownloadedSongs | NativeDownloadProgress) {
+    if (message.type === "downloadProgress") {
+      this.progress = { active: message.active, bytes: message.bytes, speed: message.speed };
+      return;
+    }
     if (message.type === "downloadedSongs") {
       const songs = new Set(message.all ?? this.songs);
       for (const id of message.added) songs.add(id);
@@ -88,6 +95,7 @@ class Downloads {
     this.forced = message.forced;
     this.offline = message.offline;
     this.status = message.status;
+    if (message.status !== "running") this.progress = null;
     this.reason = message.reason;
     this.bytes = message.bytes;
     this.free = message.free;

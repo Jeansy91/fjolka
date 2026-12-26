@@ -39,3 +39,11 @@ export function fileSize(bytes: number, locale: string): string {
   const digits = i === 0 || v >= 100 ? 0 : v >= 10 ? 1 : 2;
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(v)} ${units[i]}`;
 }
+
+/** A transfer speed such as "4.6 Mbit/s", from bytes per second. */
+export function transferSpeed(bytesPerSecond: number, locale: string): string {
+  const kbit = (Math.max(0, bytesPerSecond) * 8) / 1000;
+  return kbit < 1000
+    ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(kbit)} kbit/s`
+    : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(kbit / 1000)} Mbit/s`;
+}

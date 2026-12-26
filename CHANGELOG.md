@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **The Android app shows that downloads move.** While songs are loading, the Downloads page says how many are in progress, how much of them is loaded and how fast. Before it only counted finished songs, which looked stuck on a slow connection.
+
+### Fixed
+
+- **A full disk no longer cuts off songs.** When a converted song couldn't be written to the cache, its stream stopped in the middle and hung. It now goes on without the cache.
+- **Downloads on a dead connection no longer hold a conversion slot.** If the phone stops taking data for a minute, the server ends the transfer. Playback is not affected, a paused player may wait as long as it likes.
+
 ## [0.5.0] - 2026-12-26
 
 This release tidies up. Incomplete downloads, singles picked up by accident and singles whose songs are on an album go away by themselves, albums can be deleted and restored, and the library cleanup is faster, handles real duplicates and can be continued after a stop. The download folder recognises more music and keeps audiobooks out. Android Auto has new pages, the Android app downloads faster, and covers stay cached. Fjolka also has a new icon, a handbook in English and German, and a website.
