@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MediaQuery } from "svelte/reactivity";
   import { m } from "../lib/paraglide/messages.js";
   import { api, type Album, type Mix } from "../lib/api";
   import { player } from "../lib/player.svelte";
@@ -6,12 +7,12 @@
   import DiscoveryRange from "../components/discover/DiscoveryRange.svelte";
   import EmptyLibrary from "../components/library/EmptyLibrary.svelte";
   import PicksCard from "../components/discover/PicksCard.svelte";
+  import RadioColumn from "../components/discover/RadioColumn.svelte";
   import ReleaseRadar from "../components/discover/ReleaseRadar.svelte";
   import WeeklyDiscovery from "../components/discover/WeeklyDiscovery.svelte";
   import MixCard from "../components/discover/MixCard.svelte";
   import RowArrows from "../components/ui/RowArrows.svelte";
   import ThemesRow from "../components/discover/ThemesRow.svelte";
-  import UpNext from "../components/player/UpNext.svelte";
   import { requests } from "../lib/requests.svelte";
   import { session } from "../lib/session.svelte";
 
@@ -29,6 +30,9 @@
   const cols = $derived(narrow ? 2 : mainWidth ? Math.max(4, fitColumns(mainWidth)) : 6);
   const shown = $derived(narrow ? 6 : cols);
   const mixScroll = new RowScroll();
+
+  // The range card moves beside the finds when three tiles of 300px still fit.
+  const BESIDE = 500 + 24 + 948;
 
   let picks = $state<Album[]>([]);
   let mixes = $state<Mix[] | null>(null);
@@ -63,6 +67,12 @@
   });
 
   const crate = $derived(picks.slice(0, shown));
+
+  // The radio column: on wide screens only, and not beside an error or the
+  // empty library. Without stations it leaves its place to the page.
+  const wide = new MediaQuery("(min-width: 1001px)");
+  const radio = $derived(wide.current && !failed && !(loaded && picks.length === 0));
+  let noStations = $state(false);
 
   // The mixes. They are made for the stored range, so a change of the range
   // (once it has reached the server) loads them again.
@@ -114,7 +124,7 @@
 
 <svelte:window bind:innerWidth={windowWidth} />
 
-<div class="page discover">
+<div class="page" class:with-column={radio && !noStations}>
   <div class="main" bind:clientWidth={mainWidth} style:--cols={cols}>
     {#if failed}
       <section class="card notice">
@@ -124,7 +134,7 @@
     {:else if loaded && picks.length === 0}
       <EmptyLibrary onfinished={() => reload++} />
     {:else}
-      <div class="top">
+      <div class="top" class:beside={mainWidth >= BESIDE}>
         <section class="card intro">
           <div>
             <div class="muted greeting">{greeting}</div>
@@ -214,11 +224,13 @@
     {/if}
   </div>
 
-  <UpNext />
+  {#if radio}
+    <RadioColumn bind:empty={noStations} />
+  {/if}
 </div>
 
 <style>
-  .discover {
+  .with-column {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 320px;
     gap: 24px;
@@ -232,7 +244,7 @@
   }
   .top {
     display: grid;
-    grid-template-columns: 500px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     gap: 24px;
   }
   .intro {
@@ -340,26 +352,16 @@
   }
   /* Beside the finds the range card stays small; any height to spare goes
      between its parts. */
-  @media (min-width: 1908px) {
-    .intro {
-      padding: 22px 26px;
-      gap: 14px;
-      justify-content: space-between;
-    }
-    .intro .page-title {
-      font-size: 28px;
-    }
+  .top.beside {
+    grid-template-columns: 500px minmax(0, 1fr);
   }
-  /* Below this, three tiles of 300px don't fit beside the range card. */
-  @media (max-width: 1907px) {
-    .top {
-      grid-template-columns: minmax(0, 1fr);
-    }
+  .beside .intro {
+    padding: 22px 26px;
+    gap: 14px;
+    justify-content: space-between;
   }
-  @media (max-width: 1000px) {
-    .discover {
-      grid-template-columns: 1fr;
-    }
+  .beside .intro .page-title {
+    font-size: 28px;
   }
   @media (max-width: 720px) {
     .intro {

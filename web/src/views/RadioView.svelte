@@ -3,9 +3,8 @@
   // from an artist you play, like or might love.
   import { m } from "../lib/paraglide/messages.js";
   import { api, type RadioStation, type RadioStations } from "../lib/api";
-  import { player } from "../lib/player.svelte";
+  import { stationActive, stationReason, StationStarter } from "../lib/stations.svelte";
   import { discoveryRange } from "../lib/discoveryRange.svelte";
-  import { toast } from "../lib/toast.svelte";
   import ArtistAvatar from "../components/library/ArtistAvatar.svelte";
   import DiscoveryRange from "../components/discover/DiscoveryRange.svelte";
   import Icon from "../components/ui/Icon.svelte";
@@ -14,7 +13,7 @@
   let stations = $state<RadioStations | null>(null);
   let failed = $state(false);
   let reload = $state(0);
-  let starting = $state<number | null>(null);
+  const starter = new StationStarter();
 
   // Further liked artists, loaded while scrolling.
   const PAGE = 24;
@@ -67,27 +66,6 @@
         ].filter((s) => s.items.length > 0)
       : [],
   );
-
-  function why(s: RadioStation): string {
-    const r = s.reason;
-    if (r.code === "top_artist") return m.radio_top_reason({ count: String(r.playCount ?? 0) });
-    if (r.code === "liked_song") return m.radio_liked_reason({ title: r.trackTitle ?? "" });
-    return m.radio_fresh_reason({ artist: r.artistName ?? "" });
-  }
-
-  async function start(s: RadioStation) {
-    if (starting !== null) return;
-    starting = s.artist.id;
-    try {
-      if (!(await player.startRadio("artist", s.artist.id))) toast.show(m.radio_nothing());
-    } catch {
-      toast.show(m.radio_failed());
-    } finally {
-      starting = null;
-    }
-  }
-
-  const active = (s: RadioStation) => player.radio?.kind === "artist" && player.radio.id === s.artist.id;
 </script>
 
 <div class="page">
@@ -126,21 +104,21 @@
         <h2 class="section-title" id={`radio-${section.key}`}>{section.title}</h2>
         <ul class="grid">
           {#each section.items as s (s.artist.id)}
-            <li class="tile" class:active={active(s)}>
+            <li class="tile" class:active={stationActive(s)}>
               <button
                 type="button"
                 class="face"
                 aria-label={m.radio_start_artist({ name: s.artist.name })}
-                aria-busy={starting === s.artist.id}
-                disabled={starting !== null}
-                onclick={() => start(s)}
+                aria-busy={starter.starting === s.artist.id}
+                disabled={starter.starting !== null}
+                onclick={() => starter.start(s)}
               >
                 <ArtistAvatar artist={s.artist} size="100%" sizes="180px" />
                 <span class="play" aria-hidden="true"><Icon name="play" size={22} /></span>
-                {#if active(s)}<span class="live">{m.radio_playing()}</span>{/if}
+                {#if stationActive(s)}<span class="live">{m.radio_playing()}</span>{/if}
               </button>
               <a class="name" href={`/artists/${s.artist.id}`}>{s.artist.name}</a>
-              <span class="why muted">{why(s)}</span>
+              <span class="why muted">{stationReason(s)}</span>
             </li>
           {/each}
         </ul>
