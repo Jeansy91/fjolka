@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-26
+
+A small release for downloads in the Android app. It shows how fast songs come in, the downloads have moved to the settings, and a full cache disk or a dead connection no longer gets in the way.
+
+### Upgrade notes
+
+- No database migrations and no changes to the configuration.
+- **Update the server and the Android app** to see the progress of downloads. The app gets the new page from the server, but the numbers come from the app itself.
+
 ### Added
 
 - **The Android app shows that downloads move.** While songs are loading, the Downloads page says how many are in progress, how much of them is loaded and how fast. Before it only counted finished songs, which looked stuck on a slow connection.
@@ -348,7 +357,8 @@ First public release. Fjolka is a self-hosted music server for your own library 
 - A warning is logged at startup while no account exists, because the first visitor can create the admin account.
 - `compose.yaml` requires `POSTGRES_PASSWORD` and runs Fjolka with `no-new-privileges` and no capabilities. **If you used the repository's compose file before without setting a password, put `POSTGRES_PASSWORD=fjolka` in your `.env`**, since the database was created with that default.
 
-[Unreleased]: https://github.com/Jeansy91/fjolka/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Jeansy91/fjolka/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/Jeansy91/fjolka/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Jeansy91/fjolka/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Jeansy91/fjolka/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Jeansy91/fjolka/compare/v0.2.0...v0.3.0

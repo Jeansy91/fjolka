@@ -192,7 +192,7 @@ Open <http://localhost:8090>, enter the token and create the admin account. The 
 
 | Tag | Contents |
 |---|---|
-| `0.5.0` | that exact release |
+| `0.5.1` | that exact release |
 | `0.5` | patch releases of 0.5 |
 | `latest` | the newest release |
 | `edge` | the current development state |

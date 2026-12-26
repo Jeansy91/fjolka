@@ -102,7 +102,7 @@ Images are published at `ghcr.io/jeansy91/fjolka`.
 
 | Tag | What you get |
 |-----|--------------|
-| `0.5.0` | Exactly this release |
+| `0.5.1` | Exactly this release |
 | `0.5` | Patch releases of 0.5 |
 | `latest` | The newest release |
 | `edge` | The current development state |
