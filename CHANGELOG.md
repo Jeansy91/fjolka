@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **New pages in Android Auto.** Start begins with "Quick start" (continue, discovery mix, liked songs shuffled, song radio) and numbered tiles for the daily mixes. A new tab "Discover" with themes and artist radios replaces "Radios". Playlists and albums are grouped, playlists with four covers, and albums can be browsed by artist. A list begins with "Shuffle play", search shows artists and albums as tiles before the songs, and in the car the like button is followed by shuffle, radio and dislike. See [docs/android.md](docs/android.md#in-the-car).
 - **The switches of a taken-over playlist are on its page.** "Sync with the original daily" and "Load missing albums automatically" moved from the menu to the header, next to discoveries and sharing.
 - **Features that aren't set up are hidden.** Without Prowlarr and a download client, the web app no longer shows the Requests tab, the release radar, the weekly list, search hits from outside the library, missing albums on artist pages, wish buttons in imported playlists or the request settings. Nothing is deleted, and everything is back once downloads are set up. See [docs/acquisition.md](docs/acquisition.md).
 - **Offline downloads in the Android app are faster.** Six songs load at a time instead of two, and playback goes first on the server. The app asks for them from `GET /api/tracks/{id}/stream` with `X-Fjolka-Priority: background` and waits as long as a 503 with `Retry-After` says when the server is busy.

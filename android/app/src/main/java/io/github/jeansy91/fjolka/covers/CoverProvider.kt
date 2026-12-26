@@ -13,9 +13,17 @@ import java.io.File
 import java.io.FileNotFoundException
 
 /**
- * Album covers as content:// URIs: Android Auto and the notification can't send
- * the session cookie, so the app fetches them. Read only, and only
- * `/{albumId}/{rev}` with numbers. Opened on binder threads, off the main thread.
+ * Pictures as content:// URIs: Android Auto and the notification can't send
+ * the session cookie, so the app fetches or draws them. Read only, and only
+ * numbers and fixed words:
+ *
+ * - `/{albumId}/{rev}`: an album cover
+ * - `/artist/{id}/{rev}`: an artist's photo
+ * - `/collage/{albumId}/{rev}` four times: four covers in one
+ * - `/mix/{palette}/{position}/{de|en}`: the tile of a daily mix
+ * - `/theme/{palette}`: the tile of a theme
+ *
+ * Opened on binder threads, off the main thread.
  */
 class CoverProvider : ContentProvider() {
     private var cache: CoverCache? = null
@@ -32,15 +40,40 @@ class CoverProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") throw FileNotFoundException("read only")
-        val segments = uri.pathSegments
-        if (segments.size != 2 || !segments.all { NUMBER.matches(it) } || uri.query != null) {
-            throw FileNotFoundException("no such cover")
-        }
-        val file = cache().get(segments[0].toLong(), segments[1].toLong())
+        val file = (if (uri.query == null) picture(uri.pathSegments) else null)
+            ?: throw FileNotFoundException("no such picture")
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
-    override fun getType(uri: Uri): String = "image/webp"
+    // Null: not an address of ours.
+    private fun picture(segments: List<String>): File? {
+        fun numbers(from: List<String>) = from.takeIf { all -> all.all(NUMBER::matches) }?.map(String::toLong)
+        val rest = segments.drop(1)
+        return when (segments.firstOrNull()) {
+            ARTIST -> numbers(rest)?.takeIf { it.size == 2 }?.let { cache().artist(it[0], it[1]) }
+            COLLAGE -> numbers(rest)?.takeIf { it.size == 8 }
+                ?.let { all -> cache().collage(all.chunked(2).map { it[0] to it[1] }) }
+            MIX -> {
+                if (rest.size != 3 || !PALETTE.matches(rest[0]) || !POSITION.matches(rest[1]) || rest[2] !in LANGUAGES) return null
+                val (palette, position, language) = rest
+                cache().drawn("mix-$palette-$position-$language") {
+                    Tiles.mix(context!!, palette.toInt(), position.toInt(), language, it)
+                }
+            }
+            THEME -> {
+                val palette = rest.singleOrNull()?.takeIf(PALETTE::matches) ?: return null
+                cache().drawn("theme-$palette") { Tiles.theme(context!!, palette.toInt(), it) }
+            }
+            else -> numbers(segments)?.takeIf { it.size == 2 }?.let { cache().get(it[0], it[1]) }
+        }
+    }
+
+    override fun getType(uri: Uri): String = when (uri.pathSegments.firstOrNull()) {
+        MIX, THEME -> "image/png"
+        COLLAGE -> "image/jpeg"
+        else -> "image/webp"
+    }
+
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor? = null
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
@@ -49,7 +82,26 @@ class CoverProvider : ContentProvider() {
     companion object {
         private val NUMBER = Regex("[0-9]{1,18}")
 
-        fun uri(albumId: Long, rev: Long): Uri =
-            "content://${BuildConfig.APPLICATION_ID}.covers/$albumId/$rev".toUri()
+        private const val ARTIST = "artist"
+        private const val COLLAGE = "collage"
+        private const val MIX = "mix"
+        private const val THEME = "theme"
+        private val PALETTE = Regex("[0-5]")
+        private val POSITION = Regex("[1-9][0-9]?")
+        private val LANGUAGES = setOf("de", "en")
+
+        private fun of(path: String): Uri = "content://${BuildConfig.APPLICATION_ID}.covers/$path".toUri()
+
+        fun uri(albumId: Long, rev: Long): Uri = of("$albumId/$rev")
+
+        fun artist(id: Long, rev: Long): Uri = of("$ARTIST/$id/$rev")
+
+        /** Four albums with their cover revisions. */
+        fun collage(albums: List<Pair<Long, Long>>): Uri =
+            of("$COLLAGE/" + albums.joinToString("/") { (id, rev) -> "$id/$rev" })
+
+        fun mix(palette: Int, position: Int, language: String): Uri = of("$MIX/$palette/$position/$language")
+
+        fun theme(palette: Int): Uri = of("$THEME/$palette")
     }
 }

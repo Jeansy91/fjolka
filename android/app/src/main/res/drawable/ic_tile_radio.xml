@@ -5,13 +5,13 @@
     android:viewportWidth="48"
     android:viewportHeight="48">
     <path
-        android:fillColor="@color/block"
+        android:fillColor="#8A92FF"
         android:pathData="M0,0h48v48H0z" />
     <group
         android:translateX="12"
         android:translateY="12">
-    <path
-            android:fillColor="@color/on_block"
-            android:pathData="M7,4v16l13,-8z" />
+        <path
+            android:fillColor="#0F1233"
+            android:pathData="M12,9a3,3 0 1 1 0,6a3,3 0 1 1 0,-6z M6.3,6.3 7.7,7.7a6,6 0 0 0 0,8.6l-1.4,1.4a8,8 0 0 1 0,-11.4z M17.7,6.3a8,8 0 0 1 0,11.4l-1.4,-1.4a6,6 0 0 0 0,-8.6z" />
     </group>
 </vector>

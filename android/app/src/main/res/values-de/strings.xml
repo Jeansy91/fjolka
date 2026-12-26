@@ -12,9 +12,7 @@
     <string name="change_server">Server wechseln</string>
     <string name="tab_home">Start</string>
     <string name="tab_playlists">Playlists</string>
-    <string name="tab_radios">Radios</string>
     <string name="tab_albums">Alben</string>
-    <string name="play">Abspielen</string>
     <string name="recently_played">Zuletzt gehört</string>
     <string name="your_mixes">Deine Mixe</string>
     <string name="radio">Radio</string>
@@ -23,11 +21,29 @@
     <string name="liked_songs">Lieblingssongs</string>
     <string name="daily_mix">Tagesmix %1$d</string>
     <string name="discovery_mix">Entdeckermix</string>
-    <string name="themes_for_you">Für dich</string>
-    <string name="themes_mine">Deine Themen</string>
     <string name="radios_top">Deine Top-Künstler</string>
     <string name="radios_liked">Aus deinen Likes</string>
     <string name="radios_fresh">Neu für dich</string>
+    <string name="tab_discover">Entdecken</string>
+    <string name="quick_start">Sofort los</string>
+    <string name="resume">Weiterhören</string>
+    <string name="song_radio">Song-Radio</string>
+    <string name="like_song">Wie %1$s</string>
+    <string name="themes">Themen</string>
+    <string name="similar_to">Ähnlich wie %1$s</string>
+    <string name="daily_mix_word">Tagesmix</string>
+    <string name="your_playlists">Deine Playlists</string>
+    <string name="shared_playlists">Geteilte Playlists</string>
+    <string name="new_in_library">Neu in der Bibliothek</string>
+    <string name="by_artist">Nach Künstler</string>
+    <string name="rediscover">Wieder entdecken</string>
+    <string name="shuffle_play">Zufällig abspielen</string>
+    <string name="in_order">Der Reihe nach</string>
+    <string name="search_artists_albums">Künstler und Alben</string>
+    <string name="artist">Künstler</string>
+    <string name="album">Album</string>
+    <string name="album_by">Album · %1$s</string>
+    <string name="search_songs">Songs</string>
     <string name="like">Gefällt mir</string>
     <string name="unlike">Gefällt mir nicht mehr</string>
     <string name="dislike">Gefällt mir nicht</string>
@@ -40,5 +56,13 @@
     <plurals name="downloading_count">
         <item quantity="one">%1$d von %2$d Song</item>
         <item quantity="other">%1$d von %2$d Songs</item>
+    </plurals>
+    <plurals name="song_count">
+        <item quantity="one">%1$d Song</item>
+        <item quantity="other">%1$d Songs</item>
+    </plurals>
+    <plurals name="album_count">
+        <item quantity="one">%1$d Album</item>
+        <item quantity="other">%1$d Alben</item>
     </plurals>
 </resources>

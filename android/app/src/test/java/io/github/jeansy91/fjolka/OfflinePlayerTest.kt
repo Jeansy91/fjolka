@@ -134,10 +134,16 @@ class OfflinePlayerTest {
         val tree = BrowseTree(app.context, Fjolka.carApi(app.context)) { 1 }
         val before = app.seen.size
         assertEquals(listOf("liked", "playlist/5"), tree.children("playlists").map { it.mediaId })
-        assertEquals(4, tree.children("playlist/5").size)
-        assertTrue(tree.children("radios").isEmpty())
-        tree.children("home")
-        tree.children("albums")
+        assertEquals(3, tree.children("playlist/5").size)
+        assertTrue(tree.children("discover").isEmpty())
+        // Nothing on the phone is liked.
+        assertTrue(tree.children("home").none { it.mediaId.startsWith("liked") })
+        assertTrue(tree.children("home").none { it.mediaId.startsWith("radio/") })
+        // The newest downloads and, without the stations, the artists on the phone.
+        val albums = tree.children("albums").map { it.mediaId }
+        assertTrue(albums.any { it.startsWith("album/") })
+        val artist = albums.first { it.startsWith("albums/artist/") }
+        assertTrue(tree.children(artist).isNotEmpty())
         // No mix is downloaded: the newest collection, shuffled.
         assertEquals(listOf(1L, 2L), tree.discoveryMix()!!.tracks.map { it.id }.sorted())
         // None of this asked the server.
@@ -145,6 +151,12 @@ class OfflinePlayerTest {
         app.keep("mix", 2)
         app.load()
         assertEquals("mix:2", tree.discoveryMix()!!.source.context)
+        // Discover holds the downloaded themes, Start the mix.
+        app.answers["/api/themes/4"] = """{"id":4,"kind":"genre","name":"Jazz","tracks":[{"track":${song(1)}}]}"""
+        app.keep("theme", 4)
+        app.load()
+        assertEquals(listOf("theme/4"), tree.children("discover").map { it.mediaId })
+        assertTrue(tree.children("home").any { it.mediaId == "mix/2" })
     }
 
     @Test
