@@ -88,7 +88,7 @@ services:
   # Optional cover retouch (removes the Parental Advisory logo). Not started by
   # default: enable with `docker compose --profile retouch up -d` and set
   # FJOLKA_RETOUCH_URL=http://retouch:8091 for the fjolka service (see docs/retouch.md).
-  # Published image: latest = newest release, edge = main, or a version such as 0.4
+  # Published image: latest = newest release, edge = main, or a version such as 0.5
   # (set FJOLKA_RETOUCH_TAG). To build from source instead:
   #   docker build -t ghcr.io/jeansy91/fjolka-retouch:latest retouch
   # Not published to the host and has no auth: keep it on the internal network.

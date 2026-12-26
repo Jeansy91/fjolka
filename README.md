@@ -135,7 +135,7 @@ You need Docker with Compose. Create a folder with these two files.
 ```yaml
 services:
   fjolka:
-    image: ghcr.io/jeansy91/fjolka:0.4
+    image: ghcr.io/jeansy91/fjolka:0.5
     restart: unless-stopped
     depends_on:
       postgres:
@@ -192,8 +192,8 @@ Open <http://localhost:8090>, enter the token and create the admin account. The 
 
 | Tag | Contents |
 |---|---|
-| `0.4.0` | that exact release |
-| `0.4` | patch releases of 0.4 |
+| `0.5.0` | that exact release |
+| `0.5` | patch releases of 0.5 |
 | `latest` | the newest release |
 | `edge` | the current development state |
 

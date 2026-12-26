@@ -55,7 +55,7 @@ Ohne den ursprünglichen `FJOLKA_SECRET_KEY` musst du die gespeicherten Zugangsd
 
 4. Prüfe das Log mit `docker compose logs fjolka`.
 
-Mit dem Tag `0.4` kommen so nur Fehlerkorrekturen. Baust du selbst aus dem Quellcode, führe `git pull` und dann `docker compose up -d --build` aus.
+Mit dem Tag `0.5` kommen so nur Fehlerkorrekturen. Baust du selbst aus dem Quellcode, führe `git pull` und dann `docker compose up -d --build` aus.
 
 ## Änderungen an der Datenbank gehen nur vorwärts
 
@@ -65,7 +65,7 @@ Eine neue Version passt die Datenbank beim Start an. Im Log steht `applied migra
 
 1. Lies die Upgrade-Hinweise aller Versionen zwischen deiner und der neuen.
 2. Mache eine Sicherung.
-3. Ändere den Tag in der `compose.yaml`, also von `0.4` auf die nächste Nebenversion.
+3. Ändere den Tag in der `compose.yaml`, also von `0.5` auf die nächste Nebenversion.
 4. Vergleiche deine `compose.yaml` mit dem aktuellen Beispiel. Neue Einstellungen wirken nur, wenn ihre Zeilen vorhanden sind.
 5. Führe `docker compose pull` und `docker compose up -d` aus.
 

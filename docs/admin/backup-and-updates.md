@@ -55,7 +55,7 @@ If you restore without the original `FJOLKA_SECRET_KEY`, stored download client,
 
 4. Check the log with `docker compose logs fjolka`.
 
-With the tag `0.4` this brings patch releases only. If you build from source, run `git pull` and then `docker compose up -d --build`.
+With the tag `0.5` this brings patch releases only. If you build from source, run `git pull` and then `docker compose up -d --build`.
 
 ## Database changes are one-way
 
@@ -65,7 +65,7 @@ A new version changes the database on start. The log shows `applied migration`. 
 
 1. Read the upgrade notes of every version between yours and the new one.
 2. Make a backup.
-3. Change the tag in `compose.yaml`, for example from `0.4` to the next minor version.
+3. Change the tag in `compose.yaml`, for example from `0.5` to the next minor version.
 4. Compare your `compose.yaml` with the current example. New settings only work if their lines are there.
 5. Run `docker compose pull` and `docker compose up -d`.
 
