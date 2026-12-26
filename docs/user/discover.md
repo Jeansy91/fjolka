@@ -20,11 +20,15 @@ You can also use the arrow keys, Home and End. The setting applies to your mixes
 
 ## The three tiles
 
-Next to the range are up to three suggestions. Each has a line **Why this?** and, if there are more, an arrow for the next one.
+Below the range are up to three suggestions. Each has a line **Why this?** and, if there are more, an arrow for the next one.
 
 - **Fresh find**: an album by an artist you have never played. You can **Play** it or start the **Artist radio**.
 - **Rediscovered**: an album you used to play or like, but have not heard here for a long time.
 - **Not in your library**: an album that is missing. **Request** it (admins see **Wish**) or open the **Discography**. See [Requesting music](requests.md).
+
+## Start a radio
+
+In a wide window, **Start a radio** on the right offers up to three groups: **Your artists**, **New for you** and **From your liked songs**. Press the play button next to an artist to start their radio. **See all** opens the **Radio** page, which is also where you find radios on a phone. More about [radios](playback.md#radios).
 
 ## Mixes
 

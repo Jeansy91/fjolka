@@ -25,7 +25,7 @@ export const copy = {
     rangeHint: 'Tap a ring, drag the edge or use the arrow keys.',
     listTitle: 'What could come up',
     listNote: 'Made-up songs. In the app they come from your library, with the reason for each one.',
-    shotAlt: 'The Discover page of Fjolka: discovery range, fresh find, daily mixes and the queue',
+    shotAlt: 'The Discover page of Fjolka: discovery range, fresh find, daily mixes and radios',
     shotNote: 'Screenshots show a made-up demo library.',
     discover: {
       title: 'It tells you why',
@@ -109,7 +109,7 @@ export const copy = {
     rangeHint: 'Tippe auf einen Ring, zieh den Rand oder nutze die Pfeiltasten.',
     listTitle: 'Was dann laufen könnte',
     listNote: 'Erfundene Songs. In der App kommen sie aus deiner Bibliothek, jeder mit seiner Begründung.',
-    shotAlt: 'Die Entdecken-Seite von Fjolka: Entdeckungsradius, frischer Fund, Tagesmixe und Warteschlange',
+    shotAlt: 'Die Entdecken-Seite von Fjolka: Entdeckungsradius, frischer Fund, Tagesmixe und Radios',
     shotNote: 'Die Screenshots zeigen eine erfundene Demo-Bibliothek.',
     discover: {
       title: 'Mit Begründung',
