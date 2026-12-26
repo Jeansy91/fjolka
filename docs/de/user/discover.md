@@ -20,11 +20,15 @@ Es geht auch mit den Pfeiltasten, Pos1 und Ende. Die Einstellung gilt für Mixe,
 
 ## Die drei Kacheln
 
-Neben dem Radius stehen bis zu drei Vorschläge. Jeder hat eine Zeile **Warum?** und, wenn es mehr gibt, einen Pfeil zum nächsten.
+Unter dem Radius stehen bis zu drei Vorschläge. Jeder hat eine Zeile **Warum?** und, wenn es mehr gibt, einen Pfeil zum nächsten.
 
 - **Frischer Fund**: ein Album von einem Künstler, den du noch nie gehört hast. Du kannst es **Abspielen** oder das **Künstlerradio** starten.
 - **Wiederentdeckt**: ein Album, das du früher oft gehört oder gemocht, hier aber lange nicht mehr gehört hast.
 - **Nicht in deiner Bibliothek**: ein Album, das fehlt. Du kannst es **Anfragen** (Admins sehen **Wünschen**) oder die **Diskografie** öffnen. Siehe [Musik anfragen](requests.md).
+
+## Radio starten
+
+In einem breiten Fenster bietet **Radio starten** rechts bis zu drei Gruppen an: **Deine Künstler**, **Neu für dich** und **Aus deinen Lieblingssongs**. Der Play-Knopf neben einem Künstler startet sein Radio. **Alle ansehen** öffnet die Seite **Radio**. Dort findest du die Radios auch auf dem Handy. Mehr über [Radios](playback.md#radios).
 
 ## Mixe
 

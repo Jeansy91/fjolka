@@ -34,7 +34,7 @@
 </p>
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/discover-dark.png"><img src="docs/screenshots/discover-light.png" width="900" alt="The Discover page: discovery range, fresh find, daily mixes and the queue"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/discover-dark.png"><img src="docs/screenshots/discover-light.png" width="900" alt="The Discover page: discovery range, fresh find, daily mixes and radios"></picture>
 </p>
 
 > [!NOTE]
