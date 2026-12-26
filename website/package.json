@@ -1,0 +1,25 @@
+{
+  "name": "fjolka-website",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build && node scripts/check-dist.mjs",
+    "check": "node scripts/check-dist.mjs",
+    "preview": "astro preview",
+    "astro": "astro"
+  },
+  "dependencies": {
+    "@astrojs/markdown-satteri": "^0.5.0",
+    "@astrojs/starlight": "^0.43.4",
+    "@fontsource/familjen-grotesk": "^5.3.1",
+    "astro": "^7.5.3",
+    "satteri": "^0.11.7"
+  },
+  "overrides": {
+    "css-select": "^7.0.0",
+    "css-what": "^8.1.0",
+    "domutils": "^4.1.2"
+  }
+}

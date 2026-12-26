@@ -50,7 +50,7 @@ With the `compose.yaml` of this repository the service is already defined:
 2. Optionally pin the image with `FJOLKA_RETOUCH_TAG` (default `latest`).
 3. Start it with `docker compose --profile retouch up -d`.
 4. Open Administration, Library in Fjolka. When the card "Parental Advisory logos" shows
-   "Retusche-Dienst: bereit", press "Bibliothek prüfen".
+   "Retouch service: ready", press "Check library".
 
 With the quick-start `compose.yaml` from the README, add this service and volume:
 

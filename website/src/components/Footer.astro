@@ -1,0 +1,54 @@
+---
+// Site footer for every page (docs and landing). Replaces Starlight's page footer; edit links,
+// pagination and "last updated" are not used on this site.
+import LogoMark from './LogoMark.astro'
+import { repoUrl as GH } from '../site.mjs'
+const t = Astro.locals.t
+const locale = Astro.locals.starlightRoute.locale
+const base = import.meta.env.BASE_URL.replace(/\/$/, '')
+const prefix = locale === 'de' ? '/de' : ''
+const doc = (slug: string) => `${base}${prefix}/${slug}/`
+const cols = [
+  { title: t('site.footer.guides'), links: [
+    { label: t('site.footer.admin'), href: doc('admin') },
+    { label: t('site.footer.user'), href: doc('user') },
+    { label: t('site.footer.reference'), href: doc('architecture') },
+  ] },
+  { title: t('site.footer.project'), links: [
+    { label: t('site.footer.github'), href: GH },
+    { label: t('site.footer.releases'), href: `${GH}/releases` },
+    { label: t('site.footer.changelog'), href: `${GH}/blob/main/CHANGELOG.md` },
+    { label: t('site.footer.wiki'), href: `${GH}/wiki` },
+  ] },
+  { title: t('site.footer.community'), links: [
+    { label: t('site.footer.issues'), href: `${GH}/issues` },
+    { label: t('site.footer.contributing'), href: `${GH}/blob/main/CONTRIBUTING.md` },
+    { label: t('site.footer.security'), href: `${GH}/security/policy` },
+    { label: t('site.footer.sponsor'), href: 'https://ko-fi.com/jeansy91' },
+  ] },
+]
+---
+
+<footer class="site-footer not-content">
+  <div class="sf-inner">
+    <div class="sf-brand">
+      <a class="wordmark" href={`${base}${prefix}/`}><LogoMark size={28} /><span translate="no">fjolka</span></a>
+      <p>{t('site.footer.tagline')}</p>
+    </div>
+    <nav class="sf-cols" aria-label={t('site.footer.nav')}>
+      {
+        cols.map((c) => (
+          <div>
+            <h2>{c.title}</h2>
+            <ul>
+              {c.links.map((l) => (
+                <li><a href={l.href} rel={l.href.startsWith('http') ? 'noopener' : undefined}>{l.label}</a></li>
+              ))}
+            </ul>
+          </div>
+        ))
+      }
+    </nav>
+  </div>
+  <p class="sf-note">{t('site.footer.license')} {t('site.footer.demo')}</p>
+</footer>

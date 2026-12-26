@@ -102,6 +102,8 @@
         <ThemeView id={route.id} />
       {:else if route.name === "radio"}
         <RadioView />
+      {:else if route.name === "disliked"}
+        <DislikedView />
       {:else if route.name === "playlists"}
         <Playlists />
       {:else if route.name === "imports"}
@@ -121,6 +123,8 @@
       {:else if route.name === "admin" && session.isAdmin}
         <Admin section={route.section} />
       {:else}
+        <!-- The type check fails here when a route has no page above. -->
+        {@const _ = route satisfies { name: "notfound" | "admin" }}
         <NotFound />
       {/if}
     {/key}

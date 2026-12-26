@@ -1,0 +1,51 @@
+---
+// One menu for the three colour themes and for brightness (System/Light/Dark).
+// Brightness uses Starlight's storage key and <html data-theme>; the colour is data-site-theme.
+import { Icon } from '@astrojs/starlight/components'
+import SiteMenu from './SiteMenu.astro'
+const t = Astro.locals.t
+const themes = [
+  { value: 'nordlicht', label: 'Nordlicht' },
+  { value: 'glut', label: 'Glut' },
+  { value: 'fjord', label: 'Fjord' },
+]
+const modes = [
+  { value: 'auto', label: 'System', icon: 'laptop' },
+  { value: 'light', label: t('themeSelect.light'), icon: 'sun' },
+  { value: 'dark', label: t('themeSelect.dark'), icon: 'moon' },
+] as const
+---
+
+<div class="appearance">
+  <SiteMenu label={t('site.appearance')}>
+    <Fragment slot="button">
+      <span class="swatch swatch-current" aria-hidden="true"></span>
+    </Fragment>
+    <div role="group" aria-label={t('site.colour')}>
+      <p class="menu-title" aria-hidden="true">{t('site.colour')}</p>
+      {
+        themes.map((o) => (
+          <button type="button" role="menuitemradio" aria-checked="false" data-set-theme={o.value} tabindex="-1">
+            <span class={`swatch swatch-${o.value}`} aria-hidden="true" />
+            <span>{o.label}</span>
+          </button>
+        ))
+      }
+    </div>
+    <div role="group" aria-label={t('site.brightness')}>
+      <p class="menu-title" aria-hidden="true">{t('site.brightness')}</p>
+      {
+        modes.map((m) => (
+          <button type="button" role="menuitemradio" aria-checked="false" data-set-mode={m.value} tabindex="-1">
+            <Icon name={m.icon} />
+            <span>{m.label}</span>
+          </button>
+        ))
+      }
+    </div>
+  </SiteMenu>
+</div>
+
+<script>
+  import '../scripts/appearance'
+</script>

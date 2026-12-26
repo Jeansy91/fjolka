@@ -27,7 +27,7 @@ The app is the web app in a WebView plus a native player. The WebView loads the 
 ## Trying it
 
 1. **Server:** it has to run a Fjolka version with this bridge (with an older one the app works like a browser and the music stops with the screen).
-2. **App:** download `fjolka-android-debug` from the summary page of a CI run (or build it, see below), copy the APK to the phone and open it. Android asks once whether the browser or file manager may install apps.
+2. **App:** open Fjolka in the phone's browser and download the app your server offers (the hint on Android, later Settings, Apps, "Download"), then open the file. Android asks once whether the browser may install apps. This is the signed app built with the server image, see [Updates](#updates). The APK attached to a [release](https://github.com/Jeansy91/fjolka/releases/latest) is the same kind of build. For development, take `fjolka-android-debug` from the summary page of a CI run or build it (see [Building](#building)); a debug build never updates itself.
 3. Open Fjolka, enter the server's address (`192.168.1.10:8090` or `https://music.example.org`) and sign in as usual. To change the address later, press the app icon for a moment and choose "Change server".
 
 **Android Auto** hides apps that don't come from the Play Store until you allow them:
@@ -123,7 +123,7 @@ When the phone connects to Android Auto, Fjolka goes on where it stopped, or pla
 - Android Auto's own setting "Start music automatically" asks the last used media app to play.
 - Android Auto connects to the app's media service. If the app sees that the phone is projecting to a car (`androidx.car.app.connection`), it starts by itself, once per drive: not when other audio is playing, and not again after the listener paused.
 
-Settings, "In the car" switches the second one off. The first belongs to Android Auto.
+The switch "Start playing automatically" under Settings, Playback, card "In the car" (only shown inside the app), turns the second one off. The first belongs to Android Auto.
 
 ## Offline
 

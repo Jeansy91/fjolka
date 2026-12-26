@@ -1,0 +1,7 @@
+---
+// Replaces Starlight's inline theme-init script with an external file (no 'unsafe-inline' needed).
+// Loaded synchronously from <head> so theme and brightness are applied before first paint.
+const src = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/theme-init.js`
+---
+
+<script is:inline src={src}></script>

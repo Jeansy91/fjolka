@@ -1,0 +1,87 @@
+/* Theme tokens, the same values as web/src/tokens.css (see docs/design.md); keep them in sync.
+   <html data-site-theme="nordlicht|glut|fjord" data-theme="light|dark">, set by public/theme-init.js. */
+:root,
+:root[data-site-theme="nordlicht"][data-theme="light"] {
+  color-scheme: light;
+  --fj-bg: #F5F6F4;
+  --fj-surface: #FFFFFF;
+  --fj-text: #10151B;
+  --fj-muted: #56606B;
+  --fj-line: #E1E5E2;
+  --fj-track: #E7EAE8;
+  --fj-block: #3DDBB0;
+  --fj-on-block: #07251D;
+  --fj-alt: #B9B0FF;
+  --fj-tint: #DDF7EE;
+  --fj-alt-tint: #ECE9FF;
+}
+:root[data-site-theme="nordlicht"][data-theme="dark"] {
+  color-scheme: dark;
+  --fj-bg: #0E1116;
+  --fj-surface: #161B22;
+  --fj-text: #EEF1F5;
+  --fj-muted: #9AA3B2;
+  --fj-line: #262D38;
+  --fj-track: #262D38;
+  --fj-block: #3DDBB0;
+  --fj-on-block: #07251D;
+  --fj-alt: #8B7CF6;
+  --fj-tint: #173A33;
+  --fj-alt-tint: #2A2550;
+}
+:root[data-site-theme="glut"][data-theme="light"] {
+  color-scheme: light;
+  --fj-bg: #F6F2EC;
+  --fj-surface: #FFFFFF;
+  --fj-text: #1E1914;
+  --fj-muted: #675C51;
+  --fj-line: #E6DDD1;
+  --fj-track: #ECE4D9;
+  --fj-block: #FF7A45;
+  --fj-on-block: #2A1006;
+  --fj-alt: #F2D49B;
+  --fj-tint: #FFE3D6;
+  --fj-alt-tint: #F8ECD5;
+}
+:root[data-site-theme="glut"][data-theme="dark"] {
+  color-scheme: dark;
+  --fj-bg: #141210;
+  --fj-surface: #1E1B17;
+  --fj-text: #F4ECE1;
+  --fj-muted: #B3A796;
+  --fj-line: #332D27;
+  --fj-track: #332D27;
+  --fj-block: #FF7A45;
+  --fj-on-block: #2A1006;
+  --fj-alt: #C9A86A;
+  --fj-tint: #3A2418;
+  --fj-alt-tint: #3A3020;
+}
+:root[data-site-theme="fjord"][data-theme="light"] {
+  color-scheme: light;
+  --fj-bg: #F1F4F9;
+  --fj-surface: #FFFFFF;
+  --fj-text: #0B1426;
+  --fj-muted: #4F5F78;
+  --fj-line: #DCE3EE;
+  --fj-track: #E3E9F2;
+  --fj-block: #FFD23F;
+  --fj-on-block: #231B00;
+  --fj-alt: #8CC8FF;
+  --fj-tint: #FFF3C4;
+  --fj-alt-tint: #DCEEFF;
+}
+:root[data-site-theme="fjord"][data-theme="dark"] {
+  color-scheme: dark;
+  --fj-bg: #0B1426;
+  --fj-surface: #111D34;
+  --fj-text: #E8F1FF;
+  --fj-muted: #93A6C4;
+  --fj-line: #22345A;
+  --fj-track: #22345A;
+  --fj-block: #FFD23F;
+  --fj-on-block: #231B00;
+  --fj-alt: #4E8FD6;
+  --fj-tint: #3A3416;
+  --fj-alt-tint: #16305A;
+}

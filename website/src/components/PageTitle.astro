@@ -1,0 +1,7 @@
+---
+// The landing page brings its own headline (and the #_top anchor of the skip link).
+import Default from '@astrojs/starlight/components/PageTitle.astro'
+const landing = Astro.locals.starlightRoute.entry.data.head.some((h) => h.attrs?.name === 'landing')
+---
+
+{!landing && <Default><slot /></Default>}
