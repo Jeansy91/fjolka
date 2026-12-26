@@ -6,10 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
+This release tidies up. Incomplete downloads, singles picked up by accident and singles whose songs are on an album go away by themselves, albums can be deleted and restored, and the library cleanup is faster, handles real duplicates and can be continued after a stop. The download folder recognises more music and keeps audiobooks out. Android Auto has new pages, the Android app downloads faster, and covers stay cached. Fjolka also has a new icon, a handbook in English and German, and a website.
+
 ### Upgrade notes
 
-- Database migrations 0041 to 0048 run automatically on start. Use "Search again" in the download folder once afterwards.
+- **Database migrations 0041 to 0048 run automatically on start.** There is no automatic way back, so back up the database before upgrading (`docker compose exec postgres pg_dump -U fjolka fjolka > fjolka.sql`).
 - **Waiting imports with missing songs are checked again after the update, and clearly incomplete ones are deleted with their files** (migration 0045). The new setting is on by default and this first check can't be switched off beforehand. To keep such a download, import it with a release of your choice under "Review imports" before you update.
+- **Singles whose songs are all on an album go to the trash after an import.** This is on by default and can be switched off under Administration, Clean up library. Each one can be restored until the trash is emptied.
+- **Your own copy of `compose.yaml` needs new lines** to use `FJOLKA_METADATA_ONLINE`, `FJOLKA_DEEZER_SEARCH`, `FJOLKA_APPLE_MUSIC`, `FJOLKA_APPLE_MUSIC_COUNTRY`, `FJOLKA_LASTFM_KEY` and `FJOLKA_LISTENBRAINZ_TOKEN` from `.env`. If they are already in your `.env`, they take effect once the lines are there.
+- **If you use cover retouch, update its image too** (`ghcr.io/jeansy91/fjolka-retouch`). The better logo detection needs it.
+- Use "Search again" in the download folder once after the update, so that music which was not recognised before is looked up again.
 - Migration 0044 moves open "duplicate tags" findings of the library cleanup that are only an ID3v2.3 tag or an ID3v1 block to "Ignored", where they can be put back.
 
 ### Added
@@ -327,7 +335,8 @@ First public release. Fjolka is a self-hosted music server for your own library 
 - A warning is logged at startup while no account exists, because the first visitor can create the admin account.
 - `compose.yaml` requires `POSTGRES_PASSWORD` and runs Fjolka with `no-new-privileges` and no capabilities. **If you used the repository's compose file before without setting a password, put `POSTGRES_PASSWORD=fjolka` in your `.env`**, since the database was created with that default.
 
-[Unreleased]: https://github.com/Jeansy91/fjolka/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Jeansy91/fjolka/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Jeansy91/fjolka/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Jeansy91/fjolka/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Jeansy91/fjolka/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Jeansy91/fjolka/compare/v0.1.0...v0.2.0

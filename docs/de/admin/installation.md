@@ -18,7 +18,7 @@ Lege einen Ordner an, zum Beispiel `fjolka`, und darin diese zwei Dateien.
 ```yaml
 services:
   fjolka:
-    image: ghcr.io/jeansy91/fjolka:0.4
+    image: ghcr.io/jeansy91/fjolka:0.5
     restart: unless-stopped
     depends_on:
       postgres:
@@ -102,12 +102,12 @@ Die Images liegen unter `ghcr.io/jeansy91/fjolka`.
 
 | Tag | Was du bekommst |
 |-----|-----------------|
-| `0.4.0` | Genau diese Version |
-| `0.4` | Fehlerkorrekturen innerhalb von 0.4 |
+| `0.5.0` | Genau diese Version |
+| `0.5` | Fehlerkorrekturen innerhalb von 0.5 |
 | `latest` | Die neueste veröffentlichte Version |
 | `edge` | Den aktuellen Entwicklungsstand |
 
-Nimm `0.4`. Die Version liegt unter 1.0, eine neue Nebenversion kann deshalb inkompatible Änderungen bringen. Siehe [Sicherung und Updates](backup-and-updates.md#auf-eine-neue-nebenversion-wechseln).
+Nimm `0.5`. Die Version liegt unter 1.0, eine neue Nebenversion kann deshalb inkompatible Änderungen bringen. Siehe [Sicherung und Updates](backup-and-updates.md#auf-eine-neue-nebenversion-wechseln).
 
 ## Musikordner: nur lesen oder beschreibbar
 

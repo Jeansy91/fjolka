@@ -18,7 +18,7 @@ Make a folder, for example `fjolka`, and put these two files into it.
 ```yaml
 services:
   fjolka:
-    image: ghcr.io/jeansy91/fjolka:0.4
+    image: ghcr.io/jeansy91/fjolka:0.5
     restart: unless-stopped
     depends_on:
       postgres:
@@ -102,12 +102,12 @@ Images are published at `ghcr.io/jeansy91/fjolka`.
 
 | Tag | What you get |
 |-----|--------------|
-| `0.4.0` | Exactly this release |
-| `0.4` | Patch releases of 0.4 |
+| `0.5.0` | Exactly this release |
+| `0.5` | Patch releases of 0.5 |
 | `latest` | The newest release |
 | `edge` | The current development state |
 
-Use `0.4`. The version is below 1.0, so a new minor version may contain breaking changes. See [Backup and updates](backup-and-updates.md#move-to-a-new-minor-version).
+Use `0.5`. The version is below 1.0, so a new minor version may contain breaking changes. See [Backup and updates](backup-and-updates.md#move-to-a-new-minor-version).
 
 ## Music folder: read-only or writable
 
