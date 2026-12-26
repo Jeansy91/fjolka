@@ -40,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **The page with the songs you don't like opens again.** The link in Settings, Playback only showed "This page does not exist".
 - **The switch for loading missing albums of a taken-over playlist no longer disappears** once it is turned off.
 - **A stopped library cleanup run can be continued and undone.** Songs it did not reach stay open instead of being marked "stopped", and a run that was interrupted can be undone like a finished one. Temporary files it left next to songs are removed at the next start.
 - **Library cleanup renames files whose name differs only in upper and lower case.** On a music folder that ignores case (a Windows drive), every such rename was refused with "already exists", as the target is the file itself. Files and folders now get the new spelling, lyrics files (`.lrc`, `.txt`) come along, and names that block each other (02 wants the name of 01, two files swap names) are renamed in the order that works. A rename that a dying server left half done is finished or taken back on the next start. Database migration 0042.
