@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **The downloads of the Android app are a section of their own under Settings.** What is on the phone, the storage and the download settings are under Settings, Downloads instead of a tab of the library. Old links still work.
+
 ## [0.5.0] - 2026-12-26
 
 This release tidies up. Incomplete downloads, singles picked up by accident and singles whose songs are on an album go away by themselves, albums can be deleted and restored, and the library cleanup is faster, handles real duplicates and can be continued after a stop. The download folder recognises more music and keeps audiobooks out. Android Auto has new pages, the Android app downloads faster, and covers stay cached. Fjolka also has a new icon, a handbook in English and German, and a website.

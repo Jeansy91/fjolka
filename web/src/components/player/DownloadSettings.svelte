@@ -1,19 +1,19 @@
 <script lang="ts">
-  // The library's "Downloads" tab: what is on the phone, how much room it
+  // Settings, "Downloads" (only in the app): what is on the phone, how much room it
   // takes, and how downloading works (docs/android.md, "Offline").
-  import { m } from "../lib/paraglide/messages.js";
-  import { downloads, downloadState } from "../lib/downloads.svelte";
-  import { fileSize, number } from "../lib/format";
-  import type { DownloadItem, DownloadKind } from "../lib/player/nativeBridge";
-  import { prefs } from "../lib/prefs.svelte";
-  import { songCache } from "../lib/songCache.svelte";
-  import { qualities, streaming, type Quality } from "../lib/stream.svelte";
-  import { toast } from "../lib/toast.svelte";
-  import MixCover from "../components/discover/MixCover.svelte";
-  import Icon from "../components/ui/Icon.svelte";
-  import Modal from "../components/ui/Modal.svelte";
-  import Select from "../components/ui/Select.svelte";
-  import Switch from "../components/ui/Switch.svelte";
+  import { m } from "../../lib/paraglide/messages.js";
+  import { downloads, downloadState } from "../../lib/downloads.svelte";
+  import { fileSize, number } from "../../lib/format";
+  import type { DownloadItem, DownloadKind } from "../../lib/player/nativeBridge";
+  import { prefs } from "../../lib/prefs.svelte";
+  import { songCache } from "../../lib/songCache.svelte";
+  import { qualities, streaming, type Quality } from "../../lib/stream.svelte";
+  import { toast } from "../../lib/toast.svelte";
+  import MixCover from "../discover/MixCover.svelte";
+  import Icon from "../ui/Icon.svelte";
+  import Modal from "../ui/Modal.svelte";
+  import Select from "../ui/Select.svelte";
+  import Switch from "../ui/Switch.svelte";
 
   const size = (bytes: number) => fileSize(bytes, prefs.locale);
 

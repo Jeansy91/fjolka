@@ -44,7 +44,7 @@
   session.init();
   // Offline there is nothing to discover: the start page is what is on the phone.
   $effect(() => {
-    if (session.state === "ready" && downloads.offline && route.name === "discover") router.go("/library/downloads", true);
+    if (session.state === "ready" && downloads.offline && route.name === "discover") router.go("/settings/downloads", true);
   });
   // Whether downloads are set up decides what the app shows.
   $effect(() => {

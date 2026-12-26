@@ -26,7 +26,7 @@ Neue Versionen kommen von deinem Server. Tippe in der App unter **Einstellungen 
 
 In der App haben Alben, Playlists, Lieblingssongs, Mixe und Themen einen Download-Pfeil. Ein Tipp darauf behält die Musik auf dem Handy.
 
-**Bibliothek › Downloads** zeigt, was gespeichert ist und wie viel Platz es braucht. Dort stellst du ein:
+**Einstellungen › Downloads** in der App zeigt, was gespeichert ist und wie viel Platz es braucht. Dort stellst du ein:
 
 - **Download-Qualität** (Standard **Maximal**).
 - **Nur im WLAN** (standardmäßig an).

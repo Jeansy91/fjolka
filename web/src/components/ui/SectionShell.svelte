@@ -25,6 +25,7 @@
   const sideScroll = new RowScroll();
   $effect(() => {
     active;
+    sections.length; // a section may appear later
     sideNav?.querySelector<HTMLElement>("a.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
 </script>
