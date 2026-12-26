@@ -56,6 +56,12 @@ class AppUpdater(
     @Volatile
     private var newVersion: String? = null
 
+    private data class Progress(val loaded: Long, val size: Long)
+
+    // Of the running download.
+    @Volatile
+    private var progress: Progress? = null
+
     // An installation is being prepared or waits for Android.
     private var installing = false
 
@@ -74,13 +80,18 @@ class AppUpdater(
     }
 
     /** The message `app` for the page. */
-    fun message(): JSONObject = JSONObject()
-        .put("type", "app")
-        .put("version", config.versionName)
-        .put("autoUpdate", prefs.autoUpdate)
-        .put("allowed", phone.allowed())
-        .put("status", status)
-        .putOpt("newVersion", newVersion)
+    fun message(): JSONObject {
+        val status = status
+        val progress = progress?.takeIf { status == "downloading" }
+        return JSONObject()
+            .put("type", "app")
+            .put("version", config.versionName)
+            .put("autoUpdate", prefs.autoUpdate)
+            .put("allowed", phone.allowed())
+            .put("status", status)
+            .putOpt("newVersion", newVersion)
+            .putOpt("progress", progress?.let { JSONObject().put("loaded", it.loaded).put("size", it.size) })
+    }
 
     fun setAutoUpdate(on: Boolean) {
         prefs.autoUpdate = on
@@ -161,9 +172,18 @@ class AppUpdater(
     }
 
     private fun fetch(origin: String, release: Release): Boolean {
+        progress = Progress(0, release.size)
         publish("downloading", release.versionName)
+        var told = config.now()
         return try {
-            store.download(api.http, "$origin$PATH/apk", release)
+            store.download(api.http, "$origin$PATH/apk", release) { loaded ->
+                progress = Progress(loaded, release.size)
+                val now = config.now()
+                if (now - told !in 0 until PROGRESS_EVERY_MS) {
+                    told = now
+                    main { onChanged?.invoke() }
+                }
+            }
             log("downloaded")
             true
         } catch (e: IOException) {
@@ -303,6 +323,7 @@ class AppUpdater(
         prefs.updateHoldUntil = 0
         status = if (config.enabled) "current" else "off"
         newVersion = null
+        progress = null
         worker.execute { store.clear() }
     }
 
@@ -338,9 +359,11 @@ class AppUpdater(
     private fun ready(release: Release) {
         status = "ready"
         newVersion = release.versionName
+        progress = null
     }
 
     private fun publish(status: String, version: String?) {
+        if (status != "downloading") progress = null
         if (this.status == status && newVersion == version) return
         this.status = status
         newVersion = version
@@ -352,6 +375,7 @@ class AppUpdater(
         const val PATH = "/api/app/android"
         const val CHECK_EVERY_MS = 4 * 3_600_000L
         const val HOLD_MS = 24 * 3_600_000L
+        const val PROGRESS_EVERY_MS = 500L
         private val DOWNLOAD_ERRORS = setOf("larger than announced", "cut off", "wrong checksum")
     }
 }

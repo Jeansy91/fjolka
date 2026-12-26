@@ -52,13 +52,15 @@ class UpdateTest {
     }
 
     private var now = 100_000_000L
+    // How far the clock moves each time it is read.
+    private var tick = 0L
     private val events = mutableListOf<String>()
     private val content = "the new app".repeat(100)
     private val dir get() = File(app.context.cacheDir, "update")
 
     private fun updater(enabled: Boolean = true) = AppUpdater(
         app.prefs, Fjolka.api(app.context), UpdateStore(dir), phone,
-        AppUpdater.Config(enabled, 1, "1.0") { now }, { it.run() }, { it() }, { events.add("later") },
+        AppUpdater.Config(enabled, 1, "1.0") { now.also { now += tick } }, { it.run() }, { it() }, { events.add("later") },
     ) { println(it) }
 
     private fun sha(text: String) =
@@ -336,6 +338,65 @@ class UpdateTest {
         updater.discard()
         assertEquals("current", updater.status)
         assertEquals(emptyList<String>(), files())
+    }
+
+    // Several times the buffer of the download.
+    private val large = "the new app".repeat(30_000)
+
+    private fun offerLarge(sha256: String = sha(large)) = offer(size = large.length.toLong(), sha256 = sha256, body = large)
+
+    /** How much was there at each message of a download that said so. */
+    private fun AppUpdater.loaded(): List<Long> {
+        val seen = mutableListOf<Long>()
+        onChanged = {
+            val message = message()
+            message.optJSONObject("progress")?.let {
+                assertEquals("downloading", message.getString("status"))
+                assertEquals(large.length.toLong(), it.getLong("size"))
+                seen.add(it.getLong("loaded"))
+            }
+        }
+        check(AppUpdater.Why.ASKED)
+        return seen
+    }
+
+    @Test
+    fun aDownloadSaysHowFarItIs() {
+        offerLarge()
+        tick = AppUpdater.PROGRESS_EVERY_MS
+        val updater = updater()
+        val loaded = updater.loaded()
+        assertEquals(0L, loaded.first())
+        assertEquals(large.length.toLong(), loaded.last())
+        assertTrue("$loaded", loaded.size > 2)
+        assertEquals(loaded.sorted().distinct(), loaded)
+        assertEquals("ready", updater.status)
+        assertFalse(updater.message().has("progress"))
+    }
+
+    @Test
+    fun progressIsNotToldMoreOftenThanEveryHalfSecond() {
+        offerLarge()
+        // The clock stands still: only the start is told.
+        assertEquals(listOf(0L), updater().loaded())
+    }
+
+    @Test
+    fun aClockSetBackDoesNotSilenceTheProgress() {
+        offerLarge()
+        tick = -1
+        val loaded = updater().loaded()
+        assertTrue("$loaded", loaded.size > 2)
+    }
+
+    @Test
+    fun aFailedDownloadLeavesNoProgress() {
+        offerLarge(sha256 = sha("something else"))
+        tick = AppUpdater.PROGRESS_EVERY_MS
+        val updater = updater()
+        assertTrue(updater.loaded().size > 2)
+        assertEquals("failed", updater.status)
+        assertFalse(updater.message().has("progress"))
     }
 
     @Test

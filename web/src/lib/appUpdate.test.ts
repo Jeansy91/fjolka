@@ -13,6 +13,17 @@ test("the app message is read defensively", () => {
   assert.equal(parse({ type: "app", status: "current" }), null);
 });
 
+test("the progress of a download", () => {
+  const loading = (progress: unknown, status = "downloading") => parse({ ...info(), status, progress }) as NativeAppInfo;
+  assert.deepEqual(loading({ loaded: 3, size: 6 }).progress, { loaded: 3, size: 6 });
+  assert.deepEqual(loading({ loaded: 9, size: 6 }).progress, { loaded: 6, size: 6 });
+  assert.deepEqual(loading({ loaded: -1, size: 6 }).progress, { loaded: 0, size: 6 });
+  for (const progress of [undefined, null, 3, { loaded: 3 }, { loaded: 0, size: 0 }, { loaded: 3, size: "6" }]) {
+    assert.equal("progress" in loading(progress), false);
+  }
+  assert.equal("progress" in loading({ loaded: 3, size: 6 }, "ready"), false);
+});
+
 test("what the settings show for each state", () => {
   assert.equal(updateView(info({ status: "off" })), null);
   assert.deepEqual(updateView(info()), { state: "current", button: "check", busy: false });

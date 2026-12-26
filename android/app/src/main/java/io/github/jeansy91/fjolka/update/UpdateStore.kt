@@ -37,8 +37,11 @@ class UpdateStore(private val dir: File) {
 
     fun verify(release: Release): Boolean = downloaded(release) && sha256(apk) == release.sha256
 
-    /** Fetches the file and checks it; nothing is left of a failed attempt. */
-    fun download(http: ServerHttp, url: String, release: Release) {
+    /**
+     * Fetches the file and checks it; nothing is left of a failed attempt.
+     * `progress` hears how many bytes are there.
+     */
+    fun download(http: ServerHttp, url: String, release: Release, progress: (Long) -> Unit) {
         dir.mkdirs()
         apk.delete()
         try {
@@ -56,6 +59,7 @@ class UpdateStore(private val dir: File) {
                             // Never more than was announced, which is capped.
                             if (total > release.size) throw IOException("larger than announced")
                             out.write(buffer, 0, read)
+                            progress(total)
                         }
                     }
                 }

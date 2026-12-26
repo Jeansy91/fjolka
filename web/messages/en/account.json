@@ -113,6 +113,7 @@
   "andapp_current": "The app is up to date.",
   "andapp_checking": "Looking for an update …",
   "andapp_downloading": "Downloading version {version} …",
+  "andapp_progress": "{loaded} of {size} · {percent}%",
   "andapp_downloading_any": "Downloading an update …",
   "andapp_ready": "Version {version} is ready.",
   "andapp_ready_any": "An update is ready.",

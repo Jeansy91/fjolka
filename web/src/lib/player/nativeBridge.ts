@@ -101,6 +101,8 @@ export interface NativeAppInfo {
   status: (typeof updateStatuses)[number];
   /** The version being fetched or waiting to be installed. */
   newVersion?: string;
+  /** How much of the new version is there, in bytes; older apps don't say. */
+  progress?: { loaded: number; size: number };
 }
 
 export const downloadKinds = ["album", "playlist", "liked", "mix", "theme"] as const;
@@ -185,6 +187,13 @@ const amount = (v: unknown): number => (typeof v === "number" && Number.isFinite
 
 const isTrack = (v: unknown): boolean =>
   isObject(v) && isId(v.id) && typeof v.title === "string" && isObject(v.artist) && isObject(v.album) && typeof v.durationMs === "number";
+
+function parseProgress(v: unknown): NativeAppInfo["progress"] {
+  if (!isObject(v)) return undefined;
+  const { size } = v;
+  if (typeof size !== "number" || !Number.isFinite(size) || size <= 0) return undefined;
+  return { loaded: Math.min(amount(v.loaded), size), size };
+}
 
 // All of the queue's keys, each once; anything else says nothing.
 function parseOriginal(v: unknown, keys: number[]): number[] | null | undefined {
@@ -285,6 +294,7 @@ export function parseMessage(data: unknown): FromApp | null {
   if (v.type === "app") {
     const status = updateStatuses.find((s) => s === v.status);
     if (!status || typeof v.version !== "string") return null;
+    const progress = status === "downloading" ? parseProgress(v.progress) : undefined;
     return {
       type: "app",
       version: v.version,
@@ -292,6 +302,7 @@ export function parseMessage(data: unknown): FromApp | null {
       allowed: v.allowed === true,
       status,
       newVersion: typeof v.newVersion === "string" && v.newVersion ? v.newVersion : undefined,
+      ...(progress && { progress }),
     };
   }
   if (v.type !== "state" || !Number.isSafeInteger(v.ack) || (v.key !== null && !isId(v.key))) return null;
