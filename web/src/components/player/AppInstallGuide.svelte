@@ -9,7 +9,7 @@
   const steps = $derived<Step[]>([
     started ? { title: m.andapp_g1_started_title(), text: m.andapp_g1_started_text() } : { title: m.andapp_g1_title(), text: m.andapp_g1_text() },
     { title: m.andapp_g2_title(), text: m.andapp_g2_text() },
-    { title: m.andapp_g3_title(), items: [m.andapp_g3_a({ address: location.origin }), m.andapp_g3_b(), m.andapp_g3_c()] },
+    { title: m.andapp_g3_title(), items: [m.andapp_g3_a({ address: location.origin }), m.andapp_g3_b()] },
   ]);
 </script>
 

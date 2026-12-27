@@ -87,7 +87,8 @@ export interface NativeError {
   title?: string;
 }
 
-export type UpdateAction = "allow" | "check" | "install";
+/** `allow` and `install` are for apps that install updates themselves, `download` for those with `updates: "browser"`. */
+export type UpdateAction = "allow" | "check" | "install" | "download";
 
 const updateStatuses = ["off", "current", "checking", "downloading", "ready", "failed"] as const;
 
@@ -95,11 +96,17 @@ const updateStatuses = ["off", "current", "checking", "downloading", "ready", "f
 export interface NativeAppInfo {
   type: "app";
   version: string;
+  /**
+   * `browser`: the app installs nothing and the phone's browser downloads an
+   * update. Missing from older apps, which do it themselves.
+   */
+  updates?: "browser";
+  /** The next two are only said by older apps. */
   autoUpdate: boolean;
   /** Android lets Fjolka install apps. */
   allowed: boolean;
   status: (typeof updateStatuses)[number];
-  /** The version being fetched or waiting to be installed. */
+  /** The newer version: being fetched, waiting to be installed, or there to be downloaded. */
   newVersion?: string;
   /** How much of the new version is there, in bytes; older apps don't say. */
   progress?: { loaded: number; size: number };
@@ -298,6 +305,7 @@ export function parseMessage(data: unknown): FromApp | null {
     return {
       type: "app",
       version: v.version,
+      ...(v.updates === "browser" && { updates: "browser" as const }),
       autoUpdate: v.autoUpdate === true,
       allowed: v.allowed === true,
       status,

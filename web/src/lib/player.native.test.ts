@@ -456,6 +456,16 @@ test("what the app says about itself and its updates is shown, and the buttons r
   assert.deepEqual(app.got("update").map((m) => m.action), ["allow", "check", "install"]);
 });
 
+test("an app without its own updater is asked to hand over the download", async (t) => {
+  const app = new FakeNativeApp();
+  app.about = { version: "0.6.0", updates: "browser", status: "ready", newVersion: "0.7.0" };
+  const { player, settle } = await openPlayer(t, { native: app });
+  await settle();
+  assert.deepEqual([player.appInfo?.updates, player.appInfo?.newVersion], ["browser", "0.7.0"]);
+  player.appUpdate("download");
+  assert.deepEqual(app.got("update"), [{ type: "update", action: "download" }]);
+});
+
 test("an older app says nothing about itself", async (t) => {
   const app = new FakeNativeApp();
   app.about = null;

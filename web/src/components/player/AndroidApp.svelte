@@ -1,10 +1,11 @@
 <script lang="ts">
   // The Android app (docs/android.md, "Updates"): in a browser where to get it,
-  // in the app which version it is and how it stays up to date.
+  // in the app which version it is and how to get a newer one. Apps installed
+  // before `updates: "browser"` still update themselves and say more about it.
   import { onMount } from "svelte";
   import { m } from "../../lib/paraglide/messages.js";
   import { ANDROID_APK_URL, api, type AndroidRelease } from "../../lib/api";
-  import { updateView } from "../../lib/appUpdate";
+  import { browserUpdate, updateView } from "../../lib/appUpdate";
   import { fileSize } from "../../lib/format";
   import { player } from "../../lib/player.svelte";
   import { findNativeApp } from "../../lib/player/nativeBridge";
@@ -22,7 +23,17 @@
     if (!inApp) api.androidApp().then((r) => (release = r), () => {});
   });
 
-  const view = $derived(player.appInfo && updateView(player.appInfo));
+  const inBrowser = $derived(player.appInfo?.updates === "browser");
+  const view = $derived(player.appInfo && !inBrowser ? updateView(player.appInfo) : null);
+  const newer = $derived(player.appInfo && inBrowser ? browserUpdate(player.appInfo) : null);
+  const newerText = $derived.by(() => {
+    if (!newer) return "";
+    if (newer.state === "current") return m.andapp_current();
+    if (newer.state === "checking") return m.andapp_checking();
+    if (newer.state === "failed") return m.andapp_check_failed();
+    if (newer.state === "downloadFailed") return m.andapp_download_failed();
+    return m.andapp_available({ version: newer.version! });
+  });
   const loading = $derived.by(() => {
     const progress = player.appInfo?.progress;
     if (!progress) return null;
@@ -46,7 +57,20 @@
   <section class="card">
     <h2><Icon name="phone" size={20} /> {m.andapp_title()}</h2>
     <p class="muted">{m.andapp_version({ version: player.appInfo.version })}</p>
-    {#if !view}
+    {#if newer}
+      <p role="status">{newerText}</p>
+      {#if newer.version}
+        <p class="muted">{m.andapp_update_next()}</p>
+      {/if}
+      <div class="row">
+        {#if newer.version}
+          <button type="button" class="btn btn-primary" onclick={() => player.appUpdate("download")}>
+            <Icon name="download" size={16} />{m.andapp_update_download()}
+          </button>
+        {/if}
+        <button type="button" class="btn btn-secondary" disabled={newer.state === "checking"} onclick={() => player.appUpdate("check")}>{m.andapp_check()}</button>
+      </div>
+    {:else if !view}
       <p class="muted">{m.andapp_off()}</p>
     {:else}
       <div class="toggle">
