@@ -338,6 +338,7 @@ type ThemePreview struct {
 	Query       string      `json:"query"`
 	Name        string      `json:"name"`
 	ThemeKey    *string     `json:"themeKey"`
+	Icon        string      `json:"icon"`
 	Terms       []themeTerm `json:"terms"`
 	TrackCount  int         `json:"trackCount"`
 	ArtistCount int         `json:"artistCount"`
@@ -357,7 +358,7 @@ func (e *Engine) PreviewTheme(ctx context.Context, query, lang string) (ThemePre
 		return ThemePreview{}, err
 	}
 	gm := v.match(th)
-	p := ThemePreview{Query: query, Name: th.displayName(lang), Terms: []themeTerm{}}
+	p := ThemePreview{Query: query, Name: th.displayName(lang), Icon: themeIcon(th.Key, th.Query), Terms: []themeTerm{}}
 	if th.Key != "" {
 		key := th.Key
 		p.ThemeKey = &key
@@ -395,6 +396,7 @@ type ThemeSuggestion struct {
 	Name   string `json:"name"`
 	NameDE string `json:"nameDe"`
 	NameEN string `json:"nameEn"`
+	Icon   string `json:"icon"`
 }
 
 // suggestThemes lists up to 12 catalogue themes that have at least 15 tracks
@@ -440,7 +442,7 @@ func (e *Engine) suggestThemes(ctx context.Context, lang string) ([]ThemeSuggest
 	})
 	out := make([]ThemeSuggestion, 0, maxSuggestions)
 	for _, f := range list[:min(len(list), maxSuggestions)] {
-		out = append(out, ThemeSuggestion{Key: f.def.Key, Name: f.def.Name(lang), NameDE: f.def.DE, NameEN: f.def.EN})
+		out = append(out, ThemeSuggestion{Key: f.def.Key, Name: f.def.Name(lang), NameDE: f.def.DE, NameEN: f.def.EN, Icon: f.def.Icon})
 	}
 	return out, nil
 }

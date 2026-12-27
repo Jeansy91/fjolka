@@ -44,7 +44,9 @@ Die Reihe **Genres & Themen** enthält Playlists aus Genres, die in deiner Bibli
 2. Gib ein Thema ein, zum Beispiel „Metal“, „Kinderlieder“ oder „Weihnachten“. Eine Vorschau zeigt, wie viele Songs passen.
 3. Wähle **Erstellen**.
 
-Auf der Themenseite kannst du **Abspielen**, **Zufall** nutzen oder **Neu mischen**. Im Menü gibt es außerdem **Umbenennen**, **Thema löschen** und **Als Playlist speichern**. Bei einem fertigen Genre-Thema fügt **Als eigenes Thema behalten** es deinen Themen hinzu.
+Jedes Thema hat ein passendes Icon. Möchtest du beim Erstellen ein anderes, wähle **Anderes Icon wählen**.
+
+Auf der Themenseite kannst du **Abspielen**, **Zufall** nutzen oder **Neu mischen**. Im Menü gibt es außerdem **Name und Icon**, **Thema löschen** und **Als Playlist speichern**. Bei einem fertigen Genre-Thema fügt **Als eigenes Thema behalten** es deinen Themen hinzu.
 
 ## Neuerscheinungen und Wochentipps
 

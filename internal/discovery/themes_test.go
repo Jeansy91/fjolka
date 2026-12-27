@@ -280,3 +280,76 @@ func TestThemePaletteIsStable(t *testing.T) {
 		}
 	}
 }
+
+func TestThemeIcons(t *testing.T) {
+	seen := map[string]bool{}
+	for _, i := range ThemeIcons {
+		if seen[i] {
+			t.Errorf("icon %q is listed twice", i)
+		}
+		seen[i] = true
+	}
+	for _, d := range themeCatalog {
+		if !seen[d.Icon] {
+			t.Errorf("theme %q has icon %q", d.Key, d.Icon)
+		}
+	}
+	for _, k := range iconKeywords {
+		if !seen[k.icon] {
+			t.Errorf("keyword icon %q is unknown", k.icon)
+		}
+	}
+	if !seen[defaultThemeIcon] {
+		t.Error("the default icon is unknown")
+	}
+}
+
+func TestFreeTextThemeIcon(t *testing.T) {
+	for _, tc := range []struct{ query, want string }{
+		{"Summer Vibes", "sun"},
+		{"Sommerhits", "sun"},
+		{"Winterzauber", "snowflake"},
+		{"Regentage", "cloud-rain"},
+		{"Rainbow", "music"},
+		{"Sad Songs", "cloud-rain"},
+		{"Sade", "music"},
+		{"Zum Einschlafen", "moon"},
+		{"Late Night", "moon"},
+		{"Nightcore", "music"},
+		{"Autofahrt", "car"},
+		{"Cardio", "music"},
+		{"Liebeslieder", "heart"},
+		{"Klavier zum Lernen", "piano"},
+		{"Halloween", "ghost"},
+		{"Strandurlaub", "tree-palm"},
+		{"Guten Morgen", "coffee"},
+		{"Konzentration", "book-open"},
+		{"Video Game Music", "gamepad-2"},
+		{"Mittelalter Rock", "castle"},
+		{"Weltmusik", "globe"},
+		{"Im Wald", "trees"},
+		{"Weltraum", "rocket"},
+		{"Punk Rock", "skull"},
+		{"Indie Pop", "disc-3"},
+		{"Indie Rock", "disc-3"},
+		{"Thrash Metal", "hand-metal"},
+		{"Schlager", "heart"},
+		{"Tech House", "turntable"},
+		{"Hard Techno", "speaker"},
+		{"Dubstep", "audio-waveform"},
+		{"Electro Swing", "martini"},
+		{"Progressive Rock", "guitar-electric"},
+		{"Dream Pop", "star"},
+		{"Schlagzeug", "music"},
+		{"Dream Gaze", "music"},
+		{"", "music"},
+	} {
+		if got := themeIcon("", tc.query); got != tc.want {
+			t.Errorf("themeIcon(%q) = %q, want %q", tc.query, got, tc.want)
+		}
+	}
+	// The catalogue entry wins over the typed text.
+	if got := themeIcon("metal", "Summer"); got != "hand-metal" {
+		t.Errorf("catalogue theme: %q", got)
+	}
+}

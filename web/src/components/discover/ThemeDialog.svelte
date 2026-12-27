@@ -4,6 +4,8 @@
   import { m } from "../../lib/paraglide/messages.js";
   import { api, ApiError, type ThemeDetail, type ThemePreview, type ThemeSuggestion } from "../../lib/api";
   import Modal from "../ui/Modal.svelte";
+  import IconPicker from "./IconPicker.svelte";
+  import ThemeIcon from "./ThemeIcon.svelte";
 
   let {
     suggestions = [],
@@ -21,6 +23,11 @@
   let loading = $state(false);
   let busy = $state(false);
   let error = $state("");
+  /** A picked icon stays when the text changes; null follows the preview. */
+  let icon = $state<string | null>(null);
+  let choosing = $state(false);
+  const autoIcon = $derived(preview?.icon ?? "music");
+  const pickerId = $props.id();
 
   const q = $derived(query.trim());
 
@@ -65,7 +72,7 @@
     busy = true;
     error = "";
     try {
-      ondone(await api.createTheme(q));
+      ondone(await api.createTheme(q, undefined, icon ?? undefined));
     } catch (err) {
       error = err instanceof ApiError && err.status === 422 ? m.theme_no_match() : err instanceof ApiError && err.status === 409 ? m.theme_limit() : m.theme_create_failed();
       busy = false;
@@ -84,10 +91,29 @@
     {#if suggestions.length}
       <div class="chips" role="group" aria-label={m.theme_dialog_suggestions()}>
         {#each suggestions as s (s.key)}
-          <button type="button" class="chip pick" class:on={q.toLowerCase() === s.name.toLowerCase()} onclick={() => (query = s.name)}>{s.name}</button>
+          <button type="button" class="chip pick" class:on={q.toLowerCase() === s.name.toLowerCase()} onclick={() => (query = s.name)}>
+            <ThemeIcon name={s.icon} size={18} />
+            {s.name}
+          </button>
         {/each}
       </div>
     {/if}
+
+    <div class="icon-row">
+      <span class="tile" aria-hidden="true"><ThemeIcon name={icon ?? autoIcon} size={24} /></span>
+      <span class="icon-text">
+        <span class="icon-title">{m.theme_icon()}</span>
+        <span class="muted">{icon === null ? m.theme_icon_fits() : m.theme_icon_own()}</span>
+      </span>
+      <button type="button" class="btn btn-secondary" aria-expanded={choosing} aria-controls={pickerId} onclick={() => (choosing = !choosing)}>
+        {m.theme_icon_choose()}
+      </button>
+    </div>
+    <div id={pickerId} hidden={!choosing}>
+      {#if choosing}
+        <IconPicker bind:value={icon} auto={autoIcon} />
+      {/if}
+    </div>
 
     <div class="preview" role="status" aria-live="polite" class:dim={loading}>
       {#if previewFailed}
@@ -108,9 +134,9 @@
         {/if}
       {/if}
     </div>
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
   </form>
   {#snippet footer()}
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
     <button type="button" class="btn btn-secondary" onclick={onclose}>{m.cancel()}</button>
     <button type="submit" form="theme-form" class="btn btn-primary" disabled={busy || !q || none}>{m.theme_create()}</button>
   {/snippet}
@@ -137,6 +163,7 @@
   .chip {
     display: inline-flex;
     align-items: center;
+    gap: 6px;
     padding: 0 14px;
     min-height: 32px;
     border: 0;
@@ -165,6 +192,36 @@
     background: var(--fj-block);
     color: var(--fj-on-block);
   }
+  .icon-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .tile {
+    flex-shrink: 0;
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+    background: var(--fj-bg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  /* A fixed basis: where the button goes doesn't depend on the text. */
+  .icon-text {
+    flex: 1 1 130px;
+    display: flex;
+    flex-direction: column;
+    font-size: 14px;
+  }
+  .icon-title {
+    font-weight: 600;
+  }
+  /* The form is a column, which would squeeze an empty box. */
+  [hidden] {
+    display: none;
+  }
   .preview {
     min-height: 64px;
     display: flex;
@@ -185,6 +242,7 @@
     gap: 2px 8px;
   }
   .error {
+    flex-basis: 100%;
     margin: 0;
     font-size: 14px;
   }

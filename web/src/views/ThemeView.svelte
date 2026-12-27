@@ -12,6 +12,8 @@
   import Icon from "../components/ui/Icon.svelte";
   import MixCover from "../components/discover/MixCover.svelte";
   import Modal from "../components/ui/Modal.svelte";
+  import IconPicker from "../components/discover/IconPicker.svelte";
+  import ThemeIcon from "../components/discover/ThemeIcon.svelte";
   import TrackRow from "../components/library/TrackRow.svelte";
   import { downloads } from "../lib/downloads.svelte";
   import DownloadButton from "../components/library/DownloadButton.svelte";
@@ -25,9 +27,13 @@
   let refreshing = $state(false);
   let menuOpen = $state(false);
   let menuRoot = $state<HTMLDivElement>();
-  let renaming = $state(false);
+  let editing = $state(false);
+  let saving = $state(false);
+  let editError = $state("");
   let deleting = $state(false);
   let newName = $state("");
+  /** The icon picked in the dialog; null = the fitting one. */
+  let newIcon = $state<string | null>(null);
   let savedPlaylist = $state<number | null>(null);
 
   $effect(() => {
@@ -74,13 +80,39 @@
     }
   }
 
-  async function rename(e: SubmitEvent) {
+  function edit() {
+    if (!theme) return;
+    newName = theme.name;
+    newIcon = theme.iconChosen ? (theme.icon ?? null) : null;
+    editError = "";
+    editing = true;
+  }
+
+  async function save(e: SubmitEvent) {
     e.preventDefault();
     const n = newName.trim();
-    if (!n || !theme) return;
-    const t = await act(() => api.renameTheme(id, n));
-    if (t && theme) theme = { ...theme, name: t.name };
-    renaming = false;
+    if (!n || !theme || saving) return;
+    // Only what changed is sent; an empty icon goes back to the fitting one.
+    const changes: { name?: string; icon?: string } = {};
+    if (n !== theme.name) changes.name = n;
+    if (newIcon !== (theme.iconChosen ? (theme.icon ?? null) : null)) changes.icon = newIcon ?? "";
+    if (Object.keys(changes).length === 0) {
+      editing = false;
+      return;
+    }
+    saving = true;
+    editError = "";
+    try {
+      const t = await api.updateTheme(id, changes);
+      if (theme?.id === t.id) theme = { ...theme, name: t.name, icon: t.icon, iconAuto: t.iconAuto, iconChosen: t.iconChosen };
+      editing = false;
+    } catch {
+      // The dialog stays with what was typed, unless the person has closed it meanwhile.
+      if (editing) editError = m.theme_action_failed();
+      else toast.show(m.theme_action_failed());
+    } finally {
+      saving = false;
+    }
   }
 
   async function remove() {
@@ -134,6 +166,7 @@
     <header class="head">
       <div class="art">
         <MixCover mix={theme} size="clamp(168px, 24vw, 260px)" radius="26px" />
+        <span class="badge" aria-hidden="true"><ThemeIcon name={theme.icon} size={34} /></span>
       </div>
       <div class="info">
         <span class="kind muted">{custom ? m.theme_kind_custom() : m.theme_kind_genre()}</span>
@@ -187,8 +220,7 @@
                     type="button"
                     onclick={() => {
                       menuOpen = false;
-                      newName = theme?.name ?? "";
-                      renaming = true;
+                      edit();
                     }}><Icon name="pencil" />{m.theme_rename()}</button
                   >
                 {:else}
@@ -243,15 +275,17 @@
     </ol>
   </div>
 
-  {#if renaming}
-    <Modal title={m.theme_rename_title()} width={440} onclose={() => (renaming = false)}>
-      <form id="theme-rename" onsubmit={rename}>
-        <!-- svelte-ignore a11y_autofocus (the dialog asks for exactly this one thing) -->
-        <input bind:value={newName} required maxlength="200" autocomplete="off" autofocus aria-label={m.theme_rename_title()} />
+  {#if editing}
+    <Modal title={m.theme_rename_title()} width={440} onclose={() => (editing = false)}>
+      <form id="theme-edit" onsubmit={save}>
+        <!-- svelte-ignore a11y_autofocus (the dialog opens to change exactly this) -->
+        <input bind:value={newName} required maxlength="200" autocomplete="off" autofocus aria-label={m.theme_name()} />
+        <IconPicker bind:value={newIcon} auto={theme.iconAuto ?? "music"} />
       </form>
       {#snippet footer()}
-        <button type="button" class="btn btn-secondary" onclick={() => (renaming = false)}>{m.cancel()}</button>
-        <button type="submit" form="theme-rename" class="btn btn-primary" disabled={!newName.trim()}>{m.save()}</button>
+        {#if editError}<p class="edit-error" role="alert">{editError}</p>{/if}
+        <button type="button" class="btn btn-secondary" onclick={() => (editing = false)}>{m.cancel()}</button>
+        <button type="submit" form="theme-edit" class="btn btn-primary" disabled={saving || !newName.trim()}>{m.save()}</button>
       {/snippet}
     </Modal>
   {/if}
@@ -293,6 +327,33 @@
   }
   [data-palette="5"] .head {
     --accent: color-mix(in srgb, var(--fj-block) 40%, var(--fj-muted));
+  }
+  .art {
+    position: relative;
+  }
+  .badge {
+    position: absolute;
+    left: 14px;
+    top: 14px;
+    width: 64px;
+    height: 64px;
+    border-radius: 20px;
+    background: var(--fj-block);
+    color: var(--fj-on-block);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+  #theme-edit {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .edit-error {
+    flex-basis: 100%;
+    margin: 0;
+    font-size: 14px;
   }
   .info {
     display: flex;

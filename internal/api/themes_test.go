@@ -55,6 +55,7 @@ func TestThemesAPI(t *testing.T) {
 			Name   string `json:"name"`
 			NameDE string `json:"nameDe"`
 			NameEN string `json:"nameEn"`
+			Icon   string `json:"icon"`
 		} `json:"suggestions"`
 	}
 	getJSON(t, srv.URL+"/api/themes", &list)
@@ -124,6 +125,53 @@ func TestThemesAPI(t *testing.T) {
 	getJSON(t, srv.URL+"/api/themes", &list)
 	if len(list.Mine) != 1 || list.Mine[0].ID != created.ID || list.Mine[0].TrackCount != 36 {
 		t.Errorf("mine: %+v", list.Mine)
+	}
+
+	// Icons: automatic, chosen, changed and reset.
+	if created.Icon != "hand-metal" || created.IconAuto != "hand-metal" || created.IconChosen || list.Suggestions[0].Icon != "hand-metal" {
+		t.Errorf("automatic icon: %+v, suggestions %+v", created.Theme, list.Suggestions)
+	}
+	getJSON(t, srv.URL+"/api/themes/preview?q=Kinderlieder", &pv)
+	if pv.Icon != "baby" {
+		t.Errorf("preview icon: %q", pv.Icon)
+	}
+	if res := send(t, client, "POST", srv.URL+"/api/themes", map[string]string{"query": "metal", "icon": "unicorn"}); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("unknown icon: %d", res.StatusCode)
+	}
+	var picked discovery.ThemeDetail
+	res = send(t, client, "POST", srv.URL+"/api/themes", map[string]string{"query": "metal", "icon": "skull"})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create with icon: %d", res.StatusCode)
+	}
+	decodeBody(t, res, &picked)
+	if picked.Icon != "skull" || picked.IconAuto != "hand-metal" || !picked.IconChosen {
+		t.Errorf("created with icon: %+v", picked.Theme)
+	}
+	pickedURL := fmt.Sprintf("%s/api/themes/%d", srv.URL, picked.ID)
+	for _, c := range []struct {
+		icon, want string
+		chosen     bool
+	}{{"flame", "flame", true}, {"", "hand-metal", false}} {
+		res = send(t, client, "PATCH", pickedURL, map[string]string{"icon": c.icon})
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("icon %q: %d", c.icon, res.StatusCode)
+		}
+		var th discovery.Theme
+		decodeBody(t, res, &th)
+		if th.Icon != c.want || th.IconChosen != c.chosen || th.Name != picked.Name {
+			t.Errorf("icon %q: %+v", c.icon, th)
+		}
+	}
+	for _, body := range []map[string]string{{}, {"icon": "unicorn"}, {"name": "x", "icon": "unicorn"}} {
+		if res := send(t, client, "PATCH", pickedURL, body); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("patch %v: %d", body, res.StatusCode)
+		}
+	}
+	if res := send(t, client, "PATCH", fmt.Sprintf("%s/api/themes/%d", srv.URL, list.ForYou[0].ID), map[string]string{"icon": "sun"}); res.StatusCode != http.StatusConflict {
+		t.Errorf("icon of a ready-made one: %d", res.StatusCode)
+	}
+	if res := send(t, client, "DELETE", pickedURL, nil); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete: %d", res.StatusCode)
 	}
 
 	// Rename, refresh, details.
@@ -219,6 +267,11 @@ func TestThemesAPI(t *testing.T) {
 	for _, c := range [][2]string{{"GET", ""}, {"POST", "/refresh"}, {"DELETE", ""}, {"POST", "/keep"}, {"POST", "/playlist"}} {
 		if res := send(t, client, c[0], fmt.Sprintf("%s/api/themes/%d%s", srv.URL, created.ID, c[1]), nil); res.StatusCode != http.StatusNotFound {
 			t.Errorf("anna %s %s: %d", c[0], c[1], res.StatusCode)
+		}
+	}
+	for _, body := range []map[string]string{{"name": "x"}, {"icon": "sun"}} {
+		if res := send(t, client, "PATCH", fmt.Sprintf("%s/api/themes/%d", srv.URL, created.ID), body); res.StatusCode != http.StatusNotFound {
+			t.Errorf("anna patches %v: %d", body, res.StatusCode)
 		}
 	}
 	client = main

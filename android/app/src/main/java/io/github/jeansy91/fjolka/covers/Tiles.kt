@@ -78,17 +78,32 @@ object Tiles {
         }
     }
 
-    /** The playlist sign on a colour. */
-    fun theme(context: Context, palette: Int, out: OutputStream) {
+    /** The theme's icon on a colour; without a known one, the playlist sign. */
+    fun theme(context: Context, palette: Int, icon: String?, out: OutputStream) {
         val (back, front) = COLOURS[palette]
-        val sign = requireNotNull(context.getDrawable(R.drawable.ic_tab_playlists)).mutate()
-        sign.setTint(front)
         val side = (SIZE * 0.46f).toInt()
         val start = (SIZE - side) / 2
-        sign.setBounds(start, start, start + side, start + side)
+        val path = icon?.let(ThemeIcons::path)
         draw(out, Bitmap.CompressFormat.PNG) { canvas ->
             canvas.drawColor(back)
-            sign.draw(canvas)
+            if (path != null) {
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = front
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2f
+                    strokeCap = Paint.Cap.ROUND
+                    strokeJoin = Paint.Join.ROUND
+                }
+                // Path and line width are on the icon's 24px grid.
+                canvas.translate(start.toFloat(), start.toFloat())
+                canvas.scale(side / 24f, side / 24f)
+                canvas.drawPath(path, paint)
+            } else {
+                val sign = requireNotNull(context.getDrawable(R.drawable.ic_tab_playlists)).mutate()
+                sign.setTint(front)
+                sign.setBounds(start, start, start + side, start + side)
+                sign.draw(canvas)
+            }
         }
     }
 

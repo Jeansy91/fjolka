@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -90,7 +91,13 @@ type Theme struct {
 	TrackCount int        `json:"trackCount"`
 	DurationMS int64      `json:"durationMs"`
 	// Palette picks the accent colour of the card (0..5), stable per theme.
-	Palette     int       `json:"palette"`
+	Palette int `json:"palette"`
+	// Icon is the one to show: the one the person picked, else IconAuto.
+	Icon string `json:"icon"`
+	// IconAuto is the icon that fits the theme; IconChosen says that the
+	// person picked one.
+	IconAuto    string    `json:"iconAuto"`
+	IconChosen  bool      `json:"iconChosen"`
 	RangeUsed   int       `json:"rangeUsed"`
 	RefreshedAt time.Time `json:"refreshedAt"`
 }
@@ -113,6 +120,12 @@ type ThemeList struct {
 type forYouMark struct {
 	day time.Time
 	rng int
+}
+
+// ThemeChange is what to change of a custom theme; nil keeps the value. An
+// empty Icon goes back to the icon that fits the theme.
+type ThemeChange struct {
+	Name, Icon *string
 }
 
 // themeRow is a stored theme playlist.
@@ -255,7 +268,7 @@ type queryer interface {
 // themeRows reads the stored rows with their track counts, without covers.
 func (e *Engine) themeRows(ctx context.Context, q queryer, userID int64, kind string, id int64) ([]themeRow, error) {
 	rows, err := q.Query(ctx, `
-		SELECT p.id, p.kind, p.name, p.query, coalesce(p.theme_key, ''), p.terms, p.album_ids, p.range_used, p.position, p.created_at, p.refreshed_at,
+		SELECT p.id, p.kind, p.name, p.query, coalesce(p.theme_key, ''), p.terms, p.album_ids, p.range_used, p.position, p.created_at, p.refreshed_at, coalesce(p.icon, ''),
 		       (SELECT count(*) FROM theme_tracks tt WHERE tt.theme_id = p.id AND `+library.NotDisliked("$1", "tt.track_id")+`)::int,
 		       coalesce((SELECT sum(t.duration_ms) FROM theme_tracks tt JOIN tracks t ON t.id = tt.track_id
 		                  WHERE tt.theme_id = p.id AND `+library.NotDisliked("$1", "tt.track_id")+`), 0)::bigint
@@ -269,14 +282,21 @@ func (e *Engine) themeRows(ctx context.Context, q queryer, userID int64, kind st
 	var out []themeRow
 	for rows.Next() {
 		var r themeRow
+		var icon string
 		if err := rows.Scan(&r.ID, &r.Kind, &r.Name, &r.Query, &r.key, &r.Terms, &r.albumIDs, &r.RangeUsed, &r.position, &r.createdAt,
-			&r.RefreshedAt, &r.TrackCount, &r.DurationMS); err != nil {
+			&r.RefreshedAt, &icon, &r.TrackCount, &r.DurationMS); err != nil {
 			return nil, err
 		}
 		if r.Terms == nil {
 			r.Terms = []string{}
 		}
 		r.Palette = themePalette(r.key, r.Query)
+		r.IconAuto = themeIcon(r.key, r.Query)
+		r.Icon, r.IconChosen = r.IconAuto, icon != ""
+		// A stored icon that is no longer offered falls back to the fitting one.
+		if slices.Contains(ThemeIcons, icon) {
+			r.Icon = icon
+		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -384,16 +404,19 @@ func (e *Engine) ThemeSnapshot(ctx context.Context, userID, id int64, lang strin
 // ---- changing ----
 
 // CreateTheme makes a theme playlist of the person's own from a typed theme.
-// An empty name becomes the name of the catalogue theme or the typed text. It
-// returns ErrNoMatch when nothing in the library matches and ErrTooManyThemes
-// at 30 themes.
-func (e *Engine) CreateTheme(ctx context.Context, userID int64, rng int, query, name, lang string) (ThemeDetail, error) {
+// An empty name becomes the name of the catalogue theme or the typed text, an
+// empty icon leaves it to the server. It returns ErrNoMatch when nothing in the
+// library matches and ErrTooManyThemes at 30 themes.
+func (e *Engine) CreateTheme(ctx context.Context, userID int64, rng int, query, name, icon, lang string) (ThemeDetail, error) {
 	rng = min(max(rng, 0), MaxRange)
 	query, err := cleanQuery(query)
 	if err != nil {
 		return ThemeDetail{}, err
 	}
 	if name, err = cleanThemeName(name); err != nil {
+		return ThemeDetail{}, err
+	}
+	if err := checkThemeIcon(icon); err != nil {
 		return ThemeDetail{}, err
 	}
 	th := resolveTheme(query)
@@ -433,8 +456,8 @@ func (e *Engine) CreateTheme(ctx context.Context, userID int64, rng int, query, 
 	}
 	var id int64
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO theme_playlists (user_id, kind, name, query, theme_key, range_used)
-		VALUES ($1, 'custom', $2, $3, nullif($4, ''), $5) RETURNING id`, userID, name, query, th.Key, rng).Scan(&id); err != nil {
+		INSERT INTO theme_playlists (user_id, kind, name, query, theme_key, range_used, icon)
+		VALUES ($1, 'custom', $2, $3, nullif($4, ''), $5, nullif($6, '')) RETURNING id`, userID, name, query, th.Key, rng, icon).Scan(&id); err != nil {
 		return ThemeDetail{}, err
 	}
 	if err := e.storeTheme(ctx, tx, id, b, rng); err != nil {
@@ -446,24 +469,40 @@ func (e *Engine) CreateTheme(ctx context.Context, userID int64, rng int, query, 
 	return e.themeDetail(ctx, userID, id, lang)
 }
 
-// RenameTheme renames a custom theme.
-func (e *Engine) RenameTheme(ctx context.Context, userID, id int64, name, lang string) (Theme, error) {
-	name, err := cleanThemeName(name)
-	if err != nil {
-		return Theme{}, err
+// UpdateTheme changes the name and the icon of a custom theme. Everything is
+// checked before anything is written.
+func (e *Engine) UpdateTheme(ctx context.Context, userID, id int64, change ThemeChange, lang string) (Theme, error) {
+	if change.Name == nil && change.Icon == nil {
+		return Theme{}, fmt.Errorf("%w: nothing to change", library.ErrBadRequest)
 	}
-	if name == "" {
-		return Theme{}, fmt.Errorf("%w: name is empty", library.ErrBadRequest)
+	if change.Name != nil {
+		name, err := cleanThemeName(*change.Name)
+		if err != nil {
+			return Theme{}, err
+		}
+		if name == "" {
+			return Theme{}, fmt.Errorf("%w: name is empty", library.ErrBadRequest)
+		}
+		change.Name = &name
+	}
+	if change.Icon != nil {
+		if err := checkThemeIcon(*change.Icon); err != nil {
+			return Theme{}, err
+		}
 	}
 	var kind string
-	err = e.pool.QueryRow(ctx, `SELECT kind FROM theme_playlists WHERE id = $1 AND user_id = $2`, id, userID).Scan(&kind)
+	err := e.pool.QueryRow(ctx, `SELECT kind FROM theme_playlists WHERE id = $1 AND user_id = $2`, id, userID).Scan(&kind)
 	if err != nil {
 		return Theme{}, notFound(err)
 	}
 	if kind != ThemeCustom {
 		return Theme{}, ErrThemeFixed
 	}
-	if _, err := e.pool.Exec(ctx, `UPDATE theme_playlists SET name = $3 WHERE id = $1 AND user_id = $2`, id, userID, name); err != nil {
+	if _, err := e.pool.Exec(ctx, `
+		UPDATE theme_playlists
+		   SET name = coalesce($3::text, name),
+		       icon = CASE WHEN $4::text IS NULL THEN icon ELSE nullif($4::text, '') END
+		 WHERE id = $1 AND user_id = $2`, id, userID, change.Name, change.Icon); err != nil {
 		return Theme{}, err
 	}
 	return e.oneTheme(ctx, userID, id, lang)

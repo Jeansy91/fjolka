@@ -93,6 +93,12 @@ export interface Theme {
   id: number;
   kind: "custom" | "genre";
   name: string;
+  /** Name of the icon it shows (lib/themeIcons.ts). Answers stored before there were icons have none. */
+  icon?: string;
+  /** The fitting icon the server picks. */
+  iconAuto?: string;
+  /** The person chose `icon` themselves. */
+  iconChosen?: boolean;
   query: string;
   /** Genres it matched, readable, max about 6. */
   terms: string[];
@@ -112,6 +118,8 @@ export interface ThemeDetail extends Theme {
 export interface ThemePreview {
   query: string;
   name: string;
+  /** The fitting icon. */
+  icon?: string;
   themeKey: string | null;
   terms: { label: string; tracks: number }[];
   trackCount: number;
@@ -121,6 +129,7 @@ export interface ThemePreview {
 export interface ThemeSuggestion {
   key: string;
   name: string;
+  icon?: string;
 }
 
 export interface FreshAlbum {
@@ -173,12 +182,13 @@ export default {
     get<{ forYou: Theme[]; mine: Theme[]; suggestions: ThemeSuggestion[] }>(`/api/themes${qs({ lang: getLocale() })}`, signal),
   themePreview: (q: string, signal?: AbortSignal) =>
     get<ThemePreview>(`/api/themes/preview${qs({ q, lang: getLocale() })}`, signal),
-  createTheme: (query: string, name?: string) =>
-    request<ThemeDetail>("POST", `/api/themes${qs({ lang: getLocale() })}`, { query, name }),
+  createTheme: (query: string, name?: string, icon?: string) =>
+    request<ThemeDetail>("POST", `/api/themes${qs({ lang: getLocale() })}`, { query, name, icon }),
   theme: (id: number, signal?: AbortSignal) => get<ThemeDetail>(`/api/themes/${id}${qs({ lang: getLocale() })}`, signal),
   refreshTheme: (id: number) => request<ThemeDetail>("POST", `/api/themes/${id}/refresh${qs({ lang: getLocale() })}`),
-  renameTheme: (id: number, name: string) =>
-    request<Theme>("PATCH", `/api/themes/${id}${qs({ lang: getLocale() })}`, { name }),
+  /** An empty `icon` goes back to the fitting one. */
+  updateTheme: (id: number, changes: { name?: string; icon?: string }) =>
+    request<Theme>("PATCH", `/api/themes/${id}${qs({ lang: getLocale() })}`, changes),
   deleteTheme: (id: number) => request<void>("DELETE", `/api/themes/${id}`),
   keepTheme: (id: number) => request<Theme>("POST", `/api/themes/${id}/keep${qs({ lang: getLocale() })}`),
   themeToPlaylist: (id: number, name?: string) =>

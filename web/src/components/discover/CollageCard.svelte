@@ -1,6 +1,7 @@
 <script lang="ts">
   // A playlist made for the person as a card: a 2×2 cover collage with a play button and two lines of
   // text. Used by the mixes and the theme playlists.
+  import type { Snippet } from "svelte";
   import type { Mix } from "../../lib/api";
   import Icon from "../ui/Icon.svelte";
   import MixCover from "./MixCover.svelte";
@@ -16,6 +17,7 @@
     busy = false,
     discovery = false,
     breakTitle = false,
+    badge,
   }: {
     cover: Pick<Mix, "id" | "palette" | "albums">;
     href: string;
@@ -29,6 +31,8 @@
     discovery?: boolean;
     /** The title may break inside a word. */
     breakTitle?: boolean;
+    /** Decorative mark at the top left of the cover. */
+    badge?: Snippet;
   } = $props();
 </script>
 
@@ -37,6 +41,9 @@
     <a class="face" {href} aria-label={openLabel}>
       <MixCover mix={cover} radius="18px" />
     </a>
+    {#if badge}
+      <span class="badge" aria-hidden="true">{@render badge()}</span>
+    {/if}
     <button type="button" class="play" aria-label={playLabel} disabled={busy} onclick={onplay}>
       <Icon name="play" size={20} />
     </button>
@@ -91,6 +98,21 @@
   .face {
     display: block;
     border-radius: 18px;
+  }
+  /* Clicks go through to the cover link. */
+  .badge {
+    position: absolute;
+    left: 10px;
+    top: 10px;
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+    background: var(--fj-block);
+    color: var(--fj-on-block);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
   }
   .face:focus-visible {
     outline: 3px solid var(--fj-text);

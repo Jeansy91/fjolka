@@ -103,7 +103,7 @@ The icon takes the colours of the theme chosen in the web app. Android has no wa
 The tree is made for few taps and little reading. There are four tabs, all covers in groups with a heading:
 
 - **Start:** everything plays with one tap. "Quick start" has "Continue" (the stored queue, where it stopped), the discovery mix, the liked songs shuffled and a radio of the current or last song. Then the daily mixes, then up to six other things heard lately, on any device.
-- **Discover:** everything plays with one tap. Themes, then radios: artists new to you, your top artists and artists from your likes. Without the server only the downloaded themes.
+- **Discover:** everything plays with one tap. Themes, each tile with the theme's icon, then radios: artists new to you, your top artists and artists from your likes. Without the server only the downloaded themes.
 - **Playlists:** up to four heard lately (the liked songs first), your own, the shared ones. A tap opens the list.
 - **Albums:** up to four heard lately, the eight newest, your top artists (each opens their albums, newest first) and albums to rediscover. Without the server the artists are those on the phone, and there is nothing to rediscover.
 
@@ -212,7 +212,7 @@ Debug builds never update themselves. They are signed with the key of the machin
 
 - The session cookie stays in the WebView's store. The app reads it for each request and sends it to the server's origin only, also on redirects.
 - The bridge exists only on pages of that origin; links to other sites open in the browser.
-- Covers, artist photos and the tiles the app draws are offered to the car and the notification by a read-only content provider that takes nothing but numbers and a few fixed words.
+- Covers, artist photos and the tiles the app draws are offered to the car and the notification by a read-only content provider that takes nothing but numbers and fixed words, such as the names of the theme icons.
 - Plain HTTP is allowed, because many home servers have no TLS. Certificate errors are never skipped; an own certificate authority works when it is installed on the phone.
 
 ## Not there yet

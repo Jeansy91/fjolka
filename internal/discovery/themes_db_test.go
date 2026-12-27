@@ -75,7 +75,7 @@ func (f *fx) albumCounts() {
 
 func (f *fx) createTheme(query, name string, rng int) ThemeDetail {
 	f.t.Helper()
-	d, err := f.eng.CreateTheme(context.Background(), f.user, rng, query, name, "en")
+	d, err := f.eng.CreateTheme(context.Background(), f.user, rng, query, name, "", "en")
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -98,6 +98,10 @@ func (f *fx) playedSet() map[int64]bool {
 		out[id] = true
 	}
 	return out
+}
+
+func (f *fx) rename(id int64, name string) (Theme, error) {
+	return f.eng.UpdateTheme(context.Background(), f.user, id, ThemeChange{Name: &name}, "de")
 }
 
 func trackIDsOf(d ThemeDetail) []int64 {
@@ -310,14 +314,14 @@ func TestCreateThemeErrors(t *testing.T) {
 	f := newFx(t)
 	newThemeScene(f)
 	ctx := context.Background()
-	if _, err := f.eng.CreateTheme(ctx, f.user, 2, "Polka", "", "en"); !errors.Is(err, ErrNoMatch) {
+	if _, err := f.eng.CreateTheme(ctx, f.user, 2, "Polka", "", "", "en"); !errors.Is(err, ErrNoMatch) {
 		t.Errorf("polka: %v", err)
 	}
-	if _, err := f.eng.CreateTheme(ctx, f.user, 2, "", "", "en"); !errors.Is(err, library.ErrBadRequest) {
+	if _, err := f.eng.CreateTheme(ctx, f.user, 2, "", "", "", "en"); !errors.Is(err, library.ErrBadRequest) {
 		t.Errorf("empty: %v", err)
 	}
 	long := string(slices.Repeat([]byte("x"), 100))
-	if _, err := f.eng.CreateTheme(ctx, f.user, 2, "metal", long, "en"); !errors.Is(err, library.ErrBadRequest) {
+	if _, err := f.eng.CreateTheme(ctx, f.user, 2, "metal", long, "", "en"); !errors.Is(err, library.ErrBadRequest) {
 		t.Errorf("long name: %v", err)
 	}
 	var n int
@@ -332,15 +336,15 @@ func TestCustomThemeLimit(t *testing.T) {
 	a := f.artist("Solo", "Metal", 1990)
 	f.tracks(a, "Solo", 6)
 	for i := range MaxCustomThemes {
-		if _, err := f.eng.CreateTheme(context.Background(), f.user, 2, "metal", fmt.Sprintf("Metal %d", i), "en"); err != nil {
+		if _, err := f.eng.CreateTheme(context.Background(), f.user, 2, "metal", fmt.Sprintf("Metal %d", i), "", "en"); err != nil {
 			t.Fatalf("theme %d: %v", i, err)
 		}
 	}
-	if _, err := f.eng.CreateTheme(context.Background(), f.user, 2, "metal", "One too many", "en"); !errors.Is(err, ErrTooManyThemes) {
+	if _, err := f.eng.CreateTheme(context.Background(), f.user, 2, "metal", "One too many", "", "en"); !errors.Is(err, ErrTooManyThemes) {
 		t.Errorf("31st theme: %v", err)
 	}
 	other := f.newUser("berta")
-	if _, err := f.eng.CreateTheme(context.Background(), other, 2, "metal", "", "en"); err != nil {
+	if _, err := f.eng.CreateTheme(context.Background(), other, 2, "metal", "", "", "en"); err != nil {
 		t.Errorf("another person: %v", err)
 	}
 }
@@ -498,7 +502,7 @@ func TestForYouThemes(t *testing.T) {
 	if err := f.eng.DeleteTheme(ctx, f.user, kids); !errors.Is(err, ErrThemeFixed) {
 		t.Errorf("delete: %v", err)
 	}
-	if _, err := f.eng.RenameTheme(ctx, f.user, kids, "x", "de"); !errors.Is(err, ErrThemeFixed) {
+	if _, err := f.rename(kids, "x"); !errors.Is(err, ErrThemeFixed) {
 		t.Errorf("rename: %v", err)
 	}
 	kept, err := f.eng.KeepTheme(ctx, f.user, kids, "de")
@@ -571,11 +575,11 @@ func TestRenameDeleteAndSnapshot(t *testing.T) {
 	if d.Name != "Children's songs" {
 		t.Errorf("default name %q", d.Name)
 	}
-	th, err := f.eng.RenameTheme(ctx, f.user, d.ID, "  Für die Kleinen ", "de")
+	th, err := f.rename(d.ID, "  Für die Kleinen ")
 	if err != nil || th.Name != "Für die Kleinen" {
 		t.Errorf("rename: %+v %v", th, err)
 	}
-	if _, err := f.eng.RenameTheme(ctx, f.user, d.ID, "  ", "de"); !errors.Is(err, library.ErrBadRequest) {
+	if _, err := f.rename(d.ID, "  "); !errors.Is(err, library.ErrBadRequest) {
 		t.Errorf("empty name: %v", err)
 	}
 	name, ids, err := f.eng.ThemeSnapshot(ctx, f.user, d.ID, "de")
@@ -618,5 +622,64 @@ func TestPregenerateThemes(t *testing.T) {
 	f.newUser("berta")
 	if n, _ := f.eng.PregenerateThemes(ctx); n != 1 {
 		t.Errorf("handled %d people", n)
+	}
+}
+
+func TestThemeIconChoice(t *testing.T) {
+	f := newFx(t)
+	newThemeScene(f)
+	ctx := context.Background()
+
+	d, err := f.eng.CreateTheme(ctx, f.user, 2, "metal", "Loud", "skull", "en")
+	if err != nil || d.Icon != "skull" || d.IconAuto != "hand-metal" || !d.IconChosen {
+		t.Fatalf("create: %+v %v", d.Theme, err)
+	}
+	if _, err := f.eng.CreateTheme(ctx, f.user, 2, "metal", "", "unicorn", "en"); !errors.Is(err, library.ErrBadRequest) {
+		t.Errorf("unknown icon: %v", err)
+	}
+	auto := f.createTheme("kinderlieder", "", 2)
+	if auto.Icon != "baby" || auto.IconAuto != "baby" || auto.IconChosen {
+		t.Errorf("automatic: %+v", auto.Theme)
+	}
+
+	// The choice survives a refresh and the daily rebuild.
+	if got, err := f.eng.RefreshTheme(ctx, f.user, d.ID, 2, "en"); err != nil || got.Icon != "skull" || !got.IconChosen {
+		t.Errorf("refresh: %+v %v", got.Theme, err)
+	}
+	f.play(d.Tracks[0].Track.ID, "1 day", false, "")
+	f.eng.SetClock(func() time.Time { return time.Now().Add(30 * time.Hour) })
+	if _, err := f.eng.PregenerateThemes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.eng.ThemeDetail(ctx, f.user, d.ID, 4, "en"); err != nil || got.Icon != "skull" || !got.IconChosen {
+		t.Errorf("rebuild: %+v %v", got.Theme, err)
+	}
+
+	update := func(change ThemeChange) (Theme, error) {
+		return f.eng.UpdateTheme(ctx, f.user, d.ID, change, "en")
+	}
+	str := func(s string) *string { return &s }
+	if th, err := update(ThemeChange{Icon: str("flame")}); err != nil || th.Icon != "flame" || th.Name != "Loud" {
+		t.Errorf("icon only: %+v %v", th, err)
+	}
+	if th, err := update(ThemeChange{Name: str("Louder")}); err != nil || th.Icon != "flame" || th.Name != "Louder" {
+		t.Errorf("name only: %+v %v", th, err)
+	}
+	// Nothing is written when one of the values is wrong.
+	for _, c := range []ThemeChange{{}, {Name: str("Broken"), Icon: str("unicorn")}, {Name: str(" "), Icon: str("sun")}} {
+		if _, err := update(c); !errors.Is(err, library.ErrBadRequest) {
+			t.Errorf("invalid change: %v", err)
+		}
+	}
+	if th, err := f.eng.oneTheme(ctx, f.user, d.ID, "en"); err != nil || th.Icon != "flame" || th.Name != "Louder" {
+		t.Errorf("after invalid changes: %+v %v", th, err)
+	}
+	// A stored icon that is no longer offered falls back to the fitting one.
+	f.exec(`UPDATE theme_playlists SET icon = 'gone' WHERE id = $1`, d.ID)
+	if th, err := f.eng.oneTheme(ctx, f.user, d.ID, "en"); err != nil || th.Icon != "hand-metal" || !th.IconChosen {
+		t.Errorf("unknown stored icon: %+v %v", th, err)
+	}
+	if th, err := update(ThemeChange{Icon: str("")}); err != nil || th.Icon != "hand-metal" || th.IconChosen {
+		t.Errorf("reset: %+v %v", th, err)
 	}
 }

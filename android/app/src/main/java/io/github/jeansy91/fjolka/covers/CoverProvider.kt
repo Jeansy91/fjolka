@@ -15,13 +15,14 @@ import java.io.FileNotFoundException
 /**
  * Pictures as content:// URIs: Android Auto and the notification can't send
  * the session cookie, so the app fetches or draws them. Read only, and only
- * numbers and fixed words:
+ * numbers and fixed words, among them the names in [ThemeIcons]:
  *
  * - `/{albumId}/{rev}`: an album cover
  * - `/artist/{id}/{rev}`: an artist's photo
  * - `/collage/{albumId}/{rev}` four times: four covers in one
  * - `/mix/{palette}/{position}/{de|en}`: the tile of a daily mix
- * - `/theme/{palette}`: the tile of a theme
+ * - `/theme/{palette}`: the tile of a theme with the playlist sign
+ * - `/theme/{palette}/{icon}`: the tile of a theme with its icon
  *
  * Opened on binder threads, off the main thread.
  */
@@ -61,8 +62,12 @@ class CoverProvider : ContentProvider() {
                 }
             }
             THEME -> {
-                val palette = rest.singleOrNull()?.takeIf(PALETTE::matches) ?: return null
-                cache().drawn("theme-$palette") { Tiles.theme(context!!, palette.toInt(), it) }
+                if (rest.size !in 1..2 || !PALETTE.matches(rest[0])) return null
+                val palette = rest[0]
+                val icon = rest.getOrNull(1)
+                if (icon != null && icon !in ThemeIcons.PATHS) return null
+                val name = if (icon == null) "theme-$palette" else "theme-$palette-$icon"
+                cache().drawn(name) { Tiles.theme(context!!, palette.toInt(), icon, it) }
             }
             else -> numbers(segments)?.takeIf { it.size == 2 }?.let { cache().get(it[0], it[1]) }
         }
@@ -102,6 +107,8 @@ class CoverProvider : ContentProvider() {
 
         fun mix(palette: Int, position: Int, language: String): Uri = of("$MIX/$palette/$position/$language")
 
-        fun theme(palette: Int): Uri = of("$THEME/$palette")
+        /** An icon this version does not know (or none) gives the plain tile. */
+        fun theme(palette: Int, icon: String? = null): Uri =
+            of("$THEME/$palette" + if (icon != null && icon in ThemeIcons.PATHS) "/$icon" else "")
     }
 }
