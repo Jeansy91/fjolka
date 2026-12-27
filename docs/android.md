@@ -27,7 +27,7 @@ The app is the web app in a WebView plus a native player. The WebView loads the 
 ## Trying it
 
 1. **Server:** it has to run a Fjolka version with this bridge (with an older one the app works like a browser and the music stops with the screen).
-2. **App:** open Fjolka in the phone's browser and download the app your server offers (the hint on Android, later Settings, Apps, "Download"), then open the file. Android asks once whether the browser may install apps. This is the signed app built with the server image, see [Updates](#updates). The APK attached to a [release](https://github.com/Jeansy91/fjolka/releases/latest) is the same kind of build. For development, take `fjolka-android-debug` from the summary page of a CI run or build it (see [Building](#building)); a debug build never updates itself.
+2. **App:** open Fjolka in the phone's browser and download the app your server offers (the hint on Android, later Settings, Apps, "Download"), then open the file. Android asks once whether the browser may install apps. This is the signed app built with the server image, see [Updates](#updates). The APK attached to a [release](https://github.com/Jeansy91/fjolka/releases/latest) is the same kind of build. For development, take `fjolka-android-debug` from the summary page of a CI run or build it (see [Building](#building)); a debug build looks for no updates.
 3. Open Fjolka, enter the server's address (`192.168.1.10:8090` or `https://music.example.org`) and sign in as usual. To change the address later, press the app icon for a moment and choose "Change server".
 
 **Android Auto** hides apps that don't come from the Play Store until you allow them:
@@ -68,8 +68,8 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 | `volume` | `volume` | 0 to 1, on top of the device's volume. |
 | `stop` | `seq`, `forget` | Stop and drop the queue without a report (the page has reported or handed the play on). `forget`: signed out, also delete what is stored. |
 | `car` | `autoplay` | Whether music starts by itself when the phone connects to Android Auto. The app stores it. |
-| `app` | `autoUpdate` | Whether the app keeps itself up to date. The app stores it. |
-| `update` | `action` | `allow`: open Android's setting that lets Fjolka install apps. `check`: look for a new version now. `install`: install the one that is there, now; Android may ask. Playback stops with it. |
+| `app` | `autoUpdate` | Only for [older apps](#updates): whether the app keeps itself up to date. |
+| `update` | `action` | `check`: look for a new version now. `download`: hand the download of the newer version to the phone's browser. Only for older apps: `allow` (open Android's setting that lets Fjolka install apps) and `install`. |
 | `sync` | | Send a `state` with `queue`. |
 | `rated` | `id`, `liked`, `disliked` | The page has liked or disliked the song `id`, or taken that back (never both true). The app updates its entries and buttons; it sends no request and skips nothing. The page sends `sync` shortly after, to know what the app holds. |
 | `download` | `kind`, `id`, `on` | Keep a collection on the phone, or delete it. `kind`: `album`, `playlist`, `liked` (`id` 0), `mix`, `theme`. |
@@ -85,7 +85,7 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 | `type` | Fields | Meaning |
 |---|---|---|
 | `state` | `ack`, `key`, `index`, `position`, `duration`, `playing`, `buffering`, `startedAt`, `listenedMs`, `queue?`, `carAutoplay?` | Sent on every change, as the answer to `hello` and `sync`, and twice a second while the app is visible and plays. `ack` is the last `seq` handled. `key` is null without a queue. `playing` is the intent (true while buffering). `carAutoplay` is only in the answer to `hello`. `queue` is `{tracks, keys, context, radio, original}`; it is only there in answers to `hello` and `sync` and when something other than the page changed the queue (the car, a radio refill, the shuffle button). |
-| `app` | `version`, `autoUpdate`, `allowed`, `status`, `newVersion?`, `progress?` | About the app itself: after `hello` and on every change. `allowed`: Android lets Fjolka install apps. `status`: `off` (a debug build, or the server has no app), `current`, `checking`, `downloading`, `ready` (`newVersion` is there to be installed; `install` downloads it first if need be), `failed`. `progress` (`loaded`, `size`, in bytes) comes only while `downloading`, at most every half second. |
+| `app` | `version`, `updates`, `status`, `newVersion?` | About the app itself: after `hello` and on every change. `updates: "browser"`: the app installs nothing and the phone's browser downloads an update; [older apps](#updates) don't send it. `status`: `off` (a debug build, or the server has no app), `current`, `checking`, `ready` (`newVersion` can be downloaded), `failed`: with `newVersion` the download couldn't be started (no link from the server, or nothing on the phone to open it), without it the check failed. |
 | `downloads` | `items`, `quality`, `wifiOnly`, `forced`, `offline`, `status`, `reason`, `bytes`, `free`, `others` | After `hello` and on changes, at most once a second. Without it (an older app) the page offers no downloads. `items`: `{kind, id, title, subtitle, albums, songs, done, failed, bytes, gone}`; `albums` is `[{id, hasCover, coverRev}]` for the cover, `songs` the number wanted, `gone`: no longer on the server. `forced`: "Offline mode" is on. `offline`: the app answers instead of the server, for whatever reason. `status`: `idle`, `running`, `waiting`. `reason` while waiting: `wifi`, `network`, `space`, `unauthorized`, else null. `bytes`, `free`, `others` (downloads of other people or servers) in bytes. |
 | `downloadedSongs` | `all` or `added`, `removed` | Track IDs that are on the phone. `all` after `hello`, changes later. |
 | `downloadProgress` | `active`, `bytes`, `speed` | Once a second while a download run is under way and the app is visible, and once with zeros when the run ends. `active`: songs whose transfer delivers, `bytes`: how much of those is on the phone, `speed`: bytes per second, over the last ten seconds. An older app never sends it. |
@@ -182,12 +182,17 @@ This is apart from the 512 px covers of the car and the notification (`covers/Co
 
 The Fjolka server brings the app that fits to it: the published container image contains the signed APK built from the same commit. Nothing else is asked, neither GitHub nor a store.
 
+**The app installs nothing.** An app that may install others (`REQUEST_INSTALL_PACKAGES`, `UPDATE_PACKAGES_WITHOUT_USER_ACTION`) looks harmful to Google Play Protect, so it asks for neither, and CI fails if the built APK does. It only notices that there is a newer version and hands the download to the phone's browser.
+
 - `GET /api/app/android` (signed in) answers `{versionCode, versionName, size, sha256}`, or 404 when the server has no app, such as one built by hand. `GET /api/app/android/apk` is the file.
 - The first installation: open Fjolka in the phone's browser. On Android a hint offers the app until it is closed; later it is under Settings, Apps, "Download".
-- Once a day and when it is opened, the app asks its server. A higher `versionCode` is downloaded (in the background only on a network without a data limit), checked against `sha256` and installed when nothing plays, the app is not on the screen and the phone is not connected to a car. If music or the app on the screen stopped only a moment ago, or a car is connected, it tries again a few minutes later.
-- Android has to allow Fjolka once to install apps; Settings, Apps has the button. From Android 12 on an update then needs no question. Before that, or when Android insists, the question comes the next time the app is opened.
+- When it is opened, at most every four hours, and on "Check for updates" the app asks its server. A higher `versionCode` is shown as a hint in the app (closed per version) and under Settings, Apps. There is no check in the background: it could not tell anybody.
+- "Download update": the app asks for `POST /api/app/android/link` (signed in), which answers `{"url": "/api/app/android/apk?token=…"}`, and opens that address of its server with `ACTION_VIEW`. The browser usually isn't signed in; the token stands in for the session, for this download only and for ten minutes. An interrupted download can be taken up again within that time.
+- The listener opens the finished download and taps "Install". Android asks once whether the browser may install apps.
 - Android only accepts an update signed with the key of the installed app. A server can therefore withhold an update, but not slip in a foreign app.
 - `versionCode` is the number of commits, so it grows along `main` and its tags.
+
+**Older apps** (up to 0.5.1) downloaded and installed updates themselves. The web app still shows them their settings: "Allow updates", "Update automatically", the progress and "Install now". The step to the first app that doesn't goes through that old updater, and Play Protect may warn there one last time. The new app then removes what the old one left: its jobs, the downloaded APK and its settings.
 
 ### The signing key
 
@@ -206,12 +211,14 @@ cd android
 
 A release build is signed when `FJOLKA_KEYSTORE` (path) and `FJOLKA_KEYSTORE_PASSWORD` are set, and takes `FJOLKA_VERSION_CODE` and `FJOLKA_VERSION_NAME` from the environment.
 
-Debug builds never update themselves. They are signed with the key of the machine that built them. An APK from another machine only installs after the old one was removed.
+Debug builds look for no updates. They are signed with the key of the machine that built them. An APK from another machine only installs after the old one was removed.
 
 ## Security
 
 - The session cookie stays in the WebView's store. The app reads it for each request and sends it to the server's origin only, also on redirects.
 - The bridge exists only on pages of that origin; links to other sites open in the browser.
+- The app has no right to install apps. For an update it opens only the APK's address on the configured server; the page can't name another one.
+- The link to the APK carries a signed token (HMAC, its own key derived from the server's secret key, ten minutes, only for `/api/app/android/apk`). Fjolka doesn't log it; a reverse proxy that logs query strings does.
 - Covers, artist photos and the tiles the app draws are offered to the car and the notification by a read-only content provider that takes nothing but numbers and a few fixed words.
 - Plain HTTP is allowed, because many home servers have no TLS. Certificate errors are never skipped; an own certificate authority works when it is installed on the phone.
 

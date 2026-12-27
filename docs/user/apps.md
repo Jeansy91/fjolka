@@ -20,7 +20,14 @@ To change the server later, long-press the app icon and choose **Change server**
 
 ### Updates
 
-New versions come from your server. In the app, go to **Settings › Apps** and tap **Allow updates** once. With **Update automatically** on, the app installs a new version when no music plays and it is not on the screen. **Check for updates** and **Install now** are there too, and while a new version downloads, a bar shows how much is loaded.
+New versions come from your server. When there is one, the app shows a hint; it is also under **Settings › Apps**, with **Check for updates**.
+
+1. Tap **Download update**. Your browser loads the file.
+2. Open the finished download and tap "Install". The phone may ask once to allow the browser to install apps.
+
+The app does not install anything by itself, and there are no updates in the background.
+
+If your app still shows **Allow updates** or **Update automatically**, it is an older one that installs the next version itself. Google Play Protect may warn about it one last time; after that update the steps above apply.
 
 ### Offline music
 

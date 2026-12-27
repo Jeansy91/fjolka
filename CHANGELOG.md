@@ -6,9 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Updates of the Android app are no longer automatic.** The app installs nothing anymore and there are no updates in the background. When your server has a newer version, the app shows a hint; **Download update** opens the download in your browser, and you open the file and tap "Install".
+- **The step to this version still goes through the old updater** of the installed app. Google Play Protect may warn there one last time.
+
+### Changed
+
+- **The Android app no longer asks for the right to install apps.** Google Play Protect blocked it as harmful, presumably because of that right and of installing updates without asking.
+
 ### Added
 
-- **The Android app shows how much of an update is loaded.** Under Settings, Apps, a bar and the amount loaded follow the download of a new version. The numbers come from the installed app, so they show from the update after this one on.
 - **The app icon follows the colour theme.** With Glut or Fjord chosen, the icon of the Android app, the browser tab and the icon for the home screen of a browser take their colours. In the Android app it changes when you leave the app, which then disappears from the recent apps once; music goes on. Google's launcher keeps an icon you placed on the home screen, others may move or remove it.
 
 ## [0.5.1] - 2026-12-26
