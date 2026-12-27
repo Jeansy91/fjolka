@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Updates of the Android app now install with a tap instead of by themselves.** When your server has a newer version, the app shows a hint; tap **Install now** and confirm Android's question. There are no updates in the background anymore.
+- **The step to this version still goes through the old updater** of the installed app. Google Play Protect may warn there one last time.
+
+### Changed
+
+- **The Android app no longer asks for the right to update apps without asking.** Google Play Protect blocked it as harmful, presumably because of that right together with the right to install apps, which it keeps.
+
 ### Added
 
 - **Genres and themes have icons.** Every theme playlist shows an icon that fits it. For your own themes you can pick another one, when you create the theme or later under **Name and icon** in its menu, which replaces **Rename**. Android Auto shows the icons too once the app is updated.

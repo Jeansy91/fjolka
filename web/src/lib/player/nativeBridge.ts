@@ -95,6 +95,9 @@ const updateStatuses = ["off", "current", "checking", "downloading", "ready", "f
 export interface NativeAppInfo {
   type: "app";
   version: string;
+  /** The app installs an update only when asked to; older apps don't send it and may do so by themselves. */
+  updates?: "tap";
+  /** Older apps: whether they update by themselves. */
   autoUpdate: boolean;
   /** Android lets Fjolka install apps. */
   allowed: boolean;
@@ -298,6 +301,7 @@ export function parseMessage(data: unknown): FromApp | null {
     return {
       type: "app",
       version: v.version,
+      ...(v.updates === "tap" && { updates: "tap" as const }),
       autoUpdate: v.autoUpdate === true,
       allowed: v.allowed === true,
       status,

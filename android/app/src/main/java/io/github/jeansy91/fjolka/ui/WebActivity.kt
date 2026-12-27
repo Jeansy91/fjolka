@@ -50,7 +50,6 @@ import io.github.jeansy91.fjolka.offline.OfflineWeb
 import io.github.jeansy91.fjolka.offline.Reach
 import io.github.jeansy91.fjolka.service.PlaybackService
 import io.github.jeansy91.fjolka.update.AppUpdater
-import io.github.jeansy91.fjolka.update.UpdateJob
 import java.io.ByteArrayInputStream
 
 /** The web app of the server in a WebView, with the native player behind it. */
@@ -164,11 +163,10 @@ class WebActivity : ComponentActivity() {
     private fun onApp(message: PageMessage) {
         val updater = Fjolka.updater(this)
         when (message) {
-            is PageMessage.App -> updater.setAutoUpdate(message.autoUpdate)
             is PageMessage.Update -> when (message.action) {
                 PageMessage.Update.Action.ALLOW -> allowInstalling()
                 PageMessage.Update.Action.CHECK -> updater.check(AppUpdater.Why.ASKED)
-                PageMessage.Update.Action.INSTALL -> updater.install()
+                PageMessage.Update.Action.INSTALL -> updater.install(::allowInstalling)
             }
             else -> {
                 sendApp()
@@ -375,7 +373,6 @@ class WebActivity : ComponentActivity() {
         if (origin.isNotEmpty()) {
             Fjolka.controller(this).setVisible(false)
             CookieManager.getInstance().flush()
-            if (Fjolka.updater(this).waiting()) UpdateJob.soon(this)
             // Only when the app is really left: changing the launcher component removes the
             // task, and with it the page under the file chooser, the browser or a setting.
             if (!isChangingConfigurations && !covered) AppIcon.apply(this, prefs.themeName)

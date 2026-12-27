@@ -115,7 +115,7 @@ class DownloadJob : JobService() {
             if (jobs.getPendingJob(DOWNLOAD) == null) jobs.schedule(builder(DOWNLOAD).build())
         }
 
-        /** Not persisted over reboots, like the update job: planned again when the app runs. */
+        /** Not persisted over reboots (that needs a permission): planned again when the app runs. */
         override fun daily() {
             val jobs = scheduler ?: return
             val job = builder(DAILY).setPeriodic(DAY_MS).build()

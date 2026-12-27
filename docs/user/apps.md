@@ -20,7 +20,11 @@ To change the server later, long-press the app icon and choose **Change server**
 
 ### Updates
 
-New versions come from your server. In the app, go to **Settings › Apps** and tap **Allow updates** once. With **Update automatically** on, the app installs a new version when no music plays and it is not on the screen. **Check for updates** and **Install now** are there too, and while a new version downloads, a bar shows how much is loaded.
+New versions come from your server. When there is one, the app shows a hint; it is also under **Settings › Apps**, with **Check for updates**.
+
+Tap **Install now** and confirm Android's question. Playback stops while the app updates. The first time, the app opens an Android setting instead: allow Fjolka to install apps there, go back and tap **Install now** again. While a new version downloads, a bar shows how much is loaded.
+
+The app installs nothing without your tap. If it still shows **Update automatically**, it is an older one that installs the next version by itself. Google Play Protect may warn about it one last time; after that update the steps above apply.
 
 ### Offline music
 
