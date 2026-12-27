@@ -235,7 +235,7 @@ jobs:
       - name: Delete the signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/fjolka-signing.p12"
-      # Play Protect takes an app that may install others for harmful, so this
+      # Play Protect may take an app that can install others for harmful, so this
       # one installs nothing (docs/android.md, "Updates"). Libraries could
       # bring a permission in, which is why the built APKs are asked.
       - name: Check that the app can't install anything
