@@ -172,12 +172,12 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 | `GET /api/discovery/status` | Similarity job: `online`, `lastfm` (key set), running state, progress, `counts` (artists checked and total, artist and track links, popular tracks) |
 | `POST /api/discovery/sync` | Admin: run the similarity job now |
 | `GET/PUT /api/settings/discovery` | Admin: `{"lastfmKey": "<key>"}` stores the Last.fm key (`""` removes it, a missing field changes nothing); answers `{"lastfm": bool, "online": bool}`, never the key |
-| `GET /api/themes` | `{forYou: [Theme], mine: [Theme], suggestions: [{key, name, nameDe, nameEn}]}`. `forYou` are the ready-made genre playlists (made first when they are not from today or were made with another range), `mine` the person's own themes (newest first), `suggestions` up to 12 catalogue themes with at least 15 tracks in the library (Metal and Kinderlieder first). `Theme` is `{id, kind: "custom"\|"genre", name, query, terms: [genre], albums: [{id, hasCover, coverRev}], trackCount, durationMs, palette: 0..5, rangeUsed, refreshedAt}`. Names follow `?lang=de\|en`, else `Accept-Language`. Never cached |
-| `GET /api/themes/preview?q=metal` | What a typed theme matches: `{query, name, themeKey, terms: [{label, tracks}], trackCount, artistCount}`; counts 0 for nothing. 400 without text |
-| `POST /api/themes` | `{query, name?}` makes a theme of the person's own: 201 with the theme and `tracks: [{track, reason}]`. 422 `{"error": "no_match"}` when nothing matches, 409 `{"error": "too_many_themes"}` at 30 themes |
+| `GET /api/themes` | `{forYou: [Theme], mine: [Theme], suggestions: [{key, name, nameDe, nameEn, icon}]}`. `forYou` are the ready-made genre playlists (made first when they are not from today or were made with another range), `mine` the person's own themes (newest first), `suggestions` up to 12 catalogue themes with at least 15 tracks in the library (Metal and Kinderlieder first). `Theme` is `{id, kind: "custom"\|"genre", name, query, terms: [genre], albums: [{id, hasCover, coverRev}], trackCount, durationMs, palette: 0..5, icon, iconAuto, iconChosen, rangeUsed, refreshedAt}` (`icon` is the one to show, `iconAuto` the fitting one, `iconChosen` whether the person picked one). Suggestions carry `icon` too. Names follow `?lang=de\|en`, else `Accept-Language`. Never cached |
+| `GET /api/themes/preview?q=metal` | What a typed theme matches: `{query, name, themeKey, icon, terms: [{label, tracks}], trackCount, artistCount}`; counts 0 for nothing. 400 without text |
+| `POST /api/themes` | `{query, name?, icon?}` makes a theme of the person's own (no or an empty `icon` leaves it to the server, an unknown one is 400): 201 with the theme and `tracks: [{track, reason}]`. 422 `{"error": "no_match"}` when nothing matches, 409 `{"error": "too_many_themes"}` at 30 themes |
 | `GET /api/themes/{id}` | A theme with its tracks; made anew first when it is not from today or was made with another range. 404 for other people's themes |
 | `POST /api/themes/{id}/refresh` | Make the theme anew now; answers like `GET` |
-| `PATCH /api/themes/{id}` | `{name}` renames a custom theme and answers the theme. 409 `{"error": "not_custom"}` for a ready-made one |
+| `PATCH /api/themes/{id}` | `{name?, icon?}` (at least one) renames a custom theme or changes its icon (`""` goes back to the fitting one) and answers the theme. 400 for an empty name or unknown icon, 409 `{"error": "not_custom"}` for a ready-made one |
 | `DELETE /api/themes/{id}` | Removes a custom theme (204); 409 `not_custom` for a ready-made one |
 | `POST /api/themes/{id}/keep` | Turns a ready-made playlist into a custom theme (a copy) and answers it |
 | `POST /api/themes/{id}/playlist` | `{name?}` saves the tracks a theme has now as a normal playlist: 201 `{playlistId}` |
@@ -525,6 +525,12 @@ catalogue theme has genre terms, optional title keywords (Christmas), exclusions
 range of years. Any other text is a free-text theme: its words are the terms (the whole phrase first, its
 single words if the phrase matches nothing). Terms match whole words with word prefix: `metal` matches "death
 metal" and "metalcore", `rap` does not match "trap", `ska$` needs the whole word.
+
+**Icons.** Every theme has an icon (`themes_icons.go`): catalogue themes their own, free-text themes one found
+from the words of the query, with a small keyword table for moods and occasions (German and English), then the
+genre terms of the catalogue (the broad ones, electronic, rock and pop, last), else `music`. It is resolved
+when the theme is read, so only a person's own choice is stored (`theme_playlists.icon`, migration `0049`,
+NULL = automatic). `ThemeIcons` lists the names the web app can draw.
 
 **Genre data.** Genre tags of tracks and albums are split on `; , / |` and NUL (not on `&`). Artists get
 genres from MusicBrainz (`artist?inc=genres+tags`, tags only when there are no genres) and, with a Last.fm

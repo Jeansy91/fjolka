@@ -20,5 +20,7 @@ export default defineConfig({
   build: {
     target: "es2022",
     cssCodeSplit: true,
+    // Keep licence notices ("/*!" comments) in the bundle.
+    rolldownOptions: { output: { comments: { legal: true } } },
   },
 });

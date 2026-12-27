@@ -44,7 +44,9 @@ The row **Genres & themes** has playlists made from genres that are big in your 
 2. Type a theme, for example "Metal", "children's songs" or "Christmas". A preview shows how many songs match.
 3. Choose **Create**.
 
-On a theme page you can **Play**, **Shuffle** or **Mix anew**. The menu also has **Rename**, **Delete theme** and **Save as playlist**. On a ready-made genre theme, **Keep as my theme** adds it to your themes.
+Every theme has an icon that fits it. To pick another one while creating a theme, choose **Choose another icon**.
+
+On a theme page you can **Play**, **Shuffle** or **Mix anew**. The menu also has **Name and icon**, **Delete theme** and **Save as playlist**. On a ready-made genre theme, **Keep as my theme** adds it to your themes.
 
 ## New releases and weekly tips
 

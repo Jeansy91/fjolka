@@ -116,6 +116,11 @@ Three themes, each with a light and a dark mode. Token names should become CSS c
 - **Fresh find.** A `block`-coloured card with cover, title, a one-line "Why this?" and
   actions (Play, Artist radio, next).
 - **Covers.** 1:1, 18 px radius. Until real artwork loads, a geometric placeholder in theme colours.
+- **Theme icons.** Every theme playlist has one of the line icons in `web/src/lib/themeIcons.ts`
+  (Lucide, 24 px grid): the fitting one, or for own themes the one the person chose. It sits at the
+  top left of the cover collage as a flat `surface` badge with a `text` icon, no edge and no shadow
+  (44 px, 14 px radius, 10 px in; on the theme's page 64 px, 20 px radius, 14 px in). The picker is
+  a grid of 44 px tiles, the selected one `onBlock` on `block`.
 - **Lossless tag.** Music in a lossless format carries a small flat tag reading "Lossless" in every
   language: 18 px high, 6 px radius, `tint` fill (`surface` on tinted rows), 11 px 600, never an
   edge. In song lists it has a column of its own before the length (phones: below the

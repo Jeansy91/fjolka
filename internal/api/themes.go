@@ -15,7 +15,7 @@ func (s *Server) themeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/themes", s.authed(s.discRoute(s.createTheme)))
 	mux.HandleFunc("GET /api/themes/{id}", s.authed(s.discRoute(s.theme)))
 	mux.HandleFunc("POST /api/themes/{id}/refresh", s.authed(s.discRoute(s.refreshTheme)))
-	mux.HandleFunc("PATCH /api/themes/{id}", s.authed(s.discRoute(s.renameTheme)))
+	mux.HandleFunc("PATCH /api/themes/{id}", s.authed(s.discRoute(s.updateTheme)))
 	mux.HandleFunc("DELETE /api/themes/{id}", s.authed(s.discRoute(s.deleteTheme)))
 	mux.HandleFunc("POST /api/themes/{id}/keep", s.authed(s.discRoute(s.keepTheme)))
 	mux.HandleFunc("POST /api/themes/{id}/playlist", s.authed(s.discRoute(s.playlistRoute(s.themePlaylist))))
@@ -84,20 +84,21 @@ func (s *Server) previewTheme(w http.ResponseWriter, r *http.Request) {
 
 // createTheme makes a theme playlist from a typed theme.
 //
-//	POST /api/themes {"query": "metal", "name": "optional"} → 201 the theme with its tracks
+//	POST /api/themes {"query": "metal", "name": "optional", "icon": "optional"} → 201 the theme with its tracks
 //
 // 422 {"error": "no_match"} when nothing in the library matches, 409
-// {"error": "too_many_themes"} at 30 themes.
+// {"error": "too_many_themes"} at 30 themes, 400 for an unknown icon.
 func (s *Server) createTheme(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Query string `json:"query"`
 		Name  string `json:"name"`
+		Icon  string `json:"icon"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
 	u := currentUser(r)
-	d, err := s.disc.CreateTheme(r.Context(), u.ID, u.DiscoveryRange, body.Query, body.Name, themeLang(r))
+	d, err := s.disc.CreateTheme(r.Context(), u.ID, u.DiscoveryRange, body.Query, body.Name, body.Icon, themeLang(r))
 	if err != nil {
 		s.themeFail(w, r, err)
 		return
@@ -146,22 +147,24 @@ func (s *Server) refreshTheme(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, d)
 }
 
-// renameTheme renames a custom theme.
+// updateTheme renames a custom theme and changes its icon; an icon "" goes
+// back to the fitting one. At least one of the two is required.
 //
-//	PATCH /api/themes/{id} {"name": "..."} → the theme
-func (s *Server) renameTheme(w http.ResponseWriter, r *http.Request) {
+//	PATCH /api/themes/{id} {"name": "optional", "icon": "optional"} → the theme
+func (s *Server) updateTheme(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
 	var body struct {
-		Name string `json:"name"`
+		Name *string `json:"name"`
+		Icon *string `json:"icon"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	t, err := s.disc.RenameTheme(r.Context(), currentUser(r).ID, id, body.Name, themeLang(r))
+	t, err := s.disc.UpdateTheme(r.Context(), currentUser(r).ID, id, discovery.ThemeChange{Name: body.Name, Icon: body.Icon}, themeLang(r))
 	if err != nil {
 		s.themeFail(w, r, err)
 		return
