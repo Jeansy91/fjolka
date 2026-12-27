@@ -19,7 +19,7 @@ class WebBridge(
     private val origin: String,
     private val controller: PlayerController,
     private val onTheme: () -> Unit,
-    /** `hello` and the messages about the app itself. */
+    /** `hello` and the messages the activity handles. */
     private val onApp: (PageMessage) -> Unit,
 ) {
     private var proxy: JavaScriptReplyProxy? = null
@@ -51,7 +51,7 @@ class WebBridge(
         when (parsed) {
             is PageMessage.Theme -> onTheme()
             // After the controller's answer: the page waits for that one.
-            is PageMessage.Hello, is PageMessage.Update -> onApp(parsed)
+            is PageMessage.Hello, is PageMessage.Update, PageMessage.CastSearch -> onApp(parsed)
             else -> Unit
         }
     }

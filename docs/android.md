@@ -6,7 +6,8 @@ The app is the web app in a WebView plus a native player. The WebView loads the 
 
 - playback goes on with the screen off and after the app was swiped away,
 - lock screen, notification, headset and Bluetooth buttons,
-- **Android Auto**: mixes, themes, radios, playlists, albums and search on the car's display, without the phone's screen.
+- **Android Auto**: mixes, themes, radios, playlists, albums and search on the car's display, without the phone's screen,
+- [finding Chromecasts](#chromecasts-on-the-phones-wi-fi) on the phone's Wi-Fi when the server can't.
 
 ```
  ┌───────────────────────── Android app ─────────────────────────┐
@@ -78,6 +79,7 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 | `cache` | `limit?`, `mobile?`, `playlists?`, `action?` | The song cache. `limit`: bytes, 0 switches it off. `mobile`: load more of the next songs on mobile data too. `playlists`: load songs of recently played playlists. `action`: `clear` empties it. |
 | `report` | `body` | A play report (body of `POST /api/plays`) the page couldn't send. The app sends it later. |
 | `check` | | A request of the page got no answer: look whether the server is there. |
+| `castSearch` | | [Look for Chromecasts](#chromecasts-on-the-phones-wi-fi). Only sent to an app whose `app` message has `castSearch`. During a running search the app just answers with what it has. |
 | `theme` | `background`, `dark`, `name?` | Colour (`#rrggbb`) behind the system bars, and whether it is dark. `name`: the colour theme (`nordlicht`, `glut`, `fjord`) for the launcher icon; older servers don't send it. |
 
 ### App to page
@@ -85,7 +87,8 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 | `type` | Fields | Meaning |
 |---|---|---|
 | `state` | `ack`, `key`, `index`, `position`, `duration`, `playing`, `buffering`, `startedAt`, `listenedMs`, `queue?`, `carAutoplay?` | Sent on every change, as the answer to `hello` and `sync`, and twice a second while the app is visible and plays. `ack` is the last `seq` handled. `key` is null without a queue. `playing` is the intent (true while buffering). `carAutoplay` is only in the answer to `hello`. `queue` is `{tracks, keys, context, radio, original}`; it is only there in answers to `hello` and `sync` and when something other than the page changed the queue (the car, a radio refill, the shuffle button). |
-| `app` | `version`, `updates`, `allowed`, `status`, `newVersion?`, `progress?` | About the app itself: after `hello` and on every change. `updates: "tap"`: the app installs only when asked to; [older apps](#updates) send `autoUpdate` instead. `allowed`: Android lets Fjolka install apps. `status`: `off` (a debug build, or the server has no app), `current`, `checking`, `downloading`, `ready` (`newVersion` is there to be installed; `install` downloads it first if need be), `failed` (with `newVersion` the download or installation of it, without it the check). `progress` (`loaded`, `size`, in bytes) comes only while `downloading`, at most every half second. |
+| `app` | `version`, `updates`, `castSearch`, `allowed`, `status`, `newVersion?`, `progress?` | About the app itself: after `hello` and on every change. `updates: "tap"`: the app installs only when asked to; [older apps](#updates) send `autoUpdate` instead. `castSearch: true`: the app answers `castSearch`; older apps don't send it. `allowed`: Android lets Fjolka install apps. `status`: `off` (a debug build, or the server has no app), `current`, `checking`, `downloading`, `ready` (`newVersion` is there to be installed; `install` downloads it first if need be), `failed` (with `newVersion` the download or installation of it, without it the check). `progress` (`loaded`, `size`, in bytes) comes only while `downloading`, at most every half second. |
+| `castDevices` | `devices`, `done` | The answer to `castSearch`: all Chromecasts found so far, as `{id, name, model, kind, host}`, sent as they appear and once more with `done: true` when the search is over. `id` and `kind` are as in `GET /api/cast/devices`, `host` is a private IPv4 address. |
 | `downloads` | `items`, `quality`, `wifiOnly`, `forced`, `offline`, `status`, `reason`, `bytes`, `free`, `others` | After `hello` and on changes, at most once a second. Without it (an older app) the page offers no downloads. `items`: `{kind, id, title, subtitle, albums, songs, done, failed, bytes, gone}`; `albums` is `[{id, hasCover, coverRev}]` for the cover, `songs` the number wanted, `gone`: no longer on the server. `forced`: "Offline mode" is on. `offline`: the app answers instead of the server, for whatever reason. `status`: `idle`, `running`, `waiting`. `reason` while waiting: `wifi`, `network`, `space`, `unauthorized`, else null. `bytes`, `free`, `others` (downloads of other people or servers) in bytes. |
 | `downloadedSongs` | `all` or `added`, `removed` | Track IDs that are on the phone. `all` after `hello`, changes later. |
 | `downloadProgress` | `active`, `bytes`, `speed` | Once a second while a download run is under way and the app is visible, and once with zeros when the run ends. `active`: songs whose transfer delivers, `bytes`: how much of those is on the phone, `speed`: bytes per second, over the last ten seconds. An older app never sends it. |
@@ -93,6 +96,16 @@ The app adds `window.fjolkaNative` to pages of the configured server's origin on
 | `error` | `code`, `title?` | `skipped`: the song `title` can't be played, the next one follows. `unplayable`: it can't be played and playback stopped. `offline`: the server can't be reached, playback is paused; play tries again. `unauthorized`: the sign-in is gone. |
 
 The page ignores a `state` whose `ack` is older than its last `seq`: it was sent before the app knew what the listener wants. If a state names a `key` the page does not have, the page sends `sync`.
+
+## Chromecasts on the phone's Wi-Fi
+
+A server in a Docker bridge network receives no multicast and so [finds no Chromecast](casting.md#docker), and the WebView has no Google Cast SDK. The phone is on the same Wi-Fi as the devices, so the app looks itself (`cast/CastSearch.kt`):
+
+- When the list of devices opens, the page sends `castSearch`. The app browses `_googlecast._tcp` with `NsdManager` for four seconds, holding a multicast lock. The search ends early when the app leaves the screen.
+- Only devices on port 8009 with a private IPv4 address are listed, at most 32. Speaker groups use other ports and are left out, as the server can't be given them.
+- The page shows one list: a device the server knows (same ID, else same address) appears as the server has it. Devices only the app found are shown to admins, because only they may add devices.
+- A tap on such a device adds it on the server (`POST /api/cast/devices`) and starts casting there. If a device that was added by IP address shows up at another address, the new one is saved first.
+- The server still does the casting, so it has to reach the device. If it can't, the page says so.
 
 ## The launcher icon
 

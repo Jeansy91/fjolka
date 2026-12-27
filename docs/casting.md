@@ -124,7 +124,9 @@ album and cover to the device. Pick a device behind the cast button in the playe
 ### Docker
 
 A container in Docker's default (bridge) network does not receive multicast, so the server finds no device.
-Either:
+The [Android app](android.md#chromecasts-on-the-phones-wi-fi) searches the phone's Wi-Fi instead: when an admin
+taps a device it found, Fjolka adds it and starts casting, and everybody else sees it from then on. The server
+must still be able to connect to the device. Without the app, either:
 
 - **Enter the device in Fjolka** (as an admin) by IP address or host name. Give the device a fixed address in
   your router, or the entry goes stale. Only private network addresses are accepted. Or

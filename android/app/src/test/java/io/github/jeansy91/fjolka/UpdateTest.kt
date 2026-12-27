@@ -400,6 +400,7 @@ class UpdateTest {
     fun theAppSaysThatItInstallsOnATap() {
         val message = updater().message()
         assertEquals("tap", message.getString("updates"))
+        assertTrue(message.getBoolean("castSearch"))
         assertFalse(message.has("autoUpdate"))
     }
 

@@ -55,6 +55,8 @@ sealed interface PageMessage {
     /** A play report the page couldn't send, with the fields the server knows. */
     data class Report(val body: JSONObject) : PageMessage
     data object Check : PageMessage
+    /** Look for Chromecasts on the phone's network, see CastSearch. */
+    data object CastSearch : PageMessage
     /** Settings of the song cache; only what is given changes. */
     data class Cache(val limit: Long?, val mobile: Boolean?, val playlists: Boolean?, val clear: Boolean) : PageMessage
     /** `name`: the colour theme; null from an older server or if unknown. */
@@ -112,6 +114,7 @@ sealed interface PageMessage {
                 )
                 "report" -> report(json.getJSONObject("body"))
                 "check" -> Check
+                "castSearch" -> CastSearch
                 "cache" -> Cache(
                     (json.opt("limit") as? Number)?.toDouble()?.coerceIn(0.0, MAX_CACHE)?.toLong(),
                     json.opt("mobile") as? Boolean,
