@@ -304,6 +304,9 @@
     padding: 12px 0;
     border-top: 1px solid var(--fj-line);
   }
+  .who {
+    overflow-wrap: anywhere;
+  }
   .badge {
     background: var(--fj-block);
     color: var(--fj-on-block);
@@ -311,6 +314,9 @@
     font-weight: 700;
     padding: 2px 10px;
     border-radius: 10px;
+    flex-shrink: 0;
+    overflow-wrap: normal;
+    white-space: nowrap;
   }
   .more {
     position: relative;

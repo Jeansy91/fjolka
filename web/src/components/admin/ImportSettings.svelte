@@ -599,6 +599,9 @@
     border-radius: 14px;
     background: var(--fj-tint);
     font-size: 14px;
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .arrow {
     color: var(--fj-muted);

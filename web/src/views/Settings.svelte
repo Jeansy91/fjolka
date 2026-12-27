@@ -472,6 +472,10 @@
     align-items: center;
     gap: 18px;
   }
+  .identity > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .setting {
     display: flex;
     align-items: center;

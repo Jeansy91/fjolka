@@ -145,5 +145,8 @@
   }
   main {
     padding-bottom: var(--fj-player-h);
+    /* A page that is too wide must never widen the fixed player bar with it.
+       Not hidden: that would break position: sticky inside. */
+    overflow-x: clip;
   }
 </style>

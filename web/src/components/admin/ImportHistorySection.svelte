@@ -290,6 +290,7 @@
     border-radius: 22px;
     background: var(--fj-bg);
     max-width: 100%;
+    flex-wrap: wrap;
   }
   .seg button {
     height: 36px;
@@ -451,6 +452,14 @@
     }
     .period {
       width: 100%;
+    }
+    .seg {
+      display: flex;
+      width: 100%;
+    }
+    .seg button {
+      flex: 1 1 auto;
+      padding: 0 8px;
     }
   }
 </style>
