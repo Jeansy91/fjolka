@@ -666,7 +666,7 @@ A check refreshes the artist's discography in the catalog cache (a browse of rel
 New releases are stored in `release_events`. On the day of release (checked on every round of the job and after every check) an event is
 **handled**: with `monitor_new` on, an album becomes wanted (`wanted_albums.source = new_release`, `requested_by` the person who added the artist,
 so it is approved the way monitoring is: by an admin, without a request and without using anybody's quota), an EP when "Search new EPs automatically too" is on
-(`releases.auto_eps`, off by default); albums in the library or already wanted are skipped. Releases dated in the future are listed as "Demnächst" (upcoming) until their day.
+(`releases.auto_eps`, off by default; see also [EPs that are on albums already](#eps-that-are-on-albums-already)); albums in the library or already wanted are skipped. Releases dated in the future are listed as "Demnächst" (upcoming) until their day.
 With `monitor_new` off the events are only recorded for the radar. The Requests page lists "Demnächst" and "Neu erschienen" (the last 8 weeks) for everybody; admins turn auto-want per artist on and off as before.
 
 Besides the monitored artists the job keeps the discography of **artists people listen to** (played, not skipped, in the last year, or liked) up to date, one per round,
@@ -702,6 +702,23 @@ person): it is searched like any wish, they see it arrive, and removing the wish
 **Search order.** `catalog` albums are searched only when no other wanted album is due, so a large discography doesn't hold
 up somebody's single wish. They show up under "Neu in deiner Bibliothek" for the person who added the artist, but don't count
 as new music for the mixes.
+
+## EPs that are on albums already
+
+With `releases.skip_covered_eps` (on by default; Administration, Downloads, "Skip EPs that are fully on albums") Fjolka doesn't load an EP by itself when the library's albums hold all its songs.
+
+**Which wanted albums:** primary type EP, not an upgrade, and `source` `new_release`, `catalog` or `discovery`. Requests by people and playlist imports are always loaded.
+
+**When it counts as covered:** by the song rule of the [cleanup of singles and EPs](library-cleanup.md#singles-and-eps) (albums of the same album artist, same recording or same title and artist with at most 5 seconds difference). **Every official edition** of the EP must be covered, so an edition with an extra song is enough to load it.
+
+**Waiting for albums:** while an album of the same artist is on its way (downloading, searching, or wanted with fewer than 3 fruitless searches), the EP waits, for at most 7 days. The wanted album then has the detail `waits_for_album` ("Waiting for an album").
+
+A skipped EP leaves the wanted list and is noted in the table `skipped_eps` (migration 0050). The three automatic sources don't want it again. An admin sees these under the setting and can load one anyway: it is wanted again and not skipped a second time.
+
+| Endpoint (admin) | |
+|----------|-|
+| `GET /api/acquisition/skipped-eps` | `{items: [{mbid, title, artist, albums: [{id, title}], skippedAt}]}`, newest first, at most 200; an album `id` is 0 when it is no longer in the library |
+| `POST /api/acquisition/skipped-eps/{mbid}/load` | 204; loads the EP anyway |
 
 ## Upgrades
 
@@ -776,7 +793,7 @@ On the Requests page members see "Neu in deiner Bibliothek": their own wishes (a
 | `GET /api/discover/radar` | `{items: [album fields + reason, upcoming], online}` of the signed-in person |
 | `GET /api/discover/weekly` | `{items: [album fields + via], week, pending}` |
 | `GET /api/arrivals` | `{items}`: the person's wishes imported in the last 30 days, each with `source` (`request`, `new_release`, `catalog`, `discovery` or `playlist`) |
-| `GET`/`PUT /api/settings/releases` | Admin: `{checkHours: 6..168, autoEps, upgradeLibrary, parallelSearches: 1..10}` |
+| `GET`/`PUT /api/settings/releases` | Admin: `{checkHours: 6..168, autoEps, skipCoveredEps, upgradeLibrary, parallelSearches: 1..10}` |
 | `GET`/`POST /api/albums/{id}/upgrade` | Admin: `{format, formatLabel, cutoff, possible, searching}`; POST marks the album (409 `not_below_cutoff`, `unknown_quality`, `no_mbid`, `already_wanted`) |
 | `PATCH /api/quality-profiles/{id}` | accepts `{"upgrade": bool}` |
 

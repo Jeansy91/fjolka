@@ -43,6 +43,8 @@ type fakeMB struct {
 	down    bool
 	// extra are release groups the browse of Radiohead lists besides the seven.
 	extra []string
+	// releases are the releases, with tracks, of release groups.
+	releases map[string][]string
 }
 
 func (f *fakeMB) count(key string) int {
@@ -146,6 +148,10 @@ func newFakeMB(t *testing.T) *fakeMB {
 			f.calls["browse"]++
 			all := append(append([]string{}, groups...), f.extra...)
 			_, _ = fmt.Fprintf(w, `{"release-group-count":%d,"release-groups":[%s]}`, len(all), strings.Join(all, ","))
+		case r.URL.Path == "/ws/2/release" && q.Get("release-group") != "":
+			f.calls["releases"]++
+			list := f.releases[q.Get("release-group")]
+			_, _ = fmt.Fprintf(w, `{"release-count":%d,"releases":[%s]}`, len(list), strings.Join(list, ","))
 		case r.URL.Path == "/ws/2/artist/"+radiohead:
 			f.calls["artist"]++
 			_, _ = fmt.Fprintf(w, `{"id":%q,"name":"Radiohead","sort-name":"Radiohead","type":"Group","disambiguation":"UK rock band"}`, radiohead)

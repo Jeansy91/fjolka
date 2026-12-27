@@ -6,11 +6,12 @@ import (
 )
 
 func TestRadarAndUpgradeAccess(t *testing.T) {
-	srv, _, admin, anna := setupAcquisition(t, true)
+	srv, pool, admin, anna := setupAcquisition(t, true)
 	anon := newClient(t)
 	paths := []struct{ method, path string }{
 		{"GET", "/api/releases"}, {"GET", "/api/discover/radar"}, {"GET", "/api/discover/weekly"}, {"GET", "/api/arrivals"},
 		{"GET", "/api/settings/releases"}, {"PUT", "/api/settings/releases"}, {"GET", "/api/albums/1/upgrade"}, {"POST", "/api/albums/1/upgrade"},
+		{"GET", "/api/acquisition/skipped-eps"}, {"POST", "/api/acquisition/skipped-eps/" + acqOKC + "/load"},
 	}
 	for _, c := range paths {
 		if res := send(t, anon, c.method, srv.URL+c.path, nil); res.StatusCode != http.StatusUnauthorized {
@@ -37,14 +38,34 @@ func TestRadarAndUpgradeAccess(t *testing.T) {
 	}
 
 	// Settings round trip and validation.
-	if status, body := call(t, admin, "GET", srv.URL+"/api/settings/releases", nil); status != 200 || body["checkHours"] != float64(24) || body["autoEps"] != false {
+	if status, body := call(t, admin, "GET", srv.URL+"/api/settings/releases", nil); status != 200 || body["checkHours"] != float64(24) || body["autoEps"] != false || body["skipCoveredEps"] != true {
 		t.Errorf("defaults: %d %v", status, body)
 	}
-	if status, body := call(t, admin, "PUT", srv.URL+"/api/settings/releases", map[string]any{"checkHours": 12, "autoEps": true}); status != 200 || body["checkHours"] != float64(12) || body["autoEps"] != true {
+	if status, body := call(t, admin, "PUT", srv.URL+"/api/settings/releases", map[string]any{"checkHours": 12, "autoEps": true, "skipCoveredEps": false}); status != 200 || body["checkHours"] != float64(12) || body["autoEps"] != true || body["skipCoveredEps"] != false {
 		t.Errorf("update: %d %v", status, body)
 	}
 	if status, _ := call(t, admin, "PUT", srv.URL+"/api/settings/releases", map[string]any{"checkHours": 2}); status != 400 {
 		t.Errorf("bad interval: %d", status)
+	}
+	// Skipped EPs: listed, loaded once.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO skipped_eps (release_group_mbid, title, artist_name, albums) VALUES ($1, 'An EP', 'A', '[{"id": 999999, "title": "Gone"}]')`, acqOKC); err != nil {
+		t.Fatal(err)
+	}
+	status, list := call(t, admin, "GET", srv.URL+"/api/acquisition/skipped-eps", nil)
+	if status != 200 || len(items(list)) != 1 {
+		t.Fatalf("skipped: %d %v", status, list)
+	}
+	if ep := items(list)[0].(map[string]any); ep["mbid"] != acqOKC || ep["title"] != "An EP" || ep["artist"] != "A" || ep["skippedAt"] == nil ||
+		ep["albums"].([]any)[0].(map[string]any)["id"] != float64(0) || ep["albums"].([]any)[0].(map[string]any)["title"] != "Gone" {
+		t.Errorf("skipped: %v", ep)
+	}
+	for _, c := range []struct {
+		id   string
+		want int
+	}{{acqOKC, 204}, {acqOKC, 404}, {"nope", 400}} {
+		if res := send(t, admin, "POST", srv.URL+"/api/acquisition/skipped-eps/"+c.id+"/load", nil); res.StatusCode != c.want {
+			t.Errorf("load %s: %d, want %d", c.id, res.StatusCode, c.want)
+		}
 	}
 	// Upgrade of an unknown album, and of one without a release group.
 	if status, _ := call(t, admin, "POST", srv.URL+"/api/albums/99999/upgrade", nil); status != 404 {

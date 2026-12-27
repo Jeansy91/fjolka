@@ -236,11 +236,14 @@ func (r *runner) run(ctx context.Context, scanID int64, ids []int64, release fun
 	if r.res != nil {
 		trashed, differentLength = r.res.trashed, r.res.differentLength
 	}
-	singles := 0
-	if r.category == CatSingles {
+	singles, eps := 0, 0
+	switch r.category {
+	case CatSingles:
 		singles = counts[StatusApplied]
+	case CatEPs:
+		eps = counts[StatusApplied]
 	}
-	summary, _ := json.Marshal(map[string]any{"singles": singles, "applied": counts[StatusApplied], "skipped": counts[StatusSkipped], "failed": counts[StatusFailed], "movedFiles": r.moves, "lyricsLeft": r.lyricsLeft,
+	summary, _ := json.Marshal(map[string]any{"singles": singles, "eps": eps, "applied": counts[StatusApplied], "skipped": counts[StatusSkipped], "failed": counts[StatusFailed], "movedFiles": r.moves, "lyricsLeft": r.lyricsLeft,
 		"trashed": trashed, "differentLength": differentLength})
 	status := "done"
 	if ctx.Err() != nil {
@@ -379,7 +382,7 @@ func (r *runner) apply(ctx context.Context, it pendingItem) outcome {
 			return r.resolve(ctx, it)
 		}
 		return r.rename(ctx, it)
-	case CatSingles:
+	case CatSingles, CatEPs:
 		return r.single(ctx, it)
 	case CatFill:
 		return r.fill(ctx, it)

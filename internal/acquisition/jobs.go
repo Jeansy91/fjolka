@@ -276,6 +276,17 @@ func (s *Service) searchAlbum(ctx context.Context, mbid string) error {
 			_, _ = s.pool.Exec(ctx, `UPDATE wanted_albums SET upgrade = false WHERE release_group_mbid = $1`, mbid)
 		}
 	}
+	if !w.Upgrade && w.Kind == "ep" {
+		o, ok, err := s.skipCoveredEP(ctx, mbid)
+		if err != nil {
+			s.log.Warn("check whether an EP is on the albums", "album", w.Title, "err", err)
+			return nil
+		}
+		if ok {
+			outcome = o
+			return nil
+		}
+	}
 	// With maxMisfits releases set aside there is no point in trying another.
 	if n, err := s.setAsideCount(ctx, mbid); err != nil {
 		return err

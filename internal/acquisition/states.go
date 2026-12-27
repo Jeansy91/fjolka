@@ -25,6 +25,14 @@ const (
 	SourceNewRelease = "new_release" // a monitored artist has a new album
 )
 
+// takenOver is the SQL condition for the waiting wishes that become the one of
+// a person who asks for the album: older albums, which would be searched last,
+// and EPs loaded automatically, which could be skipped (see skipCoveredEP).
+const takenOver = "(wanted_albums.source = '" + SourceCatalog + "' OR wanted_albums.primary_type = 'EP' AND wanted_albums.source IN " + autoSourcesSQL + ")"
+
+// autoSourcesSQL lists the sources of what Fjolka loads by itself.
+const autoSourcesSQL = "('" + SourceNewRelease + "', '" + SourceCatalog + "', '" + SourceDiscovery + "')"
+
 // SQL lists of statuses, for "status IN". They are built from constants only:
 // never add input to them.
 const (

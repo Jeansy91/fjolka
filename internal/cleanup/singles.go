@@ -1,6 +1,7 @@
-// Singles: a single whose songs are all on an album of the library is not
+// Singles and EPs: one whose songs are all on an album of the library is not
 // needed any more. Its files go to the trash, and what people did with its
-// tracks moves to the tracks of the album.
+// tracks moves to the tracks of the album. "single" in the names of this file
+// stands for either.
 package cleanup
 
 import (
@@ -26,9 +27,92 @@ const (
 	// may lie apart; further apart they are different versions.
 	sameSongMS = 5000
 	// maxSingleTracks bounds which albums of unknown type are looked up as
-	// possible singles.
+	// possible singles; bigger ones may be albums.
 	maxSingleTracks = 6
+	// minEPTracks and maxEPTracks bound which albums of unknown type are looked
+	// up as possible EPs.
+	minEPTracks = 2
+	maxEPTracks = 12
 )
+
+// coveredKind is a type of release that albums can make superfluous.
+type coveredKind struct {
+	category string // of findings and runs
+	primary  string // release group type, lower case
+	// setting is "1" when releases of this kind are removed after imports;
+	// fallback is its default.
+	setting, fallback string
+	// A release group the catalog does not know may be of this kind when it
+	// has minGuess to maxGuess tracks.
+	minGuess, maxGuess int
+}
+
+var (
+	singleKind = coveredKind{CatSingles, "single", "cleanup.singles_auto", "1", 0, maxSingleTracks}
+	epKind     = coveredKind{CatEPs, "ep", "cleanup.eps_auto", "0", minEPTracks, maxEPTracks}
+
+	coveredKinds = []coveredKind{singleKind, epKind}
+)
+
+func kindOf(category string) coveredKind {
+	if category == CatEPs {
+		return epKind
+	}
+	return singleKind
+}
+
+// guessed is the SQL condition (on "al") for the track count of kind's guesses.
+func (k coveredKind) guessed() string {
+	return `al.track_count BETWEEN ` + itoa(int64(k.minGuess)) + ` AND ` + itoa(int64(k.maxGuess))
+}
+
+// SongRef is a song of a release that is not in the library.
+type SongRef struct {
+	RecordingMBID string
+	Title         string
+	Artist        string
+	DurationMS    int
+}
+
+// AlbumRef names an album of the library.
+type AlbumRef struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+}
+
+// CoveredBy applies the rule of EPs to one that is not in the library: whether
+// every one of its tracks is on an album there, and on which (in the order of
+// the tracks). Without files there is no quality to lose.
+func (s *Service) CoveredBy(ctx context.Context, artistMBID, title, artist string, tracks []SongRef) ([]AlbumRef, bool, error) {
+	if artistMBID == "" || len(tracks) == 0 {
+		return nil, false, nil
+	}
+	ep := &libAlbum{title: title, artist: artist, artistMBID: artistMBID, primary: epKind.primary}
+	for _, t := range tracks {
+		ep.songs = append(ep.songs, &song{title: t.Title, artist: t.Artist, mbid: t.RecordingMBID, durationMS: t.DurationMS})
+	}
+	albums, err := s.loadAlbums(ctx, `lower(c.primary_type) = 'album' AND aa.mbid = $1::uuid`, artistMBID)
+	if err != nil {
+		return nil, false, err
+	}
+	pairs, ok := coverSingle(ep, albums)
+	if !ok {
+		return nil, false, nil
+	}
+	return albumRefs(pairs), true, nil
+}
+
+// albumRefs are the albums of pairs, each once, in the order of the tracks.
+func albumRefs(pairs []songPair) []AlbumRef {
+	var out []AlbumRef
+	for _, p := range pairs {
+		ref := AlbumRef{p.album.id, p.album.title}
+		if !slices.Contains(out, ref) {
+			out = append(out, ref)
+		}
+	}
+	return out
+}
 
 // secondary types of albums that don't replace a single (lower case).
 var notAnAlbum = []string{"live", "remix", "dj-mix", "demo", "interview", "spokenword", "audiobook", "audio drama", "mixtape/street"}
@@ -73,7 +157,7 @@ type songPair struct {
 	track  *song
 }
 
-// singleMatch is a single every song of which is on an album.
+// singleMatch is a single or EP every song of which is on an album.
 type singleMatch struct {
 	single *libAlbum
 	pairs  []songPair
@@ -108,11 +192,12 @@ func sameSong(a, b *song) (ok, byID bool) {
 }
 
 // coverSingle is the rule: it pairs every track of single with a track of one
-// of the albums. ok is false when single is none, or a track has no place.
+// of the albums. ok is false when single is neither a single nor an EP, or a
+// track has no place.
 // albums may hold anything of the same album artist; what doesn't count as an
 // album is left out here.
 func coverSingle(single *libAlbum, albums []*libAlbum) (pairs []songPair, ok bool) {
-	if !strings.EqualFold(single.primary, "single") || len(single.songs) == 0 {
+	if !slices.ContainsFunc(coveredKinds, func(k coveredKind) bool { return strings.EqualFold(single.primary, k.primary) }) || len(single.songs) == 0 {
 		return nil, false
 	}
 	rank := edition.OfAlbumTitle(single.title, single.artist).Rank()
@@ -231,16 +316,16 @@ func (s *Service) loadAlbums(ctx context.Context, where string, args ...any) ([]
 	return out, rows.Err()
 }
 
-// findSingles lists the singles that the rule covers now, with two queries:
-// the singles, and the albums of their artists. With guess, release groups the
-// catalog does not know count too: small ones as singles, big ones as albums.
-// That finds the types worth looking up; nothing is ever removed on a guess.
-func (s *Service) findSingles(ctx context.Context, f singleFilter, guess bool) ([]singleMatch, error) {
-	isSingle, isAlbum := `lower(c.primary_type) = 'single'`, `lower(c.primary_type) = 'album'`
+// findSingles lists the releases of a kind that the rule covers now, with two
+// queries: these, and the albums of their artists. With guess, release groups
+// the catalog does not know count too: by their number of tracks as of the
+// kind, big ones as albums. That finds the types worth looking up; nothing is
+// ever removed on a guess.
+func (s *Service) findSingles(ctx context.Context, k coveredKind, f singleFilter, guess bool) ([]singleMatch, error) {
+	isSingle, isAlbum := `lower(c.primary_type) = '`+k.primary+`'`, `lower(c.primary_type) = 'album'`
 	if guess {
-		small := itoa(maxSingleTracks)
-		isSingle = `(` + isSingle + ` OR al.release_group_mbid IS NOT NULL AND c.mbid IS NULL AND al.track_count <= ` + small + `)`
-		isAlbum = `(` + isAlbum + ` OR al.release_group_mbid IS NOT NULL AND c.mbid IS NULL AND al.track_count > ` + small + `)`
+		isSingle = `(` + isSingle + ` OR al.release_group_mbid IS NOT NULL AND c.mbid IS NULL AND ` + k.guessed() + `)`
+		isAlbum = `(` + isAlbum + ` OR al.release_group_mbid IS NOT NULL AND c.mbid IS NULL AND al.track_count > ` + itoa(maxSingleTracks) + `)`
 	}
 	if f.ids == nil {
 		f.ids = []int64{}
@@ -278,7 +363,7 @@ func (s *Service) findSingles(ctx context.Context, f singleFilter, guess bool) (
 			return nil, ctx.Err()
 		}
 		if guess && single.unknown {
-			single.primary = "single"
+			single.primary = k.primary
 		}
 		near := slices.Clone(byArtist[single.artistID])
 		for _, al := range byMBID[single.artistMBID] {
@@ -324,14 +409,18 @@ func (s *Service) unknownGroups(ctx context.Context, where string, args ...any) 
 
 // scanTypes looks up the types the preview needs and the years phase did not
 // fetch (it asks MusicBrainz only when the files have no date): those of
-// singles and albums that would make a finding.
+// singles, EPs and albums that would make a finding.
 func (s *Service) scanTypes(ctx context.Context) error {
 	if s.origDate == nil {
 		return nil
 	}
-	guesses, err := s.findSingles(ctx, singleFilter{}, true)
-	if err != nil {
-		return err
+	var guesses []singleMatch
+	for _, k := range coveredKinds {
+		found, err := s.findSingles(ctx, k, singleFilter{}, true)
+		if err != nil {
+			return err
+		}
+		guesses = append(guesses, found...)
 	}
 	deadline := s.now().Add(yearsBudget)
 	asked := map[string]bool{}
@@ -364,35 +453,38 @@ type singleSong struct {
 	AlbumID int64  `json:"albumId"`
 }
 
-// singlesPhase stores one finding per single. It starts over when it was interrupted.
+// singlesPhase stores one finding per single and per EP. It starts over when
+// it was interrupted.
 func (s *Service) singlesPhase(ctx context.Context, scanID int64) error {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM cleanup_items WHERE scan_id = $1 AND category = $2`, scanID, CatSingles); err != nil {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM cleanup_items WHERE scan_id = $1 AND category = ANY($2)`, scanID, []string{CatSingles, CatEPs}); err != nil {
 		return err
 	}
 	if err := s.scanTypes(ctx); err != nil {
 		return err
 	}
-	matches, err := s.findSingles(ctx, singleFilter{}, false)
-	if err != nil {
-		return err
-	}
 	var found []item
-	for _, m := range matches {
-		if slices.ContainsFunc(m.single.songs, func(t *song) bool {
-			p := filepath.Clean(t.path)
-			return !filepath.IsAbs(p) || !importer.Under(s.root, p) || p == s.root
-		}) {
-			continue
+	for _, k := range coveredKinds {
+		matches, err := s.findSingles(ctx, k, singleFilter{}, false)
+		if err != nil {
+			return err
 		}
-		var bytes int64
-		songs := make([]singleSong, len(m.pairs))
-		for i, p := range m.pairs {
-			bytes += p.single.size
-			songs[i] = singleSong{p.single.title, p.album.title, p.album.id}
+		for _, m := range matches {
+			if slices.ContainsFunc(m.single.songs, func(t *song) bool {
+				p := filepath.Clean(t.path)
+				return !filepath.IsAbs(p) || !importer.Under(s.root, p) || p == s.root
+			}) {
+				continue
+			}
+			var bytes int64
+			songs := make([]singleSong, len(m.pairs))
+			for i, p := range m.pairs {
+				bytes += p.single.size
+				songs[i] = singleSong{p.single.title, p.album.title, p.album.id}
+			}
+			found = append(found, item{k.category, 0, s.singlePath(m.single), map[string]any{
+				"albumId": m.single.id, "title": m.single.title, "artist": m.single.artist, "bytes": bytes, "songs": songs,
+			}})
 		}
-		found = append(found, item{CatSingles, 0, s.singlePath(m.single), map[string]any{
-			"albumId": m.single.id, "title": m.single.title, "artist": m.single.artist, "bytes": bytes, "songs": songs,
-		}})
 	}
 	return s.store(ctx, scanID, found, 0, 0, 0)
 }
@@ -426,7 +518,7 @@ func (r *runner) single(ctx context.Context, it pendingItem) outcome {
 	if json.Unmarshal(it.detail, &d) != nil || d.AlbumID <= 0 {
 		return failedMsg("bad item")
 	}
-	matches, err := r.s.findSingles(ctx, singleFilter{ids: []int64{d.AlbumID}}, false)
+	matches, err := r.s.findSingles(ctx, kindOf(r.category), singleFilter{ids: []int64{d.AlbumID}}, false)
 	if err != nil {
 		return failed(err)
 	}
@@ -491,6 +583,9 @@ func (r *runner) removeSingle(ctx context.Context, itemID int64, m singleMatch) 
 			err = r.trashRest(ctx, itemID, d, m.single.artist)
 		}
 	}
+	if err == nil && strings.EqualFold(m.single.primary, epKind.primary) && m.single.group != "" {
+		err = r.noteRemovedEP(ctx, m)
+	}
 	if err != nil {
 		r.rollback(ctx, mark)
 		r.lyricsLeft = left
@@ -501,6 +596,21 @@ func (r *runner) removeSingle(ctx context.Context, itemID int64, m singleMatch) 
 		r.coverDirs[filepath.Dir(f.keeper)] = true
 	}
 	return nil
+}
+
+// noteRemovedEP keeps a removed EP from being downloaded again. Undoing the
+// run takes the note back.
+func (r *runner) noteRemovedEP(ctx context.Context, m singleMatch) error {
+	albums, err := json.Marshal(albumRefs(m.pairs))
+	if err != nil {
+		return err
+	}
+	_, err = r.s.pool.Exec(ctx, `
+		INSERT INTO skipped_eps (release_group_mbid, title, artist_mbid, artist_name, first_release_date, albums, removed, run_id)
+		VALUES ($1::uuid, $2, nullif($3, '')::uuid, $4, coalesce((SELECT first_release_date FROM catalog_release_groups WHERE mbid = $1::uuid), ''), $5, true, $6)
+		ON CONFLICT (release_group_mbid) DO UPDATE SET albums = excluded.albums, removed = true, run_id = excluded.run_id, skipped_at = now()`,
+		m.single.group, m.single.title, m.single.artistMBID, m.single.artist, albums, r.runID)
+	return err
 }
 
 // trashRest moves what is left in a folder of a removed single (cover, booklet)

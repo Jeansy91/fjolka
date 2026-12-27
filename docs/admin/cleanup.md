@@ -1,6 +1,6 @@
 # Cleaning up the library
 
-This page shows how to bring older files into the same shape as imported ones: names, tags, lyrics, covers, duplicates and singles. It is under **Administration › Tidy up**.
+This page shows how to bring older files into the same shape as imported ones: names, tags, lyrics, covers, duplicates, singles and EPs. It is under **Administration › Tidy up**.
 
 ![Clean up library: old and new file names](../screenshots/admin-cleanup.png)
 
@@ -17,7 +17,7 @@ This page shows how to bring older files into the same shape as imported ones: n
 3. **Ignore** what you do not want. Ignored entries are under **Ignored**.
 4. Press **Apply all** or select entries and apply them. Confirm.
 
-Files change only after you confirm. One exception: singles can be removed automatically after an import, see [Singles](#singles). It is on by default.
+Files change only after you confirm. One exception: singles and EPs can be removed automatically after an import, see [Singles and EPs](#singles-and-eps). For singles this is on by default, for EPs only once you switch it on.
 
 A finding shows the state at the time of the check. Check again after you change settings.
 
@@ -27,6 +27,7 @@ A finding shows the state at the time of the check. Check again after you change
 |---|---|---|
 | **File names** | files or folders that differ from the template | yes |
 | **Singles** | singles whose songs are all on an album | yes |
+| **EPs** | EPs whose songs are all on albums | yes |
 | **Fill in tags** | missing original date and year, unusual tag spellings | yes |
 | **Remove tags** | tags on your removal list | yes |
 | **Doubled tags** | several tag blocks or repeated values in one file | no |
@@ -47,11 +48,15 @@ In **File names**, the filter **Duplicates** lists files that cannot be renamed 
 
 **Apply all** never touches duplicates.
 
-## Singles
+## Singles and EPs
 
-A single is removed only if every song is on an album of the same album artist. A B-side, remix, live version or an edit of another length keeps the whole single. A lossless song is never replaced by a lossy one, and an explicit one not by a clean one. MusicBrainz must call the release a single.
+A single or EP is removed only if every song is on an album of the same album artist; the songs may be on several albums. A B-side, remix, live version or an edit of another length keeps the whole release. An EP never counts as an album. A lossless song is never replaced by a lossy one, and an explicit one not by a clean one. MusicBrainz must call the release a single or an EP.
 
-The switch **Remove automatically after every import** (on by default) does this for new imports without asking. Switch it off if you want to decide yourself. Removed singles are under **Removed automatically**; **Bring back** restores them.
+Each finding shows the title, the artist, the folder and the album (or albums) the songs are on.
+
+Each of the two categories has its own switch **Remove automatically after every import**, which does this for new imports without asking. For singles it is on by default; switch it off if you want to decide yourself. For EPs it is off until you switch it on. Requested EPs stay. What was removed is under **Removed automatically**; **Bring back** restores it.
+
+Fjolka can also leave such EPs out when it loads new music, see [Requests and new releases](requests.md#new-releases-and-upgrades).
 
 ## Delete an album
 

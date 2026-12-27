@@ -142,6 +142,8 @@ export function wantedChip(w: WantedAlbum, admin = false): { tone: Tone; label: 
       return { tone: "muted", label: m.dl_s_not_configured() };
     case "download_failed":
       return { tone: "info", label: m.dl_s_download_failed() };
+    case "waits_for_album":
+      return { tone: "info", label: m.dl_s_waits_for_album() };
   }
   return { tone: "info", label: m.req_status_wanted() };
 }

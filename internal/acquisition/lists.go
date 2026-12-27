@@ -128,7 +128,9 @@ type Wanted struct {
 	// Detail says why an album waits or failed: no_results, only_rejected,
 	// only_incomplete (releases with songs missing were deleted, nothing else
 	// turned up), search_error, send_failed, not_configured, download_failed,
-	// cancelled, trying_next (a release didn't fit, the next one is searched).
+	// cancelled, trying_next (a release didn't fit, the next one is searched),
+	// waits_for_album (an EP loaded automatically waits while an album of the
+	// artist is on its way).
 	Detail string `json:"detail"`
 	// Attempts is the number of fruitless searches; NextSearchAt when the next is due.
 	Attempts     int        `json:"attempts"`

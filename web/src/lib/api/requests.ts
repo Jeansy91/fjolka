@@ -215,7 +215,8 @@ export type WantedDetail =
   | "download_failed"
   | "trying_next"
   | "upgrade_none"
-  | "cancelled";
+  | "cancelled"
+  | "waits_for_album";
 
 /** New or upcoming release of a monitored artist. */
 export interface ReleaseEvent extends AcqAlbum {
@@ -238,9 +239,21 @@ export interface Arrival {
 export interface ReleaseSettings {
   checkHours: number;
   autoEps: boolean;
+  /** EPs whose songs are all on albums are not loaded automatically. */
+  skipCoveredEps: boolean;
   upgradeLibrary: boolean;
   /** How many wished albums are searched at the same time (1 to 10). */
   parallelSearches: number;
+}
+
+/** An EP that was not loaded because its songs are all on albums. */
+export interface SkippedEp {
+  mbid: string;
+  title: string;
+  artist: string;
+  /** `id` is 0 when the album is no longer in the library. */
+  albums: { id: number; title: string }[];
+  skippedAt: string;
 }
 
 export interface UpgradeState {
@@ -299,6 +312,9 @@ export default {
   arrivals: (limit?: number, cursor?: string, signal?: AbortSignal) => get<PagedList<Arrival>>(`/api/arrivals${qs({ limit, cursor })}`, signal),
   releaseSettings: () => get<ReleaseSettings>("/api/settings/releases"),
   setReleaseSettings: (s: Partial<ReleaseSettings>) => request<ReleaseSettings>("PUT", "/api/settings/releases", s),
+  skippedEps: (signal?: AbortSignal) => get<{ items: SkippedEp[] }>("/api/acquisition/skipped-eps", signal),
+  /** Wants the EP again; it is not skipped a second time. */
+  loadSkippedEp: (mbid: string) => request<void>("POST", `/api/acquisition/skipped-eps/${mbid}/load`),
   albumUpgrade: (id: number, signal?: AbortSignal) => get<UpgradeState>(`/api/albums/${id}/upgrade`, signal),
   requestUpgrade: (id: number) => request<void>("POST", `/api/albums/${id}/upgrade`),
   requestSettings: () => get<RequestSettings>("/api/settings/requests"),

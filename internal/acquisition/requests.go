@@ -353,6 +353,11 @@ func apply(ctx context.Context, tx pgx.Tx, id int64) error {
 		 WHERE r.id = $1 AND r.kind = 'album' AND d.release_group_mbid = r.release_group_mbid`, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM skipped_eps e USING requests r
+		 WHERE r.id = $1 AND r.kind = 'album' AND e.release_group_mbid = r.release_group_mbid`, id); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, `
 		UPDATE wanted_albums w SET status = 'wanted', source = 'request', requested_by = r.user_id, upgrade = false, status_detail = '',
 		       search_attempts = 0, next_search_at = NULL, last_searched_at = NULL, upgrade_retry_at = NULL, status_changed_at = now()
@@ -369,7 +374,7 @@ func apply(ctx context.Context, tx pgx.Tx, id int64) error {
 		 WHERE r.id = $1 AND r.kind = 'album'
 		   AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.release_group_mbid = r.release_group_mbid)
 		ON CONFLICT (release_group_mbid) DO UPDATE SET source = 'request', requested_by = excluded.requested_by
-		 WHERE wanted_albums.source = 'catalog' AND wanted_albums.status <> 'imported'`, id)
+		 WHERE `+takenOver+` AND wanted_albums.status <> 'imported'`, id)
 	if err != nil {
 		return err
 	}

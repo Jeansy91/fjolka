@@ -47,7 +47,10 @@ Under **Administration › Downloads**, card **New releases and upgrades**:
 | **Check for new releases** | every 6 or 12 hours, daily (default), every 3 days or weekly |
 | **Parallel searches** | albums searched at once (default 3) |
 | **Search new EPs automatically too** | off by default; singles and live albums are never searched this way |
+| **Skip EPs that are fully on albums** | on by default; an EP is not loaded automatically when all its songs are on albums in the library. Wishes are always loaded |
 | **Upgrades for the whole library** | also look for better copies of albums that were there before Fjolka |
+
+Below this setting, **Skipped EPs** lists what was left out, with the albums the songs are on. **Load anyway** fetches the EP after all. While an album of the same artist is still being loaded, an automatic EP shows **Waiting for an album** on the **Wanted** tab. More: [EPs that are on albums already](../acquisition.md#eps-that-are-on-albums-already). EPs that are in the library already are handled under [Tidy up](cleanup.md#singles-and-eps).
 
 The **New releases** tab shows **Coming soon** and **Newly released** for monitored artists. Upgrades need **Look for upgrades** in the quality profile. On an album page, **Look for upgrade** marks one album.
 
