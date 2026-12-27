@@ -55,7 +55,7 @@ class OfflineTest {
             .put("artists", JSONArray()).put("albums", JSONArray()).put("trackCount", 9)
             .put("tracks", JSONArray(listOf(one, two).map { JSONObject().put("track", it).put("reason", JSONObject().put("code", "liked")) }))
             .toString()
-        app.answers["/api/themes/4"] = JSONObject().put("id", 4).put("kind", "genre").put("name", "Jazz")
+        app.answers["/api/themes/4"] = JSONObject().put("id", 4).put("kind", "genre").put("name", "Jazz").put("icon", "piano")
             .put("tracks", JSONArray().put(JSONObject().put("track", two).put("reason", JSONObject().put("code", "genre"))))
             .toString()
         app.answers["/api/plays"] = """{"items":[
@@ -119,6 +119,7 @@ class OfflineTest {
         val themes = get("/api/themes?lang=de")
         assertEquals(listOf(4L), themes.ids("forYou"))
         assertEquals(0, themes.getJSONArray("mine").length())
+        assertEquals("piano", themes.getJSONArray("forYou").getJSONObject(0).getString("icon"))
         assertEquals("Jazz", get("/api/themes/4?lang=en").getString("name"))
 
         val plays = get("/api/plays?limit=10").getJSONArray("items")

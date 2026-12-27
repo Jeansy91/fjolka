@@ -209,7 +209,8 @@ class BrowseTree(private val context: Context, private val api: Api, private val
     // The colours take turns, so that neighbours differ.
     private fun themeRows(themes: JSONObject?): List<MediaItem> =
         (objects(themes?.optJSONArray("forYou")) + objects(themes?.optJSONArray("mine"))).mapIndexed { i, theme ->
-            row("theme/${theme.optLong("id")}", theme.optString("name"), null, CoverProvider.theme(i % Tiles.PALETTES))
+            val art = CoverProvider.theme(i % Tiles.PALETTES, theme.optString("icon"))
+            row("theme/${theme.optLong("id")}", theme.optString("name"), null, art)
         }
 
     private fun discover(): List<MediaItem> {

@@ -3,9 +3,11 @@ package io.github.jeansy91.fjolka
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.RectF
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import io.github.jeansy91.fjolka.covers.CoverProvider
+import io.github.jeansy91.fjolka.covers.ThemeIcons
 import io.github.jeansy91.fjolka.net.CookieSource
 import io.github.jeansy91.fjolka.net.HealthCheck
 import io.github.jeansy91.fjolka.ui.CrashLimit
@@ -26,6 +28,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FileNotFoundException
 import kotlin.math.abs
 import java.io.IOException
@@ -184,5 +187,50 @@ class CookieAndCoverTest {
         ).forEach { assertThrows(it, FileNotFoundException::class.java) { provider.openFile(Uri.parse("$base/$it"), "r") } }
         assertThrows(FileNotFoundException::class.java) { provider.openFile(CoverProvider.theme(1), "w") }
         assertEquals(1, app.seen.size)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test
+    fun aThemeTileShowsItsIconAndOnlyKnownNamesAreAccepted() {
+        val provider = provider()
+        val plain = provider.bitmap(CoverProvider.theme(2))
+        val piano = provider.bitmap(CoverProvider.theme(2, "piano"))
+        assertEquals("content://${BuildConfig.APPLICATION_ID}.covers/theme/2/piano", CoverProvider.theme(2, "piano").toString())
+        assertEquals("image/png", provider.getType(CoverProvider.theme(2, "piano")))
+        assertEquals(512, piano.width)
+        assertFalse(piano.sameAs(plain))
+        assertFalse(piano.sameAs(provider.bitmap(CoverProvider.theme(2, "baby"))))
+        // The same background, and nothing drawn at the edge.
+        assertEquals(plain.getPixel(0, 0), piano.getPixel(0, 0))
+
+        // A newer server may know more icons.
+        for (icon in listOf(null, "", "unicorn", "../piano")) {
+            assertEquals(CoverProvider.theme(2), CoverProvider.theme(2, icon))
+        }
+        val base = "content://${BuildConfig.APPLICATION_ID}.covers"
+        listOf("theme/2/unicorn", "theme/2/Piano", "theme/2/piano/x", "theme/6/piano", "theme/piano", "theme/2/..%2Fpiano", "theme/2/piano?x=1")
+            .forEach { assertThrows(it, FileNotFoundException::class.java) { provider.openFile(Uri.parse("$base/$it"), "r") } }
+        assertEquals(0, app.seen.size)
+    }
+
+    // Parsing and bounds need real graphics.
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test
+    fun theIconsAreThoseOfTheWebApp() {
+        // Tests run in the module's directory, android/app.
+        val web = File("../../web/src/lib/themeIcons.ts").readText()
+        val body = web.substringAfter("const paths = {").substringBefore("} as const;")
+        val entries = Regex("""^ {2}"?([a-z0-9-]+)"?: "([^"]*)",$""", RegexOption.MULTILINE).findAll(body)
+            .map { it.groupValues[1] to it.groupValues[2] }.toList()
+        assertEquals(entries, ThemeIcons.PATHS.toList())
+
+        for (name in ThemeIcons.PATHS.keys) {
+            val bounds = RectF()
+            @Suppress("DEPRECATION")
+            requireNotNull(ThemeIcons.path(name)).computeBounds(bounds, true)
+            assertTrue("$name $bounds", bounds.width() > 0 && bounds.height() > 0)
+            assertTrue("$name $bounds", bounds.left >= 0 && bounds.top >= 0 && bounds.right <= 24 && bounds.bottom <= 24)
+        }
+        assertNull(ThemeIcons.path("unicorn"))
     }
 }

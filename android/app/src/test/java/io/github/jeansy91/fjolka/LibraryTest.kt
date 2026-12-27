@@ -222,6 +222,17 @@ class LibraryTest {
         assertEquals(listOf("theme/4", "theme/5"), ids("discover"))
     }
 
+    @Test
+    fun themeRowsCarryTheirIcon() {
+        mixes()
+        app.answers["/api/themes"] = """{"forYou":[{"id":4,"name":"Jazz","icon":"piano"}],
+            "mine":[{"id":5,"name":"Rock","icon":"unicorn"},{"id":6,"name":"Pop"}]}"""
+        assertEquals("$covers/theme/0/piano", art("discover", "theme/4"))
+        // Unknown here, or a server without icons: the plain tile.
+        assertEquals("$covers/theme/1", art("discover", "theme/5"))
+        assertEquals("$covers/theme/2", art("discover", "theme/6"))
+    }
+
     private fun list(id: Long, own: Boolean = true, albums: Int = 0) = org.json.JSONObject()
         .put("id", id).put("name", "List $id").put("own", own).put("owner", "Mara").put("songCount", id)
         .put(
