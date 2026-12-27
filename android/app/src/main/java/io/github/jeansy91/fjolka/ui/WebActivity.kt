@@ -10,7 +10,6 @@ import android.graphics.Color
 import android.net.http.SslError
 import android.os.Bundle
 import android.os.SystemClock
-import android.provider.Settings
 import android.provider.MediaStore
 import android.view.View
 import android.view.ViewGroup
@@ -50,7 +49,6 @@ import io.github.jeansy91.fjolka.offline.OfflineWeb
 import io.github.jeansy91.fjolka.offline.Reach
 import io.github.jeansy91.fjolka.service.PlaybackService
 import io.github.jeansy91.fjolka.update.AppUpdater
-import io.github.jeansy91.fjolka.update.UpdateJob
 import java.io.ByteArrayInputStream
 
 /** The web app of the server in a WebView, with the native player behind it. */
@@ -163,18 +161,15 @@ class WebActivity : ComponentActivity() {
     // The page's messages about the app itself.
     private fun onApp(message: PageMessage) {
         val updater = Fjolka.updater(this)
-        when (message) {
-            is PageMessage.App -> updater.setAutoUpdate(message.autoUpdate)
-            is PageMessage.Update -> when (message.action) {
-                PageMessage.Update.Action.ALLOW -> allowInstalling()
+        if (message is PageMessage.Update) {
+            when (message.action) {
                 PageMessage.Update.Action.CHECK -> updater.check(AppUpdater.Why.ASKED)
-                PageMessage.Update.Action.INSTALL -> updater.install()
+                PageMessage.Update.Action.DOWNLOAD -> updater.download(::openInBrowser)
             }
-            else -> {
-                sendApp()
-                // Someone is signed in now, which asking the server needs.
-                updater.check(AppUpdater.Why.OPENED)
-            }
+        } else {
+            sendApp()
+            // Someone is signed in now, which asking the server needs.
+            updater.check(AppUpdater.Why.OPENED)
         }
     }
 
@@ -182,13 +177,12 @@ class WebActivity : ComponentActivity() {
         bridge?.send(Fjolka.updater(this).message().toString())
     }
 
-    // Coming back starts the activity again, which tells the page.
-    private fun allowInstalling() {
-        try {
-            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri()))
-        } catch (_: ActivityNotFoundException) {
-            // No such setting on this device.
-        }
+    /** False if nothing on the phone can show the address. */
+    private fun openInBrowser(url: String): Boolean = try {
+        startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -249,11 +243,8 @@ class WebActivity : ComponentActivity() {
             if (!request.isForMainFrame || ServerAddress.sameOrigin(url.toString(), origin)) return false
             // Everything else belongs in the browser; other schemes are dropped.
             if (url.scheme in listOf("http", "https", "mailto")) {
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, url.toString().toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
-                } catch (_: ActivityNotFoundException) {
-                    // No browser: stay where we are.
-                }
+                // Without a browser: stay where we are.
+                openInBrowser(url.toString())
             }
             return true
         }
@@ -375,7 +366,6 @@ class WebActivity : ComponentActivity() {
         if (origin.isNotEmpty()) {
             Fjolka.controller(this).setVisible(false)
             CookieManager.getInstance().flush()
-            if (Fjolka.updater(this).waiting()) UpdateJob.soon(this)
             // Only when the app is really left: changing the launcher component removes the
             // task, and with it the page under the file chooser, the browser or a setting.
             if (!isChangingConfigurations && !covered) AppIcon.apply(this, prefs.themeName)

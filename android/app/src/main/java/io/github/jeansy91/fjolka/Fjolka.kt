@@ -45,9 +45,7 @@ import io.github.jeansy91.fjolka.service.BrowseTree
 import io.github.jeansy91.fjolka.service.CarAutoplay
 import io.github.jeansy91.fjolka.service.CarEnvironment
 import io.github.jeansy91.fjolka.update.AppUpdater
-import io.github.jeansy91.fjolka.update.SystemPhone
-import io.github.jeansy91.fjolka.update.UpdateJob
-import io.github.jeansy91.fjolka.update.UpdateStore
+import io.github.jeansy91.fjolka.update.OldUpdater
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ExecutorService
@@ -73,7 +71,7 @@ object Fjolka {
     /** Set by the service: whether Android Auto is connected to it. */
     var autoAttached: () -> Boolean = { false }
 
-    /** Debug builds never update themselves. Replaced by tests. */
+    /** Debug builds don't look for updates. Replaced by tests. */
     var updates = !BuildConfig.DEBUG
 
     /** Replaced by tests. */
@@ -369,17 +367,15 @@ object Fjolka {
     /** Main thread only. */
     fun updater(context: Context): AppUpdater = updater ?: run {
         val app = context.applicationContext
-        val controller = controller(app)
+        val prefs = Prefs(app)
         val worker = Executors.newSingleThreadExecutor()
-        val post: (() -> Unit) -> Unit = { action -> main.post { action() } }
+        OldUpdater.remove(app, prefs, worker)
         val created = AppUpdater(
-            Prefs(app), api(app), UpdateStore(File(app.cacheDir, "update")), SystemPhone(app, worker, post),
+            prefs, api(app),
             AppUpdater.Config(updates, BuildConfig.VERSION_CODE.toLong(), BuildConfig.VERSION_NAME, System::currentTimeMillis),
-            worker, post, { UpdateJob.soon(app) },
+            worker, { action -> main.post { action() } },
         ) { Log.i(AppUpdater.TAG, it) }
         updater = created
-        controller.onQuiet = { if (created.waiting()) UpdateJob.soon(app) }
-        if (updates) UpdateJob.daily(app)
         created
     }
 

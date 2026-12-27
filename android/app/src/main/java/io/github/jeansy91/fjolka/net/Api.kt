@@ -42,6 +42,9 @@ class Api(private val origin: () -> String?, val http: ServerHttp, private val f
         }
     }
 
+    /** A request that changes something and has an answer; never answered from the phone. */
+    fun post(path: String): JSONObject = call("POST", path, null)
+
     fun send(method: String, path: String, body: JSONObject? = null) {
         call(method, path, body)
     }

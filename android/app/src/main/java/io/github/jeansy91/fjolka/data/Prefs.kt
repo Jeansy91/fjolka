@@ -32,23 +32,28 @@ class Prefs(context: Context) {
         set(value) = store.edit { putBoolean("carAutoplay", value) }
 
     // Updates of the app itself, see AppUpdater.
-    var autoUpdate: Boolean
-        get() = store.getBoolean("autoUpdate", true)
-        set(value) = store.edit { putBoolean("autoUpdate", value) }
     var updateCheckedAt: Long
         get() = store.getLong("updateCheckedAt", 0)
         set(value) = store.edit { putLong("updateCheckedAt", value) }
-    var updateHoldUntil: Long
-        get() = store.getLong("updateHoldUntil", 0)
-        set(value) = store.edit { putLong("updateHoldUntil", value) }
-    /** Android wants to ask before installing. */
-    var updateAsk: Boolean
-        get() = store.getBoolean("updateAsk", false)
-        set(value) = store.edit { putBoolean("updateAsk", value) }
+    /** The newer version the server offers; 0 if none. */
+    var updateCode: Long
+        get() = store.getLong("updateCode", 0)
+        set(value) = store.edit { putLong("updateCode", value) }
+    var updateName: String
+        get() = store.getString("updateName", "")!!
+        set(value) = store.edit { putString("updateName", value) }
     /** The server has no app. */
     var updateNone: Boolean
         get() = store.getBoolean("updateNone", false)
         set(value) = store.edit { putBoolean("updateNone", value) }
+
+    /** See OldUpdater. */
+    val oldUpdaterRemoved: Boolean get() = store.getBoolean("oldUpdaterRemoved", false)
+
+    fun removeOldUpdaterSettings() = store.edit {
+        listOf("autoUpdate", "updateHoldUntil", "updateAsk").forEach(::remove)
+        putBoolean("oldUpdaterRemoved", true)
+    }
 
     // Downloads and offline operation.
     var downloadQuality: String

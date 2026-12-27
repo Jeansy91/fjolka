@@ -37,9 +37,8 @@ sealed interface PageMessage {
     data class Stop(override val seq: Long, val forget: Boolean) : Command
     data class Volume(val volume: Float) : PageMessage
     data class Car(val autoplay: Boolean) : PageMessage
-    data class App(val autoUpdate: Boolean) : PageMessage
     data class Update(val action: Action) : PageMessage {
-        enum class Action { ALLOW, CHECK, INSTALL }
+        enum class Action { CHECK, DOWNLOAD }
     }
     data object Sync : PageMessage
     /** The page has liked or disliked a song, or taken that back. */
@@ -99,7 +98,6 @@ sealed interface PageMessage {
                     if (volume.isFinite()) Volume(volume.toFloat().coerceIn(0f, 1f)) else null
                 }
                 "car" -> Car(json.getBoolean("autoplay"))
-                "app" -> App(json.getBoolean("autoUpdate"))
                 "update" -> Update.Action.entries.firstOrNull { it.name.lowercase() == json.getString("action") }?.let(::Update)
                 "sync" -> Sync
                 "rated" -> Rated(json.getLong("id"), json.getBoolean("liked"), json.getBoolean("disliked"))
