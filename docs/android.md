@@ -52,6 +52,8 @@ The **native player owns the queue**: it advances by itself, so it does not need
 
 The app adds `window.fjolkaNative` to pages of the configured server's origin only, main frame only (`WebViewCompat.addWebMessageListener`). Both sides send JSON strings: the page with `fjolkaNative.postMessage(text)`, the app's messages arrive in `fjolkaNative.onmessage` as `event.data`. Without the object (any browser) the web app plays with its own audio element. Unknown types and fields are ignored on both sides. All times are seconds unless the name ends in `Ms`.
 
+The app also adds `FjolkaApp/0.1 Model/<model>` (percent-encoded) to the WebView's user agent. The page names the device after the model.
+
 `track` below is the track JSON of the server's API. `keys` are positive integers that identify a queue entry (a song can be in it twice).
 
 ### Page to app

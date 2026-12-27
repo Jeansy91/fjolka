@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **The Android app appears in the device list with your phone's model.** It shows as, for example, "Pixel 11" instead of "Fjolka App · Android". Names you gave yourself stay. Update the app to get this.
 - **The Android app no longer asks for the right to update apps without asking.** Google Play Protect blocked it as harmful, presumably because of that right together with the right to install apps, which it keeps.
 
 ### Added

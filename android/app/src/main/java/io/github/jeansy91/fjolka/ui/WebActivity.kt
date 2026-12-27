@@ -7,7 +7,9 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.net.Uri
 import android.net.http.SslError
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
@@ -227,7 +229,7 @@ class WebActivity : ComponentActivity() {
         settings.mediaPlaybackRequiresUserGesture = false
         settings.allowFileAccess = false
         settings.allowContentAccess = false
-        settings.userAgentString = "${settings.userAgentString} FjolkaApp/0.1"
+        settings.userAgentString = "${settings.userAgentString} ${userAgentSuffix(Build.MODEL)}"
         webViewClient = client
         webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(
@@ -415,3 +417,8 @@ class WebActivity : ComponentActivity() {
         val crashes = CrashLimit()
     }
 }
+
+// What the app adds to the WebView's user agent. The page names the device after
+// the model, which newer WebViews leave out (web/src/lib/deviceName.ts).
+internal fun userAgentSuffix(model: String): String =
+    if (model.isBlank()) "FjolkaApp/0.1" else "FjolkaApp/0.1 Model/${Uri.encode(model)}"

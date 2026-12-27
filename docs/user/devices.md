@@ -18,7 +18,7 @@ Nothing stops playing unless you ask. When another device of yours plays and thi
 
 If a browser blocks starting music by itself, press play on that device once.
 
-The Android app shows as a device only while its page is open.
+The Android app shows as a device only while its page is open. It is named after your phone's model.
 
 ## Chromecast
 

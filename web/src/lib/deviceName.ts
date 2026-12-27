@@ -14,8 +14,26 @@ const BROWSERS: [RegExp, string][] = [
   [/Safari\//, "Safari"],
 ];
 
+// The phone's model, for the app: the token it adds to the user agent, else (older
+// versions) what the WebView's default one says. "K" stands for a hidden model.
+function appModel(userAgent: string): string {
+  const token = / Model\/(\S+)/.exec(userAgent)?.[1];
+  if (token) {
+    try {
+      const model = decodeURIComponent(token).trim();
+      if (model) return model;
+    } catch {
+      // Malformed encoding: as without the token.
+    }
+  }
+  const model = /\(Linux; Android [^;)]*; (.+?)(?: Build\/[^;)]*)?(?:; wv)?\) AppleWebKit/.exec(userAgent)?.[1];
+  return model && model !== "K" && model !== "wv" ? model : "";
+}
+
 /** `maxTouchPoints` tells an iPad from a Mac: iPadOS calls itself one. */
-export function describeDevice(userAgent: string, maxTouchPoints = 0): { name: string; kind: DeviceKind } {
+export function describeDevice(fullUserAgent: string, maxTouchPoints = 0): { name: string; kind: DeviceKind } {
+  // The model's text must not count as a hint of the browser or the system.
+  const userAgent = fullUserAgent.replace(/ Model\/\S*/, "");
   const browser = BROWSERS.find(([re]) => re.test(userAgent))?.[1] ?? "Browser";
   let system = "";
   let kind: DeviceKind = "desktop";
@@ -26,5 +44,6 @@ export function describeDevice(userAgent: string, maxTouchPoints = 0): { name: s
   else if (/Macintosh|Mac OS X/.test(userAgent)) system = "macOS";
   else if (/CrOS/.test(userAgent)) system = "ChromeOS";
   else if (/Linux/.test(userAgent)) system = "Linux";
-  return { name: system ? `${browser} · ${system}` : browser, kind };
+  const model = /FjolkaApp\//.test(userAgent) ? appModel(fullUserAgent) : "";
+  return { name: model || (system ? `${browser} · ${system}` : browser), kind };
 }
