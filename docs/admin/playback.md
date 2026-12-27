@@ -54,7 +54,7 @@ Fjolka has its own Android app with background playback, downloads and Android A
 
 - The server hands it out. The published image contains the app that fits the server version. An image you build yourself has none.
 - People install it from their own server: on the phone, open Fjolka in the browser and go to **Settings › Apps**, **Download**. Android asks once to allow the installation.
-- The app looks for a new version once a day and installs it when nothing plays. Updating the server therefore updates the apps.
+- When it is opened, the app looks for a new version and offers to install it with a tap. After updating the server, the apps follow once their owners do that.
 - Away from home the phone needs HTTPS or a VPN to reach the server.
 
 Details are in [android.md](../android.md).

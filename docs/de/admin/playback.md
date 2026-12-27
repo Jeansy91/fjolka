@@ -54,7 +54,7 @@ Fjolka hat eine eigene Android-App mit Wiedergabe im Hintergrund, Downloads und 
 
 - Der Server verteilt sie. Das veröffentlichte Image enthält die App, die zur Serverversion passt. Ein selbst gebautes Image hat keine.
 - Installiert wird vom eigenen Server: Fjolka am Handy im Browser öffnen und unter **Einstellungen › Apps** auf **Herunterladen** tippen. Android fragt einmal, ob die Installation erlaubt ist.
-- Die App sucht einmal am Tag nach einer neuen Version und installiert sie, wenn gerade nichts spielt. Ein Update des Servers bringt so auch die Apps auf Stand.
+- Beim Öffnen sucht die App nach einer neuen Version und bietet an, sie mit einem Tipp zu installieren. Nach einem Update des Servers ziehen die Apps also nach, sobald das jemand tut.
 - Unterwegs braucht das Handy HTTPS oder ein VPN, um den Server zu erreichen.
 
 Einzelheiten stehen in [android.md](../../android.md).

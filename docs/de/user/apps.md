@@ -20,7 +20,11 @@ Willst du später den Server wechseln, halte das App-Symbol lange gedrückt und 
 
 ### Updates
 
-Neue Versionen kommen von deinem Server. Tippe in der App unter **Einstellungen › Apps** einmal auf **Updates erlauben**. Ist **Automatisch aktualisieren** an, installiert die App eine neue Version, wenn keine Musik läuft und sie nicht auf dem Bildschirm ist. Dort gibt es auch **Nach Update suchen** und **Jetzt installieren**, und beim Laden einer neuen Version zeigt ein Balken, wie viel schon da ist.
+Neue Versionen kommen von deinem Server. Gibt es eine, zeigt die App einen Hinweis; sie steht auch unter **Einstellungen › Apps**, zusammen mit **Nach Update suchen**.
+
+Tippe auf **Jetzt installieren** und bestätige die Frage von Android. Während die App aktualisiert wird, stoppt die Wiedergabe. Beim ersten Mal öffnet die App stattdessen eine Android-Einstellung: Erlaube dort, dass Fjolka Apps installiert, geh zurück und tippe noch einmal auf **Jetzt installieren**. Beim Laden einer neuen Version zeigt ein Balken, wie viel schon da ist.
+
+Ohne dein Tippen installiert die App nichts. Zeigt sie noch **Automatisch aktualisieren**, ist sie eine ältere, die die nächste Version von selbst installiert. Google Play Protect warnt dabei vielleicht ein letztes Mal; nach diesem Update gelten die Schritte oben.
 
 ### Offline hören
 
