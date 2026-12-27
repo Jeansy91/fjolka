@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lossless, for small places: a waveform cut out of a filled square. The car tints it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:tint="#FFFFFF"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M6,0H18A6,6 0 0 1 24,6V18A6,6 0 0 1 18,24H6A6,6 0 0 1 0,18V6A6,6 0 0 1 6,0z M4,9.5h2v5h-2z M7.5,6.5h2v11h-2z M11,4.0h2v16h-2z M14.5,7.5h2v9h-2z M18,9.5h2v5h-2z" />
+</vector>

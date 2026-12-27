@@ -11,6 +11,9 @@ import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.SessionError
 import com.google.common.util.concurrent.ListenableFuture
+import io.github.jeansy91.fjolka.data.Track
+import io.github.jeansy91.fjolka.player.Entry
+import io.github.jeansy91.fjolka.player.MediaItems
 import io.github.jeansy91.fjolka.service.LibraryCallback
 import io.github.jeansy91.fjolka.service.PlaybackService
 import org.junit.After
@@ -41,11 +44,13 @@ class LibraryTest {
         app.answers["/api/playlists/3"] = """{"id":3,"tracks":$tracks}"""
         app.answers["/api/search"] = """{"artists":[],"albums":[],"tracks":$tracks}"""
         service = Robolectric.buildService(PlaybackService::class.java).create()
-        val session = service.get().onGetSession(
-            androidx.media3.session.MediaSession.ControllerInfo.createTestOnlyControllerInfo(app.context.packageName, 0, 0, 0, 0, true, android.os.Bundle.EMPTY, false),
-        )!!
+        val session = service.get().onGetSession(trusted())!!
         browser = get(MediaBrowser.Builder(app.context, session.token).buildAsync())
     }
+
+    private fun trusted() = androidx.media3.session.MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+        app.context.packageName, 0, 0, 0, 0, true, android.os.Bundle.EMPTY, false,
+    )
 
     @After
     fun disconnect() {
@@ -558,4 +563,102 @@ class LibraryTest {
         app.await("the mix") { app.controller.player.playWhenReady && queued() == listOf(21L, 22L) }
         assertNotEquals(0, org.robolectric.Shadows.shadowOf(service.get()).lastForegroundNotificationId)
     }
+
+    private fun playFirstOfThePlaylist() {
+        browser.setMediaItem(MediaItem.Builder().setMediaId("playlist/3/track/11/0").build())
+        browser.prepare()
+        browser.play()
+        app.await("playing") { browser.currentMediaItem?.mediaMetadata?.title == "Song 11" }
+    }
+
+    private fun itemOf(id: String) = get(browser.getItem(id))
+
+    private val links = listOf(MediaItems.SUBTITLE_LINK, MediaItems.DESCRIPTION_LINK)
+    private val icons = listOf(MediaItems.FORMAT_ICON_LARGE, MediaItems.FORMAT_ICON_SMALL)
+
+    @Test
+    fun theSongThatPlaysLinksToItsArtistAndAlbum() {
+        app.answers["/api/artists/7"] = """{"id":7,"name":"Artist","albumCount":2,"albums":[${album(3, 2015)},${album(4, 2024)}]}"""
+        app.answers["/api/albums/3"] = """{"id":3,"title":"Album","artist":{"id":7,"name":"Artist"},"hasCover":true,"coverRev":2,
+            "tracks":${Harness.tracks(11, 12)}}"""
+        playFirstOfThePlaylist()
+        val playing = browser.currentMediaItem!!.mediaMetadata
+        assertEquals("Artist", playing.subtitle.toString())
+        assertEquals("Album", playing.description.toString())
+        assertEquals(listOf("albums/artist/7", "album/3"), links.map { playing.extras?.getString(it) })
+
+        val artist = itemOf("albums/artist/7").value!!.mediaMetadata
+        assertEquals("Artist", artist.title.toString())
+        assertEquals("2 albums", artist.subtitle.toString())
+        assertEquals(listOf("album/4", "album/3"), ids("albums/artist/7"))
+        val album = itemOf("album/3").value!!.mediaMetadata
+        assertEquals("Album", album.title.toString())
+        assertEquals("Artist", album.subtitle.toString())
+        assertEquals("$covers/3/2", album.artworkUri.toString())
+        assertEquals("album/3/shuffle", ids("album/3").first())
+
+        // What Android Auto reads.
+        app.await("the legacy metadata") { published()?.getString(MediaItems.DESCRIPTION_LINK) != null }
+        val legacy = published()!!
+        assertEquals("album/3", legacy.getString(MediaItems.DESCRIPTION_LINK))
+        assertEquals("albums/artist/7", legacy.getString(MediaItems.SUBTITLE_LINK))
+        assertEquals("Album", legacy.getString("android.media.metadata.DISPLAY_DESCRIPTION"))
+    }
+
+    // The metadata the framework session was given; Robolectric can't read it back from there.
+    private fun published(): androidx.media3.session.legacy.MediaMetadataCompat? {
+        fun Any.field(name: String): Any? =
+            generateSequence<Class<*>>(javaClass) { it.superclass }.flatMap { it.declaredFields.asSequence() }
+                .first { it.name == name }.also { it.isAccessible = true }.get(this)
+        var found: Any? = service.get().onGetSession(trusted())
+        for (name in listOf("impl", "sessionLegacyStub", "sessionCompat", "impl", "metadata")) found = found?.field(name)
+        return found as androidx.media3.session.legacy.MediaMetadataCompat?
+    }
+
+    @Test
+    fun anArtistWithoutAlbumsHasOneRowWithTheirSongs() {
+        app.answers["/api/artists/7"] = """{"id":7,"name":"Guest","albumCount":0,"albums":[],"trackCount":3}"""
+        app.answers["/api/artists/7/tracks"] = """{"items":${Harness.tracks(11, 12, 13)}}"""
+        assertEquals(listOf("artist/7"), ids("albums/artist/7"))
+        assertEquals("Guest", title("albums/artist/7", "artist/7"))
+        assertEquals("3 songs", subtitle("albums/artist/7", "artist/7"))
+        assertEquals(null, itemOf("albums/artist/7").value!!.mediaMetadata.subtitle)
+    }
+
+    @Test
+    fun onlySomeIdsAreItemsOfTheirOwn() {
+        assertEquals("playlists", itemOf("playlists").value!!.mediaId)
+        assertEquals(SessionError.ERROR_NOT_SUPPORTED, itemOf("playlist/3").resultCode)
+        assertEquals(SessionError.ERROR_NOT_SUPPORTED, itemOf("album/3/shuffle").resultCode)
+        assertEquals(SessionError.ERROR_IO, itemOf("album/99").resultCode)
+        app.prefs.origin = null
+        assertEquals("home", itemOf("home").value!!.mediaId)
+        assertEquals("root", itemOf("root").value!!.mediaId)
+    }
+
+    @Test
+    fun browseRowsHaveNoLinksAndNoMark() {
+        app.answers["/api/playlists/3"] = """{"id":3,"tracks":[${Harness.track(11, "flac").put("lossless", true)}]}"""
+        val row = item("playlist/3", "playlist/3/track/11/0")
+        assertEquals(null, row.description)
+        (links + icons).forEach { assertEquals(null, row.extras?.getString(it)) }
+    }
+
+    @Test
+    fun onlyALosslessStreamIsMarked() {
+        val lossless = Track.from(Harness.track(11, "flac").put("lossless", true))!!
+        fun marks(entry: Entry) = MediaItems.of(app.context, entry).mediaMetadata.extras!!.let { extras -> icons.map(extras::getString) }
+        val marked = listOf("large", "small").map { "android.resource://${BuildConfig.APPLICATION_ID}/drawable/ic_lossless_$it" }
+        val none = listOf(null, null)
+
+        app.hello()
+        assertEquals(marked, marks(app.controller.build(0, lossless)))
+        assertEquals(none, marks(app.controller.build(0, Track.from(Harness.track(12, "mp3"))!!)))
+        app.hello(quality = "high", transcode = true)
+        assertEquals(none, marks(app.controller.build(0, lossless)))
+        // Downloads are not marked as transcoded, the file tells.
+        assertEquals(marked, marks(Entry(0, lossless, "file:///songs/11-a.flac", transcoded = false, local = true)))
+        assertEquals(none, marks(Entry(0, lossless, "file:///songs/11-b.opus", transcoded = false, local = true)))
+    }
 }
+
