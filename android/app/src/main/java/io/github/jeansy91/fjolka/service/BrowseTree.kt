@@ -5,7 +5,6 @@ package io.github.jeansy91.fjolka.service
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
-import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaConstants
@@ -57,7 +56,8 @@ class BrowseTree(private val context: Context, private val api: Api, private val
         id == DISCOVER -> discover()
         id == PLAYLISTS -> playlists()
         id == ALBUMS -> albums()
-        id.startsWith(ARTIST_ALBUMS) -> artistAlbums(id.removePrefix(ARTIST_ALBUMS).toLongOrNull() ?: throw ApiException(404))
+        id.startsWith(MediaItems.ARTIST_ALBUMS) ->
+            artistAlbums(id.removePrefix(MediaItems.ARTIST_ALBUMS).toLongOrNull() ?: throw ApiException(404))
         else -> {
             val list = list(id) ?: throw ApiException(404)
             // Hosts cut long lists anyway; playing one still plays all of it.
@@ -74,6 +74,16 @@ class BrowseTree(private val context: Context, private val api: Api, private val
                 listOf(row("$id/shuffle", context.getString(R.string.shuffle_play), count, drawable(R.drawable.ic_shuffle))) + inOrder
             }
         }
+    }
+
+    /** The item of an ID that can be asked for by itself; null for every other. */
+    fun item(id: String): MediaItem? {
+        if (id == ROOT) return root()
+        tabs().firstOrNull { it.mediaId == id }?.let { return it }
+        fun number(prefix: String) = if (id.startsWith(prefix)) id.removePrefix(prefix).toLongOrNull() else null
+        number(MediaItems.ALBUM)?.let { return album(api.get("/api/albums/$it")) }
+        number(MediaItems.ARTIST_ALBUMS)?.let { return artistFolder(api.get("/api/artists/$it")) }
+        return null
     }
 
     /** What playing an ID means; null if it means nothing (any more). */
@@ -342,12 +352,7 @@ class BrowseTree(private val context: Context, private val api: Api, private val
             emptyList()
         }
         // Somebody who is only on compilations has no albums to open.
-        val byArtist = artists.filter { it.optInt("albumCount") > 0 }.take(MAX_ARTISTS).map {
-            folder(
-                "$ARTIST_ALBUMS${it.optLong("id")}", it.optString("name"), plural(R.plurals.album_count, it.optInt("albumCount")),
-                artistArt(it), MediaMetadata.MEDIA_TYPE_ARTIST, holdsAlbums = true,
-            )
-        }
+        val byArtist = artists.filter { it.optInt("albumCount") > 0 }.take(MAX_ARTISTS).map(::artistFolder)
         val rediscovered = again.value().orEmpty().mapNotNull { it.optJSONObject("album") }.map(::album)
         // Nothing twice on one page.
         return (
@@ -356,15 +361,31 @@ class BrowseTree(private val context: Context, private val api: Api, private val
             ).distinctBy { it.mediaId }
     }
 
+    private fun artistFolder(artist: JSONObject): MediaItem = folder(
+        "${MediaItems.ARTIST_ALBUMS}${artist.optLong("id")}",
+        artist.optString("name"),
+        artist.optInt("albumCount").takeIf { it > 0 }?.let { plural(R.plurals.album_count, it) },
+        artistArt(artist),
+        MediaMetadata.MEDIA_TYPE_ARTIST,
+        holdsAlbums = true,
+    )
+
     // Newest first; those without a year last.
-    private fun artistAlbums(id: Long): List<MediaItem> = objects(api.get("/api/artists/$id").optJSONArray("albums"))
-        .sortedByDescending { it.optInt("year") }
-        .map { album(it, it.optInt("year").takeIf { year -> year > 0 }?.toString()) }
+    private fun artistAlbums(id: Long): List<MediaItem> {
+        val artist = api.get("/api/artists/$id")
+        val albums = objects(artist.optJSONArray("albums"))
+            .sortedByDescending { it.optInt("year") }
+            .map { album(it, it.optInt("year").takeIf { year -> year > 0 }?.toString()) }
+        if (albums.isNotEmpty()) return albums
+        // Only on compilations: the link of a playing song still leads to something.
+        val songs = artist.optInt("trackCount").takeIf { it > 0 }?.let { plural(R.plurals.song_count, it) }
+        return listOf(row("artist/$id", artist.optString("name"), songs, artistArt(artist)))
+    }
 
     private fun album(album: JSONObject): MediaItem = album(album, album.optJSONObject("artist")?.optString("name"))
 
     private fun album(album: JSONObject, subtitle: String?): MediaItem = folder(
-        "album/${album.optLong("id")}",
+        "${MediaItems.ALBUM}${album.optLong("id")}",
         album.optString("title"),
         subtitle,
         if (album.optBoolean("hasCover")) CoverProvider.uri(album.optLong("id"), album.optLong("coverRev")) else null,
@@ -505,8 +526,7 @@ class BrowseTree(private val context: Context, private val api: Api, private val
         return item(id, context.getString(title), null, drawable(icon), browsable = true, extras = extras)
     }
 
-    private fun drawable(id: Int): Uri =
-        "android.resource://${context.packageName}/drawable/${context.resources.getResourceEntryName(id)}".toUri()
+    private fun drawable(id: Int): Uri = MediaItems.drawable(context, id)
 
     // A folder holds songs, shown as a list.
     private fun folder(
@@ -572,7 +592,6 @@ class BrowseTree(private val context: Context, private val api: Api, private val
         const val ALBUMS = "albums"
         const val LIKED = "liked"
         const val RESUME = "resume"
-        private const val ARTIST_ALBUMS = "albums/artist/"
         private const val MAX_GROUP = 4
         private const val NEWEST = 8
         private const val MAX_ARTISTS = 8

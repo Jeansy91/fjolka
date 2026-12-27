@@ -2,6 +2,7 @@
 
 package io.github.jeansy91.fjolka.player
 
+import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -42,6 +43,8 @@ fun interface PageSink {
  * can come and go around it.
  */
 class PlayerController(
+    /** The application: the items of the player name its drawables. */
+    private val app: Context,
     val player: ExoPlayer,
     private val prefs: Prefs,
     private val api: Api,
@@ -241,7 +244,7 @@ class PlayerController(
         val at = currentIndex
         if (at < 0) return
         entries = entries.mapIndexed { i, e -> if (i == at) e else build(e.key, e.track) }
-        val items = entries.map(MediaItems::of)
+        val items = entries.map(::item)
         if (at > 0) player.replaceMediaItems(0, at, items.subList(0, at))
         if (at + 1 < items.size) player.replaceMediaItems(at + 1, items.size, items.subList(at + 1, items.size))
     }
@@ -309,7 +312,7 @@ class PlayerController(
             kept[index] = old[at].copy(track = target.track)
             entries = kept
             if (old[at].track.json.toString() != target.track.json.toString()) {
-                player.replaceMediaItem(at, MediaItems.of(kept[index]))
+                player.replaceMediaItem(at, item(kept[index]))
             }
             // Songs next to the current one that stay keep what is buffered.
             var before = 0
@@ -320,14 +323,14 @@ class PlayerController(
             while (at + 1 + after < old.size && index + 1 + after < kept.size &&
                 old[at + 1 + after].url == kept[index + 1 + after].url && old[at + 1 + after].key == kept[index + 1 + after].key
             ) after++
-            player.replaceMediaItems(at + 1 + after, old.size, kept.subList(index + 1 + after, kept.size).map(MediaItems::of))
-            player.replaceMediaItems(0, at - before, kept.subList(0, index - before).map(MediaItems::of))
+            player.replaceMediaItems(at + 1 + after, old.size, kept.subList(index + 1 + after, kept.size).map(::item))
+            player.replaceMediaItems(0, at - before, kept.subList(0, index - before).map(::item))
         } else {
             entries = queue
             broken = false
             // Set first, so that the change of song isn't taken for one to report.
             play.start(target, context)
-            player.setMediaItems(queue.map(MediaItems::of), index, 0)
+            player.setMediaItems(queue.map(::item), index, 0)
         }
     }
 
@@ -400,7 +403,7 @@ class PlayerController(
         val reopen = stored && entries[at].url == next.url && player.playbackState != Player.STATE_IDLE
         entries = entries.toMutableList().also { it[at] = next }
         if (reopen) player.stop()
-        player.replaceMediaItem(at, MediaItems.of(next))
+        player.replaceMediaItem(at, item(next))
         player.seekTo(at, positionMs - next.offsetMs)
         if (reopen) player.prepare()
         pin()
@@ -442,7 +445,7 @@ class PlayerController(
         }
         val at = (index - from).coerceIn(0, window.lastIndex)
         play.start(entries[at], context)
-        player.setMediaItems(entries.map(MediaItems::of), at, 0)
+        player.setMediaItems(entries.map(::item), at, 0)
         if (positionMs > 0) seekTo(positionMs)
         external()
     }
@@ -463,7 +466,7 @@ class PlayerController(
             it.addAll(if (next) it.indexOf(playing) + 1 else it.size, added.map(Entry::key))
         }
         entries = entries.toMutableList().also { it.addAll(at, added) }
-        player.addMediaItems(at, added.map(MediaItems::of))
+        player.addMediaItems(at, added.map(::item))
         external()
     }
 
@@ -600,7 +603,7 @@ class PlayerController(
                 e
             } else {
                 e.copy(track = change(e.track)).also {
-                    player.replaceMediaItem(i, MediaItems.of(it))
+                    player.replaceMediaItem(i, item(it))
                     play.update(it)
                 }
             }
@@ -687,7 +690,7 @@ class PlayerController(
         val target = build(entries[next].key, entries[next].track, entries[next].forced)
         if (target.url != entries[next].url) {
             entries = entries.toMutableList().also { it[next] = target }
-            player.replaceMediaItem(next, MediaItems.of(target))
+            player.replaceMediaItem(next, item(target))
         }
         // What was heard of the song that is left is a play; a song passed over isn't.
         finishPlay(false)
@@ -720,7 +723,7 @@ class PlayerController(
         while (from < next.size) {
             var to = from
             while (to < next.size && next[to] !== old[to]) to++
-            if (to > from) player.replaceMediaItems(from, to, next.subList(from, to).map(MediaItems::of))
+            if (to > from) player.replaceMediaItems(from, to, next.subList(from, to).map(::item))
             from = to + 1
         }
     }
@@ -732,7 +735,7 @@ class PlayerController(
             if (i != at && e.offsetMs > 0) {
                 val whole = build(e.key, e.track, e.forced)
                 entries = entries.toMutableList().also { it[i] = whole }
-                player.replaceMediaItem(i, MediaItems.of(whole))
+                player.replaceMediaItem(i, item(whole))
             }
         }
     }
@@ -1031,12 +1034,14 @@ class PlayerController(
         val at = saved.optInt("index").coerceIn(0, entries.lastIndex)
         play.start(entries[at], context, saved.optString("startedAt"), saved.optLong("listenedMs"))
         // Not prepared: nothing is loaded until someone presses play.
-        player.setMediaItems(entries.map(MediaItems::of), at, 0)
+        player.setMediaItems(entries.map(::item), at, 0)
         val position = saved.optLong("position")
         if (position > 0) seekTo(position)
     }
 
     // Streams.
+
+    private fun item(entry: Entry) = MediaItems.of(app, entry)
 
     private fun source(track: Track, forced: Boolean, offsetMs: Long) =
         StreamSource.of(prefs.origin.orEmpty(), track, prefs.quality, prefs.transcode, forced, offsetMs)

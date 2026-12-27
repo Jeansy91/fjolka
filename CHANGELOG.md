@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **The Android app finds Chromecasts.** It searches your phone's Wi-Fi, which helps when the server can't find any itself, as in Docker's default network. An admin taps a device in the list, and Fjolka adds it and starts casting. Update the app to get this.
+- **Android Auto links to the artist and album of the song, and marks lossless music.** In the now-playing view, tap the artist or the album line to open their page. A song that plays without loss carries a lossless mark. Whether links and mark are shown depends on the car.
 - **Genres and themes have icons.** Every theme playlist shows an icon that fits it. For your own themes you can pick another one, when you create the theme or later under **Name and icon** in its menu, which replaces **Rename**. Android Auto shows the icons too once the app is updated.
 - **The Android app shows how much of an update is loaded.** Under Settings, Apps, a bar and the amount loaded follow the download of a new version. The numbers come from the installed app, so they show from the update after this one on.
 - **The app icon follows the colour theme.** With Glut or Fjord chosen, the icon of the Android app, the browser tab and the icon for the home screen of a browser take their colours. In the Android app it changes when you leave the app, which then disappears from the recent apps once; music goes on. Google's launcher keeps an icon you placed on the home screen, others may move or remove it.
