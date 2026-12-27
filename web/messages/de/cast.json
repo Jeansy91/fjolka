@@ -80,6 +80,7 @@
   "scast_unreachable": "Das Gerät ist nicht erreichbar. Prüfe, ob es an und im Netzwerk ist.",
   "scast_stale": "Die Warteschlange wurde woanders geändert und neu geladen.",
   "scast_list_full": "Die Liste ist voll. Entferne zuerst ein Gerät.",
+  "scast_server_unreachable": "Dein Server erreicht {name} nicht.",
   "devices": "Geräte",
   "devices_this": "Dieses Gerät",
   "devices_others": "Deine anderen Geräte",

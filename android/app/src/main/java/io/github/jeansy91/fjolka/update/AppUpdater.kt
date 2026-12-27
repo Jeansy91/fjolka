@@ -85,6 +85,8 @@ class AppUpdater(
             .put("type", "app")
             .put("version", config.versionName)
             .put("updates", "tap")
+            // The app can look for Chromecasts when the page asks, see CastSearch.
+            .put("castSearch", true)
             .put("allowed", phone.allowed())
             .put("status", status)
             .putOpt("newVersion", newVersion)

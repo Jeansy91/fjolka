@@ -8,6 +8,7 @@ import { streaming } from "./stream.svelte";
 import { toast } from "./toast.svelte";
 import { m } from "./paraglide/messages.js";
 import { PlayQueue } from "./player/queue.svelte";
+import { serverCast } from "./serverCast.svelte";
 import { Radio, type ActiveRadio } from "./player/radio.svelte";
 import { permutation, shuffleTracks } from "./shuffle";
 import { PLAYBACK_VERSION, type PlaybackState, type ProgressState, type QueueState } from "./playbackState";
@@ -194,6 +195,9 @@ class Player {
       else if (document.visibilityState === "visible") this.retryRestore();
     });
     addEventListener("online", () => this.retryRestore());
+
+    const native = this.native;
+    serverCast.appSearch = native ? (found) => native.searchCast(found) : null;
 
     // The app has its own media session.
     if (!this.native && "mediaSession" in navigator) {
@@ -568,6 +572,11 @@ class Player {
 
   appUpdate(action: UpdateAction) {
     this.native?.update(action);
+  }
+
+  /** Whether the Android app can look for Chromecasts on the phone's network. */
+  get canSearchCast(): boolean {
+    return !!this.native?.canSearchCast;
   }
 
   /** Call inside a click whose song only starts after a request: Safari then lets the element play. */

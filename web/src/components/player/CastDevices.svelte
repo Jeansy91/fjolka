@@ -1,10 +1,12 @@
 <script lang="ts">
-  // The Chromecasts the server found on its network, and Google's chooser for
-  // devices elsewhere. Admins can add a device by its address.
+  // The Chromecasts the server found on its network and, in the Android app,
+  // those on the phone's, and Google's chooser for devices elsewhere. Admins can
+  // add a device by its address.
   import { onMount } from "svelte";
   import { m } from "../../lib/paraglide/messages.js";
   import { ApiError, type CastDevice } from "../../lib/api";
   import { cast } from "../../lib/cast.svelte";
+  import { mergeCastDevices, type ListedDevice } from "../../lib/castDevices";
   import { player } from "../../lib/player.svelte";
   import { serverCast } from "../../lib/serverCast.svelte";
   import { session } from "../../lib/session.svelte";
@@ -23,17 +25,45 @@
 
   let adding = $state(false);
 
+  const devices = $derived(mergeCastDevices(serverCast.devices, serverCast.found, session.isAdmin));
+  // The loud way to add one: nothing finds devices here by itself.
+  const helpless = $derived(serverCast.discovery === "none" && (!player.canSearchCast || (!serverCast.searching && !serverCast.found.length)));
+
   onMount(() => {
     serverCast.loadDevices();
     serverCast.refresh();
   });
 
-  function pick(id: string) {
+  function pick(d: ListedDevice) {
     // The one that already runs: take control, keep its queue.
-    if (id === activeId) {
+    if (d.id === activeId) {
       if (!player.remote) player.joinSession();
-    } else void player.castTo(id);
+    } else if (d.addAt && player.current) return void addAndCast(d);
+    // Without a song it only says to pick one.
+    else void player.castTo(d.id);
     onpicked();
+  }
+
+  // The server is given the address the app found, then plays there.
+  async function addAndCast(d: ListedDevice) {
+    if (serverCast.adding) return;
+    serverCast.adding = d.id;
+    // The server's list may still be on its way, and have the device.
+    await serverCast.listed;
+    const now = devices.find((x) => x.id === d.id) ?? devices.find((x) => !x.addAt && x.host === d.addAt) ?? d;
+    let id = now.id;
+    try {
+      if (now.addAt) id = await serverCast.register(now, now.addAt);
+      // Added anew under another ID: the entry with the old address goes.
+      if (now.manual && id !== now.id) await serverCast.removeDevice(now.id).catch(() => {});
+    } catch (e) {
+      const full = e instanceof ApiError && e.code === "too_many_devices";
+      return toast.show(full ? m.scast_list_full() : m.scast_server_unreachable({ name: d.name }));
+    } finally {
+      serverCast.adding = null;
+    }
+    onpicked();
+    await player.castTo(id);
   }
 
   // The Chromecast can't reach an address that only this computer knows.
@@ -75,19 +105,19 @@
     <button type="button" class="quiet" disabled={serverCast.loading} onclick={() => serverCast.loadDevices(true)}>{m.scast_refresh()}</button>
   </div>
 
-  {#if serverCast.loading && !serverCast.devices.length}
+  {#if serverCast.loading && !devices.length}
     <p class="muted note" role="status">{m.scast_loading()}</p>
   {:else if serverCast.loadFailed}
     <p class="muted note" role="alert">{m.scast_load_failed()}</p>
-  {:else if !serverCast.devices.length}
+  {:else if !devices.length}
     <p class="muted note">{m.scast_empty()}</p>
   {/if}
 
   <ul>
-    {#each serverCast.devices as d (d.id)}
+    {#each devices as d (d.id)}
       {@const active = d.id === activeId}
       <li class:active>
-        <button type="button" class="device" aria-current={active ? "true" : undefined} onclick={() => pick(d.id)}>
+        <button type="button" class="device" aria-current={active ? "true" : undefined} disabled={serverCast.adding !== null} onclick={() => pick(d)}>
           <Icon name={icons[d.kind] ?? "tv"} size={22} />
           <span class="text">
             <span class="name">{d.name}</span>
@@ -119,8 +149,8 @@
   </ul>
 
   {#if session.isAdmin}
-    {#if serverCast.discovery === "none"}<p class="muted note">{m.scast_none_hint()}</p>{/if}
-    <button type="button" class="quiet add" class:loud={serverCast.discovery === "none"} onclick={() => (adding = true)}>
+    {#if helpless}<p class="muted note">{m.scast_none_hint()}</p>{/if}
+    <button type="button" class="quiet add" class:loud={helpless} onclick={() => (adding = true)}>
       <Icon name="plus" size={16} />{m.scast_add()}
     </button>
   {/if}
@@ -194,6 +224,10 @@
     border-radius: 16px;
     background: transparent;
     text-align: left;
+  }
+  .device:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
   .device :global(svg) {
     flex-shrink: 0;

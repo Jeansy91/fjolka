@@ -501,3 +501,22 @@ test("a browser without the app plays with its own audio element", async (t) => 
   assert.equal(page.audio.src, "/api/tracks/1/stream");
   assert.equal(page.media.handlers.size, 5);
 });
+
+test("the app searches for Chromecasts only once it has said that it can", async (t) => {
+  const { app, page } = await inApp(t);
+  const heard: unknown[] = [];
+  const search = () => page.serverCast.appSearch!((devices, done) => heard.push([devices?.map((d) => d.id) ?? null, done]));
+  assert.equal(page.player.canSearchCast, false);
+  assert.equal(search(), false);
+  app.sendAbout({ castSearch: true });
+  await page.settle();
+  assert.equal(page.player.canSearchCast, true);
+  assert.equal(search(), true);
+  assert.deepEqual(app.got("castSearch"), [{ type: "castSearch" }]);
+  const device = { id: "a1", name: "Kitchen", model: "", kind: "audio", host: "192.168.1.20" };
+  app.send({ type: "castDevices", devices: [device, { ...device, id: "no host", host: "x" }], done: false });
+  app.send({ type: "castDevices", devices: [device], done: true });
+  app.send({ type: "castDevices", devices: [], done: true });
+  await page.settle();
+  assert.deepEqual(heard, [[["a1"], false], [["a1"], true]]);
+});

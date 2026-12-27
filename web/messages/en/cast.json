@@ -80,6 +80,7 @@
   "scast_unreachable": "The device can't be reached. Check that it is on and in the network.",
   "scast_stale": "The queue was changed elsewhere and has been loaded again.",
   "scast_list_full": "The list is full. Remove a device first.",
+  "scast_server_unreachable": "Your server can't reach {name}.",
   "devices": "Devices",
   "devices_this": "This device",
   "devices_others": "Your other devices",

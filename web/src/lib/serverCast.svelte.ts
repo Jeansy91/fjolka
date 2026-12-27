@@ -3,6 +3,8 @@
 // closed. This module wraps the API and watches the own session; what that
 // means for playback is up to the player (see player.svelte.ts).
 import { api, type CastAction, type CastDevice, type CastLast, type CastPlayRequest, type CastQueue, type CastSession } from "./api";
+import { joinFound } from "./castDevices";
+import type { FoundDevice } from "./player/nativeBridge";
 
 // How often the session is read while one runs and the page is visible, and otherwise.
 const FAST_MS = 2000;
@@ -22,8 +24,23 @@ class ServerCast {
   devices = $state<CastDevice[]>([]);
   /** "none": the server can't find devices by itself. */
   discovery = $state<"ok" | "none">("ok");
-  loading = $state(false);
+  /** What the Android app found on the phone's network. */
+  found = $state<FoundDevice[]>([]);
+  private asking = $state(false);
+  /** The app is still searching. */
+  searching = $state(false);
   loadFailed = $state(false);
+  /** The device being added, by the app's ID. */
+  adding = $state<string | null>(null);
+
+  /** The app's device search, set by the player; false if it can't. */
+  appSearch: ((found: (devices: FoundDevice[] | null, done: boolean) => void) => boolean) | null = null;
+  /** The server's list, once the request that is on its way is answered. */
+  listed: Promise<void> = Promise.resolve();
+
+  get loading(): boolean {
+    return this.asking || this.searching;
+  }
 
   /** The version of the server's queue that the player has; 0 reads it anew. */
   version = 0;
@@ -53,6 +70,8 @@ class ServerCast {
     this.sliding.clear();
     this.session = null;
     this.devices = [];
+    this.found = [];
+    this.searching = false;
     this.version = 0;
   }
 
@@ -147,8 +166,28 @@ class ServerCast {
     }).catch(() => {});
   }
 
-  async loadDevices(refresh = false) {
-    this.loading = true;
+  /** Asks the server, and lets the Android app search too. */
+  loadDevices(refresh = false): Promise<void> {
+    this.search();
+    return this.loadServerDevices(refresh);
+  }
+
+  private search() {
+    this.searching =
+      this.appSearch?.((devices, done) => {
+        // While it searches, those of the last time stay; then its list counts.
+        if (devices) this.found = done ? devices : joinFound(devices, this.found);
+        if (done) this.searching = false;
+      }) ?? false;
+    if (!this.searching) this.found = [];
+  }
+
+  private loadServerDevices(refresh = false): Promise<void> {
+    return (this.listed = this.askServer(refresh));
+  }
+
+  private async askServer(refresh: boolean) {
+    this.asking = true;
     try {
       const { items, discovery } = await api.castDevices(refresh);
       // Each device once.
@@ -158,7 +197,22 @@ class ServerCast {
     } catch {
       this.loadFailed = true;
     } finally {
-      this.loading = false;
+      this.asking = false;
+    }
+  }
+
+  /**
+   * Gives the server the address of a device the app found (admins), and returns
+   * the server's ID for it. Errors are thrown.
+   */
+  async register(device: { id: string; name: string }, host: string): Promise<string> {
+    this.adding = device.id;
+    try {
+      const { id } = await api.castAddDevice(host, device.name);
+      await this.loadServerDevices();
+      return id;
+    } finally {
+      this.adding = null;
     }
   }
 

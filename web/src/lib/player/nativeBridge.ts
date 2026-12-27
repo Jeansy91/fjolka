@@ -58,7 +58,8 @@ export type Notice =
   | { type: "downloadSettings"; quality?: Quality; wifiOnly?: boolean; offline?: boolean }
   | { type: "cache"; limit?: number; mobile?: boolean; playlists?: boolean; action?: "clear" }
   | { type: "report"; body: PlayReport }
-  | { type: "check" };
+  | { type: "check" }
+  | { type: "castSearch" };
 
 export interface NativeQueue {
   tracks: Track[];
@@ -97,6 +98,8 @@ export interface NativeAppInfo {
   version: string;
   /** The app installs an update only when asked to; older apps don't send it and may do so by themselves. */
   updates?: "tap";
+  /** The app can look for Chromecasts itself (`castSearch`); older apps can't. */
+  castSearch?: true;
   /** Older apps: whether they update by themselves. */
   autoUpdate: boolean;
   /** Android lets Fjolka install apps. */
@@ -181,7 +184,32 @@ export interface NativeCache {
   playlists: boolean;
 }
 
-export type FromApp = NativeState | NativeError | NativeAppInfo | NativeDownloads | NativeDownloadedSongs | NativeDownloadProgress | NativeCache;
+/** A Chromecast the app found on the phone's network. */
+export interface FoundDevice {
+  id: string;
+  name: string;
+  model: string;
+  kind: "video" | "audio" | "group";
+  /** Its IPv4 address. */
+  host: string;
+}
+
+/** What the app's search has found so far; `done` once it is over. */
+export interface NativeCastDevices {
+  type: "castDevices";
+  devices: FoundDevice[];
+  done: boolean;
+}
+
+export type FromApp =
+  | NativeState
+  | NativeError
+  | NativeAppInfo
+  | NativeDownloads
+  | NativeDownloadedSongs
+  | NativeDownloadProgress
+  | NativeCache
+  | NativeCastDevices;
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -264,6 +292,18 @@ function parseDownloads(v: Json): NativeDownloads | null {
   };
 }
 
+const deviceKinds = ["video", "audio", "group"] as const;
+const MAX_FOUND = 32;
+
+function parseFound(v: unknown): FoundDevice | null {
+  if (!isObject(v)) return null;
+  const { id, name, model, host } = v;
+  const kind = deviceKinds.find((k) => k === v.kind);
+  if (typeof id !== "string" || !/^[a-z0-9]{1,64}$/.test(id) || typeof name !== "string" || !name || !kind) return null;
+  if (typeof host !== "string" || !/^(\d{1,3}\.){3}\d{1,3}$/.test(host)) return null;
+  return { id, name: name.slice(0, 200), model: typeof model === "string" ? model.slice(0, 200) : "", kind, host };
+}
+
 /** What the app said; null for anything this page doesn't understand. */
 export function parseMessage(data: unknown): FromApp | null {
   let v: unknown;
@@ -294,6 +334,10 @@ export function parseMessage(data: unknown): FromApp | null {
     if (typeof v.limit !== "number" || !Number.isFinite(v.limit) || v.limit < 0) return null;
     return { type: "cache", limit: v.limit, bytes: amount(v.bytes), songs: amount(v.songs), mobile: v.mobile === true, playlists: v.playlists === true };
   }
+  if (v.type === "castDevices") {
+    if (!Array.isArray(v.devices)) return null;
+    return { type: "castDevices", devices: v.devices.slice(0, MAX_FOUND).flatMap((d) => parseFound(d) ?? []), done: v.done === true };
+  }
   if (v.type === "app") {
     const status = updateStatuses.find((s) => s === v.status);
     if (!status || typeof v.version !== "string") return null;
@@ -302,6 +346,7 @@ export function parseMessage(data: unknown): FromApp | null {
       type: "app",
       version: v.version,
       ...(v.updates === "tap" && { updates: "tap" as const }),
+      ...(v.castSearch === true && { castSearch: true as const }),
       autoUpdate: v.autoUpdate === true,
       allowed: v.allowed === true,
       status,

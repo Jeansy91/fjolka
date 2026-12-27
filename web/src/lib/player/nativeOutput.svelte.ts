@@ -9,7 +9,7 @@ import { likes, type Rating } from "../likes.svelte";
 import { downloads } from "../downloads.svelte";
 import { songCache } from "../songCache.svelte";
 import { streaming } from "../stream.svelte";
-import { NativeBridge, type FromApp, type NativeApp, type NativeAppInfo, type NativeError, type NativePlay, type NativeRadio, type NativeSettings, type NativeState, type UpdateAction } from "./nativeBridge";
+import { NativeBridge, type FoundDevice, type FromApp, type NativeApp, type NativeAppInfo, type NativeError, type NativePlay, type NativeRadio, type NativeSettings, type NativeState, type UpdateAction } from "./nativeBridge";
 import { pageTheme, watchTheme } from "./nativeTheme";
 import { nearWindowEnd, windowStart, type DeviceOutput } from "./output";
 import type { PlayQueue } from "./queue.svelte";
@@ -21,6 +21,8 @@ const QUEUE_MAX = 1000;
 const QUEUE_BEFORE = 100;
 // How long the app may take to say what it plays before the page goes on without.
 const HELLO_MS = 1500;
+// The app's device search takes about 4 s; without a last word it counts as over.
+const SEARCH_MS = 8000;
 
 /** What the output needs of the player. */
 export interface NativeHost {
@@ -59,6 +61,8 @@ export class NativeOutput implements DeviceOutput {
   // Per song, the rating the app's track last carried, and the one it was told since.
   private ratings = new Map<number, { has?: string; told?: string }>();
   private echoTimer: ReturnType<typeof setTimeout> | undefined;
+  private searching: ((devices: FoundDevice[] | null, done: boolean) => void) | null = null;
+  private searchTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(app: NativeApp, host: NativeHost) {
     this.host = host;
@@ -106,6 +110,7 @@ export class NativeOutput implements DeviceOutput {
     this.appInfo = null;
     this.ratings.clear();
     clearTimeout(this.echoTimer);
+    this.searched(null, true);
     downloads.reset();
     songCache.reset();
     clearTimeout(this.helloTimer);
@@ -124,6 +129,7 @@ export class NativeOutput implements DeviceOutput {
     if (message.type === "error") return this.host.failed(message);
     if (message.type === "downloads" || message.type === "downloadedSongs" || message.type === "downloadProgress") return downloads.receive(message);
     if (message.type === "cache") return songCache.receive(message);
+    if (message.type === "castDevices") return this.searched(message.devices, message.done);
     if (message.type === "app") {
       this.appInfo = message;
       return;
@@ -135,6 +141,34 @@ export class NativeOutput implements DeviceOutput {
     if (!this.answered) return this.host.state(message);
     // A song without the queue was sent before the app heard `hello`.
     if (message.queue || message.key === null) this.answer(message);
+  }
+
+  // Devices on the phone's network.
+
+  get canSearchCast(): boolean {
+    return !!this.appInfo?.castSearch;
+  }
+
+  /**
+   * Lets the app look for Chromecasts; `found` hears what there is until `done`.
+   * Its list is null if the app didn't say. False if the app can't search.
+   */
+  searchCast(found: (devices: FoundDevice[] | null, done: boolean) => void): boolean {
+    if (!this.greeted || !this.canSearchCast) return false;
+    this.searching = found;
+    clearTimeout(this.searchTimer);
+    this.searchTimer = setTimeout(() => this.searched(null, true), SEARCH_MS);
+    this.bridge.send({ type: "castSearch" });
+    return true;
+  }
+
+  private searched(devices: FoundDevice[] | null, done: boolean) {
+    const found = this.searching;
+    if (done) {
+      this.searching = null;
+      clearTimeout(this.searchTimer);
+    }
+    found?.(devices, done);
   }
 
   private readSettings(): NativeSettings {

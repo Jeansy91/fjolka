@@ -34,6 +34,7 @@ import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -43,6 +44,7 @@ import io.github.jeansy91.fjolka.Fjolka
 import io.github.jeansy91.fjolka.R
 import io.github.jeansy91.fjolka.bridge.PageMessage
 import io.github.jeansy91.fjolka.bridge.WebBridge
+import io.github.jeansy91.fjolka.cast.CastSearch
 import io.github.jeansy91.fjolka.covers.PageImages
 import io.github.jeansy91.fjolka.data.Prefs
 import io.github.jeansy91.fjolka.net.ServerAddress
@@ -59,6 +61,7 @@ class WebActivity : ComponentActivity() {
     private var web: WebView? = null
     private var errorView: View? = null
     private var bridge: WebBridge? = null
+    private lateinit var castSearch: CastSearch
     private var browser: ListenableFuture<MediaController>? = null
     private var origin = ""
     private var failed = false
@@ -106,6 +109,7 @@ class WebActivity : ComponentActivity() {
         applyTheme()
 
         Fjolka.controller(this)
+        castSearch = CastSearch(this) { bridge?.send(it) }
         reach = Fjolka.reach(this)
         offlineWeb = Fjolka.offlineWeb(this)
         images = Fjolka.pageImages(this)
@@ -168,6 +172,9 @@ class WebActivity : ComponentActivity() {
                 PageMessage.Update.Action.CHECK -> updater.check(AppUpdater.Why.ASKED)
                 PageMessage.Update.Action.INSTALL -> updater.install(::allowInstalling)
             }
+            // Not while the app is off the screen: onStop wouldn't end it.
+            PageMessage.CastSearch ->
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) castSearch.start() else castSearch.decline()
             else -> {
                 sendApp()
                 // Someone is signed in now, which asking the server needs.
@@ -371,6 +378,7 @@ class WebActivity : ComponentActivity() {
     // The WebView is not paused: the page keeps mirroring the player.
     override fun onStop() {
         if (origin.isNotEmpty()) {
+            castSearch.stop()
             Fjolka.controller(this).setVisible(false)
             CookieManager.getInstance().flush()
             // Only when the app is really left: changing the launcher component removes the
@@ -382,6 +390,8 @@ class WebActivity : ComponentActivity() {
 
     private fun destroyWebView() {
         bridge?.detach()
+        // After the bridge: the page it searched for is gone.
+        castSearch.stop()
         web?.let {
             root.removeView(it)
             it.destroy()
