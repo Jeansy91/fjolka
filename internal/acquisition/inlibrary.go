@@ -5,6 +5,7 @@ package acquisition
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/jeansy91/fjolka/internal/importer"
@@ -45,13 +46,14 @@ type song struct {
 }
 
 // sameAlbumInLibrary reports whether an album of the same artist and title has
-// the songs of the release. Artist and title alone don't make it the same
+// the songs of the release, with or without its videos. Artist and title alone don't make it the same
 // album: there are several self-titled albums, live versions and re-recordings.
 func (s *Service) sameAlbumInLibrary(ctx context.Context, rel *musicbrainz.Release) (bool, error) {
 	tracks := importer.Tracks(rel)
 	if len(tracks) == 0 {
 		return false, nil
 	}
+	songs := slices.DeleteFunc(slices.Clone(tracks), func(t importer.Track) bool { return t.Video })
 	name := textnorm.Fold(musicbrainz.CreditName(rel.ArtistCredit))
 	var artistID string
 	if len(rel.ArtistCredit) > 0 {
@@ -86,7 +88,7 @@ func (s *Service) sameAlbumInLibrary(ctx context.Context, rel *musicbrainz.Relea
 		return false, err
 	}
 	for _, have := range albums {
-		if sameSongs(tracks, have) {
+		if sameSongs(tracks, have) || sameSongs(songs, have) {
 			return true, nil
 		}
 	}

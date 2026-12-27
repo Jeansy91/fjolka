@@ -31,9 +31,12 @@ type Track struct {
 	Credit        []musicbrainz.Credit
 	// ISRCs are the codes of the recording.
 	ISRCs []string
+	// Video marks a music video; it may be without a file.
+	Video bool
 }
 
-// Tracks flattens the media of a release.
+// Tracks flattens the media of a release. On a release of nothing but videos
+// no track is marked as one: then they are what is wanted.
 func Tracks(rel *musicbrainz.Release) []Track {
 	var out []Track
 	for _, m := range rel.Media {
@@ -57,7 +60,12 @@ func Tracks(rel *musicbrainz.Release) []Track {
 			if total == 0 {
 				total = len(m.Tracks)
 			}
-			out = append(out, Track{Disc: max(m.Position, 1), Pos: t.Position, Total: total, Title: title, LengthMS: length, ID: t.ID, Recording: t.Recording.ID, Credit: credit, ISRCs: t.Recording.ISRCs})
+			out = append(out, Track{Disc: max(m.Position, 1), Pos: t.Position, Total: total, Title: title, LengthMS: length, ID: t.ID, Recording: t.Recording.ID, Credit: credit, ISRCs: t.Recording.ISRCs, Video: t.Recording.Video || m.IsVideo()})
+		}
+	}
+	if !slices.ContainsFunc(out, func(t Track) bool { return !t.Video }) {
+		for i := range out {
+			out[i].Video = false
 		}
 	}
 	return out
@@ -67,6 +75,37 @@ func Tracks(rel *musicbrainz.Release) []Track {
 type Pair struct {
 	File, Track int
 	Score       float64
+}
+
+// dropVideos removes the videos that have no file: they are not missing.
+func (m *Match) dropVideos() {
+	at := make([]int, len(m.Tracks)) // the new index of a track
+	for _, p := range m.Pairs {
+		at[p.Track] = 1
+	}
+	var kept []Track
+	for i, t := range m.Tracks {
+		if t.Video && at[i] == 0 {
+			continue
+		}
+		at[i] = len(kept)
+		kept = append(kept, t)
+	}
+	m.Tracks = kept
+	for i := range m.Pairs {
+		m.Pairs[i].Track = at[m.Pairs[i].Track]
+	}
+}
+
+// songDiscs is the number of discs that have tracks other than videos.
+func songDiscs(tracks []Track) int {
+	discs := map[int]bool{}
+	for _, t := range tracks {
+		if !t.Video {
+			discs[t.Disc] = true
+		}
+	}
+	return len(discs)
 }
 
 // Match is how well the files of a download fit one release.
@@ -264,11 +303,13 @@ func pairScore(f File, names []string, t Track) (score float64, exact int) {
 }
 
 // Evaluate matches files to the tracks of a release. Every track gets at
-// most one file and every file at most one track; the best pairs win.
+// most one file and every file at most one track; the best pairs win, songs
+// before videos. Videos without a file are left out of the match.
 func Evaluate(files []File, rel *musicbrainz.Release) Match {
 	m := Match{Release: rel, Tracks: Tracks(rel)}
 	if len(files) == 0 || len(m.Tracks) == 0 {
 		m.Extra = seq(len(files))
+		m.dropVideos()
 		m.Missing = seq(len(m.Tracks))
 		m.Prefer = Prefer(rel, files)
 		return m
@@ -288,6 +329,13 @@ func Evaluate(files []File, rel *musicbrainz.Release) Match {
 		}
 	}
 	slices.SortStableFunc(cands, func(a, b cand) int {
+		// A video must not take the file of a song with the same title.
+		if av, bv := m.Tracks[a.t].Video, m.Tracks[b.t].Video; av != bv {
+			if av {
+				return 1
+			}
+			return -1
+		}
 		if c := cmp.Compare(b.s, a.s); c != 0 {
 			return c
 		}
@@ -315,6 +363,13 @@ func Evaluate(files []File, rel *musicbrainz.Release) Match {
 			m.Extra = append(m.Extra, i)
 		}
 	}
+	// A download of the CD alone is fine when the other discs are videos.
+	songsOn := songDiscs(m.Tracks)
+	m.dropVideos()
+	usedT = make([]bool, len(m.Tracks))
+	for _, p := range m.Pairs {
+		usedT[p.Track] = true
+	}
 	for j, u := range usedT {
 		if !u {
 			m.Missing = append(m.Missing, j)
@@ -328,7 +383,7 @@ func Evaluate(files []File, rel *musicbrainz.Release) Match {
 	m.Coverage = n / float64(len(files))
 	m.Confidence = m.Quality * m.Completeness * m.Coverage
 
-	if d := fileDiscs(files); d > 0 && d != len(rel.Media) {
+	if d := fileDiscs(files); d > 0 && d != len(rel.Media) && d != songsOn {
 		m.DiscMismatch = true
 		m.Confidence *= 0.9
 	}
@@ -356,7 +411,7 @@ func fileDiscs(files []File) int {
 // Prefer ranks releases that fit equally well. Earlier entries weigh more:
 // the release the files are tagged with, explicit over unknown over clean
 // (the audio edition; covers are chosen separately and stay logo-free),
-// official, a medium people rip (CD, digital), worldwide
+// official, without videos, a medium people rip (CD, digital), worldwide
 // releases, then the earliest.
 func Prefer(rel *musicbrainz.Release, files []File) []int {
 	tagged := 0
@@ -374,6 +429,11 @@ func Prefer(rel *musicbrainz.Release, files []File) []int {
 		p = append(p, 1)
 	} else {
 		p = append(p, 0)
+	}
+	if rel.HasVideos() {
+		p = append(p, 0)
+	} else {
+		p = append(p, 1)
 	}
 	p = append(p, mediumRank(rel))
 	switch rel.Country {
@@ -432,8 +492,9 @@ func Rank(ms []Match) {
 
 // Rough is a first guess about how a release fits n files, from the track
 // counts alone; lower is closer. It picks which releases are worth looking up.
+// The files may include the audio of videos or not.
 func Rough(rel musicbrainz.Release, files int) int {
-	return int(math.Abs(float64(rel.Tracks() - files)))
+	return int(min(math.Abs(float64(rel.Songs()-files)), math.Abs(float64(rel.Tracks()-files))))
 }
 
 // Signature is the layout of a release: the track counts of its media.

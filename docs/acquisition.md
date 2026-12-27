@@ -264,7 +264,8 @@ When an album has had incomplete releases deleted and nothing else is left to ta
 and is searched again in 24 hours. Upgrades don't wait like this: they keep their own backoff and are given up as before.
 
 Switching the setting on again (and migration `0045`, once) sends the waiting imports with `missing_tracks` back to the importer, which
-decides with the files at hand. Releases chosen by hand keep waiting.
+decides with the files at hand. Releases chosen by hand keep waiting. Migration `0050` does the same once for `missing_tracks` and
+`disc_mismatch`, since videos no longer count (see Import).
 
 Misfits, singles, incomplete and discarded releases don't count towards the 3 failures. **Retry** with "clear blocklist" leaves them blocked; an
 admin can still take one in the manual search. Cancelling a download or removing the album also removes set aside downloads
@@ -408,10 +409,16 @@ With the NZB key Fjolka runs in add-only mode:
    length 30 % (identical within 2 s or 1 %, falling to nothing at three times the tolerance of
    5 s or 3 %), track number 20 %. Unknown parts are left out. Confidence = mean pair score ×
    share of tracks that have a file × share of files that have a track, ×0.9 when the number of discs differs.
+
+   **Videos** don't count for completeness: recordings MusicBrainz marks as video, and every track of a video-only medium
+   (DVD-Video, VHS, VCD, SVCD, HD-DVD, LaserDisc, UMD, Betamax; not DVD, DVD-Audio or Blu-ray, which may hold audio). A video
+   without a file is not missing, and a download of the CD alone doesn't differ in the number of discs. A file that fits a video
+   (audio ripped from a DVD) is still matched and imported, but songs get their files first. A release of nothing but videos
+   counts all of them.
 4. **Decide.** The import runs by itself when **every track has a file, every file has a track, the number of discs fits and
    the confidence is at least 0.80**. Otherwise nothing is written; a misfit chosen by the job makes room for the next
    release (see Releases that don't fit), everything else becomes `import_blocked` with reasons and the comparison. Equal releases are told apart by: the release the files are
-   tagged with, explicit over unknown over clean (the audio edition, see above), official, CD or digital over
+   tagged with, explicit over unknown over clean (the audio edition, see above), official, without videos, CD or digital over
    vinyl, worldwide release, earliest.
 5. **Name.** The template (default `{albumartist_current}/{album} ({original_year})/{disc-}{track:02} {title}.{ext}`) is applied to the release,
    which gives Picard's file names: `01 Airbag.flac`, with several discs `2-03 The Tourist.flac` (`02-03 ...` from ten discs).

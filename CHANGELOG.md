@@ -23,6 +23,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **The Android app shows how much of an update is loaded.** Under Settings, Apps, a bar and the amount loaded follow the download of a new version. The numbers come from the installed app, so they show from the update after this one on.
 - **The app icon follows the colour theme.** With Glut or Fjord chosen, the icon of the Android app, the browser tab and the icon for the home screen of a browser take their colours. In the Android app it changes when you leave the app, which then disappears from the recent apps once; music goes on. Google's launcher keeps an icon you placed on the home screen, others may move or remove it.
 
+### Fixed
+
+- **Videos no longer count as missing songs.** Some releases on MusicBrainz have music videos, for example a DVD beside the CD. A complete audio download of such a release was treated as incomplete and could be deleted. Videos are now left out of the check; a file with the audio of one is still imported. Imports that wait because of missing songs or the number of discs are checked again after the update.
+
 ## [0.5.1] - 2026-12-26
 
 A small release for downloads in the Android app. It shows how fast songs come in, the downloads have moved to the settings, and a full cache disk or a dead connection no longer gets in the way.
