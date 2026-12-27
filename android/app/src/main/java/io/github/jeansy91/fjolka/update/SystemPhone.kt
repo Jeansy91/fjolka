@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.ConnectivityManager
 import android.os.Build
-import android.os.SystemClock
 import android.webkit.CookieManager
 import androidx.core.content.pm.PackageInfoCompat
 import io.github.jeansy91.fjolka.Fjolka
@@ -24,26 +23,10 @@ class SystemPhone(private val app: Context, private val worker: Executor, privat
 
     override fun visible(): Boolean = Fjolka.controller(app).visible
 
-    override fun situation(autoUpdate: Boolean, heldBack: Boolean): UpdateRules.Situation {
-        val controller = Fjolka.controller(app)
-        val now = SystemClock.elapsedRealtime()
-        return UpdateRules.Situation(
-            autoUpdate = autoUpdate,
-            allowed = allowed(),
-            playing = controller.player.playWhenReady && controller.current != null,
-            playedAgoMs = controller.playedAt?.let { now - it },
-            visible = controller.visible,
-            hiddenAgoMs = controller.hiddenAt?.let { now - it },
-            // Projecting or built in; or Android Auto holds on to the service.
-            car = (Fjolka.carConnection(app) ?: 0) != 0 || Fjolka.autoAttached(),
-            heldBack = heldBack,
-        )
-    }
-
     override fun inspect(apk: File): Pair<String, Long>? =
         app.packageManager.getPackageArchiveInfo(apk.path, 0)?.let { it.packageName to PackageInfoCompat.getLongVersionCode(it) }
 
-    override fun prepare(apk: File, ask: Boolean): () -> Unit {
+    override fun prepare(apk: File): () -> Unit {
         val installer = app.packageManager.packageInstaller
         // Left over from an earlier attempt.
         installer.mySessions.forEach {
@@ -53,12 +36,8 @@ class SystemPhone(private val app: Context, private val worker: Executor, privat
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(packageName)
         params.setSize(apk.length())
-        if (Build.VERSION.SDK_INT >= 31) {
-            params.setRequireUserAction(
-                if (ask) PackageInstaller.SessionParams.USER_ACTION_REQUIRED
-                else PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED,
-            )
-        }
+        // Never without Android's question; before 12 it always asks.
+        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
         val id = installer.createSession(params)
         try {
             installer.openSession(id).use { session ->

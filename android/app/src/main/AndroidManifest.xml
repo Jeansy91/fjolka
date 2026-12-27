@@ -7,11 +7,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <!-- The app updates itself from the own server, see AppUpdater. -->
+    <!-- Installs a newer version from the own server when the listener taps "install", see AppUpdater. -->
     <uses-permission
         android:name="android.permission.REQUEST_INSTALL_PACKAGES"
         tools:ignore="RequestInstallPackagesPolicy" />
-    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!-- Downloads started with a tap run as user initiated jobs, see DownloadJob. -->
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
@@ -126,11 +125,6 @@
         <receiver
             android:name=".update.InstallReceiver"
             android:exported="false" />
-
-        <service
-            android:name=".update.UpdateJob"
-            android:exported="false"
-            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <service
             android:name=".downloads.DownloadJob"

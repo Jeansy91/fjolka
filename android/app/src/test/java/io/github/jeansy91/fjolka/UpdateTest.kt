@@ -1,12 +1,15 @@
 package io.github.jeansy91.fjolka
 
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
 import io.github.jeansy91.fjolka.bridge.PageMessage
+import io.github.jeansy91.fjolka.downloads.DownloadJob
 import io.github.jeansy91.fjolka.update.AppUpdater
-import io.github.jeansy91.fjolka.update.UpdateRules
+import io.github.jeansy91.fjolka.update.OldUpdater
 import io.github.jeansy91.fjolka.update.UpdateStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -21,32 +24,26 @@ class UpdateTest {
     @get:Rule
     val app = Harness()
 
-    private val quiet = UpdateRules.Situation(
-        autoUpdate = true, allowed = true, playing = false, playedAgoMs = null,
-        visible = false, hiddenAgoMs = null, car = false, heldBack = false,
-    )
-
     private val phone = object : AppUpdater.Phone {
-        var situation = quiet
+        var allowed = true
         var metered = false
-        var visible = false
+        var visible = true
         var inside: Pair<String, Long>? = "app" to 2L
-        var beforeCommit: () -> Unit = {}
-        val asked = mutableListOf<Boolean>()
+        var prepared = 0
         var commits = 0
+        var secured = 0
+        var commit: () -> Unit = {}
         override val packageName = "app"
-        override fun allowed() = situation.allowed
+        override fun allowed() = allowed
         override fun metered() = metered
         override fun visible() = visible
-        override fun situation(autoUpdate: Boolean, heldBack: Boolean) =
-            situation.copy(autoUpdate = autoUpdate, heldBack = heldBack)
         override fun inspect(apk: File) = inside
-        override fun prepare(apk: File, ask: Boolean): () -> Unit {
-            asked.add(ask)
-            return { commits++ }
+        override fun prepare(apk: File): () -> Unit {
+            prepared++
+            return { commit(); commits++ }
         }
         override fun secure(done: () -> Unit) {
-            beforeCommit()
+            secured++
             done()
         }
     }
@@ -54,13 +51,13 @@ class UpdateTest {
     private var now = 100_000_000L
     // How far the clock moves each time it is read.
     private var tick = 0L
-    private val events = mutableListOf<String>()
+    private var allowAsked = 0
     private val content = "the new app".repeat(100)
     private val dir get() = File(app.context.cacheDir, "update")
 
     private fun updater(enabled: Boolean = true) = AppUpdater(
         app.prefs, Fjolka.api(app.context), UpdateStore(dir), phone,
-        AppUpdater.Config(enabled, 1, "1.0") { now.also { now += tick } }, { it.run() }, { it() }, { events.add("later") },
+        AppUpdater.Config(enabled, 1, "1.0") { now.also { now += tick } }, { it.run() }, { it() },
     ) { println(it) }
 
     private fun sha(text: String) =
@@ -71,112 +68,111 @@ class UpdateTest {
         app.answers["/api/app/android/apk"] = body
     }
 
+    private fun AppUpdater.tap() = install { allowAsked++ }
+    private val AppUpdater.newVersion get() = message().optString("newVersion")
     private val AppUpdater.status get() = message().getString("status")
     private fun downloads() = app.seen.count { it.path == "/api/app/android/apk" }
     private fun checks() = app.seen.count { it.path == "/api/app/android" }
     private fun files() = dir.list().orEmpty().filter { it.startsWith("update.apk") }
 
     @Test
-    fun theRulesForInstallingByItself() {
-        assertNull(UpdateRules.againstInstalling(quiet))
-        assertNull(UpdateRules.againstInstalling(quiet.copy(playedAgoMs = UpdateRules.QUIET_MS, hiddenAgoMs = UpdateRules.QUIET_MS)))
-        listOf(
-            quiet.copy(autoUpdate = false), quiet.copy(allowed = false), quiet.copy(playing = true),
-            quiet.copy(playedAgoMs = 1000), quiet.copy(visible = true), quiet.copy(hiddenAgoMs = 1000),
-            quiet.copy(car = true), quiet.copy(heldBack = true),
-        ).forEach { assertNotNull("$it", UpdateRules.againstInstalling(it)) }
-        assertEquals(
-            listOf(UpdateRules.Against.PLAYED, UpdateRules.Against.SHOWN, UpdateRules.Against.CAR),
-            UpdateRules.Against.entries.filter { it.again },
-        )
-        assertTrue(UpdateRules.mayDownload(asked = true, autoUpdate = false, metered = true))
-        assertFalse(UpdateRules.mayDownload(asked = false, autoUpdate = true, metered = true))
-        assertFalse(UpdateRules.mayDownload(asked = false, autoUpdate = false, metered = false))
-    }
-
-    @Test
-    fun aNewerVersionIsFetchedAndInstalledWhenQuiet() {
+    fun nothingIsInstalledWithoutATap() {
         offer()
         val updater = updater()
         updater.check(AppUpdater.Why.OPENED)
+        updater.shown()
+        updater.check(AppUpdater.Why.ASKED)
+        now += 100 * AppUpdater.CHECK_EVERY_MS
+        updater().shown()
         assertEquals("ready", updater.status)
-        assertEquals("2.0", updater.message().getString("newVersion"))
-        assertEquals("fjolka_session=secret", app.seen.last().cookie)
-        updater.installIfQuiet()
-        assertEquals(1, phone.commits)
-        assertEquals(listOf(false), phone.asked)
+        assertEquals("2.0", updater.newVersion)
+        assertEquals("fjolka_session=secret", app.seen.last { it.path == "/api/app/android" }.cookie)
+        assertEquals(0, phone.prepared)
+        assertEquals(0, phone.commits)
+    }
+
+    @Test
+    fun aTapInstallsWhatWasFetchedBefore() {
+        offer()
+        updater().check(AppUpdater.Why.OPENED)
         // The next process knows it without asking again, and fetches nothing twice.
-        val again = updater()
-        assertEquals("ready", again.status)
-        again.check(AppUpdater.Why.ASKED)
+        val updater = updater()
+        assertEquals("ready", updater.status)
+        updater.tap()
+        assertEquals(1, phone.secured)
+        assertEquals(1, phone.commits)
         assertEquals(1, downloads())
     }
 
     @Test
-    fun aChangeWhileWritingStopsTheCommit() {
+    fun aTapWithoutTheRightToInstallLeadsToTheSetting() {
         offer()
+        phone.allowed = false
+        phone.metered = true
         val updater = updater()
         updater.check(AppUpdater.Why.OPENED)
-        phone.beforeCommit = { phone.situation = quiet.copy(playing = true) }
-        updater.installIfQuiet()
+        updater.tap()
+        assertEquals(1, allowAsked)
+        assertEquals("ready", updater.status)
+        assertFalse(updater.message().getBoolean("allowed"))
+        assertEquals(0, downloads())
+        assertEquals(0, phone.prepared)
+        // Allowed there, nothing happens by itself: it takes another tap.
+        phone.allowed = true
+        updater.shown()
         assertEquals(0, phone.commits)
-        // Asked for, it goes ahead.
-        updater.install()
+        updater.tap()
         assertEquals(1, phone.commits)
-    }
-
-    private val passing = listOf(quiet.copy(playedAgoMs = 1000), quiet.copy(hiddenAgoMs = 1000), quiet.copy(car = true))
-
-    private fun AppUpdater.tryQuietly() = installIfQuiet { events.add("done") }
-
-    @Test
-    fun aPassingReasonPlansAnotherTry() {
-        offer()
-        val updater = updater()
-        updater.check(AppUpdater.Why.OPENED)
-        for (situation in passing) {
-            // Before preparing, and again right before the commit.
-            for (whileWriting in listOf(false, true)) {
-                events.clear()
-                phone.situation = if (whileWriting) quiet else situation
-                phone.beforeCommit = { phone.situation = situation }
-                updater.tryQuietly()
-                assertEquals("$situation", listOf("done", "later"), events)
-            }
-        }
-        assertEquals(0, phone.commits)
+        assertEquals(1, allowAsked)
     }
 
     @Test
-    fun otherReasonsPlanNothing() {
+    fun aDeclinedDialogLeavesTheUpdateThere() {
         offer()
         val updater = updater()
         updater.check(AppUpdater.Why.OPENED)
-        fun nothingPlanned(of: AppUpdater = updater) {
-            events.clear()
-            of.tryQuietly()
-            assertEquals(listOf("done"), events)
-        }
-        for (situation in listOf(quiet.copy(allowed = false), quiet.copy(playing = true), quiet.copy(visible = true))) {
-            phone.situation = situation
-            nothingPlanned()
-            phone.situation = quiet
-            phone.beforeCommit = { phone.situation = situation }
-            nothingPlanned()
-            phone.beforeCommit = {}
-        }
-        phone.situation = quiet.copy(car = true)
-        app.prefs.autoUpdate = false
-        nothingPlanned()
-        app.prefs.autoUpdate = true
-        app.prefs.updateHoldUntil = now + 1
-        nothingPlanned()
-        app.prefs.updateHoldUntil = 0
-        app.prefs.updateAsk = true
-        nothingPlanned()
-        app.prefs.updateAsk = false
-        nothingPlanned(updater(enabled = false))
-        assertEquals(0, phone.commits)
+        updater.tap()
+        assertTrue(updater.needsUser())
+        updater.finished(success = false, declined = true)
+        assertEquals("ready", updater.status)
+        assertEquals("2.0", updater.newVersion)
+        updater.shown()
+        assertEquals(1, phone.commits)
+        updater.tap()
+        assertEquals(2, phone.commits)
+    }
+
+    @Test
+    fun offTheScreenThereIsNoDialogAndTheNextTapWorks() {
+        offer()
+        val updater = updater()
+        updater.check(AppUpdater.Why.OPENED)
+        updater.tap()
+        phone.visible = false
+        assertFalse(updater.needsUser())
+        phone.visible = true
+        updater.shown()
+        assertEquals("ready", updater.status)
+        assertEquals(1, phone.commits)
+        updater.tap()
+        assertEquals(2, phone.commits)
+    }
+
+    @Test
+    fun aRefusedInstallationSaysSoAndCanBeTriedAgain() {
+        offer()
+        val updater = updater()
+        updater.check(AppUpdater.Why.OPENED)
+        phone.commit = { throw SecurityException() }
+        updater.tap()
+        assertEquals("failed", updater.status)
+        assertEquals("2.0", updater.newVersion)
+        phone.commit = {}
+        updater.tap()
+        assertEquals(1, phone.commits)
+        updater.finished(success = false, declined = false)
+        assertEquals("failed", updater.status)
+        assertEquals("2.0", updater.newVersion)
     }
 
     @Test
@@ -184,8 +180,9 @@ class UpdateTest {
         offer()
         val updater = updater(enabled = false)
         updater.check(AppUpdater.Why.ASKED)
-        updater.install()
+        updater.tap()
         assertEquals("off", updater.status)
+        assertEquals(0, allowAsked)
         assertEquals(0, checks())
     }
 
@@ -238,7 +235,7 @@ class UpdateTest {
         assertEquals("failed", updater.status)
         assertEquals(emptyList<String>(), files())
         assertEquals(expectDownload, downloads())
-        updater.install()
+        updater.tap()
         assertEquals(0, phone.commits)
     }
 
@@ -273,25 +270,46 @@ class UpdateTest {
         updater.check(AppUpdater.Why.ASKED)
         for (inside in listOf("other" to 2L, "app" to 1L, null)) {
             phone.inside = inside
-            updater.install()
+            updater.tap()
             assertEquals("failed", updater.status)
         }
         assertEquals(0, phone.commits)
-        assertTrue(phone.asked.isEmpty())
+        assertEquals(0, phone.prepared)
     }
 
     @Test
-    fun onMobileDataOnlyWhenAskedFor() {
+    fun onMobileDataOnlyWhenTapped() {
         phone.metered = true
         offer()
         val updater = updater()
         updater.check(AppUpdater.Why.OPENED)
+        updater.shown()
         assertEquals("ready", updater.status)
-        updater.installIfQuiet()
         assertEquals(0, downloads())
-        updater.install()
+        updater.tap()
         assertEquals(1, downloads())
         assertEquals(1, phone.commits)
+    }
+
+    @Test
+    fun checkingByHandFetchesOnMobileDataToo() {
+        phone.metered = true
+        offer()
+        updater().check(AppUpdater.Why.ASKED)
+        assertEquals(1, downloads())
+        assertEquals(0, phone.commits)
+    }
+
+    @Test
+    fun whatMobileDataLeftIsFetchedOnAnOpenNetwork() {
+        phone.metered = true
+        offer()
+        val updater = updater()
+        updater.check(AppUpdater.Why.OPENED)
+        phone.metered = false
+        // Without waiting the hours between two looks.
+        updater.check(AppUpdater.Why.OPENED)
+        assertEquals(1, downloads())
     }
 
     @Test
@@ -305,29 +323,6 @@ class UpdateTest {
         updater.check(AppUpdater.Why.OPENED)
         updater.check(AppUpdater.Why.ASKED)
         assertEquals(3, checks())
-    }
-
-    @Test
-    fun aQuestionWaitsForTheAppAndANoCountsForADay() {
-        offer()
-        val updater = updater()
-        updater.check(AppUpdater.Why.OPENED)
-        updater.installIfQuiet()
-        assertFalse(updater.needsUser())
-        updater.installIfQuiet()
-        assertEquals(1, phone.commits)
-        phone.visible = true
-        updater.shown()
-        assertEquals(listOf(false, true), phone.asked)
-        assertTrue(updater.needsUser())
-        updater.finished(success = false, declined = true)
-        phone.visible = false
-        updater.installIfQuiet()
-        updater.shown()
-        assertEquals(2, phone.commits)
-        now += AppUpdater.HOLD_MS
-        updater.installIfQuiet()
-        assertEquals(3, phone.commits)
     }
 
     @Test
@@ -396,12 +391,40 @@ class UpdateTest {
         val updater = updater()
         assertTrue(updater.loaded().size > 2)
         assertEquals("failed", updater.status)
+        // Still named, to try it again.
+        assertEquals("2.0", updater.newVersion)
         assertFalse(updater.message().has("progress"))
     }
 
     @Test
+    fun theAppSaysThatItInstallsOnATap() {
+        val message = updater().message()
+        assertEquals("tap", message.getString("updates"))
+        assertFalse(message.has("autoUpdate"))
+    }
+
+    @Test
+    fun whatTheSelfInstallingUpdaterLeftIsRemovedOnce() {
+        val scheduler = app.context.getSystemService(JobScheduler::class.java)!!
+        fun schedule(id: Int) = scheduler.schedule(
+            JobInfo.Builder(id, ComponentName(app.context, DownloadJob::class.java)).setMinimumLatency(1000).build(),
+        )
+        fun jobs() = scheduler.allPendingJobs.map { it.id }.sorted()
+        val store = app.context.getSharedPreferences("fjolka", 0)
+        store.edit().putBoolean("autoUpdate", true).putBoolean("updateAsk", true).putLong("updateHoldUntil", 5).commit()
+        (OldUpdater.JOBS + DownloadJob.DOWNLOAD).forEach(::schedule)
+        OldUpdater.remove(app.context, app.prefs)
+        assertEquals(listOf(DownloadJob.DOWNLOAD), jobs())
+        assertTrue(listOf("autoUpdate", "updateAsk", "updateHoldUntil").none(store::contains))
+        schedule(OldUpdater.JOBS.first())
+        OldUpdater.remove(app.context, app.prefs)
+        assertEquals(listOf(OldUpdater.JOBS.first(), DownloadJob.DOWNLOAD), jobs())
+    }
+
+    @Test
     fun thePagesMessages() {
-        assertEquals(PageMessage.App(false), PageMessage.parse("""{"type":"app","autoUpdate":false}"""))
+        // What an older server's page still sends says nothing anymore.
+        assertNull(PageMessage.parse("""{"type":"app","autoUpdate":false}"""))
         for (action in PageMessage.Update.Action.entries) {
             assertEquals(
                 PageMessage.Update(action),
@@ -409,6 +432,5 @@ class UpdateTest {
             )
         }
         assertNull(PageMessage.parse("""{"type":"update","action":"remove"}"""))
-        assertNull(PageMessage.parse("""{"type":"app"}"""))
     }
 }

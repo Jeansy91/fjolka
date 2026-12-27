@@ -32,23 +32,23 @@ class Prefs(context: Context) {
         set(value) = store.edit { putBoolean("carAutoplay", value) }
 
     // Updates of the app itself, see AppUpdater.
-    var autoUpdate: Boolean
-        get() = store.getBoolean("autoUpdate", true)
-        set(value) = store.edit { putBoolean("autoUpdate", value) }
     var updateCheckedAt: Long
         get() = store.getLong("updateCheckedAt", 0)
         set(value) = store.edit { putLong("updateCheckedAt", value) }
-    var updateHoldUntil: Long
-        get() = store.getLong("updateHoldUntil", 0)
-        set(value) = store.edit { putLong("updateHoldUntil", value) }
-    /** Android wants to ask before installing. */
-    var updateAsk: Boolean
-        get() = store.getBoolean("updateAsk", false)
-        set(value) = store.edit { putBoolean("updateAsk", value) }
     /** The server has no app. */
     var updateNone: Boolean
         get() = store.getBoolean("updateNone", false)
         set(value) = store.edit { putBoolean("updateNone", value) }
+
+    /** Whether [io.github.jeansy91.fjolka.update.OldUpdater] has cleaned up. */
+    val oldUpdaterRemoved: Boolean get() = store.getBoolean("oldUpdaterRemoved", false)
+
+    fun removeOldUpdaterSettings() = store.edit {
+        remove("autoUpdate")
+        remove("updateHoldUntil")
+        remove("updateAsk")
+        putBoolean("oldUpdaterRemoved", true)
+    }
 
     // Downloads and offline operation.
     var downloadQuality: String
