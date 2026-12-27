@@ -283,6 +283,7 @@ var routeTable = []struct {
 	{"GET /api/app/web", session, ""},
 	{"GET /api/app/android", session, notFound},
 	{"GET /api/app/android/apk", session, notFound},
+	{"POST /api/app/android/link", session, notFound},
 	{"POST /api/discovery/sync", admin, notFound},
 	{"GET /api/settings/discovery", admin, notFound},
 	{"PUT /api/settings/discovery", admin, notFound},

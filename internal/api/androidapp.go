@@ -8,12 +8,14 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/logsafe"
 )
 
@@ -99,6 +101,41 @@ func (a *androidApp) hash(f *os.File, fi os.FileInfo) (string, error) {
 
 func (s *Server) androidAppRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/app/android", s.authed(s.androidAppInfo))
+	mux.HandleFunc("POST /api/app/android/link", s.authed(optional(s.keys != nil, s.androidAPKLink)))
+}
+
+// androidAPKLink hands out an address of the APK that works for a short while
+// without a session: the app passes it to the phone's browser.
+func (s *Server) androidAPKLink(w http.ResponseWriter, r *http.Request) {
+	f, _, ok := s.openAndroidApp(w)
+	if !ok {
+		return
+	}
+	_ = f.Close()
+	token := s.keys.NewAPKToken(currentUser(r).ID, time.Now().Add(auth.APKTokenTTL))
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]string{"url": androidAPKPath + "?token=" + url.QueryEscape(token)})
+}
+
+// apkAuthed accepts a valid token of androidAPKLink instead of a session. The
+// token is in the query, which is never logged (logPath).
+func (s *Server) apkAuthed(next http.HandlerFunc) http.HandlerFunc {
+	session := s.authed(next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if token := r.URL.Query().Get("token"); token != "" && s.keys != nil {
+			if id, ok := s.keys.ParseAPKToken(token, time.Now()); ok {
+				switch _, err := s.auth.UserByID(r.Context(), id); {
+				case err == nil:
+					next(w, r)
+					return
+				case !errors.Is(err, auth.ErrNotFound):
+					s.fail(w, r, err)
+					return
+				}
+			}
+		}
+		session(w, r)
+	}
 }
 
 // openAndroidApp answers 404 itself when there is no usable app.
