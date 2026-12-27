@@ -211,7 +211,11 @@ func TestEvict(t *testing.T) {
 		testaudio.Write(t, src, nil)
 		serve(t, s, request(t, src, "mp3", 128, 0), nil)
 	}
-	s.evict()
+	// evict returns at once while one started by serve is running, which may
+	// not have seen the last file.
+	for deadline := time.Now().Add(5 * time.Second); cacheFiles(t, cache) != 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		s.evict()
+	}
 	if n := cacheFiles(t, cache); n != 0 {
 		t.Fatalf("%d files left after eviction", n)
 	}
