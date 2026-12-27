@@ -235,6 +235,23 @@ jobs:
       - name: Delete the signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/fjolka-signing.p12"
+      # Play Protect takes an app that may install others for harmful, so this
+      # one installs nothing (docs/android.md, "Updates"). Libraries could
+      # bring a permission in, which is why the built APKs are asked.
+      - name: Check that the app can't install anything
+        env:
+          RELEASE: ${{ steps.release.outputs.apk }}
+        run: |
+          aapt2="$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -1)"
+          apks=(app/build/outputs/apk/debug/app-debug.apk)
+          if [ "$RELEASE" = true ]; then apks+=(app/build/outputs/apk/release/app-release.apk); fi
+          for apk in "${apks[@]}"; do
+            permissions="$("$aapt2" dump permissions "$apk")"
+            if grep -E 'INSTALL_PACKAGES|UPDATE_PACKAGES_WITHOUT_USER_ACTION' <<< "$permissions"; then
+              echo "::error::$apk asks for the right to install apps."
+              exit 1
+            fi
+          done
       - name: Upload the signed app
         if: steps.release.outputs.apk == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
