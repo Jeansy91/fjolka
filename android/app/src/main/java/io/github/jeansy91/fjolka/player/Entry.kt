@@ -45,4 +45,9 @@ data class Entry(
     val local: Boolean = false,
     /** Names the stream in the song cache. */
     val cacheKey: String? = null,
-)
+) {
+    /** What plays is the song without loss. */
+    val lossless: Boolean
+        // A download in another quality is an Opus file, and not marked as transcoded.
+        get() = track.lossless && !transcoded && !(local && url.endsWith(".opus"))
+}

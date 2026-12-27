@@ -109,7 +109,7 @@ The tree is made for few taps and little reading. There are four tabs, all cover
 
 Inside a playlist, an album or the liked songs comes "Shuffle play" and then the first hundred songs in order; playing takes all of them. A tap on a song plays the list from there.
 
-Search shows up to three artists and five albums as tiles and then the songs; "play ..." by voice finds the rest. Under the song the car shows its artist and album. The name of what is playing (mix, theme, playlist, album, artist, radio or the liked songs) goes to the car as the title of the queue, also for queues started on the phone; whether it is shown is up to the car.
+Search shows up to three artists and five albums as tiles and then the songs; "play ..." by voice finds the rest. Under the song the car shows its artist and album. Both are links to their pages: the artist's albums (for someone who is only on compilations, one row that plays their songs) and the album. A song that plays without loss, the original or a download of a lossless file, carries a lossless mark. Links and mark only show in cars whose system supports them. The name of what is playing (mix, theme, playlist, album, artist, radio or the liked songs) goes to the car as the title of the queue, also for queues started on the phone; whether it is shown is up to the car.
 
 ### Like and dislike
 

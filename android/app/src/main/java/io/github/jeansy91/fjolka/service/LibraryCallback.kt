@@ -84,10 +84,13 @@ class LibraryCallback(
         browser: ControllerInfo,
         mediaId: String,
     ): ListenableFuture<LibraryResult<MediaItem>> {
-        val item = if (mediaId == BrowseTree.ROOT) tree.root() else tree.tabs().firstOrNull { it.mediaId == mediaId }
-        return Futures.immediateFuture(
-            if (item != null) LibraryResult.ofItem(item, null) else LibraryResult.ofError(SessionError.ERROR_NOT_SUPPORTED),
-        )
+        // Root and tabs need no server.
+        val fixed = if (mediaId == BrowseTree.ROOT) tree.root() else tree.tabs().firstOrNull { it.mediaId == mediaId }
+        if (fixed != null) return Futures.immediateFuture(LibraryResult.ofItem(fixed, null))
+        // What the links of the playing song lead to.
+        return answer {
+            tree.item(mediaId)?.let { LibraryResult.ofItem(it, null) } ?: LibraryResult.ofError(SessionError.ERROR_NOT_SUPPORTED)
+        }
     }
 
     override fun onGetChildren(
@@ -135,17 +138,22 @@ class LibraryCallback(
         page: Int,
         pageSize: Int,
         params: LibraryParams?,
-    ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-        val result = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+    ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = answer {
+        val all = load()
+        val from = page.toLong() * pageSize
+        // A transaction can't carry thousands of rows; playing a list still plays all of it.
+        val size = minOf(pageSize, MAX_ROWS)
+        val rows = if (from >= all.size) emptyList() else all.subList(from.toInt(), minOf(all.size.toLong(), from + size).toInt())
+        LibraryResult.ofItemList(ImmutableList.copyOf(rows), params)
+    }
+
+    // In the background, with what went wrong as an error the car can show.
+    private fun <T : Any> answer(load: () -> LibraryResult<T>): ListenableFuture<LibraryResult<T>> {
+        val result = SettableFuture.create<LibraryResult<T>>()
         Fjolka.io.execute {
             result.set(
                 try {
-                    val all = load()
-                    val from = page.toLong() * pageSize
-                    // A transaction can't carry thousands of rows; playing a list still plays all of it.
-                    val size = minOf(pageSize, MAX_ROWS)
-                    val rows = if (from >= all.size) emptyList() else all.subList(from.toInt(), minOf(all.size.toLong(), from + size).toInt())
-                    LibraryResult.ofItemList(ImmutableList.copyOf(rows), params)
+                    load()
                 } catch (e: ApiException) {
                     LibraryResult.ofError(if (e.status == 401) signInError() else serverError())
                 } catch (_: Exception) {
@@ -195,7 +203,7 @@ class LibraryCallback(
                 result.set(
                     mediaItems.flatMap { item ->
                         val selection = tree.select(item.mediaId) ?: return@flatMap emptyList()
-                        listOf(MediaItems.of(this.controller.build(0, selection.tracks[selection.index], queue = selection.source)))
+                        listOf(MediaItems.of(context, this.controller.build(0, selection.tracks[selection.index], queue = selection.source)))
                     },
                 )
             } catch (e: Exception) {
@@ -234,12 +242,12 @@ class LibraryCallback(
 
     private fun items(selection: Selection?): MediaItemsWithStartPosition {
         requireNotNull(selection) { "nothing to play" }
-        val items = selection.tracks.map { MediaItems.of(controller.build(0, it, queue = selection.source)) }
+        val items = selection.tracks.map { MediaItems.of(context, controller.build(0, it, queue = selection.source)) }
         return MediaItemsWithStartPosition(items, selection.index, C.TIME_UNSET)
     }
 
     private fun queued() = MediaItemsWithStartPosition(
-        controller.entries.map(MediaItems::of), controller.currentIndex, controller.positionMs,
+        controller.entries.map { MediaItems.of(context, it) }, controller.currentIndex, controller.positionMs,
     )
 
     private fun setupError() = SessionError(SessionError.ERROR_SESSION_SETUP_REQUIRED, context.getString(R.string.car_sign_in))

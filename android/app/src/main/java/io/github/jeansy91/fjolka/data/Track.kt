@@ -15,6 +15,8 @@ class Track private constructor(val json: JSONObject) {
     val albumId: Long = json.getJSONObject("album").optLong("id")
     val durationMs: Long = json.optLong("durationMs")
     val format: String = json.optString("format").lowercase()
+    /** Older servers don't say. */
+    val lossless: Boolean = json.optBoolean("lossless")
     val hasCover: Boolean = json.optBoolean("hasCover")
     val coverRev: Long = json.optLong("coverRev")
     val liked: Boolean = json.optBoolean("liked")

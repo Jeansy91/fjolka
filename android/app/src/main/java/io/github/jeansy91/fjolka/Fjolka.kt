@@ -106,6 +106,8 @@ object Fjolka {
     private var http: ServerHttp? = null
     private var autoplay: CarAutoplay? = null
     private var carReceiver: BroadcastReceiver? = null
+    // It only holds the application's context.
+    @SuppressLint("StaticFieldLeak")
     private var controller: PlayerController? = null
     private var network: ConnectivityManager.NetworkCallback? = null
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -273,7 +275,7 @@ object Fjolka {
         val api = api(app)
         val outbox = ReportOutbox(File(app.filesDir, "reports.json"), prefs, api)
         val created = PlayerController(
-            playerFactory(app, http(app)), prefs, api, io,
+            app, playerFactory(app, http(app)), prefs, api, io,
             PlaybackStore(File(app.filesDir, "playback.json")), outbox, clock, store(app), songCache(app),
         )
         controller = created
