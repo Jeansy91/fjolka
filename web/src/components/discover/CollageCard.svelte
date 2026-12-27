@@ -107,8 +107,8 @@
     width: 44px;
     height: 44px;
     border-radius: 14px;
-    background: var(--fj-surface);
-    color: var(--fj-text);
+    background: var(--fj-block);
+    color: var(--fj-on-block);
     display: flex;
     align-items: center;
     justify-content: center;
