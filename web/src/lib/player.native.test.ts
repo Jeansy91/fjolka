@@ -456,6 +456,17 @@ test("what the app says about itself and its updates is shown, and the buttons r
   assert.deepEqual(app.got("update").map((m) => m.action), ["allow", "check", "install"]);
 });
 
+test("an app that installs on a tap says so, and only the tap reaches it", async (t) => {
+  const { app, page } = await inApp(t);
+  app.sendAbout({ updates: "tap", status: "ready", newVersion: "0.7.0" });
+  await page.settle();
+  assert.deepEqual([page.player.appInfo?.updates, page.player.appInfo?.newVersion], ["tap", "0.7.0"]);
+  page.player.appUpdate("install");
+  assert.deepEqual(app.got("update").map((m) => m.action), ["install"]);
+  // It has nothing to switch.
+  assert.deepEqual(app.got("app"), []);
+});
+
 test("an older app says nothing about itself", async (t) => {
   const app = new FakeNativeApp();
   app.about = null;

@@ -123,6 +123,9 @@
   "andapp_check": "Check for updates",
   "andapp_install": "Install now",
   "andapp_install_hint": "Playback stops with it.",
+  "andapp_available": "Version {version} is available",
+  "andapp_install_note": "Android asks once more, and playback stops.",
+  "andapp_install_allow": "Android first opens a setting: allow Fjolka to install apps there, then come back and tap “Install now” again.",
   "andapp_hint_title": "Fjolka as an app",
   "andapp_hint_text": "Music goes on with the screen off, also in the car.",
   "andapp_hint_close": "Close hint"
