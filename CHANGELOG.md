@@ -26,6 +26,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **The Android app shows how much of an update is loaded.** Under Settings, Apps, a bar and the amount loaded follow the download of a new version. The numbers come from the installed app, so they show from the update after this one on.
 - **The app icon follows the colour theme.** With Glut or Fjord chosen, the icon of the Android app, the browser tab and the icon for the home screen of a browser take their colours. In the Android app it changes when you leave the app, which then disappears from the recent apps once; music goes on. Google's launcher keeps an icon you placed on the home screen, others may move or remove it.
 
+### Fixed
+
+- **On phones the player stays within the display on the administration pages.** Content that was too wide made the whole page wider, so the player grew wider than the display, was partly cut off, and the page scrolled sideways.
+
 ## [0.5.1] - 2026-12-26
 
 A small release for downloads in the Android app. It shows how fast songs come in, the downloads have moved to the settings, and a full cache disk or a dead connection no longer gets in the way.
