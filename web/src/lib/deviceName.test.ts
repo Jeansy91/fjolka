@@ -42,3 +42,29 @@ const cases: [string, number, string, string][] = [
 test("names and kinds from user agents", () => {
   for (const [ua, touch, name, kind] of cases) assert.deepEqual(describeDevice(ua, touch), { name, kind }, ua);
 });
+
+const webView = (system: string, model = "", mobile = true) =>
+  `${chromium(`Linux; ${system}; wv`, `${mobile ? "Mobile " : ""}Safari/537.36`).replace("Chrome/", "Version/4.0 Chrome/")} FjolkaApp/0.1${model && ` Model/${model}`}`;
+
+test("the app is named after the phone's model", () => {
+  const appCases: [string, string, string][] = [
+    [webView("Android 10; K", "Pixel%2011"), "Pixel 11", "phone"],
+    [webView("Android 10; K", "A%2F1%20H%C3%B6r"), "A/1 Hör", "phone"],
+    // The token wins over the default user agent.
+    [webView("Android 15; Pixel 8", "Pixel%2011"), "Pixel 11", "phone"],
+    // Older app versions.
+    [webView("Android 15; Pixel 8 Build/AP3A.241005.015"), "Pixel 8", "phone"],
+    [webView("Android 13; moto g(60) Build/S2RI32.32-20-9"), "moto g(60)", "phone"],
+    [webView("Android 10; K"), "Fjolka App · Android", "phone"],
+    // Malformed encoding.
+    [webView("Android 10; K", "Pixel%2"), "Fjolka App · Android", "phone"],
+    [webView("Android 15; Pixel 8", "%E0%A4"), "Pixel 8", "phone"],
+    // The model's text doesn't decide the kind.
+    [webView("Android 10; K", "Mobile", false), "Mobile", "tablet"],
+    [webView("Android 10; K", "iPad"), "iPad", "phone"],
+    // Only the app is named this way.
+    [`${chrome("Linux; Android 15; Pixel 8", true)} Model/Pixel%2011`, "Chrome · Android", "phone"],
+    [chrome("Linux; Android 15; Pixel 8", true), "Chrome · Android", "phone"],
+  ];
+  for (const [ua, name, kind] of appCases) assert.deepEqual(describeDevice(ua, 5), { name, kind }, ua);
+});
