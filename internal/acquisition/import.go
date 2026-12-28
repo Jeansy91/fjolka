@@ -374,6 +374,9 @@ func (s *Service) finishImported(ctx context.Context, j importJob, out importOut
 	if _, err := tx.Exec(ctx, `DELETE FROM deleted_albums WHERE release_group_mbid = $1`, j.MBID); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM skipped_eps WHERE release_group_mbid = $1`, j.MBID); err != nil {
+		return err
+	}
 	dropped, err := s.dropSetAside(ctx, tx, j.MBID)
 	if err != nil {
 		return err

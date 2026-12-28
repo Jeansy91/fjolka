@@ -155,6 +155,7 @@ type Service struct {
 	radarQueue      map[int64]bool
 	onImported      func()
 	onAlbum         func(ctx context.Context, albumDir string)
+	coveredBy       CoveredByFunc
 
 	leftovers leftoverState
 }

@@ -18,6 +18,7 @@ const (
 	SettingReleaseEPs     = "releases.auto_eps"
 	SettingUpgradeLibrary = "upgrades.library"
 	SettingParallel       = "search.parallel"
+	SettingSkipCoveredEPs = "releases.skip_covered_eps"
 
 	DefaultReleaseHours = 24
 	MinReleaseHours     = 6
@@ -39,6 +40,9 @@ type ReleaseSettings struct {
 	// ParallelSearches is how many wanted albums are searched at Prowlarr at
 	// the same time (1 to MaxParallelSearches).
 	ParallelSearches int `json:"parallelSearches"`
+	// SkipCoveredEPs keeps EPs whose songs are all on albums of the library
+	// from being downloaded automatically.
+	SkipCoveredEPs bool `json:"skipCoveredEps"`
 }
 
 // ReleaseSettings reads the settings; missing ones have their defaults.
@@ -60,6 +64,11 @@ func (s *Service) ReleaseSettings(ctx context.Context) (ReleaseSettings, error) 
 		return out, err
 	}
 	out.AutoEPs, out.UpgradeLibrary = eps == "1", lib == "1"
+	skip, err := s.settings.Get(ctx, SettingSkipCoveredEPs, "1")
+	if err != nil {
+		return out, err
+	}
+	out.SkipCoveredEPs = skip == "1"
 	par, err := s.settings.Get(ctx, SettingParallel, strconv.Itoa(DefaultParallelSearches))
 	if err != nil {
 		return out, err
@@ -76,6 +85,7 @@ type ReleaseInput struct {
 	AutoEPs          *bool `json:"autoEps"`
 	UpgradeLibrary   *bool `json:"upgradeLibrary"`
 	ParallelSearches *int  `json:"parallelSearches"`
+	SkipCoveredEPs   *bool `json:"skipCoveredEps"`
 }
 
 func flag(b bool) string {
@@ -105,6 +115,9 @@ func (s *Service) SetReleaseSettings(ctx context.Context, in ReleaseInput) (Rele
 	}
 	if in.ParallelSearches != nil {
 		err = errors.Join(err, s.settings.Set(ctx, SettingParallel, strconv.Itoa(*in.ParallelSearches)))
+	}
+	if in.SkipCoveredEPs != nil {
+		err = errors.Join(err, s.settings.Set(ctx, SettingSkipCoveredEPs, flag(*in.SkipCoveredEPs)))
 	}
 	if err != nil {
 		return ReleaseSettings{}, err
@@ -346,6 +359,7 @@ func (s *Service) handleReleaseEvents(ctx context.Context) (int, error) {
 				SELECT $1::uuid, $2, $3::uuid, $4, $5, $6, $7::bigint, 'new_release', $8::timestamptz, $8::timestamptz
 				 WHERE NOT EXISTS (SELECT 1 FROM albums WHERE release_group_mbid = $1::uuid)
 				   AND NOT EXISTS (SELECT 1 FROM deleted_albums WHERE release_group_mbid = $1::uuid)
+				   AND NOT EXISTS (SELECT 1 FROM skipped_eps WHERE release_group_mbid = $1::uuid)
 				ON CONFLICT DO NOTHING`, d.g.MBID, d.g.Title, d.artist, d.g.Artist, d.g.Primary, d.g.Date, d.by, s.now())
 			if err != nil {
 				return n, err

@@ -2,9 +2,9 @@
 
 import { request, get, qs } from "./http";
 
-export type CleanupCategory = "rename" | "singles" | "fill" | "tags" | "containers" | "lyrics" | "cover" | "orphans" | "folders";
+export type CleanupCategory = "rename" | "singles" | "eps" | "fill" | "tags" | "containers" | "lyrics" | "cover" | "orphans" | "folders";
 
-export const cleanupCategories: CleanupCategory[] = ["rename", "singles", "fill", "tags", "containers", "lyrics", "cover", "orphans", "folders"];
+export const cleanupCategories: CleanupCategory[] = ["rename", "singles", "eps", "fill", "tags", "containers", "lyrics", "cover", "orphans", "folders"];
 
 export interface CleanupCounts {
   pending: number;
@@ -38,7 +38,7 @@ export interface CleanupRun {
   total: number;
   done: number;
   failed: number;
-  summary: { applied?: number; skipped?: number; failed?: number; movedFiles?: number; lyricsLeft?: number; trashed?: number; differentLength?: number; singles?: number; undo?: { restored: number; failed: number } };
+  summary: { applied?: number; skipped?: number; failed?: number; movedFiles?: number; lyricsLeft?: number; trashed?: number; differentLength?: number; singles?: number; eps?: number; undo?: { restored: number; failed: number } };
   startedAt: string;
   finishedAt?: string;
   undoable: boolean;
@@ -94,14 +94,17 @@ export interface CleanupDuplicate {
   suggest: CleanupKeep;
 }
 
-/** A song of a single and the album it is on as well. */
+/** The categories whose findings can also be removed automatically after an import. */
+export type CleanupAutoKind = "singles" | "eps";
+
+/** A song of a single or EP and the album it is on as well. */
 export interface CleanupSingleSong {
   title: string;
   album: string;
   albumId: number;
 }
 
-/** The detail of an item of the category "singles". */
+/** The detail of an item of the categories "singles" and "eps". */
 export interface CleanupSingleDetail {
   albumId: number;
   title: string;
@@ -110,7 +113,7 @@ export interface CleanupSingleDetail {
   songs: CleanupSingleSong[];
 }
 
-/** A single that was removed automatically after an import. */
+/** A single or EP that was removed automatically after an import. */
 export interface CleanupRemovedSingle {
   id: number;
   title: string;
@@ -123,7 +126,7 @@ export interface CleanupRemovedSingle {
 }
 
 export interface CleanupSingles {
-  /** Remove singles after every import. */
+  /** Remove them after every import. */
   auto: boolean;
   /** Newest first. */
   removed: CleanupRemovedSingle[];
@@ -163,9 +166,9 @@ export default {
   cleanupIgnore: (ids: number[], ignore: boolean) => request<void>("POST", "/api/cleanup/ignore", { ids, ignore }),
   cleanupApply: (category: CleanupCategory, ids: number[]) => request<void>("POST", "/api/cleanup/apply", { category, ids }),
   cleanupDuplicates: (r: CleanupResolution) => request<void>("POST", "/api/cleanup/duplicates", r),
-  cleanupSingles: (signal?: AbortSignal) => get<CleanupSingles>("/api/cleanup/singles", signal),
-  cleanupSinglesAuto: (auto: boolean) => request<CleanupSingles>("PUT", "/api/cleanup/singles", { auto }),
-  cleanupRestoreSingle: (id: number) => request<void>("POST", `/api/cleanup/singles/${id}/restore`),
+  cleanupAutoRemoved: (kind: CleanupAutoKind, signal?: AbortSignal) => get<CleanupSingles>(`/api/cleanup/${kind}`, signal),
+  cleanupSetAuto: (kind: CleanupAutoKind, auto: boolean) => request<CleanupSingles>("PUT", `/api/cleanup/${kind}`, { auto }),
+  cleanupRestoreRemoved: (kind: CleanupAutoKind, id: number) => request<void>("POST", `/api/cleanup/${kind}/${id}/restore`),
   albumDeletion: (albumId: number, signal?: AbortSignal) => get<AlbumDeletionPreview>(`/api/albums/${albumId}/deletion`, signal),
   /** The files go to the trash; `id` is what `cleanupRestoreAlbum` takes. */
   deleteAlbum: (albumId: number) => request<{ id: number; artistGone: boolean }>("DELETE", `/api/albums/${albumId}`),

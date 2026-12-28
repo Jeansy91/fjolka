@@ -66,6 +66,9 @@ func (s *Service) Undo(ctx context.Context) error {
 	return nil
 }
 
+// forgetRemovedEPs drops the notes of the EPs a run removed (see noteRemovedEP).
+const forgetRemovedEPs = `DELETE FROM skipped_eps WHERE removed AND run_id = $1`
+
 func (s *Service) undoRun(runID int64, cat string, release func()) {
 	ctx := context.WithoutCancel(s.baseCtx)
 	rows, err := s.pool.Query(ctx, `SELECT id, item_id, op, old_path, new_path, data FROM cleanup_undo WHERE run_id = $1 ORDER BY id DESC`, runID)
@@ -116,6 +119,12 @@ func (s *Service) undoRun(runID int64, cat string, release func()) {
 	// Items that a folder rename settled have no step of their own.
 	if cat == CatRename && failedN == 0 {
 		_, _ = s.pool.Exec(ctx, `UPDATE cleanup_items SET status = 'pending', error = '', run_id = NULL WHERE run_id = $1 AND status = 'applied'`, runID)
+	}
+	// The EPs are back, so automatic downloads may treat them as before.
+	if failedN == 0 {
+		if _, err := s.pool.Exec(ctx, forgetRemovedEPs, runID); err != nil {
+			s.log.Warn("library cleanup: could not forget a removed EP", "err", err)
+		}
 	}
 	s.lists.stop()
 	release()

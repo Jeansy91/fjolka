@@ -89,6 +89,7 @@ func (s *Service) autoFetch(ctx context.Context, userID int64, week time.Time) e
 			 WHERE user_id = $1 AND week = $2::date AND release_group_mbid = $4::uuid
 			   AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.release_group_mbid = weekly_picks.release_group_mbid)
 			   AND NOT EXISTS (SELECT 1 FROM deleted_albums d WHERE d.release_group_mbid = weekly_picks.release_group_mbid)
+			   AND NOT EXISTS (SELECT 1 FROM skipped_eps e WHERE e.release_group_mbid = weekly_picks.release_group_mbid)
 			ON CONFLICT DO NOTHING`, userID, week, SourceDiscovery, m)
 		if err != nil {
 			return err

@@ -64,12 +64,18 @@ func (s *Service) QueueAlbums(ctx context.Context, userID int64, albums []Album)
 			 WHERE NOT EXISTS (SELECT 1 FROM albums al WHERE al.release_group_mbid = $1::uuid)
 			   AND NOT EXISTS (SELECT 1 FROM deleted_albums d WHERE d.release_group_mbid = $1::uuid)
 			ON CONFLICT (release_group_mbid) DO UPDATE SET source = excluded.source, requested_by = excluded.requested_by
-			 WHERE wanted_albums.source = 'catalog' AND wanted_albums.status <> 'imported'`,
+			 WHERE `+takenOver+` AND wanted_albums.status <> 'imported'`,
 			strings.ToLower(a.MBID), a.Title, a.ArtistMBID, a.Artist, a.PrimaryType, a.FirstReleaseDate, userID, SourcePlaylist)
 		if err != nil {
 			return nil, err
 		}
-		added = added || tag.RowsAffected() > 0
+		if tag.RowsAffected() > 0 {
+			added = true
+			// Wanted now, so no longer one that was left out.
+			if _, err := s.pool.Exec(ctx, `DELETE FROM skipped_eps WHERE release_group_mbid = $1`, strings.ToLower(a.MBID)); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if added {
 		s.Kick()

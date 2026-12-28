@@ -15,6 +15,7 @@ import (
 
 	"github.com/jeansy91/fjolka/internal/cleanup"
 	"github.com/jeansy91/fjolka/internal/importer"
+	"github.com/jeansy91/fjolka/internal/settings"
 )
 
 func TestCleanupEndpoints(t *testing.T) {
@@ -27,7 +28,7 @@ func TestCleanupEndpoints(t *testing.T) {
 			Config: func(context.Context) (cleanup.Config, error) {
 				return cleanup.Config{Template: tpl, Policy: importer.DefaultTagPolicy(), Cover: importer.CoverEmbedded}, nil
 			},
-			Hold: d.Scanner.Hold,
+			Hold: d.Scanner.Hold, Settings: settings.New(pool),
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -130,6 +131,25 @@ func TestCleanupEndpoints(t *testing.T) {
 		t.Errorf("empty trash: %d", res.StatusCode)
 	}
 
+	// Singles and EPs: each its own switch, EPs off at first.
+	for _, c := range []struct {
+		path string
+		auto bool
+	}{{"/api/cleanup/singles", true}, {"/api/cleanup/eps", false}} {
+		if status, body := call(t, client, "GET", srv.URL+c.path, nil); status != 200 || body["auto"] != c.auto || body["removed"] == nil {
+			t.Errorf("GET %s: %d %v", c.path, status, body)
+		}
+		if status, body := call(t, client, "PUT", srv.URL+c.path, map[string]any{"auto": !c.auto}); status != 200 || body["auto"] != !c.auto {
+			t.Errorf("PUT %s: %d %v", c.path, status, body)
+		}
+		if res := send(t, client, "PUT", srv.URL+c.path, map[string]any{}); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("PUT %s without auto: %d", c.path, res.StatusCode)
+		}
+		if res := send(t, client, "POST", srv.URL+c.path+"/999/restore", nil); res.StatusCode != http.StatusConflict {
+			t.Errorf("restore at %s: %d", c.path, res.StatusCode)
+		}
+	}
+
 	// Only admins.
 	if res := send(t, client, "POST", srv.URL+"/api/users", map[string]string{"username": "anna", "password": "anna-password", "displayName": "Anna", "role": "user"}); res.StatusCode >= 300 {
 		t.Fatalf("create user: %d", res.StatusCode)
@@ -142,7 +162,7 @@ func TestCleanupEndpoints(t *testing.T) {
 	for _, c := range []struct{ method, path string }{
 		{"GET", "/api/cleanup"}, {"POST", "/api/cleanup/scan"}, {"POST", "/api/cleanup/scan/pause"}, {"POST", "/api/cleanup/scan/resume"},
 		{"GET", "/api/cleanup/items?category=rename"}, {"POST", "/api/cleanup/ignore"}, {"POST", "/api/cleanup/apply"}, {"POST", "/api/cleanup/undo"},
-		{"POST", "/api/cleanup/trash/empty"},
+		{"POST", "/api/cleanup/trash/empty"}, {"GET", "/api/cleanup/eps"}, {"PUT", "/api/cleanup/eps"}, {"POST", "/api/cleanup/eps/1/restore"},
 	} {
 		if res := send(t, anna, c.method, srv.URL+c.path, map[string]any{}); res.StatusCode != http.StatusForbidden {
 			t.Errorf("%s %s as user: %d", c.method, c.path, res.StatusCode)

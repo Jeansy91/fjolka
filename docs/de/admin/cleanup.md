@@ -1,6 +1,6 @@
 # Bibliothek aufräumen
 
-Diese Seite zeigt, wie du ältere Dateien in dieselbe Form bringst wie importierte: Namen, Tags, Songtexte, Cover, Duplikate und Singles. Du findest das unter **Verwaltung › Aufräumen**.
+Diese Seite zeigt, wie du ältere Dateien in dieselbe Form bringst wie importierte: Namen, Tags, Songtexte, Cover, Duplikate, Singles und EPs. Du findest das unter **Verwaltung › Aufräumen**.
 
 ![Aufräumen: alte und neue Dateinamen](../../screenshots/admin-cleanup-de.png)
 
@@ -17,7 +17,7 @@ Diese Seite zeigt, wie du ältere Dateien in dieselbe Form bringst wie importier
 3. **Ignorieren** lässt du weg, was du nicht willst. Ignoriertes steht unter **Ignoriert**.
 4. Drücke **Alle anwenden** oder wähle Einträge aus und wende sie an. Bestätige.
 
-Dateien ändern sich erst, wenn du bestätigst. Eine Ausnahme: Singles können nach einem Import automatisch entfernt werden, siehe [Singles](#singles). Das ist standardmäßig an.
+Dateien ändern sich erst, wenn du bestätigst. Eine Ausnahme: Singles und EPs können nach einem Import automatisch entfernt werden, siehe [Singles und EPs](#singles-und-eps). Bei Singles ist das standardmäßig an, bei EPs erst, wenn du es einschaltest.
 
 Ein Befund zeigt den Stand beim Prüfen. Prüfe neu, wenn du Einstellungen änderst.
 
@@ -27,6 +27,7 @@ Ein Befund zeigt den Stand beim Prüfen. Prüfe neu, wenn du Einstellungen ände
 |---|---|---|
 | **Dateinamen** | Dateien oder Ordner, die von der Vorlage abweichen | ja |
 | **Singles** | Singles, deren Songs alle auf einem Album sind | ja |
+| **EPs** | EPs, deren Songs alle auf Alben sind | ja |
 | **Tags ergänzen** | fehlendes Originaldatum und -jahr, unübliche Schreibweisen | ja |
 | **Tags entfernen** | Tags aus deiner Entfernen-Liste | ja |
 | **Doppelte Tags** | mehrere Tag-Blöcke oder doppelte Werte in einer Datei | nein |
@@ -47,11 +48,15 @@ Bei **Dateinamen** listet der Filter **Doppelt** Dateien, die nicht umbenannt we
 
 **Alle anwenden** rührt Duplikate nie an.
 
-## Singles
+## Singles und EPs
 
-Eine Single wird nur entfernt, wenn jeder Song auf einem Album desselben Album-Künstlers ist. Eine B-Seite, ein Remix, eine Liveversion oder eine Fassung anderer Länge behält die ganze Single. Ein verlustfreier Song wird nie durch einen verlustbehafteten ersetzt, ein Explicit-Song nie durch eine Clean-Version. MusicBrainz muss die Veröffentlichung als Single führen.
+Eine Single oder EP wird nur entfernt, wenn jeder Song auf einem Album desselben Album-Künstlers ist; die Songs dürfen auf mehreren Alben liegen. Eine B-Seite, ein Remix, eine Liveversion oder eine Fassung anderer Länge behält die ganze Veröffentlichung. Eine EP zählt nie als Album. Ein verlustfreier Song wird nie durch einen verlustbehafteten ersetzt, ein Explicit-Song nie durch eine Clean-Version. MusicBrainz muss die Veröffentlichung als Single oder EP führen.
 
-Der Schalter **Nach jedem Import automatisch entfernen** (standardmäßig an) macht das bei neuen Importen ohne Rückfrage. Schalte ihn aus, wenn du selbst entscheiden willst. Entfernte Singles stehen unter **Automatisch entfernt**; **Zurückholen** stellt sie wieder her.
+Jeder Befund zeigt Titel, Künstler, Ordner und das Album (oder die Alben), auf denen die Songs sind.
+
+Beide Kategorien haben einen eigenen Schalter **Nach jedem Import automatisch entfernen**, der das bei neuen Importen ohne Rückfrage erledigt. Bei Singles ist er standardmäßig an; schalte ihn aus, wenn du selbst entscheiden willst. Bei EPs ist er aus, bis du ihn einschaltest. Gewünschte EPs bleiben. Entferntes steht unter **Automatisch entfernt**; **Zurückholen** stellt es wieder her.
+
+Fjolka kann solche EPs auch gleich beim Laden neuer Musik auslassen, siehe [Anfragen und Neuerscheinungen](requests.md#neuerscheinungen-und-upgrades).
 
 ## Ein Album löschen
 

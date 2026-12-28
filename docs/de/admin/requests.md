@@ -47,7 +47,10 @@ Unter **Verwaltung › Downloads**, Karte **Neuerscheinungen und Upgrades**:
 | **Prüfung auf Neuerscheinungen** | alle 6 oder 12 Stunden, täglich (Standard), alle 3 Tage oder wöchentlich |
 | **Gleichzeitige Suchen** | wie viele Alben gleichzeitig gesucht werden (Standard 3) |
 | **Neue EPs ebenfalls automatisch suchen** | standardmäßig aus; Singles und Livealben werden so nie gesucht |
+| **EPs auslassen, die ganz auf Alben enthalten sind** | standardmäßig an; eine EP wird nicht von selbst geladen, wenn alle ihre Songs auf Alben in der Bibliothek sind. Wünsche werden immer geladen |
 | **Upgrades für die ganze Bibliothek** | sucht auch bessere Kopien von Alben, die schon vor Fjolka da waren |
+
+Unter dieser Einstellung listet **Ausgelassene EPs**, was nicht geladen wurde, mit den Alben, auf denen die Songs sind. **Trotzdem laden** holt die EP doch. Solange ein Album desselben Künstlers noch geladen wird, steht bei einer automatisch gesuchten EP im Tab **Gesucht** **Wartet auf ein Album**. Mehr dazu: [EPs, die schon auf Alben sind](../../acquisition.md#eps-that-are-on-albums-already) (englisch). EPs, die schon in der Bibliothek liegen, behandelst du unter [Aufräumen](cleanup.md#singles-und-eps).
 
 Der Tab **Neuerscheinungen** zeigt **Demnächst** und **Neu erschienen** der beobachteten Künstler. Upgrades brauchen **Upgrades suchen** im Qualitätsprofil. Auf einer Albumseite merkt **Upgrade suchen** ein einzelnes Album vor.
 

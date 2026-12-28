@@ -2,7 +2,7 @@
 
 Administration, **Bibliothek aufräumen** (admin only) applies the rules of the importer to files that are in the library already: names, tags, lyrics, cover, stray files.
 The principle is **preview first**: a scan only reads and writes a plan into the database; files change only when an admin clicks "Anwenden", and the last run can be undone.
-Code: `internal/cleanup`, API `internal/api/cleanup.go`, UI `web/src/components/admin/CleanupSection.svelte`, tables from migrations `0018_library_cleanup.sql`, `0030_original_year.sql`, `0042_cleanup_case_renames.sql`, `0043_album_singles.sql`, `0044_cleanup_harmless_containers.sql` and `0046_album_delete.sql`.
+Code: `internal/cleanup`, API `internal/api/cleanup.go`, UI `web/src/components/admin/CleanupSection.svelte`, tables from migrations `0018_library_cleanup.sql`, `0030_original_year.sql`, `0042_cleanup_case_renames.sql`, `0043_album_singles.sql`, `0044_cleanup_harmless_containers.sql`, `0046_album_delete.sql` and migration 0050.
 The rules come from the import settings (template, replacement table, tag removal list, cover mode, see [acquisition.md](acquisition.md)), so the importer and the cleanup always agree.
 
 ## Categories
@@ -10,7 +10,8 @@ The rules come from the import settings (template, replacement table, tag remova
 | Category | Finding | Apply |
 |----------|---------|-------|
 | Dateinamen (`rename`) | File or folder differs from the template (`NN Title`, folder with the artist's *current* MusicBrainz name, see below) | Moves the file; `.lrc`, cover and other files of the folder follow when all audio left it; plays, likes, playlists stay (the path in the database is updated); empty old folders go |
-| Singles (`singles`) | A single whose songs are all on an album, see [Singles](#singles) | Moves the single to the trash; likes, plays, playlists and ratings move to the album's tracks |
+| Singles (`singles`) | A single whose songs are all on an album, see [Singles and EPs](#singles-and-eps) | Moves the single to the trash; likes, plays, playlists and ratings move to the album's tracks |
+| EPs (`eps`) | An EP whose songs are all on albums, see [Singles and EPs](#singles-and-eps) | As for singles |
 | Tags ergänzen (`fill`) | `ORIGINALDATE` or `ORIGINALYEAR` is missing and known, or a value sits under another spelling (`ORIG YEAR`, `DISC`, ...) and the standard tag is missing | Adds the tags, existing values are never overwritten; the only tags removed are the spellings carried over |
 | Tags entfernen (`tags`) | Tags from the removal list (or unknown ones when enabled), and other spellings of standard tags | Rewrites the tags; other spellings move to the standard tag; lyrics are written to `.lrc` first |
 | Doppelte Tags (`containers`) | More than one tag container (APE, two ID3v2, ...), ID3v2.2 or repeated values, see [Tag containers](#tag-containers) | Leaves exactly one (ID3v2.4 for MP3) |
@@ -40,22 +41,24 @@ The admin keeps one file; the other goes to the trash with its lyrics (which mov
 One file can be kept for a single song, for everything between two folders, or for every open duplicate at once. Instead of one of the two sides, "recommended" keeps the better file of each pair: lossless before lossy, then bit depth and sample rate, or format and bit rate. At equal quality the file at the target name stays, also when the other is more than 10 % larger at nearly the same length (embedded covers make that difference, not the sound). The side is decided when the run gets to the item; a pair that can't be compared is left open.
 Files whose lengths differ by more than 3 seconds are only settled one by one, after a confirmation. Undo brings back file, track and the data as it was; fetched lyrics and playlists you edited since stay as you left them, mixes and similarity are rebuilt.
 
-## Singles
+## Singles and EPs
 
-Fjolka may download a single as long as its songs are on no album. Once an album with them is in the library, the single goes. A single is removable only when all of this holds:
+Fjolka may download a single as long as its songs are on no album. Once an album with them is in the library, the single goes. EPs follow the same rule in their own category. A single or EP is removable only when all of this holds:
 
-- MusicBrainz calls its release group a Single (unknown type: never).
-- **Every** track is on an album of the same album artist; different tracks may be on different albums. A B-side, remix, live version or an edit of another length keeps the whole single.
-- The album's type is Album, without the secondary types Live, Remix, DJ-mix, Demo, Interview, Spokenword, Audiobook, Audio drama or Mixtape/Street. Compilations and soundtracks count.
-- The same song: same recording ID, or same title and artist; in both cases the lengths are at most 5 seconds apart. One album track serves only one track of the single.
+- MusicBrainz calls its release group a Single, for the category `eps` an EP (unknown type: never).
+- **Every** track is on an album of the same album artist; different tracks may be on different albums. A B-side, remix, live version or an edit of another length keeps the whole release.
+- The album's type is Album (an EP never counts as an album), without the secondary types Live, Remix, DJ-mix, Demo, Interview, Spokenword, Audiobook, Audio drama or Mixtape/Street. Compilations and soundtracks count.
+- The same song: same recording ID, or same title and artist; in both cases the lengths are at most 5 seconds apart. One album track serves only one track of the single or EP.
 - Nothing gets worse: a lossless track needs a lossless one, and a clean version never replaces an explicit or unmarked one.
 
-The single's files go to the trash, with its cover and other files of its folder; they never move to the album's folder. A folder with other music in it, and pictures and `artist.nfo` of an artist folder, stay.
+The files go to the trash, with its cover and other files of its folder; they never move to the album's folder. A folder with other music in it, and pictures and `artist.nfo` of an artist folder, stay.
 
-**Preview:** the scan lists singles that are in the library, for the admin to apply (and undo like any run). It looks up release group types at MusicBrainz for singles and albums that would make a finding.
+**Preview:** the scan lists singles and EPs that are in the library, for the admin to apply (and undo like any run). It looks up release group types at MusicBrainz for releases and albums that would make a finding.
 
-**Automatically after an import** (on by default, setting `cleanup.singles_auto`): the imported folder is queued (`singles_queue`, survives restarts) and checked: singles that the new album covers, and the new release itself when it is a single covered already. Older singles without a new album are only listed by the scan. While a scan or another cleanup job runs, the check waits.
-Each removed single is a run of its own that can be restored until the trash is emptied; it doesn't affect undoing the admin's last run. A restored single, or one ignored in the current plan, is not removed automatically.
+**Automatically after an import** (singles: on by default, setting `cleanup.singles_auto`; EPs: off by default, setting `cleanup.eps_auto`): the imported folder is queued (`singles_queue`, survives restarts) and checked: what the new album covers, and the new release itself when it is covered already. Older ones without a new album are only listed by the scan. While a scan or another cleanup job runs, the check waits.
+Each removed single or EP is a run of its own (kind `auto`, category `singles` or `eps`) that can be restored until the trash is emptied; it doesn't affect undoing the admin's last run. A restored one, or one ignored in the current plan, is not removed automatically again. An EP somebody asked for (request, playlist import or "load anyway") is not removed automatically either; the plan still lists it.
+
+Not loading such EPs in the first place is a separate setting, see [acquisition.md](acquisition.md#eps-that-are-on-albums-already).
 
 ## Deleting an album
 
@@ -90,7 +93,7 @@ Old albums under `Eskimo Callboy/...` therefore get a rename finding into `Elect
 
 ## Scan
 
-`POST /api/cleanup/scan` starts a background scan at low priority. It looks at up to 4 files at a time (at most the number of CPUs), as most of the time on a network mount is waiting. It works in phases (names, years, tracks, folders; singles are found at the start of the last one), reads tracks in keyset batches of 200 ordered by id and stores the position in the same transaction as the findings.
+`POST /api/cleanup/scan` starts a background scan at low priority. It looks at up to 4 files at a time (at most the number of CPUs), as most of the time on a network mount is waiting. It works in phases (names, years, tracks, folders; singles and EPs are found at the start of the last one), reads tracks in keyset batches of 200 ordered by id and stores the position in the same transaction as the findings.
 Memory stays flat, so 70,000 tracks on a Raspberry Pi 5 are fine: the scan can be **paused**, and after a restart a running scan is marked paused and **resumed** where it stopped, without duplicate findings.
 Progress (phase, done of total, skipped) is shown in the UI. Files outside the library, missing or unreadable ones are skipped and counted. The scan never changes a file.
 A finding is a snapshot: after changing the import settings, scan again.
@@ -118,4 +121,4 @@ The `.txt` rule is a heuristic (track number at the start of the name, audio pre
 ## API (admin)
 
 `GET /api/cleanup` (status, counts, last run, trash), `POST /scan {checkCover}`, `/scan/pause`, `/scan/resume`, `GET /items?category&status&offset&limit`, `POST /ignore {ids, ignore}`,
-`GET /api/albums/{id}/deletion` (what would go), `DELETE /api/albums/{id}`, `GET /albums` (deleted ones), `POST /albums/{id}/restore`, `POST /apply {category, ids}` (no ids: all pending, without duplicates), `GET /singles`, `PUT /singles {auto}`, `POST /singles/{id}/restore`, `GET /items?category=rename&status=duplicate` (both files compared), `POST /duplicates {ids, keep, differentLength}`, `{from, to, keep}` or `{all: true, keep}` (`keep`: `source`, `target` or `recommended`; exactly one of the three selectors), `POST /undo`, `POST /trash/empty`. Errors: `busy`, `scan_running`, `library_not_found`, `library_not_writable`, `nothing_to_do`, `already_there`, `file_problem`.
+`GET /api/albums/{id}/deletion` (what would go), `DELETE /api/albums/{id}`, `GET /albums` (deleted ones), `POST /albums/{id}/restore`, `POST /apply {category, ids}` (no ids: all pending, without duplicates), `GET /singles`, `PUT /singles {auto}`, `POST /singles/{id}/restore`, `GET /eps`, `PUT /eps {auto}`, `POST /eps/{id}/restore` (the same shapes; each lists and restores only its own), `GET /items?category=rename&status=duplicate` (both files compared), `POST /duplicates {ids, keep, differentLength}`, `{from, to, keep}` or `{all: true, keep}` (`keep`: `source`, `target` or `recommended`; exactly one of the three selectors), `POST /undo`, `POST /trash/empty`. Errors: `busy`, `scan_running`, `library_not_found`, `library_not_writable`, `nothing_to_do`, `already_there`, `file_problem`.

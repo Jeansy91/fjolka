@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Updates of the Android app now install with a tap instead of by themselves.** When your server has a newer version, the app shows a hint; tap **Install now** and confirm Android's question. There are no updates in the background anymore.
 - **The step to this version still goes through the old updater** of the installed app. Google Play Protect may warn there one last time.
+- **EPs that Fjolka would load by itself are now skipped when all their songs are on albums in the library.** This is on by default; switch off "Skip EPs that are fully on albums" under Administration, Downloads, New releases and upgrades. Requests and playlist imports are still loaded.
 
 ### Changed
 
@@ -18,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **The Android app finds Chromecasts.** It searches your phone's Wi-Fi, which helps when the server can't find any itself, as in Docker's default network. An admin taps a device in the list, and Fjolka adds it and starts casting. Update the app to get this.
+- **EPs whose songs are all on albums can be left out and removed.** The library cleanup has a new category EPs, which shows the albums the songs are on; removing works as for singles and can be undone. Automatic removal after imports has its own switch and is off. A new setting under New releases and upgrades keeps such EPs from being loaded automatically, and lists the skipped ones with a button to load them anyway. Database migration 0050.
 - **Android Auto links to the artist and album of the song, and marks lossless music.** In the now-playing view, tap the artist or the album line to open their page. A song that plays without loss carries a lossless mark. Whether links and mark are shown depends on the car.
 - **Genres and themes have icons.** Every theme playlist shows an icon that fits it. For your own themes you can pick another one, when you create the theme or later under **Name and icon** in its menu, which replaces **Rename**. Android Auto shows the icons too once the app is updated.
 - **The Android app shows how much of an update is loaded.** Under Settings, Apps, a bar and the amount loaded follow the download of a new version. The numbers come from the installed app, so they show from the update after this one on.

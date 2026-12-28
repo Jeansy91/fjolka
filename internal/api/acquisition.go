@@ -21,6 +21,8 @@ func (s *Server) acquisitionRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/acquisition/resolve", s.authed(s.acqRoute(s.acquisitionResolve)))
 	mux.HandleFunc("GET /api/acquisition/artists/{mbid}", s.authed(s.acqRoute(s.acquisitionArtist)))
 	mux.HandleFunc("GET /api/acquisition/counts", s.authed(s.acqRoute(s.acquisitionCounts)))
+	mux.HandleFunc("GET /api/acquisition/skipped-eps", s.admin(s.acqRoute(s.skippedEPs)))
+	mux.HandleFunc("POST /api/acquisition/skipped-eps/{mbid}/load", s.admin(s.acqRoute(s.loadSkippedEP)))
 	mux.HandleFunc("GET /api/requests", s.authed(s.acqRoute(s.listRequests)))
 	mux.HandleFunc("POST /api/requests", s.authed(s.acqRoute(s.createRequest)))
 	mux.HandleFunc("DELETE /api/requests", s.authed(s.acqRoute(s.removeDoneRequests)))
@@ -488,6 +490,32 @@ func (s *Server) wantedAlbums(w http.ResponseWriter, r *http.Request) {
 //	DELETE /api/wanted/{mbid}
 func (s *Server) removeWanted(w http.ResponseWriter, r *http.Request) {
 	if err := s.acq.RemoveWanted(r.Context(), r.PathValue("mbid")); err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// skippedEPs lists the EPs that were not downloaded because their songs are on
+// albums of the library (admin), newest first. An album's id is 0 when it is no
+// longer in the library.
+//
+//	GET /api/acquisition/skipped-eps → {"items": [{"mbid", "title", "artist", "albums": [{"id", "title"}], "skippedAt"}]}
+func (s *Server) skippedEPs(w http.ResponseWriter, r *http.Request) {
+	items, err := s.acq.SkippedEPs(r.Context())
+	if err != nil {
+		s.acqFail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, map[string]any{"items": items})
+}
+
+// loadSkippedEP downloads a skipped EP after all (admin).
+//
+//	POST /api/acquisition/skipped-eps/{mbid}/load
+func (s *Server) loadSkippedEP(w http.ResponseWriter, r *http.Request) {
+	if err := s.acq.LoadSkippedEP(r.Context(), currentUser(r).ID, r.PathValue("mbid")); err != nil {
 		s.acqFail(w, r, err)
 		return
 	}

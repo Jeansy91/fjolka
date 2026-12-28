@@ -175,6 +175,8 @@
   "dl_edition_explicit": "Explicit",
   "dl_edition_clean": "Clean",
   "dl_s_upgrade": "Looking for a better release",
+  "dl_s_waits_for_album": "Waiting for an album",
+  "dl_waits_for_album": "An album by this artist is still loading. The songs may be on it.",
   "dl_client_apikey": "API or NZB key",
   "dl_client_apikey_hint": "With the NZB key Fjolka can only send downloads. The API key can do more.",
   "dl_note_nzb_key_only": "NZB key detected: Fjolka can send downloads, but can’t read their progress or delete anything in SABnzbd. The category can’t be checked with it either. Fjolka spots finished downloads in the completed folder. With the API key everything works.",
