@@ -4,10 +4,12 @@
   import { m } from "../../lib/paraglide/messages.js";
   import { api, ApiError, type ReleaseSettings } from "../../lib/api";
   import { toast } from "../../lib/toast.svelte";
+  import SkippedEps from "./SkippedEps.svelte";
 
   let cfg = $state<ReleaseSettings | null>(null);
   let hours = $state("24");
   let autoEps = $state(false);
+  let skipCoveredEps = $state(false);
   let upgradeLibrary = $state(false);
   let parallel = $state("3");
   let busy = $state(false);
@@ -27,10 +29,11 @@
     cfg = c;
     hours = String(c.checkHours);
     autoEps = c.autoEps;
+    skipCoveredEps = c.skipCoveredEps;
     upgradeLibrary = c.upgradeLibrary;
     parallel = String(c.parallelSearches);
   }
-  const dirty = $derived(!!cfg && (Number(hours) !== cfg.checkHours || autoEps !== cfg.autoEps || upgradeLibrary !== cfg.upgradeLibrary || Number(parallel) !== cfg.parallelSearches));
+  const dirty = $derived(!!cfg && (Number(hours) !== cfg.checkHours || autoEps !== cfg.autoEps || skipCoveredEps !== cfg.skipCoveredEps || upgradeLibrary !== cfg.upgradeLibrary || Number(parallel) !== cfg.parallelSearches));
 
   $effect(() => {
     api.releaseSettings().then(apply).catch(() => (msg = m.error_generic()));
@@ -41,7 +44,7 @@
     busy = true;
     msg = "";
     try {
-      apply(await api.setReleaseSettings({ checkHours: Number(hours), autoEps, upgradeLibrary, parallelSearches: Number(parallel) }));
+      apply(await api.setReleaseSettings({ checkHours: Number(hours), autoEps, skipCoveredEps, upgradeLibrary, parallelSearches: Number(parallel) }));
       toast.show(m.saved());
     } catch (err) {
       msg = err instanceof ApiError && err.status === 400 ? m.dl_err_invalid({ message: err.message }) : m.error_generic();
@@ -73,6 +76,14 @@
         <small class="muted">{m.rel_auto_eps_hint()}</small>
       </span>
     </label>
+    <label class="check">
+      <input type="checkbox" bind:checked={skipCoveredEps} />
+      <span>
+        {m.rel_skip_covered_eps()}
+        <small class="muted">{m.rel_skip_covered_eps_hint()}</small>
+      </span>
+    </label>
+    <SkippedEps />
     <label class="check">
       <input type="checkbox" bind:checked={upgradeLibrary} />
       <span>

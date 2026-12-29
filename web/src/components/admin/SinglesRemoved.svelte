@@ -1,14 +1,16 @@
 <script lang="ts">
-  // Singles that were removed automatically after an import. They can be brought back.
+  // Singles or EPs that were removed automatically after an import. They can be brought back.
   import { m } from "../../lib/paraglide/messages.js";
-  import type { CleanupRemovedSingle } from "../../lib/api";
+  import type { CleanupAutoKind, CleanupRemovedSingle } from "../../lib/api";
   import { prefs } from "../../lib/prefs.svelte";
 
   let {
+    kind,
     items,
     disabled,
     onrestore,
   }: {
+    kind: CleanupAutoKind;
     items: CleanupRemovedSingle[];
     disabled: boolean;
     onrestore: (id: number) => void;
@@ -18,9 +20,9 @@
 </script>
 
 {#if items.length === 0}
-  <p class="muted empty">{m.cl_singles_removed_empty()}</p>
+  <p class="muted empty">{kind === "eps" ? m.cl_eps_removed_empty() : m.cl_singles_removed_empty()}</p>
 {:else}
-  <p class="muted small">{m.cl_singles_restore_hint()}</p>
+  <p class="muted small">{kind === "eps" ? m.cl_eps_restore_hint() : m.cl_singles_restore_hint()}</p>
   <ul>
     {#each items as s (s.id)}
       <li>

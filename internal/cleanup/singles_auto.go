@@ -1,7 +1,7 @@
-// The automatic removal of singles after an import, and their restore.
+// The automatic removal of singles and EPs after an import, and their restore.
 //
 // An import puts its album folder into singles_queue; RunSingles works it off.
-// Each single it removes is a run of its own (kind "auto"), so that it can be
+// Each single or EP it removes is a run of its own (kind "auto"), so that it can be
 // restored by itself and doesn't get in the way of undoing the admin's runs.
 package cleanup
 
@@ -22,16 +22,14 @@ import (
 )
 
 const (
-	// singlesSetting is "1" (the default) when singles are removed after imports.
-	singlesSetting = "cleanup.singles_auto"
-	runAuto        = "auto"
+	runAuto = "auto"
 	// maxTypeLookups bounds the MusicBrainz lookups of one queue entry.
 	maxTypeLookups = 25
 	// maxTries gives up on an entry that keeps failing, as does its age.
 	maxTries = 20
 )
 
-// RemovedSingle is a single that was removed automatically and can be restored.
+// RemovedSingle is a single (or EP) that was removed automatically and can be restored.
 type RemovedSingle struct {
 	ID     int64  `json:"id"`
 	Title  string `json:"title"`
@@ -43,23 +41,32 @@ type RemovedSingle struct {
 	RemovedAt time.Time `json:"removedAt"`
 }
 
-// Singles is the state of the automatic removal.
+// Singles is the state of the automatic removal, of singles or of EPs.
 type Singles struct {
 	Auto    bool            `json:"auto"`
 	Removed []RemovedSingle `json:"removed"`
 }
 
-// autoSingles reports whether singles are removed after imports.
-func (s *Service) autoSingles(ctx context.Context) (bool, error) {
+// auto reports whether releases of a kind are removed after imports.
+func (s *Service) auto(ctx context.Context, k coveredKind) (bool, error) {
 	if s.settings == nil {
 		return false, nil
 	}
-	v, err := s.settings.Get(ctx, singlesSetting, "1")
+	v, err := s.settings.Get(ctx, k.setting, k.fallback)
 	return v == "1", err
 }
 
-// SetAutoSingles switches the removal after imports on or off.
+// SetAutoSingles switches the removal of singles after imports on or off.
 func (s *Service) SetAutoSingles(ctx context.Context, on bool) error {
+	return s.setAuto(ctx, singleKind, on)
+}
+
+// SetAutoEPs switches the removal of EPs after imports on or off.
+func (s *Service) SetAutoEPs(ctx context.Context, on bool) error {
+	return s.setAuto(ctx, epKind, on)
+}
+
+func (s *Service) setAuto(ctx context.Context, k coveredKind, on bool) error {
 	if s.settings == nil {
 		return ErrBadRequest
 	}
@@ -67,14 +74,23 @@ func (s *Service) SetAutoSingles(ctx context.Context, on bool) error {
 	if on {
 		v = "1"
 	}
-	return s.settings.Set(ctx, singlesSetting, v)
+	return s.settings.Set(ctx, k.setting, v)
 }
 
 // Singles lists the removed singles that can still be restored, newest first.
 func (s *Service) Singles(ctx context.Context) (Singles, error) {
+	return s.removedList(ctx, singleKind)
+}
+
+// EPs lists the removed EPs that can still be restored, newest first.
+func (s *Service) EPs(ctx context.Context) (Singles, error) {
+	return s.removedList(ctx, epKind)
+}
+
+func (s *Service) removedList(ctx context.Context, k coveredKind) (Singles, error) {
 	out := Singles{Removed: []RemovedSingle{}}
 	var err error
-	if out.Auto, err = s.autoSingles(ctx); err != nil {
+	if out.Auto, err = s.auto(ctx, k); err != nil {
 		return out, err
 	}
 	rows, err := s.pool.Query(ctx, `
@@ -82,8 +98,8 @@ func (s *Service) Singles(ctx context.Context) (Singles, error) {
 		       coalesce((SELECT a.id FROM albums a WHERE a.id = (r.summary->>'albumId')::bigint), 0),
 		       coalesce((r.summary->>'tracks')::int, 0), coalesce(r.finished_at, r.started_at)
 		  FROM cleanup_runs r
-		 WHERE r.kind = $1 AND r.status = 'done' AND EXISTS (SELECT 1 FROM cleanup_undo u WHERE u.run_id = r.id)
-		 ORDER BY r.id DESC LIMIT 100`, runAuto)
+		 WHERE r.kind = $1 AND r.category = $2 AND r.status = 'done' AND EXISTS (SELECT 1 FROM cleanup_undo u WHERE u.run_id = r.id)
+		 ORDER BY r.id DESC LIMIT 100`, runAuto, k.category)
 	if err != nil {
 		return out, err
 	}
@@ -97,6 +113,15 @@ func (s *Service) Singles(ctx context.Context) (Singles, error) {
 // RestoreSingle brings back one automatically removed single. It returns when
 // the restore has started.
 func (s *Service) RestoreSingle(ctx context.Context, runID int64) error {
+	return s.restore(ctx, singleKind, runID)
+}
+
+// RestoreEP brings back one automatically removed EP, like RestoreSingle.
+func (s *Service) RestoreEP(ctx context.Context, runID int64) error {
+	return s.restore(ctx, epKind, runID)
+}
+
+func (s *Service) restore(ctx context.Context, k coveredKind, runID int64) error {
 	if err := s.writable(); err != nil {
 		return err
 	}
@@ -115,7 +140,8 @@ func (s *Service) RestoreSingle(ctx context.Context, runID int64) error {
 	// "restoring" says, also after a restart, that an admin wants it back.
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE cleanup_runs r SET status = 'running', done = 0, failed = 0, summary = summary || '{"restoring": true}'
-		 WHERE r.id = $1 AND r.kind = $2 AND r.status = 'done' AND EXISTS (SELECT 1 FROM cleanup_undo u WHERE u.run_id = r.id)`, runID, runAuto)
+		 WHERE r.id = $1 AND r.kind = $2 AND r.category = $3 AND r.status = 'done' AND EXISTS (SELECT 1 FROM cleanup_undo u WHERE u.run_id = r.id)`,
+		runID, runAuto, k.category)
 	if err == nil && tag.RowsAffected() == 0 {
 		err = ErrNothingToDo
 	}
@@ -126,7 +152,7 @@ func (s *Service) RestoreSingle(ctx context.Context, runID int64) error {
 	}
 	go func() {
 		defer s.end()
-		s.undoRun(runID, CatSingles, release)
+		s.undoRun(runID, k.category, release)
 	}()
 	return nil
 }
@@ -154,6 +180,11 @@ func (s *Service) recoverSingles(ctx context.Context) error {
 		}
 		r := &runner{s: s, runID: id, coverDirs: map[string]bool{}, inUse: map[string]bool{}}
 		r.rollback(ctx, 0)
+		if !r.stuck {
+			if _, err := s.pool.Exec(ctx, forgetRemovedEPs, id); err != nil {
+				return err
+			}
+		}
 		if _, err := s.pool.Exec(ctx, endedRun, id); err != nil {
 			return err
 		}
@@ -257,13 +288,22 @@ func (s *Service) RunSingles(ctx context.Context) {
 	}
 }
 
-// arrived removes the singles that the albums below dir cover, and these
-// albums themselves where they are singles covered already. Nothing else is
-// touched.
+// arrived removes the singles and EPs that the albums below dir cover, and
+// these albums themselves where they are covered already, as far as the removal
+// of their kind is on. Nothing else is touched.
 func (s *Service) arrived(ctx context.Context, dir string) error {
-	on, err := s.autoSingles(ctx)
-	if err != nil || !on {
-		return err
+	var kinds []coveredKind
+	for _, k := range coveredKinds {
+		on, err := s.auto(ctx, k)
+		if err != nil {
+			return err
+		}
+		if on {
+			kinds = append(kinds, k)
+		}
+	}
+	if len(kinds) == 0 {
+		return nil
 	}
 	dir = filepath.Clean(dir)
 	if dir == s.root || !importer.Under(s.root, dir) {
@@ -293,19 +333,37 @@ func (s *Service) arrived(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.arrivedTypes(ctx, arriving, artists, mbids); err != nil {
+	if err := s.arrivedTypes(ctx, kinds, arriving, artists, mbids); err != nil {
 		return err
 	}
-	matches, err := s.findSingles(ctx, singleFilter{artists: artists, mbids: mbids}, false)
+	for _, k := range kinds {
+		if err := s.arrivedKind(ctx, k, arriving, artists, mbids); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// arrivedKind removes the releases of one kind that the arrived albums concern.
+func (s *Service) arrivedKind(ctx context.Context, k coveredKind, arriving, artists []int64, mbids []string) error {
+	matches, err := s.findSingles(ctx, k, singleFilter{artists: artists, mbids: mbids}, false)
 	if err != nil {
 		return err
 	}
 	// What admins decided: ignored in the plan, or restored before.
-	rows, err = s.pool.Query(ctx, `
+	kept := `
 		SELECT coalesce(detail->>'albumId', '') FROM cleanup_items
 		 WHERE scan_id = (SELECT max(id) FROM cleanup_scans) AND category = $1 AND status = 'ignored'
 		UNION ALL
-		SELECT coalesce(summary->>'singleGroup', '') FROM cleanup_runs WHERE kind = $2 AND (status = 'undone' OR summary ? 'restoring')`, CatSingles, runAuto)
+		SELECT coalesce(summary->>'singleGroup', '') FROM cleanup_runs WHERE kind = $2 AND category = $1 AND (status = 'undone' OR summary ? 'restoring')`
+	// An EP somebody asked for stays; removing it would undo what loading it did.
+	// The sources are those of package acquisition, which imports this one.
+	if k.category == epKind.category {
+		kept += `
+		UNION ALL
+		SELECT release_group_mbid::text FROM wanted_albums WHERE source IN ('request', 'playlist')`
+	}
+	rows, err := s.pool.Query(ctx, kept, k.category, runAuto)
 	if err != nil {
 		return err
 	}
@@ -322,7 +380,7 @@ func (s *Service) arrived(ctx context.Context, dir string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := s.removeAuto(ctx, m.single.id); err != nil {
+		if err := s.removeAuto(ctx, k, m.single.id); err != nil {
 			return err
 		}
 	}
@@ -331,8 +389,8 @@ func (s *Service) arrived(ctx context.Context, dir string) error {
 
 // arrivedTypes looks up the release group types the decision needs and the
 // catalog does not have: of the arrived albums, and of the albums of their
-// artists that are small enough to be singles. What stays unknown stays.
-func (s *Service) arrivedTypes(ctx context.Context, arriving, artists []int64, mbids []string) error {
+// artists that are small enough to be one of the kinds. What stays unknown stays.
+func (s *Service) arrivedTypes(ctx context.Context, kinds []coveredKind, arriving, artists []int64, mbids []string) error {
 	if s.origDate == nil {
 		return nil
 	}
@@ -340,8 +398,12 @@ func (s *Service) arrivedTypes(ctx context.Context, arriving, artists []int64, m
 	if err != nil {
 		return err
 	}
-	rest, err := s.unknownGroups(ctx, `al.track_count <= $1 AND (al.artist_id = ANY($2) OR al.artist_id IN (SELECT id FROM artists WHERE mbid = ANY($3::uuid[])))`,
-		maxSingleTracks, artists, mbids)
+	sizes := make([]string, len(kinds))
+	for i, k := range kinds {
+		sizes[i] = k.guessed()
+	}
+	rest, err := s.unknownGroups(ctx, `(`+strings.Join(sizes, " OR ")+`) AND (al.artist_id = ANY($1) OR al.artist_id IN (SELECT id FROM artists WHERE mbid = ANY($2::uuid[])))`,
+		artists, mbids)
 	if err != nil {
 		return err
 	}
@@ -361,9 +423,9 @@ func (s *Service) arrivedTypes(ctx context.Context, arriving, artists []int64, m
 	return nil
 }
 
-// removeAuto removes one single as a run of its own. A removal that fails is
+// removeAuto removes one single or EP as a run of its own. A removal that fails is
 // rolled back and recorded; only what keeps it from starting is an error.
-func (s *Service) removeAuto(ctx context.Context, albumID int64) error {
+func (s *Service) removeAuto(ctx context.Context, k coveredKind, albumID int64) error {
 	if err := s.begin("apply"); err != nil {
 		return err
 	}
@@ -378,29 +440,29 @@ func (s *Service) removeAuto(ctx context.Context, albumID int64) error {
 	}
 	defer func() { release() }()
 	// The rule once more, now that nothing else moves files.
-	matches, err := s.findSingles(ctx, singleFilter{ids: []int64{albumID}}, false)
+	matches, err := s.findSingles(ctx, k, singleFilter{ids: []int64{albumID}}, false)
 	if err != nil || len(matches) == 0 {
 		return err
 	}
 	m := matches[0]
 	summary, _ := json.Marshal(map[string]any{
-		"singles": 1, "title": m.single.title, "artist": m.single.artist, "album": m.pairs[0].album.title, "albumId": m.pairs[0].album.id,
+		k.category: 1, "title": m.single.title, "artist": m.single.artist, "album": m.pairs[0].album.title, "albumId": m.pairs[0].album.id,
 		"tracks": len(m.pairs), "singleGroup": m.single.group,
 	})
 	fin := context.WithoutCancel(ctx)
 	var runID int64
 	if err := s.pool.QueryRow(fin, `INSERT INTO cleanup_runs (kind, category, total, summary) VALUES ($1, $2, $3, $4) RETURNING id`,
-		runAuto, CatSingles, len(m.pairs), summary).Scan(&runID); err != nil {
+		runAuto, k.category, len(m.pairs), summary).Scan(&runID); err != nil {
 		return err
 	}
-	r := &runner{s: s, runID: runID, category: CatSingles, moved: map[string]map[string]bool{}, coverDirs: map[string]bool{}, inUse: map[string]bool{}}
+	r := &runner{s: s, runID: runID, category: k.category, moved: map[string]map[string]bool{}, coverDirs: map[string]bool{}, inUse: map[string]bool{}}
 	s.lists.start()
 	status, done, nfailed := "done", len(m.pairs), 0
 	if err := r.removeSingle(fin, 0, m); err != nil {
 		status, done, nfailed = "failed", 0, 1
-		s.log.Warn("library cleanup: a single stays, removing it failed", "single", strings.TrimSpace(m.single.artist+" - "+m.single.title), "err", err)
+		s.log.Warn("library cleanup: a release stays, removing it failed", "type", k.primary, "release", strings.TrimSpace(m.single.artist+" - "+m.single.title), "err", err)
 	} else {
-		s.log.Info("library cleanup: removed a single that is on an album", "artist", m.single.artist, "single", m.single.title, "album", m.pairs[0].album.title)
+		s.log.Info("library cleanup: removed a release that is on an album", "type", k.primary, "artist", m.single.artist, "release", m.single.title, "album", m.pairs[0].album.title)
 	}
 	s.lists.stop()
 	s.finalExec(fin, `UPDATE cleanup_runs SET status = $2, done = $3, failed = $4, finished_at = now() WHERE id = $1`, runID, status, done, nfailed)

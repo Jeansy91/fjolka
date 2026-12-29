@@ -29,6 +29,7 @@ import (
 const (
 	CatRename     = "rename"     // file or folder name differs from the template
 	CatSingles    = "singles"    // singles whose songs are all on an album
+	CatEPs        = "eps"        // EPs whose songs are all on an album
 	CatFill       = "fill"       // tags that are missing but known
 	CatTags       = "tags"       // tags the removal list drops
 	CatContainers = "containers" // ID3v1, APE, stacked or old ID3v2, repeated values
@@ -39,7 +40,7 @@ const (
 )
 
 // Categories lists them in the order the web app shows them.
-var Categories = []string{CatRename, CatSingles, CatFill, CatTags, CatContainers, CatLyrics, CatCover, CatOrphans, CatFolders}
+var Categories = []string{CatRename, CatSingles, CatEPs, CatFill, CatTags, CatContainers, CatLyrics, CatCover, CatOrphans, CatFolders}
 
 func validCategory(c string) bool {
 	for _, k := range Categories {
@@ -106,7 +107,7 @@ type Options struct {
 	Hold func() (release func(), err error)
 	// Images converts covers; nil keeps JPEG and small PNG as they are.
 	Images importer.Encoder
-	// Settings holds whether singles are removed after imports; nil is off.
+	// Settings holds whether singles and EPs are removed after imports; nil is off.
 	Settings *settings.Store
 	// SinglesRetry is the wait before an arrived album is looked at again
 	// (default 30 seconds).

@@ -3,9 +3,9 @@
   // nothing; every change to a file is made here by an explicit click.
   import { m } from "../../lib/paraglide/messages.js";
   import JobProgress from "../ui/JobProgress.svelte";
-  import { api, ApiError, cleanupCategories, type CleanupCategory, type CleanupItem, type CleanupRemovedAlbum, type CleanupResolution, type CleanupSingleDetail, type CleanupSingles, type CleanupStatus } from "../../lib/api";
+  import { api, ApiError, cleanupCategories, type CleanupAutoKind, type CleanupCategory, type CleanupItem, type CleanupRemovedAlbum, type CleanupResolution, type CleanupSingleDetail, type CleanupSingles, type CleanupStatus } from "../../lib/api";
   import { libraryChanged, restoreProblem } from "../../lib/albumDeletion";
-  import { commonAlbum } from "../../lib/cleanupSingles";
+  import { autoKind, autoKinds, commonAlbum } from "../../lib/cleanupSingles";
   import { fileSize, number } from "../../lib/format";
   import { OffsetItems } from "../../lib/paged.svelte";
   import { createPoller, type Poller } from "../../lib/poll";
@@ -29,18 +29,19 @@
   let confirm = $state<{ ids: number[]; n: number } | null>(null);
   let confirmTrash = $state(false);
   let busy = $state(false);
-  let singles = $state<CleanupSingles | null>(null);
-  let singlesFailed = $state(false);
-  let savingAuto = $state(false);
+  // Per category, so that switching never shows the other one's list or switch.
+  let autoLists = $state<Partial<Record<CleanupAutoKind, CleanupSingles>>>({});
+  let autoFailed = $state<Partial<Record<CleanupAutoKind, boolean>>>({});
+  let savingAuto = $state<Partial<Record<CleanupAutoKind, boolean>>>({});
   let deleted = $state.raw<CleanupRemovedAlbum[]>([]);
   let deletedFailed = $state(false);
   // Bumped to drop an older answer about the deleted albums.
   let deletedGen = 0;
-  // Bumped to drop an older answer about the singles.
-  let singlesGen = 0;
+  // Bumped to drop an older answer about the singles or EPs.
+  const autoGen: Record<CleanupAutoKind, number> = { singles: 0, eps: 0 };
   let poller: Poller | undefined;
   const list = new OffsetItems<CleanupItem>((offset, limit) =>
-    // The removed singles are not items of the plan.
+    // The removed singles and EPs are not items of the plan.
     filter === "removed" ? Promise.resolve({ items: [], total: 0 }) : api.cleanupItems(category, filters.find((x) => x.id === filter)!.status, offset, limit), PAGE);
 
   const n = (v: number) => number(v, prefs.locale);
@@ -48,6 +49,7 @@
   const catLabel: Record<CleanupCategory, () => string> = {
     rename: () => m.cl_cat_rename(),
     singles: () => m.cl_cat_singles(),
+    eps: () => m.cl_cat_eps(),
     fill: () => m.cl_cat_fill(),
     tags: () => m.cl_cat_tags(),
     containers: () => m.cl_cat_containers(),
@@ -59,6 +61,7 @@
   const catHint: Record<CleanupCategory, () => string> = {
     rename: () => m.cl_cat_rename_hint(),
     singles: () => m.cl_cat_singles_hint(),
+    eps: () => m.cl_cat_eps_hint(),
     fill: () => m.cl_cat_fill_hint(),
     tags: () => m.cl_cat_tags_hint(),
     containers: () => m.cl_cat_containers_hint(),
@@ -82,7 +85,10 @@
   // Without a library check there is only what was removed after imports.
   const hasPlan = (s: CleanupStatus | null) => !!s?.scan && s.scan.status !== "failed";
   const scanned = $derived(hasPlan(status));
-  const shownCategories = $derived<CleanupCategory[]>(scanned ? cleanupCategories : ["singles"]);
+  const shownCategories = $derived<CleanupCategory[]>(scanned ? cleanupCategories : autoKinds);
+  /** Set for the categories with automatic removal. */
+  const auto = $derived(autoKind(category));
+  const autoList = $derived(auto ? autoLists[auto] : undefined);
   const counts = $derived(status?.counts);
   const libOk = $derived(status?.library === "ok");
   const pendingOf = (c: CleanupCategory) => counts?.[c]?.pending ?? 0;
@@ -108,13 +114,13 @@
         const inTrash = `${s.trash.files}:${s.trash.bytes}`;
         if (first || inTrash !== trash || (prev && !s.running)) loadDeleted();
         trash = inTrash;
-        const onlySingles = !hasPlan(s) && filter !== "removed";
-        if (onlySingles) {
-          category = "singles";
+        const onlyRemoved = !hasPlan(s) && filter !== "removed";
+        if (onlyRemoved) {
+          category = autoKind(category) ?? "singles";
           filter = "removed";
           confirm = null;
         }
-        if (first || onlySingles || (prev && !s.running)) reload();
+        if (first || onlyRemoved || (prev && !s.running)) reload();
         first = false;
       },
       () => (was ? 1200 : 6000),
@@ -127,17 +133,18 @@
   function reload() {
     selected = new Set();
     list.reload();
-    if (category === "singles") loadSingles();
+    const kind = autoKind(category);
+    if (kind) loadRemoved(kind);
   }
 
-  async function loadSingles() {
-    const gen = ++singlesGen;
-    singlesFailed = false;
+  async function loadRemoved(kind: CleanupAutoKind) {
+    const gen = ++autoGen[kind];
+    autoFailed[kind] = false;
     try {
-      const s = await api.cleanupSingles();
-      if (gen === singlesGen) singles = s;
+      const s = await api.cleanupAutoRemoved(kind);
+      if (gen === autoGen[kind]) autoLists[kind] = s;
     } catch {
-      if (gen === singlesGen) singlesFailed = true;
+      if (gen === autoGen[kind]) autoFailed[kind] = true;
     }
   }
 
@@ -170,34 +177,35 @@
   }
 
   /** The switch moves at once and goes back when saving fails. */
-  async function setAuto(auto: boolean) {
-    if (!singles) return;
-    const before = singles.auto;
-    const gen = ++singlesGen;
-    singles = { ...singles, auto };
-    savingAuto = true;
+  async function setAuto(kind: CleanupAutoKind, on: boolean) {
+    const list = autoLists[kind];
+    if (!list) return;
+    const before = list.auto;
+    const gen = ++autoGen[kind];
+    autoLists[kind] = { ...list, auto: on };
+    savingAuto[kind] = true;
     try {
-      const s = await api.cleanupSinglesAuto(auto);
-      if (gen === singlesGen) singles = s;
+      const s = await api.cleanupSetAuto(kind, on);
+      if (gen === autoGen[kind]) autoLists[kind] = s;
     } catch (e) {
-      singles = { ...singles, auto: before };
+      autoLists[kind] = { ...autoLists[kind]!, auto: before };
       fail(e);
     } finally {
-      savingAuto = false;
+      savingAuto[kind] = false;
     }
   }
 
-  async function restore(id: number) {
+  async function restore(kind: CleanupAutoKind, id: number) {
     busy = true;
     try {
-      await api.cleanupRestoreSingle(id);
+      await api.cleanupRestoreRemoved(kind, id);
       // Sees the run that brings it back, so that its end reloads the page.
       await poller?.now();
       reload();
     } catch (e) {
       if (e instanceof ApiError && e.code === "nothing_to_do") {
         toast.show(m.cl_singles_restore_gone());
-        loadSingles();
+        loadRemoved(kind);
       } else fail(e);
     } finally {
       busy = false;
@@ -251,7 +259,7 @@
       confirmTrash = false;
       loadDeleted();
       // What was in the trash can't be brought back any more.
-      if (category === "singles") loadSingles();
+      if (auto) loadRemoved(auto);
     });
 
   function ask(ids: number[]) {
@@ -385,6 +393,7 @@
         <p>{m.cl_run_done({ category: catLabel[lastRun.category as CleanupCategory]?.() ?? lastRun.category, applied: n(runSummary.applied ?? 0), skipped: n(runSummary.skipped ?? 0), failed: n(runSummary.failed ?? 0) })}</p>
       {/if}
       {#if (runSummary.singles ?? 0) > 0}<p class="muted small">{runSummary.singles === 1 ? m.cl_run_singles_one() : m.cl_run_singles({ n: n(runSummary.singles ?? 0) })}</p>{/if}
+      {#if (runSummary.eps ?? 0) > 0}<p class="muted small">{runSummary.eps === 1 ? m.cl_run_eps_one() : m.cl_run_eps({ n: n(runSummary.eps ?? 0) })}</p>{/if}
       {#if (runSummary.movedFiles ?? 0) > 0}<p class="muted small">{m.cl_run_moved({ n: n(runSummary.movedFiles ?? 0) })}</p>{/if}
       {#if (runSummary.trashed ?? 0) > 0}<p class="muted small">{m.cl_run_trashed({ n: n(runSummary.trashed ?? 0) })}</p>{/if}
       {#if (runSummary.differentLength ?? 0) > 0}<p class="muted small">{m.cl_run_different({ n: n(runSummary.differentLength ?? 0) })}</p>{/if}
@@ -411,19 +420,21 @@
     <div class="catbody">
       <p class="muted small">{filter === "duplicate" ? m.cl_dup_hint() : catHint[category]()}</p>
 
-      {#if category === "singles" && singles}
-        <div class="setting">
-          <div class="text">
-            <strong id="cl-singles-auto">{m.cl_singles_auto()}</strong>
-            <span class="muted small">{m.cl_singles_auto_hint()}</span>
+      {#if auto && autoList}
+        {#key auto}
+          <div class="setting">
+            <div class="text">
+              <strong id="cl-{auto}-auto">{m.cl_singles_auto()}</strong>
+              <span class="muted small">{auto === "eps" ? m.cl_eps_auto_hint() : m.cl_singles_auto_hint()}</span>
+            </div>
+            <Switch checked={autoList.auto} labelledby="cl-{auto}-auto" disabled={savingAuto[auto]} onchange={(on) => setAuto(auto, on)} />
           </div>
-          <Switch checked={singles.auto} labelledby="cl-singles-auto" disabled={savingAuto} onchange={setAuto} />
-        </div>
+        {/key}
       {/if}
 
       <div class="toolbar">
         <div class="seg" role="group" aria-label={catLabel[category]()}>
-          {#each filters.filter((f) => (f.id !== "duplicate" || category === "rename") && (f.id !== "removed" || category === "singles") && (scanned || f.id === "removed")) as f (f.id)}
+          {#each filters.filter((f) => (f.id !== "duplicate" || category === "rename") && (f.id !== "removed" || auto) && (scanned || f.id === "removed")) as f (f.id)}
             <button type="button" aria-pressed={filter === f.id} onclick={() => setFilter(f.id)}>
               {f.label()}
               {#if f.id === "duplicate" && duplicatesOf(category) > 0}<span class="num dupn">{n(duplicatesOf(category))}</span>{/if}
@@ -456,12 +467,12 @@
       {/if}
 
       {#if filter === "removed"}
-        {#if singles}
-          <SinglesRemoved items={singles.removed} disabled={busy || !!running || !libOk} onrestore={restore} />
+        {#if auto && autoList}
+          <SinglesRemoved kind={auto} items={autoList.removed} disabled={busy || !!running || !libOk} onrestore={(id) => restore(auto, id)} />
         {/if}
-        {#if singlesFailed}
+        {#if auto && autoFailed[auto]}
           <p class="note bad" role="alert">{m.cc_load_failed()}</p>
-          <div class="row"><button type="button" class="btn btn-secondary" onclick={loadSingles}>{m.retry()}</button></div>
+          <div class="row"><button type="button" class="btn btn-secondary" onclick={() => loadRemoved(auto)}>{m.retry()}</button></div>
         {/if}
       {:else if filter === "duplicate"}
         <DuplicateList items={list.items} total={duplicatesOf(category)} disabled={busy || !!running || !libOk} onresolve={resolve} onignore={(id) => ignore([id], true)} />
@@ -486,7 +497,7 @@
                 <div class="ba"><span class="tag">{m.cl_before()}</span><span class="mono">{it.detail.from}</span></div>
                 <div class="ba"><span class="tag after">{m.cl_after()}</span><span class="mono">{it.detail.to}</span></div>
                 {#if it.detail.conflict}<p class="warn">{m.cl_conflict()}</p>{/if}
-              {:else if it.category === "singles"}
+              {:else if it.category === "singles" || it.category === "eps"}
                 {@const d = it.detail as CleanupSingleDetail}
                 {@const one = commonAlbum(d.songs ?? [])}
                 <span class="name">{d.title}</span>

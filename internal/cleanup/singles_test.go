@@ -52,6 +52,9 @@ func TestCoverSingle(t *testing.T) {
 			[]*libAlbum{al(2, "Album", track(10, "One", 200000), track(11, "One", 204000))}, []int64{11, 10}},
 		{"unknown type", with(one(), func(a *libAlbum) { a.primary = "" }), []*libAlbum{al(2, "Album", track(10, "One", 200000))}, nil},
 		{"EP is no album", one(), []*libAlbum{al(2, "EP", track(10, "One", 200000))}, nil},
+		{"EP on an album", al(1, "EP", track(1, "One", 200000)), []*libAlbum{al(2, "Album", track(10, "One", 200000))}, []int64{10}},
+		{"EP on an EP", al(1, "EP", track(1, "One", 200000)), []*libAlbum{al(2, "EP", track(10, "One", 200000))}, nil},
+		{"album is never covered", al(1, "Album", track(1, "One", 200000)), []*libAlbum{al(2, "Album", track(10, "One", 200000))}, nil},
 		{"clean album, explicit single", with(one(), func(a *libAlbum) { a.title = "One (Explicit)" }),
 			[]*libAlbum{with(al(2, "Album", track(10, "One", 200000)), func(a *libAlbum) { a.title = "Album (Clean Version)" })}, nil},
 		{"clean track, explicit track", al(1, "Single", track(1, "One (Explicit)", 200000)), []*libAlbum{al(2, "Album", track(10, "One (Clean)", 200000))}, nil},
@@ -246,7 +249,24 @@ func (d *singleEnv) list() Singles {
 }
 
 func TestSinglesScanApplyUndo(t *testing.T) {
+	for _, c := range []struct{ typ, category, other string }{{"Single", CatSingles, CatEPs}, {"EP", CatEPs, CatSingles}} {
+		t.Run(c.typ, func(t *testing.T) { testScanApplyUndo(t, c.typ, c.category, c.other) })
+	}
+}
+
+// notes are the EPs that automatic downloads leave out.
+func (d *singleEnv) notes() (out string) {
+	d.t.Helper()
+	if err := d.pool.QueryRow(context.Background(), `SELECT coalesce(string_agg(concat_ws(' ', title, artist_name, removed, albums->0->>'title', jsonb_array_length(albums)), ';'), '') FROM skipped_eps`).Scan(&out); err != nil {
+		d.t.Fatal(err)
+	}
+	return out
+}
+
+// testScanApplyUndo runs theSingle as a release of the type typ.
+func testScanApplyUndo(t *testing.T, typ, category, other string) {
 	d := newSingleEnv(t)
+	d.types[singleGroup] = typ
 	d.theSingle()
 	d.theAlbum()
 	// Enough more songs that the album looks like one before its type is known.
@@ -256,7 +276,10 @@ func TestSinglesScanApplyUndo(t *testing.T) {
 	d.index()
 	state, files := d.state(), d.files()
 	d.scan(false) // the types are looked up
-	items := d.items(CatSingles, "")
+	if got := d.items(other, ""); len(got) != 0 {
+		t.Fatalf("%s: %+v", other, got)
+	}
+	items := d.items(category, "")
 	if len(items) != 1 || items[0].Path != strings.TrimSuffix(singleDir, "/") {
 		t.Fatalf("items: %+v", items)
 	}
@@ -265,17 +288,28 @@ func TestSinglesScanApplyUndo(t *testing.T) {
 		det["songs"].([]any)[0].(map[string]any)["album"] != "Best" {
 		t.Errorf("detail: %v", det)
 	}
-	d.apply(CatSingles)
+	d.apply(category)
 	if d.exists("A/One (2001)") || d.exists(albumDir+"cover.jpg") || strings.Contains(d.state(), `["One", `) ||
 		!strings.Contains(d.state(), `"albumLikes": ["Best"]`) || !strings.Contains(d.state(), `"likes": ["`+albumDir+`01 One.flac"]`) {
 		t.Errorf("after apply: %v %s", d.files(), d.state())
 	}
 	d.consistent()
 	st, _ := d.svc.Status(context.Background())
-	if st.Counts[CatSingles].Applied != 1 || !st.Run.Undoable || !strings.Contains(string(st.Run.Summary), `"singles": 1`) {
-		t.Errorf("status: %+v %s", st.Counts[CatSingles], st.Run.Summary)
+	if st.Counts[category].Applied != 1 || !st.Run.Undoable || !strings.Contains(string(st.Run.Summary), `"`+category+`": 1`) ||
+		!strings.Contains(string(st.Run.Summary), `"`+other+`": 0`) {
+		t.Errorf("status: %+v %s", st.Counts[category], st.Run.Summary)
+	}
+	want := ""
+	if category == CatEPs {
+		want = "One A t Best 1"
+	}
+	if got := d.notes(); got != want {
+		t.Errorf("noted: %q, want %q", got, want)
 	}
 	d.undo()
+	if got := d.notes(); got != "" {
+		t.Errorf("noted after the undo: %q", got)
+	}
 	d.asBefore(state, files)
 	d.consistent()
 }
@@ -385,6 +419,83 @@ func TestArrivingSingle(t *testing.T) {
 	}
 }
 
+// The removal of EPs after imports is off until switched on, and has its own
+// list and restore.
+func TestEPsAfterAnImport(t *testing.T) {
+	d := newSingleEnv(t)
+	d.types[singleGroup] = "EP"
+	d.theSingle()
+	d.theAlbum()
+	ctx := context.Background()
+	state, files := d.state(), d.files()
+	d.arrive(albumDir, singleDir)
+	d.asBefore(state, files)
+	eps := func() Singles {
+		t.Helper()
+		l, err := d.svc.EPs(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	if eps().Auto || !d.list().Auto {
+		t.Fatalf("defaults: eps %v, singles %v", eps().Auto, d.list().Auto)
+	}
+	if err := d.svc.SetAutoEPs(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	// One somebody asked for stays; one that was loaded automatically goes.
+	d.exec(`INSERT INTO wanted_albums (release_group_mbid, title, status, source) VALUES ($1, 'One', 'imported', 'request')`, singleGroup)
+	for _, source := range []string{"request", "playlist"} {
+		d.exec(`UPDATE wanted_albums SET source = $1`, source)
+		d.arrive(albumDir, singleDir)
+		d.asBefore(state, files)
+	}
+	d.exec(`UPDATE wanted_albums SET source = 'new_release'`)
+	d.arrive(albumDir)
+	d.removed()
+	l := eps()
+	if !l.Auto || len(l.Removed) != 1 || l.Removed[0].Album != "Best" || l.Removed[0].Tracks != 2 || len(d.list().Removed) != 0 {
+		t.Fatalf("lists: %+v %+v", l, d.list())
+	}
+	if got := d.notes(); got != "One A t Best 1" {
+		t.Errorf("noted: %q", got)
+	}
+	if err := d.svc.RestoreSingle(ctx, l.Removed[0].ID); !errors.Is(err, ErrNothingToDo) {
+		t.Errorf("restored as a single: %v", err)
+	}
+	if err := d.svc.RestoreEP(ctx, l.Removed[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	d.idle()
+	d.asBefore(state, files)
+	if got := d.notes(); got != "" {
+		t.Errorf("noted after the restore: %q", got)
+	}
+	d.arrive(albumDir, singleDir)
+	d.asBefore(state, files)
+
+	// The songs of an EP that is not here are looked up on the albums.
+	refs := []SongRef{{Title: "Two", Artist: "A", DurationMS: d.lengthOf("Two")}, {Title: "One", Artist: "A", DurationMS: d.lengthOf("One")}}
+	d.exec(`UPDATE artists SET mbid = $1`, otherGroup)
+	on, ok, err := d.svc.CoveredBy(ctx, otherGroup, "Some EP", "A", refs)
+	if err != nil || !ok || len(on) != 1 || on[0].Title != "Best" || on[0].ID == 0 {
+		t.Errorf("covered: %+v %v %v", on, ok, err)
+	}
+	refs = append(refs, SongRef{Title: "Bonus", Artist: "A", DurationMS: 1000})
+	if _, ok, err := d.svc.CoveredBy(ctx, otherGroup, "Some EP", "A", refs); err != nil || ok {
+		t.Errorf("with a song of its own: %v %v", ok, err)
+	}
+}
+
+func (d *singleEnv) lengthOf(title string) (ms int) {
+	d.t.Helper()
+	if err := d.pool.QueryRow(context.Background(), `SELECT max(duration_ms) FROM tracks WHERE title = $1`, title).Scan(&ms); err != nil {
+		d.t.Fatal(err)
+	}
+	return ms
+}
+
 func TestSinglesSettingOffAndIgnored(t *testing.T) {
 	d := newSingleEnv(t)
 	d.theSingle()
@@ -443,11 +554,15 @@ func TestSinglesRecoverAfterACrash(t *testing.T) {
 	d.removed()
 	// As if the server had died before the run was finished.
 	d.exec(`UPDATE cleanup_runs SET status = 'running' WHERE kind = 'auto'`)
+	d.exec(`INSERT INTO skipped_eps (release_group_mbid, removed, run_id) SELECT $1, true, id FROM cleanup_runs`, singleGroup)
 	d.restart(&foldFS{root: d.root})
 	d.asBefore(state, files)
 	var status string
 	var n int
 	if err := d.pool.QueryRow(context.Background(), `SELECT status, (SELECT count(*) FROM cleanup_undo) FROM cleanup_runs`).Scan(&status, &n); err != nil || status != "failed" || n != 0 {
 		t.Errorf("run %s, %d steps, %v", status, n, err)
+	}
+	if got := d.notes(); got != "" {
+		t.Errorf("noted: %q", got)
 	}
 }

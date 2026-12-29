@@ -188,7 +188,7 @@ type Recording struct {
 	Title        string   `json:"title"`
 	Length       int      `json:"length"` // milliseconds, 0 if unknown
 	ArtistCredit []Credit `json:"artist-credit"`
-	// Video is set for a music video.
+	// Video says the recording is a video.
 	Video bool `json:"video"`
 	// ISRCs come with a release lookup.
 	ISRCs ISRCs `json:"isrcs"`
@@ -258,6 +258,10 @@ type Medium struct {
 	Format     string  `json:"format"`
 	TrackCount int     `json:"track-count"`
 	Tracks     []Track `json:"tracks"`
+	// Pregap is a hidden track before the first one, DataTracks are those of
+	// the data part of a CD; both are not among Tracks.
+	Pregap     *Track  `json:"pregap"`
+	DataTracks []Track `json:"data-tracks"`
 }
 
 // IsVideo reports whether the format of the medium holds nothing but video.
@@ -593,6 +597,36 @@ func (c *Client) releasesOfGroup(ctx context.Context, groupMBID, inc string) ([]
 		}
 	}
 	return all, nil
+}
+
+// maxTrackPages limits paging through releases with their tracks, of which
+// MusicBrainz sends far fewer per page than asked for.
+const maxTrackPages = 10
+
+// ReleasesOfGroupWithTracks is ReleasesOfGroupWithMedia with the tracks and
+// their recordings. complete is false when not every release could be read.
+func (c *Client) ReleasesOfGroupWithTracks(ctx context.Context, groupMBID string) (releases []Release, complete bool, err error) {
+	for range maxTrackPages {
+		q := url.Values{
+			"release-group": {groupMBID}, "inc": {"media+recordings+artist-credits"},
+			"limit": {"100"}, "offset": {strconv.Itoa(len(releases))},
+		}
+		var out struct {
+			Count    int       `json:"release-count"`
+			Releases []Release `json:"releases"`
+		}
+		if err := c.get(ctx, "/ws/2/release", q, &out); err != nil {
+			return nil, false, err
+		}
+		releases = append(releases, out.Releases...)
+		if len(releases) >= out.Count {
+			return releases, true, nil
+		}
+		if len(out.Releases) == 0 {
+			break
+		}
+	}
+	return releases, false, nil
 }
 
 func search(query string, limit int) url.Values {

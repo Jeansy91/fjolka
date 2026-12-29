@@ -10,14 +10,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Updates of the Android app now install with a tap instead of by themselves.** When your server has a newer version, the app shows a hint; tap **Install now** and confirm Android's question. There are no updates in the background anymore.
 - **The step to this version still goes through the old updater** of the installed app. Google Play Protect may warn there one last time.
+- **EPs that Fjolka would load by itself are now skipped when all their songs are on albums in the library.** This is on by default; switch off "Skip EPs that are fully on albums" under Administration, Downloads, New releases and upgrades. Requests and playlist imports are still loaded.
 
 ### Changed
 
+- **The Android app appears in the device list with your phone's model.** It shows as, for example, "Pixel 11" instead of "Fjolka App · Android". Names you gave yourself stay. Update the app to get this.
 - **The Android app no longer asks for the right to update apps without asking.** Google Play Protect blocked it as harmful, presumably because of that right together with the right to install apps, which it keeps.
 
 ### Added
 
 - **The Android app finds Chromecasts.** It searches your phone's Wi-Fi, which helps when the server can't find any itself, as in Docker's default network. An admin taps a device in the list, and Fjolka adds it and starts casting. Update the app to get this.
+- **EPs whose songs are all on albums can be left out and removed.** The library cleanup has a new category EPs, which shows the albums the songs are on; removing works as for singles and can be undone. Automatic removal after imports has its own switch and is off. A new setting under New releases and upgrades keeps such EPs from being loaded automatically, and lists the skipped ones with a button to load them anyway. Database migration 0050.
 - **Android Auto links to the artist and album of the song, and marks lossless music.** In the now-playing view, tap the artist or the album line to open their page. A song that plays without loss carries a lossless mark. Whether links and mark are shown depends on the car.
 - **Genres and themes have icons.** Every theme playlist shows an icon that fits it. For your own themes you can pick another one, when you create the theme or later under **Name and icon** in its menu, which replaces **Rename**. Android Auto shows the icons too once the app is updated.
 - **The Android app shows how much of an update is loaded.** Under Settings, Apps, a bar and the amount loaded follow the download of a new version. The numbers come from the installed app, so they show from the update after this one on.
@@ -26,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - **Videos no longer count as missing songs.** Some releases on MusicBrainz have music videos, for example a DVD beside the CD. A complete audio download of such a release was treated as incomplete and could be deleted. Videos are now left out of the check; a file with the audio of one is still imported. Imports that wait because of missing songs or the number of discs are checked again after the update.
+- **On phones the player stays within the display on the administration pages.** Content that was too wide made the whole page wider, so the player grew wider than the display, was partly cut off, and the page scrolled sideways.
 
 ## [0.5.1] - 2026-12-26
 

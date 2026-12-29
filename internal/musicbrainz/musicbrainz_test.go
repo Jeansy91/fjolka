@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -249,6 +250,43 @@ func TestReleasesOfGroup(t *testing.T) {
 	r := rels[0]
 	if r.Disambiguation != "clean" || r.Country != "US" || !r.CoverArt.Front || r.CoverArt.Count != 2 || r.Packaging != "Jewel Case" {
 		t.Errorf("release: %+v", r)
+	}
+}
+
+// With recordings MusicBrainz sends fewer releases than asked for, so the next
+// page starts after those that came.
+func TestReleasesOfGroupWithTracks(t *testing.T) {
+	var offsets []string
+	total := 5
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if !strings.Contains(r.URL.RawQuery, "inc=media+recordings+artist-credits") || q.Get("release-group") != "rg1" {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		offsets = append(offsets, q.Get("offset"))
+		off, _ := strconv.Atoi(q.Get("offset"))
+		var list []string
+		for i := off; i < min(off+2, 5); i++ {
+			list = append(list, `{"id":"r","status":"Official","media":[{"track-count":1,"data-tracks":[{}],"pregap":{"title":"Hidden"},
+				"tracks":[{"title":"One","length":1000,"artist-credit":[{"name":"A"}],"recording":{"id":"rec","video":true,"length":1001}}]}]}`)
+		}
+		fmt.Fprintf(w, `{"release-count":%d,"releases":[%s]}`, total, strings.Join(list, ","))
+	}))
+	defer srv.Close()
+	c := New(Options{BaseURL: srv.URL})
+	rels, complete, err := c.ReleasesOfGroupWithTracks(context.Background(), "rg1")
+	if err != nil || !complete || len(rels) != 5 || strings.Join(offsets, ",") != "0,2,4" {
+		t.Fatalf("releases: %d %v %v, offsets %v", len(rels), complete, err, offsets)
+	}
+	m := rels[0].Media[0]
+	if tr := m.Tracks[0]; tr.Title != "One" || tr.Length != 1000 || tr.Recording.ID != "rec" || !tr.Recording.Video || CreditName(tr.ArtistCredit) != "A" ||
+		m.Pregap == nil || m.Pregap.Title != "Hidden" || len(m.DataTracks) != 1 {
+		t.Errorf("medium: %+v", m)
+	}
+	// An empty page ends it before everything came.
+	offsets, total = nil, 9
+	if rels, complete, err := c.ReleasesOfGroupWithTracks(context.Background(), "rg1"); err != nil || complete || len(rels) != 5 || len(offsets) != 4 {
+		t.Errorf("short: %d %v %v, offsets %v", len(rels), complete, err, offsets)
 	}
 }
 

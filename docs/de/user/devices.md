@@ -18,7 +18,7 @@ Nichts hört auf zu spielen, ohne dass du es willst. Spielt ein anderes deiner G
 
 Verweigert ein Browser das automatische Starten, tippe dort einmal auf Wiedergabe.
 
-Die Android-App erscheint nur als Gerät, solange ihre Seite geöffnet ist.
+Die Android-App erscheint nur als Gerät, solange ihre Seite geöffnet ist. Sie heißt dort wie das Modell deines Handys.
 
 ## Chromecast
 

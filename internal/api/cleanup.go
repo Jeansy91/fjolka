@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -25,6 +26,9 @@ func (s *Server) cleanupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/cleanup/singles", s.admin(optional(available, s.cleanupSingles)))
 	mux.HandleFunc("PUT /api/cleanup/singles", s.admin(optional(available, s.cleanupSetSingles)))
 	mux.HandleFunc("POST /api/cleanup/singles/{id}/restore", s.admin(optional(available, s.cleanupRestoreSingle)))
+	mux.HandleFunc("GET /api/cleanup/eps", s.admin(optional(available, s.cleanupEPs)))
+	mux.HandleFunc("PUT /api/cleanup/eps", s.admin(optional(available, s.cleanupSetEPs)))
+	mux.HandleFunc("POST /api/cleanup/eps/{id}/restore", s.admin(optional(available, s.cleanupRestoreEP)))
 	mux.HandleFunc("GET /api/albums/{id}/deletion", s.admin(optional(available, s.albumDeletion)))
 	mux.HandleFunc("DELETE /api/albums/{id}", s.admin(optional(available, s.deleteAlbum)))
 	mux.HandleFunc("GET /api/cleanup/albums", s.admin(optional(available, s.cleanupAlbums)))
@@ -221,7 +225,18 @@ func (s *Server) cleanupEmptyTrash(w http.ResponseWriter, r *http.Request) {
 //
 //	GET /api/cleanup/singles → {"auto": true, "removed": [{"id": 1, "title": "", "artist": "", "album": "", "albumId": 0, "tracks": 1, "removedAt": ""}]}
 func (s *Server) cleanupSingles(w http.ResponseWriter, r *http.Request) {
-	out, err := s.cleanup.Singles(r.Context())
+	s.cleanupRemoved(w, r, s.cleanup.Singles)
+}
+
+// cleanupEPs is cleanupSingles for EPs.
+//
+//	GET /api/cleanup/eps → as /api/cleanup/singles
+func (s *Server) cleanupEPs(w http.ResponseWriter, r *http.Request) {
+	s.cleanupRemoved(w, r, s.cleanup.EPs)
+}
+
+func (s *Server) cleanupRemoved(w http.ResponseWriter, r *http.Request, list func(context.Context) (cleanup.Singles, error)) {
+	out, err := list(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -234,6 +249,17 @@ func (s *Server) cleanupSingles(w http.ResponseWriter, r *http.Request) {
 //
 //	PUT /api/cleanup/singles {"auto": false}
 func (s *Server) cleanupSetSingles(w http.ResponseWriter, r *http.Request) {
+	s.cleanupSetAuto(w, r, s.cleanup.SetAutoSingles, s.cleanup.Singles)
+}
+
+// cleanupSetEPs is cleanupSetSingles for EPs.
+//
+//	PUT /api/cleanup/eps {"auto": true}
+func (s *Server) cleanupSetEPs(w http.ResponseWriter, r *http.Request) {
+	s.cleanupSetAuto(w, r, s.cleanup.SetAutoEPs, s.cleanup.EPs)
+}
+
+func (s *Server) cleanupSetAuto(w http.ResponseWriter, r *http.Request, set func(context.Context, bool) error, list func(context.Context) (cleanup.Singles, error)) {
 	var in struct {
 		Auto *bool `json:"auto"`
 	}
@@ -244,23 +270,34 @@ func (s *Server) cleanupSetSingles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	if err := s.cleanup.SetAutoSingles(r.Context(), *in.Auto); err != nil {
+	if err := set(r.Context(), *in.Auto); err != nil {
 		s.cleanupFail(w, r, err)
 		return
 	}
-	s.cleanupSingles(w, r)
+	s.cleanupRemoved(w, r, list)
 }
 
 // cleanupRestoreSingle brings back one automatically removed single.
 //
 //	POST /api/cleanup/singles/{id}/restore
 func (s *Server) cleanupRestoreSingle(w http.ResponseWriter, r *http.Request) {
+	s.cleanupRestoreRun(w, r, s.cleanup.RestoreSingle)
+}
+
+// cleanupRestoreEP brings back one automatically removed EP.
+//
+//	POST /api/cleanup/eps/{id}/restore
+func (s *Server) cleanupRestoreEP(w http.ResponseWriter, r *http.Request) {
+	s.cleanupRestoreRun(w, r, s.cleanup.RestoreEP)
+}
+
+func (s *Server) cleanupRestoreRun(w http.ResponseWriter, r *http.Request, restore func(context.Context, int64) error) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		s.cleanupFail(w, r, cleanup.ErrNothingToDo)
 		return
 	}
-	if err := s.cleanup.RestoreSingle(s.baseCtx, id); err != nil {
+	if err := restore(s.baseCtx, id); err != nil {
 		s.cleanupFail(w, r, err)
 		return
 	}

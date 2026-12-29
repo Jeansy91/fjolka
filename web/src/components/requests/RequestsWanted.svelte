@@ -102,6 +102,8 @@
                 <span class="meta small">{[d.formatLabel, m.dl_s_importing()].filter(Boolean).join(" · ")}</span>
               {:else if d && d.status === "import_blocked"}
                 <span class="meta small">{[d.formatLabel, admin ? m.dl_s_import_blocked() : m.dl_s_importing()].filter(Boolean).join(" · ")}</span>
+              {:else if w.status === "wanted" && w.detail === "waits_for_album"}
+                <span class="meta small">{m.dl_waits_for_album()}</span>
               {:else if w.status === "wanted" && w.nextSearchAt && w.attempts > 0}
                 <span class="meta small">{m.dl_next_search({ when: ago(w.nextSearchAt, prefs.locale) })}</span>
               {:else if w.status === "failed"}

@@ -211,6 +211,8 @@ func run(log *slog.Logger) error {
 	}
 	// Singles whose songs an imported album brought are removed (see RunSingles).
 	acq.SetOnAlbum(cleaning.AlbumArrived)
+	// EPs whose songs are on albums are not downloaded automatically.
+	acq.SetCoveredBy(cleaning.CoveredBy)
 	// Searches wanted albums and follows downloads; Prowlarr and the clients are set up in the web app.
 	go acq.Run(ctx)
 	// Watches monitored artists for new releases, and builds the release radar and weekly discovery lists.

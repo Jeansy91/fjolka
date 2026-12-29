@@ -398,6 +398,7 @@
     border-radius: 22px;
     background: var(--fj-bg);
     max-width: 100%;
+    flex-wrap: wrap;
   }
   .seg button {
     height: 36px;
@@ -546,6 +547,14 @@
   @media (max-width: 720px) {
     section {
       padding: 22px 18px;
+    }
+    .seg {
+      display: flex;
+      width: 100%;
+    }
+    .seg button {
+      flex: 1 1 auto;
+      padding: 0 8px;
     }
   }
   @media (max-width: 420px) {
