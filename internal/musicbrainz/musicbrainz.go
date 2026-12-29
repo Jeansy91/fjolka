@@ -264,6 +264,17 @@ type Medium struct {
 	DataTracks []Track `json:"data-tracks"`
 }
 
+// IsVideo reports whether the format of the medium holds nothing but video.
+// "DVD" and "Blu-ray" may hold audio; there only Recording.Video tells.
+func (m Medium) IsVideo() bool {
+	switch f := strings.ToLower(m.Format); f {
+	case "dvd-video", "vhs", "vcd", "svcd", "hd-dvd", "umd", "betamax":
+		return true
+	default:
+		return strings.HasPrefix(f, "laserdisc")
+	}
+}
+
 type Release struct {
 	ID      string `json:"id"`
 	Title   string `json:"title"`
@@ -315,6 +326,44 @@ func (r Release) Tracks() int {
 		n += m.TrackCount
 	}
 	return n
+}
+
+// Songs returns the number of tracks that are no videos, as far as known. A
+// release of nothing but videos counts all its tracks.
+func (r Release) Songs() int {
+	n := 0
+	for _, m := range r.Media {
+		switch {
+		case m.IsVideo():
+		case len(m.Tracks) == 0:
+			n += m.TrackCount
+		default:
+			for _, t := range m.Tracks {
+				if !t.Recording.Video {
+					n++
+				}
+			}
+		}
+	}
+	if n == 0 {
+		return r.Tracks()
+	}
+	return n
+}
+
+// HasVideos reports whether the release has a video medium or recording.
+func (r Release) HasVideos() bool {
+	for _, m := range r.Media {
+		if m.IsVideo() {
+			return true
+		}
+		for _, t := range m.Tracks {
+			if t.Recording.Video {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // CreditName joins the names of an artist credit as MusicBrainz shows them,

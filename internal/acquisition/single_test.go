@@ -437,3 +437,33 @@ func TestWaitingIncompleteIsDeletedWhenSwitchedOn(t *testing.T) {
 		t.Errorf("deleted at the client: %v", got)
 	}
 }
+
+// Videos of a release don't count as missing songs.
+func TestVideosAreNotMissing(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		kept  bool
+	}{
+		{"all songs", okcFiles, true},
+		{"a song missing", okcTwo, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rel := mbRelease(stdMBID, "", okcTracks, []mbTrack{{"Karma Police", 9000}, {"Making Of", 9000}, {"Lucky", 9000}})
+			rel.Media[1].Format = "DVD"
+			for i := range rel.Media[1].Tracks {
+				rel.Media[1].Tracks[i].Recording.Video = true
+			}
+			e := newImportEnv(t, rel)
+			id := e.completed(t, "torrent", e.rip(t, "release", c.files))
+			e.run(t)
+			st, code := e.status(t, id)
+			if c.kept && (st != "imported" || len(e.deleted()) != 0) {
+				t.Errorf("download: %s %q, deleted %v", st, code, e.deleted())
+			}
+			if !c.kept && (st != "failed" || code != errIncomplete) {
+				t.Errorf("download: %s %q", st, code)
+			}
+		})
+	}
+}
