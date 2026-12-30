@@ -27,7 +27,7 @@ Chromecasts, die der Server in seinem Netzwerk findet, stehen im Feld **Geräte*
 1. Starte einen Song.
 2. Öffne **Geräte** und wähle den Chromecast.
 
-Der Server steuert ihn dann selbst, die Musik läuft also auch bei geschlossenem Browser. Abspielen, Pause, Überspringen, Spulen, Lautstärke und Warteschlange gehen von jedem Browser aus. **Beenden** stoppt. **Wird benutzt** heißt, dort spielt gerade jemand anderes. Wählst du das Gerät trotzdem, übernimmst du es.
+Der Server steuert ihn dann selbst, die Musik läuft also auch bei geschlossenem Browser. Abspielen, Pause, Überspringen, Spulen, Lautstärke und Warteschlange gehen von jedem Browser aus. Während er spielt, steht der Lautstärkeregler des Chromecasts auch im Feld **Geräte** unter dem Gerät, so kannst du ihn auf Handys und Tablets einstellen; ein Tipp auf **Wird auf ... abgespielt** öffnet das Feld. Manche Geräte regeln ihre Lautstärke nur selbst, das steht dann dort. **Beenden** stoppt. **Wird benutzt** heißt, dort spielt gerade jemand anderes. Wählst du das Gerät trotzdem, übernimmst du es.
 
 Das erreicht nur Geräte in deinem Heimnetz. Ein Radio wird auf dem Chromecast nicht nachgefüllt, er spielt die Songs, die er schon hat. Ein Neustart des Servers beendet die Wiedergabe.
 

@@ -4,6 +4,7 @@
   import { devices } from "../../lib/devices.svelte";
   import { downloads } from "../../lib/downloads.svelte";
   import { player } from "../../lib/player.svelte";
+  import { serverCast } from "../../lib/serverCast.svelte";
   import { duration } from "../../lib/format";
   import Cover from "../library/Cover.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -17,6 +18,7 @@
 
   import LyricsPanel from "./LyricsPanel.svelte";
   import DevicePicker from "./DevicePicker.svelte";
+  import VolumeSlider from "./VolumeSlider.svelte";
 
   // Queue, lyrics and devices share the space above the player; one at a time.
   let panel = $state<"queue" | "lyrics" | "devices" | null>(null);
@@ -163,7 +165,7 @@
     </button>
     <span class="time num">{duration(player.currentTime * 1000)}</span>
     <input
-      class="progress"
+      class="progress fj-range"
       type="range"
       min="0"
       max={player.duration || 0}
@@ -237,22 +239,15 @@
     {:else if !player.casting && !player.airplayActive && !elsewhere}
       <span class="status">{m.radio_off()}</span>
     {/if}
-    <label class="vol">
-      <Icon name={player.volume === 0 ? "mute" : "volume"} />
-      <span class="visually-hidden">{m.volume()}</span>
-      <input
-        type="range"
-        min="0"
-        max="1"
-        step="0.01"
-        value={player.volume}
-        style:--p={`${player.volume * 100}%`}
-        oninput={(e) => player.setVolume(Number(e.currentTarget.value))}
-      />
-    </label>
+    <VolumeSlider
+      value={player.volume}
+      label={m.volume()}
+      disabled={player.remote && !!serverCast.session?.volumeFixed}
+      onchange={(v) => player.setVolume(v)}
+    />
   </div>
   {#if player.casting}
-      <span class="output strip" title={m.cast_playing_on({ device })}><Icon name="cast" size={13} /><span>{m.cast_playing_on({ device })}</span></span>
+      <button type="button" class="output strip remote" title={m.cast_playing_on({ device })} onclick={() => (panel = "devices")}><Icon name="cast" size={13} /><span>{m.cast_playing_on({ device })}</span></button>
     {:else if player.airplayActive}
       <span class="output strip" title={m.airplay_playing()}><Icon name="airplay" size={13} /><span>{m.airplay_playing()}</span></span>
     {:else if elsewhere}
@@ -426,55 +421,6 @@
     text-align: center;
   }
 
-  /* 4 px track with a filled part; the thumb only shows on hover/focus. */
-  input[type="range"] {
-    -webkit-appearance: none;
-    appearance: none;
-    flex: 1;
-    min-width: 0;
-    height: 20px;
-    background: transparent;
-    margin: 0;
-    cursor: pointer;
-  }
-  input[type="range"]::-webkit-slider-runnable-track {
-    height: 4px;
-    border-radius: 2px;
-    background: linear-gradient(var(--fj-text), var(--fj-text)) 0 / var(--p, 0%) 100% no-repeat var(--fj-track);
-  }
-  input[type="range"]::-moz-range-track {
-    height: 4px;
-    border-radius: 2px;
-    background: linear-gradient(var(--fj-text), var(--fj-text)) 0 / var(--p, 0%) 100% no-repeat var(--fj-track);
-  }
-  input[type="range"]::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    width: 14px;
-    height: 14px;
-    margin-top: -5px;
-    border-radius: 7px;
-    background: var(--fj-text);
-    opacity: 0;
-  }
-  input[type="range"]::-moz-range-thumb {
-    width: 14px;
-    height: 14px;
-    border: 0;
-    border-radius: 7px;
-    background: var(--fj-text);
-    opacity: 0;
-  }
-  input[type="range"]:hover::-webkit-slider-thumb,
-  input[type="range"]:focus-visible::-webkit-slider-thumb {
-    opacity: 1;
-  }
-  input[type="range"]:hover::-moz-range-thumb,
-  input[type="range"]:focus-visible::-moz-range-thumb {
-    opacity: 1;
-  }
-  input[type="range"]:disabled {
-    cursor: default;
-  }
   .side {
     display: flex;
     align-items: center;
@@ -507,13 +453,9 @@
   .status {
     white-space: nowrap;
   }
-  .vol {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  .side > :global(.vol) {
     width: 110px;
     flex-shrink: 0;
-    color: var(--fj-text);
   }
 
   /* Below this width the side column has no room for text: where the sound goes
@@ -575,7 +517,7 @@
     .side :global(.chip.compact) {
       flex: 0 0 160px;
     }
-    .vol {
+    .side > :global(.vol) {
       width: 100px;
     }
   }

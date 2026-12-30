@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **The volume of a Chromecast can be set on phones and tablets too.** The **Devices** panel has a slider under the device that plays, and a tap on "Playing on ..." opens the panel. Devices with a fixed volume say so instead. Updating the server is enough.
 - **The Android app finds Chromecasts.** It searches your phone's Wi-Fi, which helps when the server can't find any itself, as in Docker's default network. An admin taps a device in the list, and Fjolka adds it and starts casting. Update the app to get this.
 - **EPs whose songs are all on albums can be left out and removed.** The library cleanup has a new category EPs, which shows the albums the songs are on; removing works as for singles and can be undone. Automatic removal after imports has its own switch and is off. A new setting under New releases and upgrades keeps such EPs from being loaded automatically, and lists the skipped ones with a button to load them anyway. Database migration 0050.
 - **Renamed artists are one artist.** An artist who changed their name, such as Eskimo Callboy, now Electric Callboy, appears once in the web app, Android Auto and Subsonic apps and is found by either name. The artist page shows the former, current and other names. Fjolka recognises them by their MusicBrainz ID and the names MusicBrainz knows, after a scan and the artist information job; files and tags stay unchanged, and online lookups are needed. Database migration 0052_artist_names.

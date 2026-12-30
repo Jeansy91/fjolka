@@ -28,6 +28,8 @@ export interface CastSession {
   /** 0 to 1. */
   volume: number;
   muted: boolean;
+  /** The device only controls its volume itself. */
+  volumeFixed?: boolean;
   queueVersion: number;
   context: string;
   updatedAt: string;

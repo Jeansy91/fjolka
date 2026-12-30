@@ -153,6 +153,13 @@ class ServerCast {
     );
   }
 
+  /** The device's volume, 0 to 1; shown at once, so a slider doesn't jump back. */
+  setVolume(v: number) {
+    const volume = Math.min(Math.max(v, 0), 1);
+    if (this.session) this.session = { ...this.session, volume, muted: volume === 0 && this.session.muted };
+    this.slide("volume", volume);
+  }
+
   /** Like `command` for sliders: only the latest value is sent. */
   slide(action: "seek" | "volume", value: number) {
     const waiting = this.sliding.has(action);
