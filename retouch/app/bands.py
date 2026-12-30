@@ -14,6 +14,9 @@ the layout and the lettering rhythm:
    "PARENTAL" repeat at a regular pitch, so the column profile of those bands correlates
    with itself at about one letter (pitch peak) while it does not at one or two pixels
    (smooth photo content does). Photos, large lettering and plain shapes score low on that.
+4. Ordinary titles and labels can have that layout and rhythm too, and small logos can miss
+   it. So every refined box with real contrast is checked against the words of the logo
+   (`wording.py`), which decides together with the rhythm score.
 
 The older "PARENTAL GUIDANCE / EXPLICIT LYRICS" logo is wider (about 2:1) and so heavily
 lettered that the band means hardly differ. It gets its own pass (`wide_*`) with its own
@@ -28,6 +31,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from . import wording
+
 WORK_SIZE = 400  # longest side of the image the band scan runs on
 PW, PH = 96, 64  # normalized patch size
 MIN_W = 26  # smallest logo width (px, at the working size)
@@ -38,6 +43,7 @@ MIN_BAND_CONTRAST = 30.0  # gray levels, of the band scan
 MAX_CANDIDATES = 10
 REFINE_TOP = 4
 ASPECTS = (1.3, 1.45, 1.6, 1.75)
+MIN_LEVELS = 90.0  # gray levels between the 5 % and 95 % level of a box worth checking
 
 # Pitch of the letters in patch pixels: "ADVISORY" and "PARENTAL" (8 letters over the band width).
 LAG_MID = (9, 12)
@@ -481,10 +487,10 @@ def wide_score(f: dict) -> float:
     return float(np.clip(0.55 + 0.25 * min(1.0, tx) + 0.2 * min(1.0, f["rim"] / 0.7), 0.0, 1.0))
 
 
-def find(gray: np.ndarray) -> list[tuple[tuple[int, int, int, int], float]]:
-    """Logo boxes (x, y, w, h) with scores, best first. `gray` is HxW float32."""
-    found = _merged(refine(gray, candidates(gray)), score)
-    wide = _merged(wide_refine(gray, wide_candidates(gray)), wide_score)
+def find(gray: np.ndarray, threshold: float = 0.6) -> list[tuple[tuple[int, int, int, int], float]]:
+    """Logo boxes (x, y, w, h) scoring at least `threshold`, best first. `gray` is HxW float32."""
+    found = _merged(_checked(gray, refine(gray, candidates(gray)), score, align=True), threshold)
+    wide = _merged(_checked(gray, wide_refine(gray, wide_candidates(gray)), wide_score, align=False), threshold)
     # Where both passes hit, the first one wins (the wide box tends to cut into the frame of the
     # narrower logo), grown if the wide box clearly sticks out. A wide box that lies mostly
     # inside counts as the same logo. The first pass can also hit a wide logo, with a box padded
@@ -516,12 +522,39 @@ def _cover(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> tuple[
     return x0, y0, x1 - x0, y1 - y0
 
 
-def _merged(refined: list[tuple[Cand, dict]], rate) -> list[tuple[tuple[int, int, int, int], float]]:
-    """The boxes that score, best first, without overlaps."""
-    found = [((c.x, c.y, c.w, c.h), rate(f)) for c, f in refined]
-    found.sort(key=lambda t: -t[1])
+def _checked(
+    gray: np.ndarray, refined: list[tuple[Cand, dict]], rate, align: bool
+) -> list[tuple[tuple[int, int, int, int], float]]:
+    """Boxes with their final scores, from the rhythm score `rate` and the check of the words.
+
+    With `align`, a box without a clear rhythm is replaced by the one the words were found at:
+    its own edges cannot be trusted then.
+    """
+    H, W = gray.shape
+    out = []
+    for c, f in refined:
+        if f["hi"] - f["lo"] < MIN_LEVELS:
+            continue
+        checked = wording.check(gray, (c.x, c.y, c.w, c.h), c.pol)
+        if checked is None:
+            continue
+        v, aligned = checked
+        rhythm = rate(f)
+        box = (c.x, c.y, c.w, c.h)
+        if align and rhythm < wording.RHYTHM_OK:
+            x, y, w, h = (round(n) for n in aligned)
+            x0, y0 = max(0, x), max(0, y)
+            box = (x0, y0, min(W, x + w) - x0, min(H, y + h) - y0)
+        out.append((box, wording.score(v, rhythm)))
+    return out
+
+
+def _merged(
+    found: list[tuple[tuple[int, int, int, int], float]], threshold: float
+) -> list[tuple[tuple[int, int, int, int], float]]:
+    """The accepted boxes, best first, without overlaps."""
     out: list[tuple[tuple[int, int, int, int], float]] = []
-    for b, s in found:
-        if s > 0 and all(_iou(b, o[0]) < 0.3 for o in out):
+    for b, s in sorted(found, key=lambda t: -t[1]):
+        if s >= threshold and all(_iou(b, o[0]) < 0.3 for o in out):
             out.append((b, s))
     return out

@@ -7,18 +7,31 @@ import (
 	"time"
 )
 
+// OutdatedSQL is true for a row cr of cover_retouch whose result comes from a
+// detector older than $1, the current version, so the cover is looked at again:
+// no logo, a logo found, or a proposal made from a finding (score above 0).
+// Boxes drawn by hand (score 0) and the admin's decisions (accepted, rejected)
+// stay, failures are retried on their own. While the service is unavailable $1
+// is 0 and nothing is outdated.
+const OutdatedSQL = `(cr.detector < $1 AND (cr.status IN ('none', 'found')
+	OR (cr.status = 'ready' AND coalesce(cr.score, 0) > 0)))`
+
+// sameLogo is the overlap (intersection over union) from which a new box is
+// taken for the logo a proposal was already made for.
+const sameLogo = 0.5
+
 // dueFrom selects the albums the scan looks at: with a cover that isn't known
 // to be free of the logo, not retouched, and without a current decision. A decision is
 // current while its base_rev matches the album's art_rev; failures are
 // retried after a day, and a logo found without a rendered image is retried.
-// 'none' of a detector older than $1 (the current version) is looked at again.
+// Outdated results (see OutdatedSQL) are looked at again.
 const dueFrom = `
 	  FROM albums al JOIN artists ar ON ar.id = al.artist_id
 	  LEFT JOIN cover_retouch cr ON cr.album_id = al.id
 	 WHERE (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL)
 	   AND al.art_clean IS NOT TRUE AND al.art_source IS DISTINCT FROM 'retouch'
 	   AND (cr.album_id IS NULL OR cr.base_rev <> al.art_rev OR cr.status = 'found'
-	        OR (cr.status = 'none' AND cr.detector < $1)
+	        OR ` + OutdatedSQL + `
 	        OR (cr.status = 'failed' AND cr.updated_at < now() - interval '1 day'))`
 
 // Progress describes the scan job.
@@ -191,6 +204,15 @@ func (s *Service) run(ctx context.Context) (err error) {
 		for _, a := range batch {
 			last = a.id
 			s.current.Store(a.artist + " – " + a.title)
+			// An admin may have decided since the batch was read.
+			var due bool
+			if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1`+dueFrom+` AND al.id = $2)`, detector, a.id).Scan(&due); err != nil {
+				return err
+			}
+			if !due {
+				s.processed.Add(1)
+				continue
+			}
 			err := s.process(ctx, a)
 			s.processed.Add(1)
 			switch {
@@ -212,12 +234,31 @@ func (s *Service) run(ctx context.Context) (err error) {
 				s.failed.Add(1)
 				fails = 0
 				s.log.Warn("retouch failed for album", "album", a.artist+" – "+a.title, "err", err)
+				// A failed recheck keeps the old finding; it stays outdated,
+				// so the next scan tries again.
+				old, serr := s.outdatedFinding(ctx, a, detector)
+				if serr != nil {
+					return serr
+				}
+				if old {
+					continue
+				}
 				if serr := s.save(ctx, a, result{status: StatusFailed, err: err.Error()}); serr != nil && !errors.Is(serr, ErrChanged) {
 					return serr
 				}
 			}
 		}
 	}
+}
+
+// outdatedFinding reports whether the stored result of the album's cover is an
+// outdated finding (see OutdatedSQL).
+func (s *Service) outdatedFinding(ctx context.Context, a albumState, detector int) (bool, error) {
+	var old bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cover_retouch cr
+		 WHERE cr.album_id = $2 AND cr.base_rev = $3 AND cr.status <> 'none' AND `+OutdatedSQL+`)`,
+		detector, a.id, a.rev).Scan(&old)
+	return old, err
 }
 
 // process detects the logo on one album and renders a proposal. It never
@@ -227,19 +268,11 @@ func (s *Service) process(ctx context.Context, a albumState) error {
 	if err != nil {
 		return err
 	}
-	v := s.DetectorVersion(ctx) // before detecting, see detect
-	d, err := s.client.Detect(ctx, img)
-	if err != nil {
+	box, v, err := s.detect(ctx, a, img)
+	if err != nil || box == nil {
 		return err
 	}
-	box := bestBox(d.Boxes)
-	if box == nil {
-		return s.save(ctx, a, result{status: StatusNone, detector: v})
-	}
-	if err := s.save(ctx, a, result{status: StatusFound, box: box, detector: v}); err != nil {
-		return err
-	}
-	if err := s.render(ctx, a, img, *box); err != nil {
+	if err := s.render(ctx, a, img, *box, v); err != nil {
 		return err
 	}
 	s.proposed.Add(1)

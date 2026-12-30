@@ -373,6 +373,7 @@ type fakeRetouch struct {
 	// detector is the version in /health; 0 leaves it out, like older services.
 	detector atomic.Int32
 	noLogo   atomic.Bool
+	fail     atomic.Bool // detection refuses the image
 }
 
 func newFakeRetouch(t *testing.T) *fakeRetouch {
@@ -392,6 +393,11 @@ func newFakeRetouch(t *testing.T) *fakeRetouch {
 	})
 	mux.HandleFunc("POST /detect", func(w http.ResponseWriter, _ *http.Request) {
 		f.detects.Add(1)
+		if f.fail.Load() {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"not an image"}`))
+			return
+		}
 		if f.noLogo.Load() {
 			_, _ = w.Write([]byte(`{"width":700,"height":700,"boxes":[]}`))
 			return
@@ -568,6 +574,125 @@ func TestNewerDetector(t *testing.T) {
 	var status string
 	if err := pool.QueryRow(ctx, `SELECT status FROM cover_retouch WHERE album_id = $1`, rejected).Scan(&status); err != nil || status != retouch.StatusRejected {
 		t.Errorf("rejected: %q %v", status, err)
+	}
+}
+
+func TestOutdatedFindings(t *testing.T) {
+	fake := newFakeRetouch(t)
+	fake.detector.Store(1)
+	pool := testdb.New(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	music, cache := t.TempDir(), t.TempDir()
+	e := &env{pool: pool, music: music, dir: t.TempDir()}
+	// A new service each time, so no health answer is reused.
+	restart := func() {
+		rs := retouch.New(retouch.Options{Pool: pool, Client: retouch.NewClient(fake.srv.URL, nil), Dir: cache, MusicDir: music, Log: log})
+		e.svc = New(Options{Pool: pool, Retouch: rs, Dir: e.dir, MusicDir: music, Log: log})
+	}
+	restart()
+	ctx := context.Background()
+	img := encodeJPEG(t, artwork(700, 700, 8), 95)
+	if err := os.WriteFile(filepath.Join(cache, "proposal.jpg"), img, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	add := func(title, status string, score float64) int64 {
+		id := e.album(t, title, img, ".jpg")
+		e.exec(t, `INSERT INTO cover_retouch (album_id, status, base_rev, score, box_x, box_y, box_w, box_h, image_path)
+			VALUES ($1, $2::text, 0, $3, 600, 640, 80, 40, CASE WHEN $2::text = 'ready' THEN 'proposal.jpg' END)`, id, status, score)
+		return id
+	}
+	found := add("Found", "found", 0.9)
+	ready := add("Ready", "ready", 0.9)
+	hand := add("Hand", "ready", 0)
+	rejected := add("Rejected", "rejected", 0.9)
+	accepted := add("Accepted", "accepted", 0.9)
+
+	// run checks and returns the number of albums processed and of detections.
+	run := func() (int64, int32) {
+		t.Helper()
+		before := fake.detects.Load()
+		if err := e.svc.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		st, err := e.svc.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Progress.Processed, fake.detects.Load() - before
+	}
+	check := func(id int64, status string, detector int, flagged bool) {
+		t.Helper()
+		var s string
+		var v int
+		if err := pool.QueryRow(ctx, `SELECT status, detector FROM cover_retouch WHERE album_id = $1`, id).Scan(&s, &v); err != nil {
+			t.Fatal(err)
+		}
+		f := e.flag(t, id)
+		if s != status || v != detector || hasIssue(f, CodeParentalAdvisory) != flagged || (f.Status == StatusFlagged) != flagged {
+			t.Errorf("album %d: %s by %d, %+v; want %s by %d, flagged %v", id, s, v, f, status, detector, flagged)
+		}
+	}
+	untouched := func() {
+		t.Helper()
+		check(hand, retouch.StatusReady, 1, true)
+		check(rejected, retouch.StatusRejected, 1, false)
+		check(accepted, retouch.StatusAccepted, 1, false)
+	}
+
+	if n, d := run(); n != 5 || d != 0 {
+		t.Fatalf("first run: %d processed, %d detections", n, d)
+	}
+
+	fake.detector.Store(2)
+	fake.down.Store(true)
+	restart()
+	if n, d := run(); n != 0 || d != 0 {
+		t.Errorf("service down: %d processed, %d detections", n, d)
+	}
+	// A check for another reason keeps the findings.
+	e.exec(t, `UPDATE cover_check SET version = 0`)
+	run()
+	check(found, retouch.StatusFound, 1, true)
+	check(ready, retouch.StatusReady, 1, true)
+
+	// So does a failing detection, and the albums stay due.
+	fake.down.Store(false)
+	fake.fail.Store(true)
+	restart()
+	if n, d := run(); n != 2 || d != 2 {
+		t.Errorf("failing: %d processed, %d detections", n, d)
+	}
+	check(found, retouch.StatusFound, 1, true)
+	check(ready, retouch.StatusReady, 1, true)
+	if st, _ := e.svc.Status(ctx); st.Counts.Pending != 2 {
+		t.Errorf("failing: %+v", st.Counts)
+	}
+
+	// The same logo: the proposal stays.
+	fake.fail.Store(false)
+	restart()
+	if n, d := run(); n != 2 || d != 2 {
+		t.Errorf("newer detector: %d processed, %d detections", n, d)
+	}
+	check(found, retouch.StatusFound, 2, true)
+	check(ready, retouch.StatusReady, 2, true)
+	untouched()
+	if n, d := run(); n != 0 || d != 0 {
+		t.Errorf("second run: %d processed, %d detections", n, d)
+	}
+
+	// The stricter detector finds nothing: the albums leave the queue.
+	fake.detector.Store(3)
+	fake.noLogo.Store(true)
+	restart()
+	if n, d := run(); n != 2 || d != 2 {
+		t.Errorf("no logo: %d processed, %d detections", n, d)
+	}
+	check(found, retouch.StatusNone, 3, false)
+	check(ready, retouch.StatusNone, 3, false)
+	untouched()
+	if n, d := run(); n != 0 || d != 0 {
+		t.Errorf("after all: %d processed, %d detections", n, d)
 	}
 }
 
