@@ -22,7 +22,7 @@ Switch on **Share with others** on your playlist. Everyone with a profile on thi
 
 ## Mix in discoveries
 
-Switch on **Mix in discoveries** on a playlist, and fitting songs that are not in it appear between its songs, marked **Suggestion**. You can add a suggestion to the list or drop it.
+Switch on **Mix in discoveries** on a playlist, and fitting songs that are not in it appear between its songs, marked **Suggestion**. You can add a suggestion to the list or drop it. Intros, interludes, skits and outros are not suggested, unless you liked them.
 
 How often this happens is set under **Settings › Playback**, **Suggestions in playlists**: **Off**, **Few** (after every 5 songs), **Some** (every 3) or **Many** (every 2).
 
