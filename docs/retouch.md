@@ -23,7 +23,11 @@ confirmation.
   regular rhythm of the lettering anywhere in the image, then fits the box to the white band.
   The older, wider UK variant "Parental Guidance / Explicit Lyrics" (about 2:1) is searched
   for in a pass of its own, by the thin black and white rows between its heavy lettering.
-  Plain covers return no box.
+  Ordinary titles and labels can look much the same, so every box is then checked against the
+  words of the logo: it is compared with a drawing of "PARENTAL ADVISORY EXPLICIT CONTENT" that
+  the service makes itself (no artwork is shipped), and a small model trained on real covers
+  rates the match. A box with a clear lettering rhythm needs little support from the words, one
+  without needs a lot. Plain covers return no box.
 - `POST /inpaint?x&y&w&h`: removes the box with LaMa (ONNX Runtime, CPU only). To stay
   sharp it never shrinks the cover: it cuts a context window around the logo at native
   resolution (scaled to 512 px if it is smaller or larger; small windows are scaled up, never padded, so no mirrored copy of the logo appears), fills it, and pastes
@@ -126,6 +130,9 @@ a few seconds on a modern desktop CPU and roughly 5-10 s on a Raspberry Pi 5. Me
   small or very blurry ones (under about 35 px wide, or a grey, low-contrast mark) may be missed,
   and you can always decline a suggestion. The box is fitted to the logo but can be a few pixels
   loose on small covers.
+- Measured on 3,000 real covers that were used neither for training nor for tuning, the check of
+  the words reduced wrong hits from 19 to 0, and 23 logos were found instead of 19. Lettering
+  can still be mistaken for the logo now and then.
 - To check detection on your own library run `python retouch/tools/evaluate.py covers/
   --labels labels.json` (labels: `{"file.jpg": [x, y, w, h]}`, files not listed count as clean).
 
