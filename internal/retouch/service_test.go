@@ -90,6 +90,13 @@ func (e *env) art(t *testing.T, id int64) artState {
 	return a
 }
 
+func (e *env) exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if _, err := e.pool.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func str(s *string) string {
 	if s == nil {
 		return "<nil>"
@@ -302,7 +309,7 @@ func TestRenderRaceKeepsCoverRevision(t *testing.T) {
 	if _, err := e.pool.Exec(ctx, `UPDATE albums SET art_rev = art_rev + 1 WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.render(ctx, a, img, Box{X: 1, Y: 1, W: 5, H: 5}); !errors.Is(err, ErrChanged) {
+	if err := e.svc.render(ctx, a, img, Box{X: 1, Y: 1, W: 5, H: 5}, 0); !errors.Is(err, ErrChanged) {
 		t.Fatalf("render on an old revision: %v", err)
 	}
 	if es, _ := os.ReadDir(e.dir); len(es) != 0 {
@@ -610,4 +617,138 @@ func TestScanNewerDetector(t *testing.T) {
 		t.Errorf("missed: %+v %v", p, err)
 	}
 	check(rejected, StatusRejected, 1)
+}
+
+func TestScanRechecksFindings(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	album := func(title string) int64 { return e.album(t, title, testImage(t, false), ".jpg") }
+	auto, hand, accepted, rejected := album("Auto"), album("Hand"), album("Accepted"), album("Rejected")
+	// restart sets the version and drops the cached health answer.
+	restart := func(v int) {
+		e.setDetector(v)
+		e.svc = New(Options{Pool: e.pool, Client: NewClient(e.srv.URL, nil), Dir: e.dir, MusicDir: e.music, FFmpeg: "ffmpeg",
+			Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	}
+	// run scans and returns the number of detections and inpaintings.
+	run := func() (int32, int32) {
+		t.Helper()
+		d, i := e.detects.Load(), e.inpaints.Load()
+		if err := e.svc.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return e.detects.Load() - d, e.inpaints.Load() - i
+	}
+	type row struct {
+		status, image string
+		x, detector   int
+		updated       time.Time
+	}
+	get := func(id int64) (r row) {
+		t.Helper()
+		if err := e.pool.QueryRow(ctx, `SELECT status, coalesce(image_path, ''), coalesce(box_x, -1), detector, updated_at
+			FROM cover_retouch WHERE album_id = $1`, id).Scan(&r.status, &r.image, &r.x, &r.detector, &r.updated); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	pending := func() int {
+		t.Helper()
+		st, err := e.svc.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Counts.Pending
+	}
+
+	restart(1)
+	run()
+	if _, err := e.svc.Render(ctx, hand, Box{X: 10, Y: 10, W: 20, H: 20}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Accept(ctx, accepted); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Reject(ctx, rejected); err != nil {
+		t.Fatal(err)
+	}
+	before := get(auto)
+	if before.status != StatusReady || before.detector != 1 {
+		t.Fatalf("scan stores the version: %+v", before)
+	}
+	decided := []row{get(hand), get(accepted), get(rejected)}
+	untouched := func() {
+		t.Helper()
+		for i, id := range []int64{hand, accepted, rejected} {
+			if got := get(id); got != decided[i] {
+				t.Errorf("album %d changed: %+v, was %+v", id, got, decided[i])
+			}
+		}
+	}
+
+	// The same logo: the proposal stays, nothing is painted.
+	restart(2)
+	if d, i := run(); d != 1 || i != 0 {
+		t.Errorf("same box: %d detections, %d inpaintings", d, i)
+	}
+	want := before
+	want.detector = 2
+	if got := get(auto); got != want {
+		t.Errorf("same box: %+v, want %+v", got, want)
+	}
+	untouched()
+	if d, _ := run(); d != 0 || pending() != 0 {
+		t.Errorf("rechecked twice: %d detections", d)
+	}
+
+	// Another place: a new proposal.
+	e.setShift(40)
+	restart(3)
+	if d, i := run(); d != 1 || i != 1 {
+		t.Errorf("new box: %d detections, %d inpaintings", d, i)
+	}
+	moved := get(auto)
+	if moved.status != StatusReady || moved.detector != 3 || moved.x != before.x-40 || moved.image == before.image {
+		t.Errorf("new box: %+v", moved)
+	}
+
+	// A failed recheck keeps the finding, still outdated.
+	e.setFail(true)
+	restart(4)
+	if d, i := run(); d != 1 || i != 0 {
+		t.Errorf("failing: %d detections, %d inpaintings", d, i)
+	}
+	if got := get(auto); got != moved || pending() != 1 {
+		t.Errorf("failing: %+v, want %+v", got, moved)
+	}
+
+	// The stricter detector finds nothing, neither for 'ready' nor for 'found'.
+	e.setFail(false)
+	found := album("Found")
+	e.exec(t, `INSERT INTO cover_retouch (album_id, status, base_rev, score, box_x, box_y, box_w, box_h) VALUES ($1, 'found', 0, 0.9, 1, 2, 3, 4)`, found)
+	e.setNoLogo(true)
+	if d, i := run(); d != 2 || i != 0 {
+		t.Errorf("no logo: %d detections, %d inpaintings", d, i)
+	}
+	for _, id := range []int64{auto, found} {
+		if got := get(id); got.status != StatusNone || got.image != "" || got.detector != 4 {
+			t.Errorf("no logo: %+v", got)
+		}
+	}
+	untouched()
+	if d, _ := run(); d != 0 || pending() != 0 {
+		t.Errorf("after all: %d detections", d)
+	}
+}
+
+func TestOverlap(t *testing.T) {
+	a := Box{X: 10, Y: 10, W: 10, H: 10}
+	for _, c := range []struct {
+		b    Box
+		want float64
+	}{{a, 1}, {Box{X: 20, Y: 10, W: 10, H: 10}, 0}, {Box{X: 10, Y: 10, W: 10, H: 5}, 0.5}, {Box{X: 40, Y: 40, W: 5, H: 5}, 0}} {
+		if got := overlap(a, c.b); got != c.want {
+			t.Errorf("overlap with %+v: %v, want %v", c.b, got, c.want)
+		}
+	}
 }

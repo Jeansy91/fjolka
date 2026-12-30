@@ -36,7 +36,8 @@ confirmation.
   `&method=patch` fills from real pixels around the box instead of LaMa (see below).
 - `GET /health`: `ready` is false while the model is downloading. `detector` is the version of
   the detection (an integer); it is raised when the detection changes, so that covers without a
-  finding are looked at again.
+  finding and covers with an automatic finding are looked at again (accepted, rejected and
+  hand-drawn ones are not).
 
 ## Enable
 
