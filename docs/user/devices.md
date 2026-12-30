@@ -27,7 +27,7 @@ Chromecasts that the server finds on its network are listed in the **Devices** p
 1. Start a song.
 2. Open **Devices** and pick the Chromecast.
 
-The server then controls it, so the music goes on even when you close the browser. Play, pause, skip, seek, volume and the queue work from any browser. **Stop** ends it. **In use** means someone else is playing there; choosing it takes it over.
+The server then controls it, so the music goes on even when you close the browser. Play, pause, skip, seek, volume and the queue work from any browser. While it plays, the volume slider of the Chromecast is also in the **Devices** panel, under the device, so you can set it on phones and tablets; a tap on **Playing on ...** opens the panel. Some devices only control their volume themselves, and the panel says so. **Stop** ends it. **In use** means someone else is playing there; choosing it takes it over.
 
 This only reaches devices in your home network. A radio is not refilled on a Chromecast: it plays the songs it already has. Restarting the server ends the playback.
 

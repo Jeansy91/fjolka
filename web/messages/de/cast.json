@@ -4,6 +4,8 @@
   "cast_title": "Auf andere Geräte streamen",
   "cast_playing_on": "Wird auf {device} abgespielt",
   "cast_device_fallback": "dem Chromecast",
+  "cast_volume": "Lautstärke von {device}",
+  "cast_volume_fixed": "Dieses Gerät regelt seine Lautstärke nur selbst.",
   "airplay_label": "Auf AirPlay-Gerät abspielen",
   "airplay_playing": "Wird über AirPlay abgespielt",
   "cast_switch_label": "Google Cast im Browser",
