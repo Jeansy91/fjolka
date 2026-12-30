@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **The Android app appears in the device list with your phone's model.** It shows as, for example, "Pixel 11" instead of "Fjolka App · Android". Names you gave yourself stay. Update the app to get this.
 - **The Android app no longer asks for the right to update apps without asking.** Google Play Protect blocked it as harmful, presumably because of that right together with the right to install apps, which it keeps.
+- **Genre and theme playlists pick artists that fit better, and repeat them less.** What is known about a song's genre and about its artist now counts together, so an artist with many different genres no longer turns up in every theme. Songs that fit well come before your favourites that only fit a little, and such songs are only used when too few fit, so a playlist can be shorter than before. An artist is in at most two ready-made playlists while there are enough others. Ready-made playlists change with the next daily renewal or with **Mix anew**.
 
 ### Added
 
