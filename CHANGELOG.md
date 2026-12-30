@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Videos no longer count as missing songs.** Some releases on MusicBrainz have music videos, for example a DVD beside the CD. A complete audio download of such a release was treated as incomplete and could be deleted. Videos are now left out of the check; a file with the audio of one is still imported. Imports that wait because of missing songs or the number of discs are checked again after the update.
 - **On phones the player stays within the display on the administration pages.** Content that was too wide made the whole page wider, so the player grew wider than the display, was partly cut off, and the page scrolled sideways.
 - **Long lists load further on large screens.** In a wide or tall window, the first page of albums, artists, liked songs and other lists could fit on the screen completely, and then nothing more was loaded. The next page now follows until the screen is full.
+- **The pattern on the sign-in page fills the whole window.** On wide screens it covered only the middle and left the sides empty.
 
 ## [0.5.1] - 2026-12-26
 
