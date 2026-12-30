@@ -198,8 +198,8 @@ class PlayerController(
             // Downloads, offline mode and the song cache: see onPage.
             is PageMessage.Download, is PageMessage.DownloadsAction, is PageMessage.DownloadSettings, is PageMessage.Cache,
             PageMessage.Check,
-            // The phone's network: see the activity.
-            PageMessage.CastSearch,
+            // The phone's network and audio outputs: see the activity.
+            PageMessage.CastSearch, PageMessage.OutputPicker,
             -> Unit
             is PageMessage.Theme -> {
                 prefs.themeBackground = message.background

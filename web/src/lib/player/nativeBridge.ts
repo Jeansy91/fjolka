@@ -59,7 +59,8 @@ export type Notice =
   | { type: "cache"; limit?: number; mobile?: boolean; playlists?: boolean; action?: "clear" }
   | { type: "report"; body: PlayReport }
   | { type: "check" }
-  | { type: "castSearch" };
+  | { type: "castSearch" }
+  | { type: "outputPicker" };
 
 export interface NativeQueue {
   tracks: Track[];
@@ -201,6 +202,19 @@ export interface NativeCastDevices {
   done: boolean;
 }
 
+/** A Bluetooth audio device the phone is connected to. */
+export interface BluetoothOutput {
+  /** "" if unknown. */
+  name: string;
+  /** The phone's sound goes there; only known on Android 13 and later. */
+  active: boolean;
+}
+
+export interface NativeAudioOutputs {
+  type: "audioOutputs";
+  bluetooth: BluetoothOutput[];
+}
+
 export type FromApp =
   | NativeState
   | NativeError
@@ -209,7 +223,8 @@ export type FromApp =
   | NativeDownloadedSongs
   | NativeDownloadProgress
   | NativeCache
-  | NativeCastDevices;
+  | NativeCastDevices
+  | NativeAudioOutputs;
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -304,6 +319,13 @@ function parseFound(v: unknown): FoundDevice | null {
   return { id, name: name.slice(0, 200), model: typeof model === "string" ? model.slice(0, 200) : "", kind, host };
 }
 
+const MAX_BLUETOOTH = 16;
+
+function parseBluetooth(v: unknown): BluetoothOutput | null {
+  if (!isObject(v) || typeof v.name !== "string") return null;
+  return { name: v.name.slice(0, 100), active: v.active === true };
+}
+
 /** What the app said; null for anything this page doesn't understand. */
 export function parseMessage(data: unknown): FromApp | null {
   let v: unknown;
@@ -337,6 +359,10 @@ export function parseMessage(data: unknown): FromApp | null {
   if (v.type === "castDevices") {
     if (!Array.isArray(v.devices)) return null;
     return { type: "castDevices", devices: v.devices.slice(0, MAX_FOUND).flatMap((d) => parseFound(d) ?? []), done: v.done === true };
+  }
+  if (v.type === "audioOutputs") {
+    if (!Array.isArray(v.bluetooth)) return null;
+    return { type: "audioOutputs", bluetooth: v.bluetooth.slice(0, MAX_BLUETOOTH).flatMap((d) => parseBluetooth(d) ?? []) };
   }
   if (v.type === "app") {
     const status = updateStatuses.find((s) => s === v.status);

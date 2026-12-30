@@ -14,7 +14,7 @@ import { permutation, shuffleTracks } from "./shuffle";
 import { PLAYBACK_VERSION, type PlaybackState, type ProgressState, type QueueState } from "./playbackState";
 import { findSongs, PlaybackStore, setSteering, steering } from "./player/persistence";
 import type { DeviceOutput, Output, SoundEvents } from "./player/output";
-import { findNativeApp, type NativeAppInfo, type NativeError, type NativeQueue, type NativeState, type UpdateAction } from "./player/nativeBridge";
+import { findNativeApp, type BluetoothOutput, type NativeAppInfo, type NativeError, type NativeQueue, type NativeState, type UpdateAction } from "./player/nativeBridge";
 import { NativeOutput } from "./player/nativeOutput.svelte";
 import { LocalOutput, onClickOutsidePlayer } from "./player/localOutput.svelte";
 import { ReceiverOutput } from "./player/receiverOutput";
@@ -577,6 +577,16 @@ class Player {
   /** Whether the Android app can look for Chromecasts on the phone's network. */
   get canSearchCast(): boolean {
     return !!this.native?.canSearchCast;
+  }
+
+  /** The Bluetooth audio devices the phone is connected to; null while unknown or without the Android app. */
+  get bluetooth(): BluetoothOutput[] | null {
+    return this.native?.bluetooth ?? null;
+  }
+
+  /** Open Android's output switcher. */
+  chooseOutput() {
+    this.native?.chooseOutput();
   }
 
   /** Call inside a click whose song only starts after a request: Safari then lets the element play. */

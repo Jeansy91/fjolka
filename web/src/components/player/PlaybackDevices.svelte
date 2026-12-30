@@ -10,6 +10,7 @@
   import { ago, duration } from "../../lib/format";
   import Cover from "../library/Cover.svelte";
   import Icon from "../ui/Icon.svelte";
+  import BluetoothDevices from "./BluetoothDevices.svelte";
 
   const icons = { phone: "phone", tablet: "tablet", desktop: "laptop" } as const;
 
@@ -96,6 +97,11 @@
     {/if}
   </div>
 </section>
+
+<!-- Where this device's sound goes, so right below it. -->
+{#if player.bluetooth}
+  <BluetoothDevices />
+{/if}
 
 <section aria-label={m.devices_others()}>
   <h3>{m.devices_others()}</h3>

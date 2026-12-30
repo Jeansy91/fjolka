@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **The Android app shows your Bluetooth devices.** The Devices panel lists the Bluetooth speakers and headphones your phone is connected to, and **Choose Bluetooth device** opens Android's own list to switch. Update the app to get this.
 - **The volume of a Chromecast can be set on phones and tablets too.** The **Devices** panel has a slider under the device that plays, and a tap on "Playing on ..." opens the panel. Devices with a fixed volume say so instead. Updating the server is enough.
 - **The Android app finds Chromecasts.** It searches your phone's Wi-Fi, which helps when the server can't find any itself, as in Docker's default network. An admin taps a device in the list, and Fjolka adds it and starts casting. Update the app to get this.
 - **EPs whose songs are all on albums can be left out and removed.** The library cleanup has a new category EPs, which shows the albums the songs are on; removing works as for singles and can be undone. Automatic removal after imports has its own switch and is off. A new setting under New releases and upgrades keeps such EPs from being loaded automatically, and lists the skipped ones with a button to load them anyway. Database migration 0050.
