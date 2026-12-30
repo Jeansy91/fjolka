@@ -520,3 +520,26 @@ test("the app searches for Chromecasts only once it has said that it can", async
   await page.settle();
   assert.deepEqual(heard, [[["a1"], false], [["a1"], true]]);
 });
+
+test("the app's Bluetooth devices are listed, and it opens the output switcher", async (t) => {
+  const { app, page } = await inApp(t);
+  assert.equal(page.player.bluetooth, null);
+  const device = { name: "WH-1000XM5", active: true };
+  app.send({ type: "audioOutputs", bluetooth: [device, null, { active: true }, { name: 5 }, { name: "" }, { name: "x".repeat(101), active: "yes" }] });
+  await page.settle();
+  assert.deepEqual(page.player.bluetooth, [device, { name: "", active: false }, { name: "x".repeat(100), active: false }]);
+  app.send({ type: "audioOutputs", bluetooth: "none" });
+  await page.settle();
+  assert.equal(page.player.bluetooth!.length, 3);
+  app.send({ type: "audioOutputs", bluetooth: Array.from({ length: 17 }, () => device) });
+  await page.settle();
+  assert.equal(page.player.bluetooth!.length, 16);
+  app.send({ type: "audioOutputs", bluetooth: [] });
+  await page.settle();
+  assert.deepEqual(page.player.bluetooth, []);
+  page.player.chooseOutput();
+  assert.deepEqual(app.got("outputPicker"), [{ type: "outputPicker" }]);
+  page.player.signOut();
+  page.player.reset();
+  assert.equal(page.player.bluetooth, null);
+});

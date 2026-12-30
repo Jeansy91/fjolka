@@ -47,6 +47,6 @@ In Safari on iPhone, iPad and Mac an AirPlay icon appears in the player as soon 
 
 ## Bluetooth and cars
 
-Bluetooth speakers and headphones work like with any other app. For the car see [Android Auto](apps.md#android-auto).
+In the Android app, **Devices** lists the Bluetooth speakers and headphones your phone is connected to. To switch, tap **Choose Bluetooth device**, which opens Android's own list. In the browser you switch in the settings of your phone or computer, because websites can't see Bluetooth devices. For the car see [Android Auto](apps.md#android-auto).
 
 More detail: [Casting](../casting.md).

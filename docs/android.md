@@ -82,6 +82,7 @@ The app also adds `FjolkaApp/0.1 Model/<model>` (percent-encoded) to the WebView
 | `report` | `body` | A play report (body of `POST /api/plays`) the page couldn't send. The app sends it later. |
 | `check` | | A request of the page got no answer: look whether the server is there. |
 | `castSearch` | | [Look for Chromecasts](#chromecasts-on-the-phones-wi-fi). Only sent to an app whose `app` message has `castSearch`. During a running search the app just answers with what it has. |
+| `outputPicker` | | Open Android's [output switcher](#bluetooth-devices). |
 | `theme` | `background`, `dark`, `name?` | Colour (`#rrggbb`) behind the system bars, and whether it is dark. `name`: the colour theme (`nordlicht`, `glut`, `fjord`) for the launcher icon; older servers don't send it. |
 
 ### App to page
@@ -91,6 +92,7 @@ The app also adds `FjolkaApp/0.1 Model/<model>` (percent-encoded) to the WebView
 | `state` | `ack`, `key`, `index`, `position`, `duration`, `playing`, `buffering`, `startedAt`, `listenedMs`, `queue?`, `carAutoplay?` | Sent on every change, as the answer to `hello` and `sync`, and twice a second while the app is visible and plays. `ack` is the last `seq` handled. `key` is null without a queue. `playing` is the intent (true while buffering). `carAutoplay` is only in the answer to `hello`. `queue` is `{tracks, keys, context, radio, original}`; it is only there in answers to `hello` and `sync` and when something other than the page changed the queue (the car, a radio refill, the shuffle button). |
 | `app` | `version`, `updates`, `castSearch`, `allowed`, `status`, `newVersion?`, `progress?` | About the app itself: after `hello` and on every change. `updates: "tap"`: the app installs only when asked to; [older apps](#updates) send `autoUpdate` instead. `castSearch: true`: the app answers `castSearch`; older apps don't send it. `allowed`: Android lets Fjolka install apps. `status`: `off` (a debug build, or the server has no app), `current`, `checking`, `downloading`, `ready` (`newVersion` is there to be installed; `install` downloads it first if need be), `failed` (with `newVersion` the download or installation of it, without it the check). `progress` (`loaded`, `size`, in bytes) comes only while `downloading`, at most every half second. |
 | `castDevices` | `devices`, `done` | The answer to `castSearch`: all Chromecasts found so far, as `{id, name, model, kind, host}`, sent as they appear and once more with `done: true` when the search is over. `id` and `kind` are as in `GET /api/cast/devices`, `host` is a private IPv4 address. |
+| `audioOutputs` | `bluetooth` | The connected [Bluetooth audio devices](#bluetooth-devices), as `[{name, active}]`: after `hello` and on every change while the app is visible. The list may be empty. `name` is "" when unknown. `active`: the phone's sound goes there; false before Android 13. An older app never sends it, and the page then shows no Bluetooth section. |
 | `downloads` | `items`, `quality`, `wifiOnly`, `forced`, `offline`, `status`, `reason`, `bytes`, `free`, `others` | After `hello` and on changes, at most once a second. Without it (an older app) the page offers no downloads. `items`: `{kind, id, title, subtitle, albums, songs, done, failed, bytes, gone}`; `albums` is `[{id, hasCover, coverRev}]` for the cover, `songs` the number wanted, `gone`: no longer on the server. `forced`: "Offline mode" is on. `offline`: the app answers instead of the server, for whatever reason. `status`: `idle`, `running`, `waiting`. `reason` while waiting: `wifi`, `network`, `space`, `unauthorized`, else null. `bytes`, `free`, `others` (downloads of other people or servers) in bytes. |
 | `downloadedSongs` | `all` or `added`, `removed` | Track IDs that are on the phone. `all` after `hello`, changes later. |
 | `downloadProgress` | `active`, `bytes`, `speed` | Once a second while a download run is under way and the app is visible, and once with zeros when the run ends. `active`: songs whose transfer delivers, `bytes`: how much of those is on the phone, `speed`: bytes per second, over the last ten seconds. An older app never sends it. |
@@ -108,6 +110,15 @@ A server in a Docker bridge network receives no multicast and so [finds no Chrom
 - The page shows one list: a device the server knows (same ID, else same address) appears as the server has it. Devices only the app found are shown to admins, because only they may add devices.
 - A tap on such a device adds it on the server (`POST /api/cast/devices`) and starts casting there. If a device that was added by IP address shows up at another address, the new one is saved first.
 - The server still does the casting, so it has to reach the device. If it can't, the page says so.
+
+## Bluetooth devices
+
+The list of devices has a section "Bluetooth" inside the app; a web page can't know these devices.
+
+- Listed are the connected Bluetooth audio outputs that `AudioManager` names. Devices that are only paired are not: listing them needs the permission "Nearby devices", and an app can't connect them itself anyway. The list needs no permission.
+- Which one the sound goes to is known from Android 13.
+- A tap on a device or on "Choose Bluetooth device" opens Android's output switcher (Android 11 and later, otherwise the Bluetooth settings), which does the switching.
+- The call profile of headsets is left out.
 
 ## The launcher icon
 

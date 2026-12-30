@@ -47,6 +47,6 @@ In Safari auf iPhone, iPad und Mac erscheint in der Leiste ein AirPlay-Symbol, s
 
 ## Bluetooth und Auto
 
-Bluetooth-Lautsprecher und Kopfhörer funktionieren wie bei jeder App. Fürs Auto siehe [Android Auto](apps.md#android-auto).
+In der Android-App zeigt **Geräte** die Bluetooth-Lautsprecher und Kopfhörer, mit denen dein Handy verbunden ist. Zum Wechseln tippst du auf **Bluetooth-Gerät wählen**, dann öffnet sich die Auswahl von Android. Im Browser wechselst du in den Einstellungen deines Handys oder Computers, weil Webseiten Bluetooth-Geräte nicht sehen können. Fürs Auto siehe [Android Auto](apps.md#android-auto).
 
 Mehr Details: [Casting](../../casting.md) (englisch).

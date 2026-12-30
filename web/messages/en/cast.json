@@ -101,5 +101,10 @@
   "devices_failed": "That didn't work",
   "devices_nothing_to_continue": "There is nothing to continue there",
   "devices_click_needed": "Press play to start here",
-  "devices_cast_end": "Stop"
+  "devices_cast_end": "Stop",
+  "bt_active": "Sound plays here",
+  "bt_connected": "Connected",
+  "bt_unknown": "Bluetooth device",
+  "bt_choose": "Choose Bluetooth device",
+  "bt_choose_hint": "Opens Android's own list."
 }

@@ -101,5 +101,10 @@
   "devices_failed": "Das hat nicht geklappt",
   "devices_nothing_to_continue": "Dort gibt es nichts zum Weiterhören",
   "devices_click_needed": "Zum Abspielen hier auf Wiedergabe tippen",
-  "devices_cast_end": "Beenden"
+  "devices_cast_end": "Beenden",
+  "bt_active": "Ton läuft hierüber",
+  "bt_connected": "Verbunden",
+  "bt_unknown": "Bluetooth-Gerät",
+  "bt_choose": "Bluetooth-Gerät wählen",
+  "bt_choose_hint": "Öffnet die Auswahl von Android."
 }

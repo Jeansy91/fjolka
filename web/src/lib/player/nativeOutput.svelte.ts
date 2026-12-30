@@ -9,7 +9,7 @@ import { likes, type Rating } from "../likes.svelte";
 import { downloads } from "../downloads.svelte";
 import { songCache } from "../songCache.svelte";
 import { streaming } from "../stream.svelte";
-import { NativeBridge, type FoundDevice, type FromApp, type NativeApp, type NativeAppInfo, type NativeError, type NativePlay, type NativeRadio, type NativeSettings, type NativeState, type UpdateAction } from "./nativeBridge";
+import { NativeBridge, type BluetoothOutput, type FoundDevice, type FromApp, type NativeApp, type NativeAppInfo, type NativeError, type NativePlay, type NativeRadio, type NativeSettings, type NativeState, type UpdateAction } from "./nativeBridge";
 import { pageTheme, watchTheme } from "./nativeTheme";
 import { nearWindowEnd, windowStart, type DeviceOutput } from "./output";
 import type { PlayQueue } from "./queue.svelte";
@@ -46,6 +46,8 @@ export class NativeOutput implements DeviceOutput {
   carAutoplay = $state<boolean | null>(null);
   /** The app and its updates; null until it has said (an older one never does). */
   appInfo = $state<NativeAppInfo | null>(null);
+  /** The connected Bluetooth audio devices; null until the app has said (an older one never does). */
+  bluetooth = $state<BluetoothOutput[] | null>(null);
 
   private bridge: NativeBridge;
   private host: NativeHost;
@@ -108,6 +110,7 @@ export class NativeOutput implements DeviceOutput {
     this.answered = null;
     this.carAutoplay = null;
     this.appInfo = null;
+    this.bluetooth = null;
     this.ratings.clear();
     clearTimeout(this.echoTimer);
     this.searched(null, true);
@@ -130,6 +133,10 @@ export class NativeOutput implements DeviceOutput {
     if (message.type === "downloads" || message.type === "downloadedSongs" || message.type === "downloadProgress") return downloads.receive(message);
     if (message.type === "cache") return songCache.receive(message);
     if (message.type === "castDevices") return this.searched(message.devices, message.done);
+    if (message.type === "audioOutputs") {
+      this.bluetooth = message.bluetooth;
+      return;
+    }
     if (message.type === "app") {
       this.appInfo = message;
       return;
@@ -169,6 +176,13 @@ export class NativeOutput implements DeviceOutput {
       clearTimeout(this.searchTimer);
     }
     found?.(devices, done);
+  }
+
+  // Where the phone's sound goes.
+
+  /** Open Android's output switcher. */
+  chooseOutput() {
+    this.bridge.send({ type: "outputPicker" });
   }
 
   private readSettings(): NativeSettings {

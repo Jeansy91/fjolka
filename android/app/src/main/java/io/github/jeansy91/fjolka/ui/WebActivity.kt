@@ -52,6 +52,8 @@ import io.github.jeansy91.fjolka.data.Prefs
 import io.github.jeansy91.fjolka.net.ServerAddress
 import io.github.jeansy91.fjolka.offline.OfflineWeb
 import io.github.jeansy91.fjolka.offline.Reach
+import io.github.jeansy91.fjolka.output.AudioOutputs
+import io.github.jeansy91.fjolka.output.OutputPicker
 import io.github.jeansy91.fjolka.service.PlaybackService
 import io.github.jeansy91.fjolka.update.AppUpdater
 import java.io.ByteArrayInputStream
@@ -64,6 +66,7 @@ class WebActivity : ComponentActivity() {
     private var errorView: View? = null
     private var bridge: WebBridge? = null
     private lateinit var castSearch: CastSearch
+    private lateinit var audioOutputs: AudioOutputs
     private var browser: ListenableFuture<MediaController>? = null
     private var origin = ""
     private var failed = false
@@ -112,6 +115,7 @@ class WebActivity : ComponentActivity() {
 
         Fjolka.controller(this)
         castSearch = CastSearch(this) { bridge?.send(it) }
+        audioOutputs = AudioOutputs(this) { bridge?.send(it) }
         reach = Fjolka.reach(this)
         offlineWeb = Fjolka.offlineWeb(this)
         images = Fjolka.pageImages(this)
@@ -177,8 +181,12 @@ class WebActivity : ComponentActivity() {
             // Not while the app is off the screen: onStop wouldn't end it.
             PageMessage.CastSearch ->
                 if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) castSearch.start() else castSearch.decline()
+            // Off the screen there is nothing to put a dialog over.
+            PageMessage.OutputPicker ->
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) OutputPicker.show(this)
             else -> {
                 sendApp()
+                audioOutputs.report()
                 // Someone is signed in now, which asking the server needs.
                 updater.check(AppUpdater.Why.OPENED)
             }
@@ -375,12 +383,21 @@ class WebActivity : ComponentActivity() {
         Fjolka.controller(this).setVisible(true)
         Fjolka.downloads(this).shown()
         Fjolka.updater(this).shown()
+        audioOutputs.start()
+    }
+
+    // The output switcher is a system dialog above us, and choosing the phone's own
+    // speaker there need not change which devices are connected.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && origin.isNotEmpty()) audioOutputs.refresh()
     }
 
     // The WebView is not paused: the page keeps mirroring the player.
     override fun onStop() {
         if (origin.isNotEmpty()) {
             castSearch.stop()
+            audioOutputs.stop()
             Fjolka.controller(this).setVisible(false)
             CookieManager.getInstance().flush()
             // Only when the app is really left: changing the launcher component removes the
@@ -405,6 +422,7 @@ class WebActivity : ComponentActivity() {
         if (web != null) destroyWebView()
         if (origin.isNotEmpty()) {
             reach.unlisten(reachChanged)
+            audioOutputs.stop()
             Fjolka.updater(this).onChanged = null
         }
         browser?.let(MediaController::releaseFuture)

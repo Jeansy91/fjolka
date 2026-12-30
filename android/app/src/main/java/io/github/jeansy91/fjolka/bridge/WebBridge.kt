@@ -51,7 +51,8 @@ class WebBridge(
         when (parsed) {
             is PageMessage.Theme -> onTheme()
             // After the controller's answer: the page waits for that one.
-            is PageMessage.Hello, is PageMessage.Update, PageMessage.CastSearch -> onApp(parsed)
+            is PageMessage.Hello, is PageMessage.Update, PageMessage.CastSearch, PageMessage.OutputPicker ->
+                onApp(parsed)
             else -> Unit
         }
     }

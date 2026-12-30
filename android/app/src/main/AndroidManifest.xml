@@ -22,6 +22,16 @@
         <provider android:authorities="androidx.car.app.connection" />
     </queries>
 
+    <!-- The system's output switcher of Android 11 to 13, see OutputPicker. -->
+    <queries>
+        <intent>
+            <action android:name="com.android.settings.panel.action.MEDIA_OUTPUT" />
+        </intent>
+        <intent>
+            <action android:name="com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
