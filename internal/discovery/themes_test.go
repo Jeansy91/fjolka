@@ -150,18 +150,19 @@ func testVocab() *vocab {
 		}
 		return vl
 	}
-	return &vocab{
+	v := &vocab{
 		local: []vocabLocal{
 			mk("metal; thrash metal", 40), mk("death metal", 10), mk("nu metal", 5), mk("trap", 30), mk("rap", 20),
 			mk("hip-hop/rap", 15), mk("kinderlieder", 25), mk("kindermusik", 5), mk("pop", 60), mk("k-pop", 12),
 			mk("rock", 100), mk("christmas", 8),
 		},
-		artist: []vocabArtist{
-			{name: "heavy metal", words: words("heavy metal"), artists: []artistTracks{{1, 10}, {2, 20}}},
-			{name: "metal", words: words("metal"), artists: []artistTracks{{2, 20}, {3, 5}}},
-			{name: "kids", words: words("kids"), artists: []artistTracks{{9, 12}}},
-		},
 	}
+	one := []float64{1, 1}
+	v.addArtist(1, 10, []string{"heavy metal"}, one)
+	v.addArtist(2, 20, []string{"heavy metal", "metal"}, one)
+	v.addArtist(3, 5, []string{"metal"}, one)
+	v.addArtist(9, 12, []string{"kids"}, one)
+	return v
 }
 
 func TestVocabMatch(t *testing.T) {
@@ -170,8 +171,9 @@ func TestVocabMatch(t *testing.T) {
 	if !reflect.DeepEqual(gm.raw, []string{"metal; thrash metal", "death metal", "nu metal"}) {
 		t.Errorf("metal raw: %q", gm.raw)
 	}
-	if len(gm.artist) != 2 {
-		t.Errorf("metal artists: %q", gm.artist)
+	// The fourth, the one of "kids", counts 0.
+	if len(gm.artists) != 4 || gm.artists[1].score != 1 || gm.artists[2].score != 1 || gm.artists[3].score != 1 || gm.artists[9].score != 0 {
+		t.Errorf("metal artists: %v", gm.artists)
 	}
 	if gm.est != 55 { // 40+10+5 on the tags; the artists (10+20+5) are fewer
 		t.Errorf("metal est %d", gm.est)
@@ -190,7 +192,7 @@ func TestVocabMatch(t *testing.T) {
 		t.Errorf("rap raw: %q", gm.raw)
 	}
 	gm = v.match(resolveTheme("Kinderlieder"))
-	if len(gm.raw) != 2 || len(gm.artist) != 1 || gm.est != 30 {
+	if len(gm.raw) != 2 || gm.artists[9].score != 1 || gm.est != 30 {
 		t.Errorf("kinderlieder: %+v", gm)
 	}
 	// Free text: the phrase, else its words.

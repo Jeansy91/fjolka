@@ -2,27 +2,55 @@ package discovery
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // Matching of themes against the genres of the library.
 //
 // The genres of a library are few (a few hundred distinct tags, even for
-// 70,000 tracks), so a theme is matched in two steps. First the distinct
-// genre strings (the tags of tracks and albums, split into their genres, and
-// the genres of artists) are matched against the terms of the theme in
-// memory; that gives the list of strings that belong to the theme. Then one
-// SQL query selects the tracks that carry one of them (or whose artist does,
-// or whose title or year fits an occasion or decade theme). The expression
-// indexes of migration 0024 serve the second step.
+// 70,000 tracks), so a theme is matched in two steps. First every distinct
+// genre tag (of tracks and albums) and every artist is scored for the theme in
+// memory: how much of what is known about it speaks for the theme (see
+// profile). Then one SQL query joins these scores to the tracks and selects
+// those that fit (see themeScore), or whose title or year fits an occasion or
+// decade theme.
 
 const (
-	// minGenreWeight: an artist genre counts for a track from this weight on
-	// (relative to the artist's top tag).
+	// minGenreWeight: an artist genre counts fully from this weight on
+	// (relative to the artist's top tag); below, it counts for less, and it
+	// makes no ready-made playlist and no label.
 	minGenreWeight = 0.5
+	// fullThemeShare: a tag or artist fits a theme fully when this much of its
+	// genres belongs to it.
+	fullThemeShare = 0.5
+	// weakQuality is how much a genre counts for a theme that it only has as a
+	// modifier ("folk metal" for folk).
+	weakQuality = 0.5
+	// nearGenreDoubt is how much a genre of the same family as the theme, or
+	// one that no theme knows, speaks against it; a genre of another family
+	// counts 1.
+	nearGenreDoubt = 0.25
+	// The weights of the track's tag and of its artist in the fit of a track
+	// when both are known (tags of files are often crude, so the artist is
+	// worth slightly more), and of the tag when the artist is unknown.
+	tagFitShare    = 0.45
+	artistFitShare = 0.55
+	tagOnlyFit     = 0.9
+	// The fit of a matching title or year of an occasion or decade theme.
+	titleFit = 0.8
+	yearFit  = 0.9
+	// minThemeFit is the fit a track needs to be in a theme; tracks from
+	// goodThemeFit on are preferred, the others only fill a short playlist up to
+	// themeFillSize.
+	minThemeFit  = 0.4
+	goodThemeFit = 0.55
+	// minTagEstimate: tracks of tags with this score count in estimates.
+	minTagEstimate = 0.5
 	// vocabTTL is how long the genre vocabulary of the library is reused by
 	// the read-only calls (preview, suggestions).
 	vocabTTL = 30 * time.Second
@@ -48,28 +76,63 @@ type vocabLocal struct {
 	tags []vocabTag
 }
 
-type artistTracks struct {
-	id int64
-	n  int
+// vocabArtist is an artist with genres, its number of tracks and the genres.
+type vocabArtist struct {
+	id     int64
+	n      int
+	genres []artistGenre
 }
 
-// vocabArtist is a genre name of artists with the artists and their number
-// of tracks.
-type vocabArtist struct {
-	name    string
-	words   []string
-	artists []artistTracks
+// artistGenre is a genre of an artist: an index into vocab.names and the
+// weight relative to the artist's top tag (the best of all sources).
+type artistGenre struct {
+	name   int
+	weight float64
+}
+
+// vocabName is a distinct genre name of artists with its words.
+type vocabName struct {
+	name  string
+	words []string
 }
 
 // vocab is what the genres of the library look like.
 type vocab struct {
 	at     time.Time
 	local  []vocabLocal
+	names  []vocabName
 	artist []vocabArtist
+	nameID map[string]int
+	// strong caches strongBy by the words of a genre.
+	strong sync.Map
+}
+
+// addArtist adds an artist with its number of tracks and its genres.
+func (v *vocab) addArtist(id int64, n int, genres []string, weights []float64) {
+	if v.nameID == nil {
+		v.nameID = map[string]int{}
+	}
+	a := vocabArtist{id: id, n: n}
+	for i, g := range genres {
+		k, ok := v.nameID[g]
+		if !ok {
+			ws := words(g)
+			if len(ws) == 0 {
+				continue
+			}
+			k = len(v.names)
+			v.names = append(v.names, vocabName{name: g, words: ws})
+			v.nameID[g] = k
+		}
+		a.genres = append(a.genres, artistGenre{name: k, weight: weights[i]})
+	}
+	if len(a.genres) > 0 {
+		v.artist = append(v.artist, a)
+	}
 }
 
 // loadVocab reads the genre vocabulary: two grouped scans of tracks and
-// albums and the artist genres that count.
+// albums and the genres of the artists, one row per artist.
 func (e *Engine) loadVocab(ctx context.Context) (*vocab, error) {
 	v := &vocab{at: e.now()}
 	counts := map[string]int{}
@@ -122,34 +185,28 @@ func (e *Engine) loadVocab(ctx context.Context) (*vocab, error) {
 	}
 	sort.Slice(v.local, func(i, j int) bool { return v.local[i].raw < v.local[j].raw })
 
+	// "Various Artists" is no artist with a genre.
 	rows, err = e.pool.Query(ctx, `
-		SELECT g.name, g.artist_id, tc.n
-		  FROM (SELECT artist_id, name, max(weight) AS weight FROM artist_genres GROUP BY artist_id, name) g
+		SELECT g.artist_id, tc.n, array_agg(g.name ORDER BY g.name), array_agg(g.weight ORDER BY g.name)
+		  FROM (SELECT artist_id, name, max(weight)::float8 AS weight FROM artist_genres GROUP BY artist_id, name) g
 		  JOIN (SELECT artist_id, count(*)::int AS n FROM tracks GROUP BY artist_id) tc ON tc.artist_id = g.artist_id
 		  JOIN artists ar ON ar.id = g.artist_id
-		 WHERE g.weight >= $1 AND ar.name_key <> 'various artists'
-		 ORDER BY g.name, g.artist_id`, minGenreWeight)
+		 WHERE ar.name_key <> 'various artists'
+		 GROUP BY g.artist_id, tc.n
+		 ORDER BY g.artist_id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var name string
-		var at artistTracks
-		if err := rows.Scan(&name, &at.id, &at.n); err != nil {
+		var id int64
+		var n int
+		var names []string
+		var weights []float64
+		if err := rows.Scan(&id, &n, &names, &weights); err != nil {
 			return nil, err
 		}
-		if k := len(v.artist); k == 0 || v.artist[k-1].name != name {
-			ws := words(name)
-			if len(ws) == 0 {
-				continue
-			}
-			v.artist = append(v.artist, vocabArtist{name: name, words: ws})
-		}
-		last := &v.artist[len(v.artist)-1]
-		if last.name == name {
-			last.artists = append(last.artists, at)
-		}
+		v.addArtist(id, n, names, weights)
 	}
 	return v, rows.Err()
 }
@@ -172,48 +229,170 @@ func (e *Engine) cachedVocab(ctx context.Context) (*vocab, error) {
 	return v, nil
 }
 
+// ---- scoring ----
+
+// quality is how much a genre (its words) speaks for the theme with these
+// terms: 1 fully, weakQuality when a term is only a modifier of the genre (or
+// the genre is in Weak), 0 not at all.
+func (th theme) quality(terms []term, ws []string) float64 {
+	head := len(genreHead(ws))
+	matched, strong := false, false
+	for _, t := range terms {
+		if end, ok := t.find(ws); ok {
+			matched = true
+			if th.modifier || end >= head {
+				strong = true
+				break
+			}
+		}
+	}
+	switch {
+	case !matched:
+		return 0
+	case strong && !anyMatches(th.weak, ws):
+		return 1
+	}
+	return weakQuality
+}
+
+// autoThemes are the genre themes of the catalogue (not the occasions and
+// moods); they tell the families of genres apart.
+var autoThemes = sync.OnceValue(func() []theme {
+	var out []theme
+	for _, d := range themeCatalog {
+		if !d.NoAuto {
+			out = append(out, themeFromDef(d, d.EN))
+		}
+	}
+	return out // fewer than 64: they are bits of a set
+})
+
+// strongBy is the set of genre themes that match a genre fully.
+func (v *vocab) strongBy(ws []string) uint64 {
+	key := strings.Join(ws, " ")
+	if s, ok := v.strong.Load(key); ok {
+		return s.(uint64)
+	}
+	var set uint64
+	for i, th := range autoThemes() {
+		if !anyMatches(th.Exclude, ws) && th.quality(th.Terms, ws) == 1 {
+			set |= 1 << i
+		}
+	}
+	v.strong.Store(key, set)
+	return set
+}
+
+// genreClass is what a genre means for a theme: how much it speaks for it (q)
+// and how much it weighs in the share of a list of genres (d).
+type genreClass struct{ q, d float64 }
+
+// classify judges a genre for a theme. family is the set of genre themes that
+// match the theme's own terms: their genres are relatives, the genres of the
+// other themes are foreign.
+func (v *vocab) classify(th theme, terms []term, family uint64, ws []string) genreClass {
+	if anyMatches(th.Exclude, ws) {
+		return genreClass{0, 1}
+	}
+	if q := th.quality(terms, ws); q > 0 {
+		return genreClass{q, 1}
+	}
+	if s := v.strongBy(ws); s != 0 && s&family == 0 {
+		return genreClass{0, 1}
+	}
+	return genreClass{0, nearGenreDoubt}
+}
+
+// profile adds up the genres of a tag or an artist for a theme.
+type profile struct {
+	num, den     float64
+	best, weight float64 // the best quality and weight of a matching genre
+	evidence     bool    // a genre speaks for or against the theme
+}
+
+func (p *profile) add(c genreClass, weight float64) {
+	p.num += weight * c.q
+	p.den += weight * c.d
+	if c.q > 0 {
+		p.best = max(p.best, c.q)
+		p.weight = max(p.weight, weight)
+	}
+	p.evidence = p.evidence || c.d == 1
+}
+
+// result is the score (0..1) and, for comparing themes, the share of matching
+// genres without the limit at fullThemeShare; both are lowered when only weak
+// or lightly weighted genres match. known is false when the genres say
+// nothing about the theme.
+func (p profile) result() (score, share float64, known bool) {
+	if !p.evidence {
+		return 0, 0, false
+	}
+	if p.num == 0 {
+		return 0, 0, true
+	}
+	share = p.num / p.den
+	f := p.best * min(1, p.weight/minGenreWeight)
+	return min(1, share/fullThemeShare) * f, share * f, true
+}
+
+// artistFit is the score and share of an artist for a theme.
+type artistFit struct{ score, share float64 }
+
 // genreMatch is what a theme matches in the vocabulary.
 type genreMatch struct {
 	// raw are the genre tags of tracks and albums (lower case, as stored)
 	// that carry a matching genre; exclude those that carry an excluded one.
 	raw, exclude []string
-	// artist are the names of matching artist genres.
-	artist []string
+	// tags and artists are the scores of the tags and artists whose genres say
+	// something about the theme, 0 included: unknown ones are absent.
+	tags    map[string]float64
+	artists map[int64]artistFit
+	// artistMatched says that an artist has a matching genre.
+	artistMatched bool
 	// labels are the matched genres with an estimate of their tracks.
 	labels map[string]int
-	// rawLabel is the first matched genre of a raw tag.
-	rawLabel map[string]string
+	// rawLabel is the first matched genre of a raw tag, artistLabel the
+	// heaviest one of an artist.
+	rawLabel    map[string]string
+	artistLabel map[int64]string
 	// est estimates the number of matching tracks (not counting titles and years).
 	est int
 }
 
-func (g *genreMatch) empty() bool { return len(g.raw) == 0 && len(g.artist) == 0 }
+func (g *genreMatch) empty() bool { return len(g.raw) == 0 && !g.artistMatched }
 
 // match finds what the theme matches. A free-text theme whose phrase matches
 // nothing tries its words one by one.
 func (v *vocab) match(th theme) *genreMatch {
-	gm := v.matchTerms(th.Terms, th.Exclude)
+	gm := v.matchTerms(th, th.Terms)
 	if gm.empty() && len(th.Words) > 0 {
-		gm = v.matchTerms(th.Words, th.Exclude)
+		gm = v.matchTerms(th, th.Words)
 	}
 	return gm
 }
 
-func (v *vocab) matchTerms(terms, exclude []term) *genreMatch {
-	gm := &genreMatch{labels: map[string]int{}, rawLabel: map[string]string{}}
+func (v *vocab) matchTerms(th theme, terms []term) *genreMatch {
+	gm := &genreMatch{tags: map[string]float64{}, artists: map[int64]artistFit{}, labels: map[string]int{},
+		rawLabel: map[string]string{}, artistLabel: map[int64]string{}}
 	if len(terms) == 0 {
 		return gm
+	}
+	var family uint64
+	for _, t := range terms {
+		family |= v.strongBy(t.words)
 	}
 	local := map[string]int{}
 	estLocal := 0
 	for _, vl := range v.local {
 		excluded := false
+		var p profile
 		var hit []vocabTag
 		for _, tag := range vl.tags {
-			if anyMatches(exclude, tag.words) {
-				excluded = true
-			}
-			if anyMatches(terms, tag.words) {
+			excluded = excluded || anyMatches(th.Exclude, tag.words)
+			c := v.classify(th, terms, family, tag.words)
+			p.add(c, 1)
+			if c.q > 0 {
 				hit = append(hit, tag)
 			}
 		}
@@ -221,36 +400,60 @@ func (v *vocab) matchTerms(terms, exclude []term) *genreMatch {
 			gm.exclude = append(gm.exclude, vl.raw)
 			continue
 		}
+		score, _, known := p.result()
+		if known {
+			gm.tags[vl.raw] = score
+		}
 		if len(hit) == 0 {
 			continue
 		}
 		gm.raw = append(gm.raw, vl.raw)
 		gm.rawLabel[vl.raw] = hit[0].label
-		estLocal += vl.n
+		if score >= minTagEstimate {
+			estLocal += vl.n
+		}
 		for _, tag := range hit {
 			local[strings.ToLower(tag.label)] += vl.n
-			if _, ok := gm.labels[strings.ToLower(tag.label)]; !ok {
-				gm.labels[strings.ToLower(tag.label)] = 0
-			}
 		}
 	}
-	seen := map[int64]bool{}
+
+	// Every distinct name is judged once.
+	classes := make([]genreClass, len(v.names))
+	for i, n := range v.names {
+		classes[i] = v.classify(th, terms, family, n.words)
+	}
 	estArtist := 0
 	artist := map[string]int{}
 	for _, va := range v.artist {
-		if anyMatches(exclude, va.words) || !anyMatches(terms, va.words) {
+		var p profile
+		for _, g := range va.genres {
+			p.add(classes[g.name], g.weight)
+		}
+		score, share, known := p.result()
+		if !known {
 			continue
 		}
-		gm.artist = append(gm.artist, va.name)
-		n := 0
-		for _, at := range va.artists {
-			n += at.n
-			if !seen[at.id] {
-				seen[at.id] = true
-				estArtist += at.n
+		gm.artists[va.id] = artistFit{score, share}
+		if p.num == 0 {
+			continue
+		}
+		gm.artistMatched = true
+		if score >= goodThemeFit {
+			estArtist += va.n
+		}
+		heaviest := 0.0
+		for _, g := range va.genres {
+			if classes[g.name].q == 0 {
+				continue
+			}
+			name := v.names[g.name].name
+			if g.weight > heaviest {
+				heaviest, gm.artistLabel[va.id] = g.weight, titleCase(name)
+			}
+			if score >= minThemeFit && g.weight >= minGenreWeight {
+				artist[name] += va.n
 			}
 		}
-		artist[va.name] = n
 	}
 	for k, n := range local {
 		gm.labels[k] = n
@@ -280,39 +483,49 @@ func (g *genreMatch) topLabels(limit int) []themeTerm {
 	return out
 }
 
-// themeJoin and themeWhere select the tracks of a theme. Parameters: $1 matching genre
-// tags of tracks and albums, $2 matching artist genre names, $3 regular
-// expression for titles (” = none), $4 and $5 first and last year (0 = none),
-// $6 excluded genre tags. It provides t (track), al (album) and ag (the
-// artist's best matching genre: w, gname).
+// themeJoin and themeWhere select the tracks of a theme. Parameters: $1 and $2
+// the genre tags of tracks and albums with their scores, $3 and $4 the artists
+// with theirs, $5 regular expression for titles (empty = none), $6 and $7 first
+// and last year (0 = none), $8 excluded genre tags. It provides t (track), al
+// (album) and the scores of the track's tag (own), the album's tag (alb) and
+// the artist (art), NULL when unknown.
 const themeJoin = `
 	  FROM tracks t
 	  JOIN albums al ON al.id = t.album_id
-	  LEFT JOIN (SELECT g.artist_id, max(g.weight) AS w, (array_agg(g.name ORDER BY g.weight DESC, g.name))[1] AS gname
-	               FROM artist_genres g JOIN artists a ON a.id = g.artist_id
-	              WHERE g.name = ANY($2) AND g.weight >= 0.5 AND a.name_key <> 'various artists'
-	              GROUP BY g.artist_id) ag ON ag.artist_id = t.artist_id`
+	  LEFT JOIN unnest($1::text[], $2::float8[]) AS own(raw, s) ON own.raw = lower(t.genre)
+	  LEFT JOIN unnest($1::text[], $2::float8[]) AS alb(raw, s) ON alb.raw = lower(al.genre)
+	  LEFT JOIN unnest($3::bigint[], $4::float8[]) AS art(id, s) ON art.id = t.artist_id`
 
-// themeWhere is the condition of themeFrom; the weight 0.5 above is minGenreWeight.
-const themeWhere = `
-	 WHERE (lower(t.genre) = ANY($1) OR lower(al.genre) = ANY($1) OR ag.artist_id IS NOT NULL
-	        OR ($3 <> '' AND t.title ~* $3)
-	        OR ($4 > 0 AND coalesce(t.year, al.year) BETWEEN $4 AND $5))
-	   AND NOT (coalesce(lower(t.genre) = ANY($6), false) OR coalesce(lower(al.genre) = ANY($6), false))`
+// themeScore is the fit of a track, 0..1, from the columns of themeJoin: the
+// score of its tag (the album's when it has none) and of its artist, or what a
+// title or year match is worth, whichever is greater.
+var themeScore = fmt.Sprintf(`greatest(
+		CASE WHEN coalesce(own.s, alb.s) IS NULL THEN coalesce(art.s, 0)
+		     WHEN art.s IS NULL THEN %g * coalesce(own.s, alb.s)
+		     ELSE %g * coalesce(own.s, alb.s) + %g * art.s END,
+		CASE WHEN $5 <> '' AND t.title ~* $5 THEN %g ELSE 0 END,
+		CASE WHEN $6 > 0 AND coalesce(t.year, al.year) BETWEEN $6 AND $7 THEN %g ELSE 0 END)::float8`,
+	tagOnlyFit, tagFitShare, artistFitShare, titleFit, yearFit)
+
+// themeWhere is the condition of themeFrom.
+var themeWhere = fmt.Sprintf(`
+	 WHERE %s >= %g
+	   AND NOT (coalesce(lower(t.genre) = ANY($8), false) OR coalesce(lower(al.genre) = ANY($8), false))`, themeScore, minThemeFit)
 
 // themeFrom is themeJoin and themeWhere.
-const themeFrom = themeJoin + themeWhere
+var themeFrom = themeJoin + themeWhere
 
-// themeScore is the score of a track of the theme from the columns of themeFrom.
-const themeScore = `greatest(
-		CASE WHEN lower(t.genre) = ANY($1) OR lower(al.genre) = ANY($1) THEN 1.0 ELSE 0.0 END,
-		coalesce(ag.w, 0.0)::float8,
-		CASE WHEN $3 <> '' AND t.title ~* $3 THEN 0.8 ELSE 0.0 END,
-		CASE WHEN $4 > 0 AND coalesce(t.year, al.year) BETWEEN $4 AND $5 THEN 0.9 ELSE 0.0 END)::float8`
-
-// args are the parameters $1..$6 of themeFrom.
+// args are the parameters $1..$8 of themeFrom.
 func (g *genreMatch) args(th theme) []any {
-	return []any{nonNil(g.raw), nonNil(g.artist), th.TitleSQL, th.YearFrom, th.YearTo, nonNil(g.exclude)}
+	tags, tagScores := make([]string, 0, len(g.tags)), make([]float64, 0, len(g.tags))
+	for raw, s := range g.tags {
+		tags, tagScores = append(tags, raw), append(tagScores, s)
+	}
+	ids, idScores := make([]int64, 0, len(g.artists)), make([]float64, 0, len(g.artists))
+	for id, a := range g.artists {
+		ids, idScores = append(ids, id), append(idScores, a.score)
+	}
+	return []any{tags, tagScores, ids, idScores, th.TitleSQL, th.YearFrom, th.YearTo, nonNil(g.exclude)}
 }
 
 func nonNil(s []string) []string {
