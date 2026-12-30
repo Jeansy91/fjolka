@@ -50,7 +50,7 @@
     serverCast.adding = d.id;
     // The server's list may still be on its way, and have the device.
     await serverCast.listed;
-    const now = devices.find((x) => x.id === d.id) ?? devices.find((x) => !x.addAt && x.host === d.addAt) ?? d;
+    const now = devices.find((x) => x.id === d.id) ?? devices.find((x) => x.host === d.addAt && (!x.addAt || x.addAt === x.host)) ?? d;
     let id = now.id;
     try {
       if (now.addAt) id = await serverCast.register(now, now.addAt);

@@ -205,10 +205,10 @@ class ServerCast {
    * Gives the server the address of a device the app found (admins), and returns
    * the server's ID for it. Errors are thrown.
    */
-  async register(device: { id: string; name: string }, host: string): Promise<string> {
+  async register(device: Pick<CastDevice | FoundDevice, "id" | "name" | "model" | "kind">, host: string): Promise<string> {
     this.adding = device.id;
     try {
-      const { id } = await api.castAddDevice(host, device.name);
+      const { id } = await api.castAddDevice(host, device);
       await this.loadServerDevices();
       return id;
     } finally {
