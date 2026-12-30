@@ -267,7 +267,7 @@ func (s *Server) allArtists(ctx context.Context, userID int64) ([]artistRow, err
 }
 
 func (s *Server) artist(ctx context.Context, userID, id int64) (artistRow, error) {
-	rows, err := s.db.Query(ctx, artistsSelect+` WHERE ar.id = $2`+artistsGroup, userID, id)
+	rows, err := s.db.Query(ctx, artistsSelect+` WHERE ar.id = main_artist($2)`+artistsGroup, userID, id)
 	if err != nil {
 		return artistRow{}, err
 	}
@@ -286,6 +286,10 @@ func (s *Server) artist(ctx context.Context, userID, id int64) (artistRow, error
 func (s *Server) artistsByIDs(ctx context.Context, userID int64, ids []int64) ([]artistRow, error) {
 	if len(ids) == 0 {
 		return nil, nil
+	}
+	ids, err := s.lib.MainArtists(ctx, ids)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := s.db.Query(ctx, artistsSelect+` WHERE ar.id = ANY($2::bigint[])`+artistsGroup+`
 		ORDER BY array_position($2::bigint[], ar.id)`, userID, ids)

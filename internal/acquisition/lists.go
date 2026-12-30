@@ -39,7 +39,8 @@ func (s *Service) MonitoredPage(ctx context.Context, limit int, cursor string) (
 	rows, err := s.pool.Query(ctx, `
 		SELECT m.artist_mbid::text, m.name, m.monitor_new, u.id, u.display_name, m.added_at, m.last_checked_at,
 		       m.monitor_past, m.monitor_past AND m.past_loaded_at IS NULL,
-		       (SELECT min(ar.id) FROM artists ar WHERE ar.mbid = m.artist_mbid AND EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)),
+		       (SELECT ar.id FROM artists ar WHERE ar.mbid = m.artist_mbid AND EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)
+		         ORDER BY `+mainFirst+` LIMIT 1),
 		       count(*) OVER()
 		  FROM monitored_artists m LEFT JOIN users u ON u.id = m.added_by
 		 ORDER BY lower(m.name), m.artist_mbid LIMIT $1 OFFSET $2`, p.sqlLimit(), p.offset)

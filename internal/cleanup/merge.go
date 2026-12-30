@@ -141,7 +141,10 @@ func (r *runner) carry(ctx context.Context, tx pgx.Tx, d *mergeData, album, arti
 	if d.Albums, err = jsonRows(ctx, tx, "albums", "id", album); err != nil {
 		return err
 	}
-	r2, err := tx.Query(ctx, `SELECT to_jsonb(a) FROM artists a WHERE a.id = $1 OR a.id = (SELECT artist_id FROM tracks WHERE id = $2)`, artist, d.Loser)
+	r2, err := tx.Query(ctx, `
+		SELECT to_jsonb(a) FROM artists a WHERE a.id IN (
+		    SELECT unnest(ARRAY[artist_id, credited_artist_id]) FROM albums WHERE id = $1
+		    UNION SELECT unnest(ARRAY[artist_id, credited_artist_id]) FROM tracks WHERE id = $2)`, album, d.Loser)
 	if err != nil {
 		return err
 	}
@@ -240,12 +243,23 @@ func (s *Service) unmerge(ctx context.Context, data []byte) error {
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	// An artist row may have another id by now, or be part of another one.
+	rs := &restorer{ctx: ctx, tx: tx, ids: map[string]map[int64]int64{"artist_id": {}}}
+	if err := rs.artists(d.Artists); err != nil {
+		return err
+	}
 	for _, t := range []struct {
 		table string
 		list  rows
-	}{{"artists", d.Artists}, {"albums", d.Albums}, {"tracks", d.Tracks}} {
-		if err := insertRows(ctx, tx, t.table, t.list); err != nil {
-			return err
+	}{{"albums", d.Albums}, {"tracks", d.Tracks}} {
+		for _, row := range t.list {
+			row, err := rs.artistRefs(row)
+			if err != nil {
+				return err
+			}
+			if err := insertRows(ctx, tx, t.table, rows{row}); err != nil {
+				return err
+			}
 		}
 	}
 	var there bool

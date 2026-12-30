@@ -11,7 +11,8 @@ package db
 // (bigint key space, "fjolka" in ASCII).
 const MigrationLock int64 = 0x666a6f6c6b61
 
-// Lock classes of the two-int key space; the second number is the user ID.
+// Lock classes of the two-int key space; the second number is the user ID
+// unless said otherwise.
 const (
 	// RequestLockClass serialises a person's requests, for the quota.
 	RequestLockClass int32 = 13
@@ -21,4 +22,7 @@ const (
 	ThemeLockClass int32 = 7772
 	// PlayLockClass serialises a person's play reports.
 	PlayLockClass int32 = 7773
+	// ArtistNamesLockClass (second number 0) keeps the merging of artist
+	// names apart: exclusive while merging, shared while the scanner writes.
+	ArtistNamesLockClass int32 = 7774
 )

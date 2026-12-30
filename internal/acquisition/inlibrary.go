@@ -61,7 +61,7 @@ func (s *Service) sameAlbumInLibrary(ctx context.Context, rel *musicbrainz.Relea
 	}
 	title := textnorm.Fold(rel.Title)
 	rows, err := s.pool.Query(ctx, `
-		SELECT al.id, al.title, ar.name, coalesce(ar.mbid::text, ''), t.title, t.duration_ms
+		SELECT al.id, al.title, ar.name, coalesce(ar.alt_keys, ''), coalesce(ar.mbid::text, ''), t.title, t.duration_ms
 		  FROM albums al JOIN artists ar ON ar.id = al.artist_id JOIN tracks t ON t.album_id = al.id
 		 WHERE al.title_key IN ($1, '')`, title)
 	if err != nil {
@@ -71,12 +71,12 @@ func (s *Service) sameAlbumInLibrary(ctx context.Context, rel *musicbrainz.Relea
 	albums := map[int64][]song{}
 	for rows.Next() {
 		var id int64
-		var albumTitle, artist, mbid, trackTitle string
+		var albumTitle, artist, others, mbid, trackTitle string
 		var ms int
-		if err := rows.Scan(&id, &albumTitle, &artist, &mbid, &trackTitle, &ms); err != nil {
+		if err := rows.Scan(&id, &albumTitle, &artist, &others, &mbid, &trackTitle, &ms); err != nil {
 			return false, err
 		}
-		sameArtist := textnorm.Fold(artist) == name
+		sameArtist := textnorm.Fold(artist) == name || slices.Contains(strings.Split(others, "\n"), name)
 		if mbid != "" && artistID != "" {
 			sameArtist = strings.EqualFold(mbid, artistID)
 		}

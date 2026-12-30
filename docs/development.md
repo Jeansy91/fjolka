@@ -17,6 +17,7 @@
 | `internal/coverfile` | Finds and reads the image the cover endpoint serves for an album (shared by retouch and cover check) |
 | `internal/covercheck` | Cover check job: image heuristics (borders, skew, resolution, upscaling, JPEG quality), review queue |
 | `internal/artistinfo` | Artist biographies and photos: Wikidata, Wikipedia, fanart.tv, the job |
+| `internal/artistnames` | Names MusicBrainz knows for artists, and the merging of rows that are one artist, see [Artists with several names](#artists-with-several-names) |
 | `internal/artistfiles` | artist.nfo and artist images in the artist folders, read and written like Jellyfin does, see [artist-files.md](artist-files.md) |
 | `internal/listenbrainz` | ListenBrainz client: similar artists (labs API), play counts of recordings (rate limit, retries) |
 | `internal/lastfm` | Last.fm client: similar artists and tracks (needs an API key) |
@@ -135,6 +136,39 @@ Albums are grouped by MusicBrainz album ID when the tags have one, otherwise by 
 and album title. Covers come from `cover.*`, `folder.*`, `front.*` images next to the files,
 or from embedded art. The cleanup apply holds the scanner (`Scanner.Hold`) so a scan never sees half-moved files.
 
+## Artists with several names
+
+The scanner keeps one `artists` row per name in the tags. A band that changed its name but
+kept its MusicBrainz ID (Eskimo Callboy, now Electric Callboy) would be listed twice, so the
+rows of one ID are merged (`internal/artistnames`).
+
+**Names.** `artist_names` holds what MusicBrainz knows per ID: the `current` name, `former`
+names (an ended alias of type "Artist name" or without a type) and other `alias` spellings.
+The artist info job stores them from the answer it fetches anyway, and first looks up IDs
+that have none yet (one request each, IDs shared by several rows before everything else).
+`artist_names_checked` remembers which IDs were asked.
+
+**Merge.** `artistnames.Reconcile` runs after every scan, after matching, after names were
+looked up and at startup. Members are the rows of an ID whose name is one of its names; a row
+like "X feat. Y" with the same ID stays separate. The main row is the one named like the
+current name (else the main one so far, else the one with most albums, else the oldest), the
+others point to it with `artists.merged_into`. It is one transaction, idempotent, and writes
+nothing when nothing changed, so it also undoes merges (another ID, names gone) and repairs
+what a concurrent scan wrote.
+
+**What queries see.** `tracks.artist_id` and `albums.artist_id` are always the main artist, so
+queries need nothing special; `credited_artist_id` is the row of the name in the tags when that
+differs (NULL otherwise). Use the credited row where the files matter: tags and file names
+(cleanup), MusicBrainz matching, lyrics lookups. SQL function `main_artist(id)` resolves old
+links, `artists_by_key(names)` finds artists by any name, `artists.alt_keys` holds the other
+names for search, and the `search_key` of their songs and albums ends with them.
+
+Likes, ratings, similar artists and mixes move to the main row when rows are merged; they
+don't move back when a merge is undone.
+
+`GET /api/artists/{id}` returns `formerNames`, `currentName` (MusicBrainz' name if the library
+only has the old one, else null) and `otherNames` (other merged names from the tags).
+
 ## API
 
 All list endpoints use cursor pagination: pass `next` from the response as `cursor`.
@@ -144,7 +178,7 @@ JSON responses carry a weak `ETag` and `Server-Timing`, and are gzip-compressed.
 |----------|-|
 | `GET /api/stats` | Library totals |
 | `GET /api/artists?cursor=&limit=` | Album artists A–Z |
-| `GET /api/artists/{id}` | Artist with albums, totals, genres, top songs (yours, else everyone's) and albums by others it appears on |
+| `GET /api/artists/{id}` | Artist with albums, totals, genres, top songs (yours, else everyone's), albums by others it appears on and its [other names](#artists-with-several-names) |
 | `GET /api/artists/{id}/image?size=&v=` | The artist's photo (404 without one); `size` and `v` work like for covers, `v` is `imageRev` |
 | `GET /api/artists/{id}/tracks` | All songs by the artist in album order (max. 1,000), for play all and shuffle |
 | `GET /api/albums?sort=title\|recent&cursor=&limit=` | Albums |
@@ -345,8 +379,9 @@ titles to Wikipedia, the ID to fanart.tv (with a key) and downloads pictures fro
 **Job.** After the artwork job (scan, match, artwork, artist info; also `POST /api/artistinfo/run`)
 it handles artists never looked at, and again after 90 days. Per artist, one request at a time:
 
-1. MusicBrainz `artist/<id>?inc=url-rels` (shared rate limit) for the Wikidata ID, a direct
-   Wikipedia link and the official homepage.
+1. MusicBrainz `artist/<id>?inc=url-rels+aliases` (shared rate limit) for the Wikidata ID, a
+   direct Wikipedia link, the official homepage and the names (see
+   [Artists with several names](#artists-with-several-names)).
 2. Wikidata `Special:EntityData/<Q>.json` for the German and English article titles (they
    win over MusicBrainz' Wikipedia link) and the official website (P856, else MusicBrainz').
 3. Wikipedia REST `page/summary/<title>` in English and German: plain-text `extract`

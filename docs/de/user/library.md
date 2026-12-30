@@ -29,6 +29,7 @@ Falsches Cover oder falsche Angaben? Frag deinen Admin, er kann das korrigieren,
 - **Alle abspielen**, **Zufall** und **Künstlerradio** starten sofort.
 - Der Info-Knopf öffnet **Künstlerinfos**.
 - Oft gibt es eine kurze Biografie und die Genres.
+- Wer sich umbenannt hat, etwa Eskimo Callboy, heute Electric Callboy, hat eine gemeinsame Seite mit allen Alben. Eine Zeile unter dem Namen sagt, wie der Künstler früher hieß (**Früher …**), wie er heute heißt (**Heute …**, wenn die Bibliothek nur Alben unter dem alten Namen hat) oder welche anderen Schreibweisen dazugehören (**Auch bekannt als …**). Unter **Künstlerinfos** stehen alle diese Namen.
 - **Deine meistgehörten** zeigt deine Lieblingssongs dieses Künstlers. Hast du noch keine, steht dort **Hier oft gehört**.
 - **Albums** und **Auch enthalten auf** listen, was in der Bibliothek ist.
 - **Fehlt in deiner Bibliothek** zeigt Alben und EPs, die du [anfragen](requests.md) kannst.
@@ -46,6 +47,7 @@ Wähle **Suche** in der oberen Leiste oder drücke `/`. Die Treffer erscheinen b
 
 - Die Filter **Alle**, **Künstler**, **Alben**, **Songs** und **Playlists** grenzen ein. **Alben** sucht nur in Albumtiteln, **Songs** nur in Songtiteln.
 - Akzente und Groß- oder Kleinschreibung spielen keine Rolle.
+- Umbenannte Künstler findest du unter dem alten und dem neuen Namen.
 - **Playlists** zeigt auch öffentliche Playlists von Deezer, YouTube Music und, wenn verbunden, Spotify. Ein Klick [übernimmt sie](playlists.md#eine-playlist-übernehmen). Der Suchtext geht an diese Dienste, außer dein Admin hat Online-Abfragen abgeschaltet.
 - Unter deinen Treffern zeigt **Nicht in deiner Bibliothek** Musik aus Online-Katalogen. Mit **Album anfragen** (Admins: **Album wünschen**) wünschst du sie dir.
 

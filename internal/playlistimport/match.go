@@ -3,7 +3,10 @@ package playlistimport
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
@@ -119,6 +122,8 @@ type libCand struct {
 	DurationMs int
 	TrackArtistKey,
 	AlbumArtistKey string
+	// Others are the other names of both artists.
+	Others      []string
 	Album       string
 	Compilation bool
 	MBID        string
@@ -157,8 +162,12 @@ func score(c libCand, t SourceTrack, k srcKeys) (int, bool) {
 	}
 	artistOK, exact := false, false
 	tak, aak := textnorm.ArtistKey(c.TrackArtistKey), textnorm.ArtistKey(c.AlbumArtistKey)
+	others := map[string]bool{}
+	for _, o := range c.Others {
+		others[textnorm.ArtistKey(o)] = true
+	}
 	for _, a := range k.artists {
-		if a == tak || a == aak {
+		if a == tak || a == aak || others[a] {
 			artistOK = true
 			exact = true
 		}
@@ -211,11 +220,23 @@ func best(cands []libCand, t SourceTrack, k srcKeys) int64 {
 }
 
 const candSelect = `
-	SELECT t.id, t.title, t.duration_ms, ta.name_key, aa.name_key, al.title, al.compilation, coalesce(t.mbid::text, '')
+	SELECT t.id, t.title, t.duration_ms, ta.name_key, aa.name_key,
+	       concat_ws(E'\n', ta.alt_keys, aa.alt_keys), al.title, al.compilation, coalesce(t.mbid::text, '')
 	  FROM tracks t
 	  JOIN artists ta ON ta.id = t.artist_id
 	  JOIN albums al ON al.id = t.album_id
 	  JOIN artists aa ON aa.id = al.artist_id`
+
+// scanCand reads a row of candSelect.
+func scanCand(row pgx.Row) (libCand, error) {
+	var c libCand
+	var others string
+	err := row.Scan(&c.ID, &c.Title, &c.DurationMs, &c.TrackArtistKey, &c.AlbumArtistKey, &others, &c.Album, &c.Compilation, &c.MBID)
+	if others != "" {
+		c.Others = strings.Split(others, "\n")
+	}
+	return c, err
+}
 
 // matchLocal finds the library song for each source song by title and artist
 // (0 where there is none). It reads the songs of all named artists in two
@@ -241,7 +262,7 @@ func (s *Service) matchLocal(ctx context.Context, tracks []SourceTrack, fallback
 	}
 	byArtist := map[string][]libCand{}
 	rows, err := s.pool.Query(ctx, `
-		WITH a AS (SELECT id FROM artists WHERE name_key = ANY($1))`+candSelect+`
+		WITH a AS (SELECT id FROM artists_by_key($1))`+candSelect+`
 		 WHERE t.artist_id IN (SELECT id FROM a)
 		UNION
 		`+strings.TrimSpace(candSelect)+`
@@ -250,14 +271,16 @@ func (s *Service) matchLocal(ctx context.Context, tracks []SourceTrack, fallback
 		return nil, err
 	}
 	for rows.Next() {
-		var c libCand
-		if err := rows.Scan(&c.ID, &c.Title, &c.DurationMs, &c.TrackArtistKey, &c.AlbumArtistKey, &c.Album, &c.Compilation, &c.MBID); err != nil {
+		c, err := scanCand(rows)
+		if err != nil {
 			rows.Close()
 			return nil, err
 		}
-		byArtist[c.TrackArtistKey] = append(byArtist[c.TrackArtistKey], c)
-		if c.AlbumArtistKey != c.TrackArtistKey {
-			byArtist[c.AlbumArtistKey] = append(byArtist[c.AlbumArtistKey], c)
+		// Under every name of its artists, each once.
+		names := append([]string{c.TrackArtistKey, c.AlbumArtistKey}, c.Others...)
+		slices.Sort(names)
+		for _, n := range slices.Compact(names) {
+			byArtist[n] = append(byArtist[n], c)
 		}
 	}
 	rows.Close()
@@ -302,12 +325,16 @@ func (s *Service) matchBySearchKey(ctx context.Context, t SourceTrack, k srcKeys
 	defer rows.Close()
 	var cands []libCand
 	for rows.Next() {
-		var c libCand
-		if err := rows.Scan(&c.ID, &c.Title, &c.DurationMs, &c.TrackArtistKey, &c.AlbumArtistKey, &c.Album, &c.Compilation, &c.MBID); err != nil {
+		c, err := scanCand(rows)
+		if err != nil {
 			return 0, err
 		}
 		// The library's artist may be "Primary feat. Guest": it counts when it starts with the primary artist as a word.
-		for _, key := range []*string{&c.TrackArtistKey, &c.AlbumArtistKey} {
+		keys := []*string{&c.TrackArtistKey, &c.AlbumArtistKey}
+		for i := range c.Others {
+			keys = append(keys, &c.Others[i])
+		}
+		for _, key := range keys {
 			if ak := textnorm.ArtistKey(*key); startsWithWord(ak, textnorm.ArtistKey(firstPart(k.primary))) {
 				*key = textnorm.ArtistKey(firstPart(k.primary))
 			}

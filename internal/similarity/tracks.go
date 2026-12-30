@@ -57,7 +57,7 @@ func (s *Service) dueTracks(ctx context.Context, lastfm bool) ([]trackRow, error
 // recording MBID, else by folded artist name and title.
 type trackMatcher struct {
 	pool     *pgxpool.Pool
-	byArtist map[string]map[string]int64 // artist name_key -> folded title -> track id
+	byArtist map[string]map[string]int64 // folded artist name -> folded title -> track id
 }
 
 func newTrackMatcher(pool *pgxpool.Pool) *trackMatcher {
@@ -83,8 +83,8 @@ func (m *trackMatcher) find(ctx context.Context, mbid, artist, title string) (in
 	if !ok {
 		titles = map[string]int64{}
 		rows, err := m.pool.Query(ctx, `
-			SELECT t.title, t.id FROM tracks t JOIN artists a ON a.id = t.artist_id
-			 WHERE a.name_key = $1 ORDER BY t.id DESC`, key)
+			SELECT t.title, t.id FROM tracks t
+			 WHERE t.artist_id IN (SELECT id FROM artists_by_key(ARRAY[$1::text])) ORDER BY t.id DESC`, key)
 		if err != nil {
 			return 0, false, err
 		}

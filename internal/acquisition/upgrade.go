@@ -98,7 +98,7 @@ func upgradeEligible(have string, p Profile) bool {
 // ITUNESADVISORY, so an edition that isn't named in the title isn't noticed.
 func (s *Service) albumClean(ctx context.Context, group string) (bool, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT a.title, ar.name FROM albums a JOIN artists ar ON ar.id = a.artist_id WHERE a.release_group_mbid = $1`, group)
+		SELECT a.title, ar.name FROM albums a JOIN artists ar ON ar.id = coalesce(a.credited_artist_id, a.artist_id) WHERE a.release_group_mbid = $1`, group)
 	if err != nil {
 		return false, err
 	}
@@ -291,7 +291,7 @@ func (s *Service) queueUpgrades(ctx context.Context) (int, error) {
 		tag, err := s.pool.Exec(ctx, `
 			INSERT INTO wanted_albums (release_group_mbid, title, artist_mbid, artist_name, primary_type, first_release_date, source, upgrade, added_at, status_changed_at)
 			SELECT $1::uuid, al.title, ar.mbid, ar.name, coalesce(c.primary_type, ''), coalesce(c.first_release_date, ''), 'upgrade', true, $2::timestamptz, $2::timestamptz
-			  FROM albums al JOIN artists ar ON ar.id = al.artist_id LEFT JOIN catalog_release_groups c ON c.mbid = al.release_group_mbid
+			  FROM albums al JOIN artists ar ON ar.id = coalesce(al.credited_artist_id, al.artist_id) LEFT JOIN catalog_release_groups c ON c.mbid = al.release_group_mbid
 			 WHERE al.release_group_mbid = $1::uuid ORDER BY al.id LIMIT 1
 			ON CONFLICT DO NOTHING`, id, s.now())
 		if err != nil {
@@ -315,7 +315,7 @@ func (s *Service) RequestUpgrade(ctx context.Context, who Actor, albumID int64) 
 	var title, artist string
 	var artistMBID *string
 	err := s.pool.QueryRow(ctx, `
-		SELECT al.release_group_mbid::text, al.title, ar.name, ar.mbid::text FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = $1`, albumID).
+		SELECT al.release_group_mbid::text, al.title, ar.name, ar.mbid::text FROM albums al JOIN artists ar ON ar.id = coalesce(al.credited_artist_id, al.artist_id) WHERE al.id = $1`, albumID).
 		Scan(&group, &title, &artist, &artistMBID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
