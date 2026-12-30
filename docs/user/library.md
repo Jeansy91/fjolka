@@ -29,6 +29,7 @@ Wrong cover or wrong details? Ask your admin. They can fix them, see [Cover chec
 - **Play all**, **Shuffle** and **Artist radio** start right away.
 - The info button opens **Artist info**.
 - You may see a short biography and the genres.
+- An artist who changed their name, such as Eskimo Callboy, now Electric Callboy, has one page with all their albums. A line under the name says what they were called before (**Formerly …**), what they are called today (**Now …**, if the library only has albums under the old name) or which other spellings belong to them (**Also known as …**). **Artist info** lists all of these names.
 - **Your most played** lists your favourite songs by this artist. If you have none yet, it shows **Most played here**.
 - **Albums** and **Appears on** list what is in the library.
 - **Missing from your library** shows albums and EPs you can [request](requests.md).
@@ -46,6 +47,7 @@ Choose **Search** in the top bar or press `/`. Results appear while you type: ar
 
 - The chips **All**, **Artists**, **Albums**, **Songs** and **Playlists** narrow the list. **Albums** looks only at album titles, **Songs** only at song titles.
 - Accents and upper or lower case do not matter.
+- Renamed artists are found by their old and their new name.
 - **Playlists** also lists public playlists from Deezer, YouTube Music and, if you connected it, Spotify. Click one to [import it](playlists.md#import-a-playlist). The search text is sent to these services unless your admin has switched online lookups off.
 - Below your results, **Not in your library** shows music from online catalogues. Choose **Request album** (admins: **Wish for album**) to ask for it.
 

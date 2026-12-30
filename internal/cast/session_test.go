@@ -197,6 +197,36 @@ func TestPauseSeekVolumeAndSkipping(t *testing.T) {
 	}
 }
 
+func TestFixedVolume(t *testing.T) {
+	r := newRig(t, func(_ *Options, f *fake) { f.controlType = "fixed" })
+	r.play(1, items(1), 0)
+	// Asked for before the device said that its volume is fixed: dropped.
+	r.command("volume", 0.9)
+	r.playing(0)
+	st := r.command("volume", 0.8)
+	if !st.VolumeFixed || st.Volume != 0.5 {
+		t.Errorf("state = %+v", st)
+	}
+	// Once the pause has arrived, so would have a volume sent before it.
+	r.command("pause", 0)
+	r.wait("pause", func() bool { return r.f.view().State == "PAUSED" })
+	if v := r.f.view(); v.VolumeSets != 0 || v.Volume != 0.5 {
+		t.Errorf("device = %+v", v)
+	}
+}
+
+func TestAdjustableVolume(t *testing.T) {
+	for _, controlType := range []string{"", "attenuation", "master"} {
+		r := newRig(t, func(_ *Options, f *fake) { f.controlType = controlType })
+		r.play(1, items(1), 0)
+		r.playing(0)
+		if st := r.command("volume", 0.8); st.VolumeFixed || st.Volume != 0.8 {
+			t.Errorf("%q: state = %+v", controlType, st)
+		}
+		r.wait("volume", func() bool { return r.f.view().Volume == 0.8 })
+	}
+}
+
 func TestPauseOnTheDevice(t *testing.T) {
 	r := newRig(t, nil)
 	r.play(1, items(1), 0)

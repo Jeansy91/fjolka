@@ -153,6 +153,13 @@ class ServerCast {
     );
   }
 
+  /** The device's volume, 0 to 1; shown at once, so a slider doesn't jump back. */
+  setVolume(v: number) {
+    const volume = Math.min(Math.max(v, 0), 1);
+    if (this.session) this.session = { ...this.session, volume, muted: volume === 0 && this.session.muted };
+    this.slide("volume", volume);
+  }
+
   /** Like `command` for sliders: only the latest value is sent. */
   slide(action: "seek" | "volume", value: number) {
     const waiting = this.sliding.has(action);
@@ -205,10 +212,10 @@ class ServerCast {
    * Gives the server the address of a device the app found (admins), and returns
    * the server's ID for it. Errors are thrown.
    */
-  async register(device: { id: string; name: string }, host: string): Promise<string> {
+  async register(device: Pick<CastDevice | FoundDevice, "id" | "name" | "model" | "kind">, host: string): Promise<string> {
     this.adding = device.id;
     try {
-      const { id } = await api.castAddDevice(host, device.name);
+      const { id } = await api.castAddDevice(host, device);
       await this.loadServerDevices();
       return id;
     } finally {

@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/artistnames"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/job"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
@@ -155,6 +156,20 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		       count(*) FILTER (WHERE `+due+`)
 		  FROM artists ar LEFT JOIN artist_info i ON i.artist_id = ar.id
 		 WHERE `+eligible).Scan(&st.Artists.Eligible, &st.Artists.WithBio, &st.Artists.WithImage, &st.Artists.Pending)
+	if err != nil {
+		return st, err
+	}
+	// Artists that only wait for their names count too, when they can be
+	// looked up at all.
+	if !s.online {
+		return st, nil
+	}
+	names, err := s.namesDue(ctx)
+	for _, n := range names {
+		if !n.due {
+			st.Artists.Pending++
+		}
+	}
 	return st, err
 }
 
@@ -226,42 +241,163 @@ func (s *Service) run(ctx context.Context) (err error) {
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM artists ar LEFT JOIN artist_info i ON i.artist_id = ar.id WHERE `+due).Scan(&todo); err != nil {
 		return err
 	}
+	names, err := s.namesDue(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		// Due ones are counted already, and looked up as such.
+		if !n.due {
+			todo++
+		}
+	}
 	s.queued.Store(todo)
 	if todo == 0 {
 		return nil
 	}
 	s.log.Info("artist info job started", "queued", todo)
 
+	l := &lookups{failed: map[string]bool{}}
+	defer func() {
+		// Names looked up since the last merge are applied, also after errors.
+		if l.saved && ctx.Err() == nil {
+			err = errors.Join(err, artistnames.Reconcile(ctx, s.pool))
+		}
+	}()
+
+	// IDs that several rows share first: these may be artists that are listed
+	// twice now.
+	if err := s.lookUpNames(ctx, l, names, true); err != nil {
+		return err
+	}
+	if l.saved {
+		if err := artistnames.Reconcile(ctx, s.pool); err != nil {
+			return err
+		}
+		l.saved = false
+	}
+
 	var last int64
-	fails := 0
 	for {
 		batch, err := s.batch(ctx, last)
 		if err != nil {
 			return err
 		}
 		if len(batch) == 0 {
-			return nil
+			break
 		}
 		for _, a := range batch {
 			last = a.id
 			s.setCurrent(a.name)
-			err := s.process(ctx, a)
-			s.processed.Add(1)
-			if err == nil {
-				fails = 0
-				continue
+			saved, err := s.process(ctx, a)
+			l.saved = l.saved || saved
+			if err != nil {
+				l.failed[a.mbid] = true
 			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			s.failed.Add(1)
-			fails++
-			s.log.Warn("artist info lookup failed", "artist", a.name, "err", err)
-			if fails >= maxFailures {
-				return fmt.Errorf("giving up after %d failed artists in a row: %w", maxFailures, err)
+			if err := s.count(ctx, l, a.name, err, false); err != nil {
+				return err
 			}
 		}
 	}
+
+	// The names of artists whose information is still fresh.
+	if names, err = s.namesDue(ctx); err != nil {
+		return err
+	}
+	return s.lookUpNames(ctx, l, names, false)
+}
+
+// lookups is the state of one run.
+type lookups struct {
+	fails int // failed artists in a row
+	saved bool
+	// failed are the IDs that are not tried a second time.
+	failed map[string]bool
+}
+
+// count books one lookup. It returns an error when the run is to end. A lookup
+// that comes on top of the normal work (extra) only counts for giving up: the
+// artist is booked when its turn comes.
+func (s *Service) count(ctx context.Context, l *lookups, artist string, err error, extra bool) error {
+	if !extra {
+		s.processed.Add(1)
+	}
+	if err == nil {
+		l.fails = 0
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if !extra {
+		s.failed.Add(1)
+	}
+	l.fails++
+	s.log.Warn("artist info lookup failed", "artist", artist, "err", err)
+	if l.fails >= maxFailures {
+		return fmt.Errorf("giving up after %d failed artists in a row: %w", maxFailures, err)
+	}
+	return nil
+}
+
+// nameRow is an ID whose names are to be looked up.
+type nameRow struct {
+	mbid, name string
+	// shared says several artist rows have the ID, due that one of them is
+	// looked up by the normal work anyway.
+	shared, due bool
+}
+
+// namesDue lists the IDs of artists with an album, or shared by several rows,
+// whose names were never looked up. Later the normal work refreshes them; IDs
+// without an album artist are refreshed here.
+func (s *Service) namesDue(ctx context.Context) ([]nameRow, error) {
+	const album = `bool_or(EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id))`
+	rows, err := s.pool.Query(ctx, `
+		SELECT ar.mbid::text, min(ar.name), count(*) > 1, bool_or(`+due+`)
+		  FROM artists ar
+		  LEFT JOIN artist_info i ON i.artist_id = ar.id
+		  LEFT JOIN artist_names_checked c ON c.mbid = ar.mbid
+		 WHERE ar.mbid IS NOT NULL AND ar.mbid <> '`+musicbrainz.VariousArtistsID+`'
+		 GROUP BY ar.mbid, c.checked_at
+		HAVING (count(*) > 1 OR `+album+`)
+		   AND (c.checked_at IS NULL OR c.checked_at < now() - make_interval(secs => $1) AND NOT `+album+`)
+		 ORDER BY min(ar.id)`, RecheckAfter.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (nameRow, error) {
+		var n nameRow
+		err := row.Scan(&n.mbid, &n.name, &n.shared, &n.due)
+		return n, err
+	})
+}
+
+// lookUpNames asks MusicBrainz once per ID for its names, without the rest of
+// the information. With sharedOnly the IDs of one row are left for later.
+func (s *Service) lookUpNames(ctx context.Context, l *lookups, names []nameRow, sharedOnly bool) error {
+	for _, n := range names {
+		if sharedOnly && !n.shared || l.failed[n.mbid] {
+			continue
+		}
+		s.setCurrent(n.name)
+		a, err := s.mb.ArtistWithLinks(ctx, n.mbid)
+		switch {
+		case errors.Is(err, musicbrainz.ErrNotFound):
+			err = artistnames.MarkChecked(ctx, s.pool, n.mbid)
+		case err == nil:
+			if err = artistnames.Save(ctx, s.pool, n.mbid, *a); err == nil {
+				l.saved = true
+			}
+		}
+		if err != nil {
+			l.failed[n.mbid] = true
+		}
+		if err := s.count(ctx, l, n.name, err, n.due); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) batch(ctx context.Context, after int64) ([]artistRow, error) {
@@ -340,19 +476,28 @@ func (s *Service) save(ctx context.Context, id int64, in info) error {
 // process looks up one artist and stores the result. Things that were found
 // before but are missing now stay as they were. Network trouble is returned
 // and leaves the artist due; "nothing there" is a result and is remembered.
-func (s *Service) process(ctx context.Context, a artistRow) error {
+// saved reports whether the artist's names were stored.
+func (s *Service) process(ctx context.Context, a artistRow) (saved bool, err error) {
 	in, err := s.load(ctx, a.id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var rels []musicbrainz.Relation
 	mbArtist, err := s.mb.ArtistWithLinks(ctx, a.mbid)
 	switch {
 	case errors.Is(err, musicbrainz.ErrNotFound):
+		if err := artistnames.MarkChecked(ctx, s.pool, a.mbid); err != nil {
+			return false, err
+		}
 	case err != nil:
-		return err
+		return false, err
 	default:
 		rels = mbArtist.Relations
+		// The same answer has the names; they are kept even if the rest fails.
+		if err := artistnames.Save(ctx, s.pool, a.mbid, *mbArtist); err != nil {
+			return false, err
+		}
+		saved = true
 	}
 
 	titles := WikipediaTitles(rels)
@@ -363,7 +508,7 @@ func (s *Service) process(ctx context.Context, a artistRow) error {
 		switch {
 		case errors.Is(err, ErrNotFound):
 		case err != nil:
-			return err
+			return saved, err
 		default:
 			for lang, t := range ent.Titles { // sitelinks are newer than MusicBrainz' links
 				titles[lang] = t
@@ -388,7 +533,7 @@ func (s *Service) process(ctx context.Context, a artistRow) error {
 			continue
 		}
 		if err != nil {
-			return err
+			return saved, err
 		}
 		in.bio[lang], in.wikipedia[lang] = sum.Extract, sum.PageURL
 		pics = append(pics, wikiImage{URL: sum.ImageURL, PageURL: sum.PageURL})
@@ -398,7 +543,7 @@ func (s *Service) process(ctx context.Context, a artistRow) error {
 	var fan artwork.ArtistImages
 	if s.fanart.Enabled() {
 		if fan, err = s.fanart.ArtistImages(ctx, a.mbid); err != nil {
-			return err
+			return saved, err
 		}
 	}
 	if bg, ok := bestFanart(fan.Backgrounds); ok {
@@ -410,12 +555,12 @@ func (s *Service) process(ctx context.Context, a artistRow) error {
 	if c, ok := chooseImage(a.mbid, fan.Thumbs, pics); ok && in.imgSource != sourceLocal {
 		changed, err := s.useImage(ctx, &in, c)
 		if err != nil {
-			return err
+			return saved, err
 		}
 		newImage = changed
 	}
 	if err := s.save(ctx, a.id, in); err != nil {
-		return err
+		return saved, err
 	}
 	if hasBio {
 		s.bios.Add(1)
@@ -423,7 +568,7 @@ func (s *Service) process(ctx context.Context, a artistRow) error {
 	if newImage {
 		s.images.Add(1)
 	}
-	return nil
+	return saved, nil
 }
 
 // useImage downloads the chosen picture into the stored information. A

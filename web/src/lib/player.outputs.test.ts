@@ -104,6 +104,32 @@ test("the player mirrors the session and counts the position on between readings
   assert.equal(page.player.currentTime, paused);
 });
 
+test("the session's volume shows at once, and a drag sends its last value only", async (t) => {
+  const page = await onServer(t);
+  await report(page, { muted: true });
+  page.serverCast.setVolume(0.3);
+  page.serverCast.setVolume(0.6);
+  page.serverCast.setVolume(1.4);
+  page.serverCast.setVolume(0.7);
+  assert.deepEqual([page.serverCast.session!.volume, page.serverCast.session!.muted], [0.7, false]);
+  await page.advance(200);
+  assert.deepEqual(page.server.commands, [["volume", 0.7]]);
+});
+
+test("a tab that doesn't follow the session keeps its own volume", async (t) => {
+  const page = await playingHere(t);
+  page.server.session = page.server.makeSession(tracks(4, 5));
+  await page.advance(30_000);
+  assert.equal(page.player.remote, false);
+  page.serverCast.setVolume(0.2);
+  assert.equal(page.serverCast.session!.volume, 0.2);
+  await page.advance(200);
+  assert.deepEqual(page.server.commands, [["volume", 0.2]]);
+  assert.equal(page.player.volume, 1);
+  assert.equal(page.audio.volume, 1);
+  assert.equal(page.local.getItem("fjolka.volume"), null);
+});
+
 test("queue edits are sent after a moment; a stale queue is read again", async (t) => {
   const page = await onServer(t);
   page.player.enqueue(tracks(4));

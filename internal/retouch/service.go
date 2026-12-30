@@ -146,7 +146,8 @@ func (s *Service) Available(ctx context.Context) bool {
 }
 
 // DetectorVersion returns the version of the service's logo detector, 0 while
-// the service isn't available. A 'none' result of an older version is outdated.
+// the service isn't available. Results of an older version may be outdated, see
+// OutdatedSQL.
 func (s *Service) DetectorVersion(ctx context.Context) int {
 	_, v := s.probe(ctx)
 	return v
@@ -398,25 +399,76 @@ func (s *Service) Detect(ctx context.Context, id int64) (Proposal, error) {
 	if err != nil {
 		return Proposal{}, err
 	}
-	if err := s.detect(ctx, a, img); err != nil {
+	if _, _, err := s.detect(ctx, a, img); err != nil {
 		return Proposal{}, err
 	}
 	return s.Proposal(ctx, id)
 }
 
-// detect stores 'found' with the best box, or 'none'.
-func (s *Service) detect(ctx context.Context, a albumState, img []byte) error {
+// detect looks at img and stores 'found' with the best box, or 'none'. An
+// outdated proposal for the same logo is kept instead (see keep). It returns
+// the box to render, nil if there is none, and the detector's version.
+func (s *Service) detect(ctx context.Context, a albumState, img []byte) (*Box, int, error) {
 	// Asked before detecting: if the service is updated in between, the result
 	// counts as older than it is and the cover is just looked at again.
 	v := s.DetectorVersion(ctx)
 	d, err := s.client.Detect(ctx, img)
 	if err != nil {
-		return err
+		return nil, v, err
 	}
-	if b := bestBox(d.Boxes); b != nil {
-		return s.save(ctx, a, result{status: StatusFound, box: b, detector: v})
+	b := bestBox(d.Boxes)
+	if b == nil {
+		return nil, v, s.save(ctx, a, result{status: StatusNone, detector: v})
 	}
-	return s.save(ctx, a, result{status: StatusNone, detector: v})
+	if kept, err := s.keep(ctx, a, *b, v); kept || err != nil {
+		return nil, v, err
+	}
+	return b, v, s.save(ctx, a, result{status: StatusFound, box: b, detector: v})
+}
+
+// keep handles an outdated proposal whose logo detector v finds again at about
+// the same place: box and image stay, only score and detector are updated.
+func (s *Service) keep(ctx context.Context, a albumState, found Box, v int) (bool, error) {
+	const where = ` AND cr.status = 'ready' AND ` + OutdatedSQL
+	var old Box
+	var image string
+	err := s.pool.QueryRow(ctx, `
+		SELECT coalesce(cr.box_x, 0), coalesce(cr.box_y, 0), coalesce(cr.box_w, 0), coalesce(cr.box_h, 0), coalesce(cr.image_path, '')
+		  FROM cover_retouch cr WHERE cr.album_id = $2 AND cr.base_rev = $3`+where,
+		v, a.id, a.rev).Scan(&old.X, &old.Y, &old.W, &old.H, &image)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// Without its image the proposal is made anew.
+	if overlap(old, found) < sameLogo || !isFile(s.File(image)) {
+		return false, nil
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE cover_retouch cr SET score = $4::real, detector = $1, checked_at = now()
+		  FROM albums al
+		 WHERE cr.album_id = $2 AND al.id = cr.album_id AND al.art_rev = $3 AND cr.base_rev = $3`+where,
+		v, a.id, a.rev, float32(found.Score))
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return false, ErrChanged
+	}
+	return true, nil
+}
+
+// overlap is the intersection over union of two boxes, between 0 and 1.
+func overlap(a, b Box) float64 {
+	w := min(a.X+a.W, b.X+b.W) - max(a.X, b.X)
+	h := min(a.Y+a.H, b.Y+b.H) - max(a.Y, b.Y)
+	if w <= 0 || h <= 0 {
+		return 0
+	}
+	both := float64(w) * float64(h)
+	return both / (float64(a.W)*float64(a.H) + float64(b.W)*float64(b.H) - both)
 }
 
 // Render paints over box on the album's current cover and stores the result
@@ -439,13 +491,15 @@ func (s *Service) Render(ctx context.Context, id int64, box Box) (Proposal, erro
 	if err != nil {
 		return Proposal{}, err
 	}
-	if err := s.render(ctx, a, img, box); err != nil {
+	if err := s.render(ctx, a, img, box, 0); err != nil {
 		return Proposal{}, err
 	}
 	return s.Proposal(ctx, id)
 }
 
-func (s *Service) render(ctx context.Context, a albumState, img []byte, box Box) error {
+// render stores a proposal for box. detector is the version that found it, 0
+// for a box drawn by hand.
+func (s *Service) render(ctx context.Context, a albumState, img []byte, box Box, detector int) error {
 	if s.dir == "" {
 		return ErrNoCache
 	}
@@ -469,7 +523,7 @@ func (s *Service) render(ctx context.Context, a albumState, img []byte, box Box)
 	if err := writeAtomic(filepath.Join(s.dir, name), data); err != nil {
 		return err
 	}
-	if err := s.save(ctx, a, result{status: StatusReady, box: &box, image: name}); err != nil {
+	if err := s.save(ctx, a, result{status: StatusReady, box: &box, image: name, detector: detector}); err != nil {
 		if errors.Is(err, ErrChanged) {
 			_ = os.Remove(filepath.Join(s.dir, name))
 		}

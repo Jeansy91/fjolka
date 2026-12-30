@@ -16,11 +16,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **The Android app appears in the device list with your phone's model.** It shows as, for example, "Pixel 11" instead of "Fjolka App · Android". Names you gave yourself stay. Update the app to get this.
 - **The Android app no longer asks for the right to update apps without asking.** Google Play Protect blocked it as harmful, presumably because of that right together with the right to install apps, which it keeps.
+- **Genre and theme playlists pick artists that fit better, and repeat them less.** What is known about a song's genre and about its artist now counts together, so an artist with many different genres no longer turns up in every theme. Songs that fit well come before your favourites that only fit a little, and such songs are only used when too few fit, so a playlist can be shorter than before. An artist is in at most two ready-made playlists while there are enough others. Ready-made playlists change with the next daily renewal or with **Mix anew**.
 
 ### Added
 
+- **The volume of a Chromecast can be set on phones and tablets too.** The **Devices** panel has a slider under the device that plays, and a tap on "Playing on ..." opens the panel. Devices with a fixed volume say so instead. Updating the server is enough.
 - **The Android app finds Chromecasts.** It searches your phone's Wi-Fi, which helps when the server can't find any itself, as in Docker's default network. An admin taps a device in the list, and Fjolka adds it and starts casting. Update the app to get this.
 - **EPs whose songs are all on albums can be left out and removed.** The library cleanup has a new category EPs, which shows the albums the songs are on; removing works as for singles and can be undone. Automatic removal after imports has its own switch and is off. A new setting under New releases and upgrades keeps such EPs from being loaded automatically, and lists the skipped ones with a button to load them anyway. Database migration 0050.
+- **Renamed artists are one artist.** An artist who changed their name, such as Eskimo Callboy, now Electric Callboy, appears once in the web app, Android Auto and Subsonic apps and is found by either name. The artist page shows the former, current and other names. Fjolka recognises them by their MusicBrainz ID and the names MusicBrainz knows, after a scan and the artist information job; files and tags stay unchanged, and online lookups are needed. Database migration 0052_artist_names.
 - **Android Auto links to the artist and album of the song, and marks lossless music.** In the now-playing view, tap the artist or the album line to open their page. A song that plays without loss carries a lossless mark. Whether links and mark are shown depends on the car.
 - **Genres and themes have icons.** Every theme playlist shows an icon that fits it. For your own themes you can pick another one, when you create the theme or later under **Name and icon** in its menu, which replaces **Rename**. Android Auto shows the icons too once the app is updated.
 - **The Android app shows how much of an update is loaded.** Under Settings, Apps, a bar and the amount loaded follow the download of a new version. The numbers come from the installed app, so they show from the update after this one on.
@@ -28,10 +31,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Ordinary lettering is rarely taken for the Parental Advisory logo anymore, and small logos are found more often.** The retouch service now checks every find against the words of the logo. After you update both the app and the retouch image, existing automatic findings are checked again; the ones you accepted, rejected or drew yourself stay.
 - **Videos no longer count as missing songs.** Some releases on MusicBrainz have music videos, for example a DVD beside the CD. A complete audio download of such a release was treated as incomplete and could be deleted. Videos are now left out of the check; a file with the audio of one is still imported. Imports that wait because of missing songs or the number of discs are checked again after the update.
 - **On phones the player stays within the display on the administration pages.** Content that was too wide made the whole page wider, so the player grew wider than the display, was partly cut off, and the page scrolled sideways.
 - **Long lists load further on large screens.** In a wide or tall window, the first page of albums, artists, liked songs and other lists could fit on the screen completely, and then nothing more was loaded. The next page now follows until the screen is full.
+- **A Chromecast keeps its model and icon after you pick it in the Android app.** The model vanished from the list and the icon turned into a TV. Devices added earlier get theirs back with the next tap of an admin in the app.
 - **The pattern on the sign-in page fills the whole window.** On wide screens it covered only the middle and left the sides empty.
+- **Icons in the headings of the settings are centred on the text.** They sat too high, for example beside "In the car".
 
 ## [0.5.1] - 2026-12-26
 

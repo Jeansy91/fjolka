@@ -6,6 +6,7 @@
   import { prefs } from "../lib/prefs.svelte";
   import { RowScroll } from "../lib/rowScroll.svelte";
   import { toast } from "../lib/toast.svelte";
+  import { artistNames, NAMES_SHOWN } from "../lib/artistNames";
   import AlbumRow from "../components/library/AlbumRow.svelte";
   import ArtistAvatar from "../components/library/ArtistAvatar.svelte";
   import Icon from "../components/ui/Icon.svelte";
@@ -81,6 +82,20 @@
     artist?.firstYear ? (artist.firstYear === artist.lastYear ? `${artist.firstYear}` : `${artist.firstYear}–${artist.lastYear}`) : "",
   );
 
+  // Former and other names: a line under the name, all of them in the info dialog.
+  const names = $derived(artist ? artistNames(artist) : null);
+  const nameLine = $derived.by(() => {
+    if (!names) return "";
+    const few = (list: string[]) => list.slice(0, NAMES_SHOWN).join(", ");
+    return [
+      names.current && m.artist_now({ name: names.current }),
+      names.former.length && m.artist_formerly({ names: few(names.former) }),
+      names.other.length && m.artist_also_known({ names: few(names.other) }),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  });
+
   const infoRows = $derived(
     artist
       ? [
@@ -89,6 +104,9 @@
           { label: m.info_duration(), value: longDuration(artist.durationMs) },
           { label: m.info_years(), value: years },
           { label: m.info_genres(), value: artist.genres.join(", ") },
+          { label: m.info_former_name(), value: names?.former.join("\n") ?? "" },
+          { label: m.info_current_name(), value: names?.current ?? "" },
+          { label: m.info_other_names(), value: names?.other.join("\n") ?? "" },
         ]
       : [],
   );
@@ -138,6 +156,9 @@
       <ArtistAvatar {artist} size="clamp(140px, 18vw, 220px)" sizes="220px" />
       <div class="info">
         <h1 class="page-title">{artist.name}</h1>
+        {#if nameLine}
+          <p class="names muted">{nameLine}</p>
+        {/if}
         <p class="meta muted num">
           {m.album_count({ count: String(artist.albums.length) })} · {m.track_count({ count: String(artist.trackCount) })} · {longDuration(
             artist.durationMs,
@@ -283,6 +304,11 @@
     font-size: clamp(36px, 5vw, 64px);
     letter-spacing: -0.03em;
     line-height: 1;
+    overflow-wrap: anywhere;
+  }
+  .names {
+    margin: 0;
+    font-size: 16px;
     overflow-wrap: anywhere;
   }
   .meta {

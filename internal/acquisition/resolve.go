@@ -57,7 +57,7 @@ func (s *Service) resolveName(ctx context.Context, name string) (ArtistHit, erro
 		err := s.pool.QueryRow(ctx, `SELECT name, disambiguation, type FROM catalog_artists WHERE mbid = $1`, h.MBID).
 			Scan(&h.Name, &h.Disambiguation, &h.Type)
 		if errors.Is(err, pgx.ErrNoRows) {
-			err = s.pool.QueryRow(ctx, `SELECT name FROM artists WHERE mbid = $1 ORDER BY id LIMIT 1`, h.MBID).Scan(&h.Name)
+			err = s.pool.QueryRow(ctx, `SELECT ar.name FROM artists ar WHERE ar.mbid = $1 ORDER BY `+mainFirst+` LIMIT 1`, h.MBID).Scan(&h.Name)
 		}
 		if err != nil {
 			return h, err

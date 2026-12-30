@@ -13,6 +13,7 @@
   import { toast } from "../../lib/toast.svelte";
   import GuideWizard, { type Step } from "../ui/GuideWizard.svelte";
   import Icon, { type IconName } from "../ui/Icon.svelte";
+  import VolumeSlider from "./VolumeSlider.svelte";
 
   /** `onpicked` is called once a device was chosen. */
   let { onpicked }: { onpicked: () => void } = $props();
@@ -50,7 +51,7 @@
     serverCast.adding = d.id;
     // The server's list may still be on its way, and have the device.
     await serverCast.listed;
-    const now = devices.find((x) => x.id === d.id) ?? devices.find((x) => !x.addAt && x.host === d.addAt) ?? d;
+    const now = devices.find((x) => x.id === d.id) ?? devices.find((x) => x.host === d.addAt && (!x.addAt || x.addAt === x.host)) ?? d;
     let id = now.id;
     try {
       if (now.addAt) id = await serverCast.register(now, now.addAt);
@@ -133,6 +134,23 @@
             <Icon name="close" size={16} />
           </button>
         {/if}
+        {#if active && serverCast.session}
+          {@const s = serverCast.session}
+          <div class="volume">
+            {#if s.volumeFixed}
+              <p class="muted note">{m.cast_volume_fixed()}</p>
+            {:else}
+              <!-- A tab that doesn't follow the session keeps player.volume for this device. -->
+              <VolumeSlider
+                thumb
+                label={m.cast_volume({ device: d.name })}
+                value={s.status === "connecting" ? null : player.remote ? player.volume : s.muted ? 0 : s.volume}
+                disabled={s.status === "connecting"}
+                onchange={(v) => (player.remote ? player.setVolume(v) : serverCast.setVolume(v))}
+              />
+            {/if}
+          </div>
+        {/if}
       </li>
     {/each}
     {#if chooser}
@@ -144,6 +162,11 @@
             <span class="muted model">{cast.connected ? m.devices_cast_end() : m.scast_other_hint()}</span>
           </span>
         </button>
+        {#if cast.connected}
+          <div class="volume">
+            <VolumeSlider thumb label={m.cast_volume({ device: cast.deviceName || m.scast_other() })} value={player.volume} onchange={(v) => player.setVolume(v)} />
+          </div>
+        {/if}
       </li>
     {/if}
   </ul>
@@ -208,6 +231,20 @@
   li.active {
     background: var(--fj-tint);
     padding-right: 6px;
+    flex-wrap: wrap;
+    /* --fj-track is hardly visible on the tint. */
+    --fj-range-rest: color-mix(in srgb, var(--fj-text) 20%, transparent);
+  }
+  /* A line of its own below the device. */
+  .volume {
+    flex: 0 0 100%;
+    margin-top: -8px;
+    padding: 0 6px 4px 12px;
+  }
+  .volume .note {
+    padding-top: 8px;
+    padding-bottom: 8px;
+    font-size: 13px;
   }
   li:not(.active) .device:hover {
     background: var(--fj-bg);

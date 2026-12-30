@@ -13,7 +13,9 @@ import (
 type folderIndex struct {
 	// names holds the folder names each album artist may have, folded.
 	names map[int64]map[string]bool
-	dirs  map[string]*dirInfo
+	// others are the names of artist rows merged into one.
+	others map[int64]map[string]bool
+	dirs   map[string]*dirInfo
 	// albumDirs are the folders the albums of an artist lie in.
 	albumDirs map[int64]map[string]bool
 }
@@ -27,7 +29,7 @@ type dirInfo struct {
 }
 
 func newFolderIndex() *folderIndex {
-	return &folderIndex{names: map[int64]map[string]bool{}, dirs: map[string]*dirInfo{}, albumDirs: map[int64]map[string]bool{}}
+	return &folderIndex{names: map[int64]map[string]bool{}, others: map[int64]map[string]bool{}, dirs: map[string]*dirInfo{}, albumDirs: map[int64]map[string]bool{}}
 }
 
 // folderKey is a folder name in the form names are compared in.
@@ -35,14 +37,20 @@ func folderKey(s string) string { return strings.TrimRight(textnorm.Fold(s), " .
 
 // addArtist registers an album artist that gets a folder, with the names the
 // folder may have.
-func (x *folderIndex) addArtist(id int64, names []string) {
+func (x *folderIndex) addArtist(id int64, names []string) { x.names[id] = folderKeys(names) }
+
+// addOtherNames registers names a folder of the artist may have if none
+// carries one of the names of addArtist.
+func (x *folderIndex) addOtherNames(id int64, names []string) { x.others[id] = folderKeys(names) }
+
+func folderKeys(names []string) map[string]bool {
 	set := map[string]bool{}
 	for _, n := range names {
 		if k := folderKey(n); k != "" {
 			set[k] = true
 		}
 	}
-	x.names[id] = set
+	return set
 }
 
 // addTrack adds a track of an album. Artists that were not registered count
@@ -76,8 +84,29 @@ func (x *folderIndex) addTrack(artistID, albumID int64, rel string) {
 	x.albumDirs[artistID][album] = true
 }
 
+// folderNamed returns the folder on the way to the artist's tracks that has
+// one of names and the most tracks, or "".
+func (x *folderIndex) folderNamed(id int64, names map[string]bool) string {
+	best, bestN := "", 0
+	count := map[string]int{}
+	for album := range x.albumDirs[id] {
+		for d := album; d != "." && d != "/"; d = path.Dir(d) {
+			if names[folderKey(path.Base(d))] && !IsDiscFolder(path.Base(d)) {
+				// Tracks of others below don't count.
+				count[d] = x.dirs[d].tracks
+			}
+		}
+	}
+	for d, n := range count {
+		if n > bestN || (n == bestN && shorterPath(d, best)) {
+			best, bestN = d, n
+		}
+	}
+	return best
+}
+
 // folders returns the artist folder of each artist that has one. A folder
-// named like the artist wins; else it is the common parent of the album
+// named like the artist wins, then one named like a merged name; else it is the common parent of the album
 // folders, if it holds nothing but at least two albums of that artist. No two
 // artists get the same folder.
 func (x *folderIndex) folders() map[int64]string {
@@ -90,20 +119,9 @@ func (x *folderIndex) folders() map[int64]string {
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	for _, id := range ids {
-		best, bestN := "", 0
-		count := map[string]int{}
-		for album := range x.albumDirs[id] {
-			for d := album; d != "." && d != "/"; d = path.Dir(d) {
-				if x.names[id][folderKey(path.Base(d))] && !IsDiscFolder(path.Base(d)) {
-					// Tracks of others below don't count.
-					count[d] = x.dirs[d].tracks
-				}
-			}
-		}
-		for d, n := range count {
-			if n > bestN || (n == bestN && shorterPath(d, best)) {
-				best, bestN = d, n
-			}
+		best := x.folderNamed(id, x.names[id])
+		if best == "" {
+			best = x.folderNamed(id, x.others[id])
 		}
 		if best != "" {
 			named[id] = best

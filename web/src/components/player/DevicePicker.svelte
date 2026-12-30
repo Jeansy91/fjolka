@@ -1,11 +1,16 @@
 <script lang="ts">
-  // Where to listen: the person's other devices and, below, Chromecast.
+  // Where to listen: the person's other devices and Chromecast.
   import { m } from "../../lib/paraglide/messages.js";
+  import { player } from "../../lib/player.svelte";
   import CastDevices from "./CastDevices.svelte";
   import Icon from "../ui/Icon.svelte";
   import PlaybackDevices from "./PlaybackDevices.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
+
+  // While casting, the Chromecast and its volume come first, not below a long
+  // list. Decided on opening, so nothing jumps while the panel is open.
+  const castFirst = player.casting;
 </script>
 
 <aside class="card picker" aria-label={m.devices()}>
@@ -14,9 +19,9 @@
     <button type="button" class="icon-btn" aria-label={m.close()} onclick={onclose}><Icon name="close" /></button>
   </div>
 
+  {#if castFirst}<CastDevices onpicked={onclose} />{/if}
   <PlaybackDevices />
-
-  <CastDevices onpicked={onclose} />
+  {#if !castFirst}<CastDevices onpicked={onclose} />{/if}
 </aside>
 
 <style>

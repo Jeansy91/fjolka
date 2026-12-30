@@ -223,8 +223,16 @@ func (m *Manager) device(ctx context.Context, id string) (entry, error) {
 	}
 }
 
+// DeviceHint is what the caller knows about a device it adds. It only fills in
+// what the device doesn't say itself.
+type DeviceHint struct {
+	Name  string
+	Model string
+	Kind  string // "video" or "audio"; anything else is ignored
+}
+
 // AddManual stores a device by IP address or host name.
-func (m *Manager) AddManual(ctx context.Context, host, name string) (DeviceInfo, error) {
+func (m *Manager) AddManual(ctx context.Context, host string, hint DeviceHint) (DeviceInfo, error) {
 	host = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(host), "["), "]")
 	if !validHost(host) {
 		return DeviceInfo{}, ErrAddress
@@ -243,14 +251,23 @@ func (m *Manager) AddManual(ctx context.Context, host, name string) (DeviceInfo,
 		}
 		_ = c.Close()
 		sum := sha256.Sum256([]byte(strings.ToLower(host)))
-		md = manualDevice{ID: "manual-" + hex.EncodeToString(sum[:8]), Name: cleanName(name), Kind: "video"}
+		md = manualDevice{ID: "manual-" + hex.EncodeToString(sum[:8])}
 	}
 	md.Host, md.Addr = host, addrs[0].String()
 	if md.Name == "" {
-		md.Name = cleanName(name)
+		md.Name = cleanName(hint.Name)
 	}
 	if md.Name == "" {
 		md.Name = host
+	}
+	if md.Model == "" {
+		md.Model = cleanName(hint.Model)
+	}
+	if md.Kind == "" && (hint.Kind == "video" || hint.Kind == "audio") {
+		md.Kind = hint.Kind
+	}
+	if md.Kind == "" {
+		md.Kind = "video"
 	}
 	m.storeMu.Lock()
 	defer m.storeMu.Unlock()
@@ -313,7 +330,8 @@ func (m *Manager) probeTLS(ctx context.Context, ip netip.Addr) (net.Conn, error)
 	return dialTLS(ctx, m.o.Dial, netip.AddrPortFrom(ip, m.castPort).String())
 }
 
-// eureka asks a device for its name, model and ID.
+// eureka asks a device for its name, model and ID. Kind is empty if it doesn't
+// say whether it has a display.
 func (m *Manager) eureka(ctx context.Context, ip netip.Addr) (manualDevice, bool) {
 	ctx, cancel := context.WithTimeout(ctx, m.o.Timing.Probe)
 	defer cancel()
@@ -352,9 +370,12 @@ func (m *Manager) eureka(ctx context.Context, ip netip.Addr) (manualDevice, bool
 		sum := sha256.Sum256([]byte(ip.String() + ":" + strconv.Itoa(int(m.castPort))))
 		id = "manual-" + hex.EncodeToString(sum[:8])
 	}
-	kind := "video"
-	if d := info.DeviceInfo.Capabilities.Display; d != nil && !*d {
-		kind = "audio"
+	kind := ""
+	if d := info.DeviceInfo.Capabilities.Display; d != nil {
+		kind = "video"
+		if !*d {
+			kind = "audio"
+		}
 	}
 	return manualDevice{ID: id, Name: cleanName(info.Name), Model: cleanName(info.DeviceInfo.ModelName), Kind: kind}, true
 }

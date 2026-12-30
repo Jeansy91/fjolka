@@ -4,7 +4,7 @@ import type { CastDevice } from "./api/index.ts";
 import { joinFound, mergeCastDevices } from "./castDevices.ts";
 import type { FoundDevice } from "./player/nativeBridge.ts";
 
-const known = (id: string, over: Partial<CastDevice> = {}): CastDevice => ({ id, name: `Server ${id}`, model: "", kind: "video", manual: false, inUse: false, host: "192.168.1.10", ...over });
+const known = (id: string, over: Partial<CastDevice> = {}): CastDevice => ({ id, name: `Server ${id}`, model: "Ultra", kind: "video", manual: false, inUse: false, host: "192.168.1.10", ...over });
 const found = (id: string, host = "192.168.1.10"): FoundDevice => ({ id, name: `Phone ${id}`, model: "Nest", kind: "audio", host });
 
 test("a device both found is listed once, as the server has it", () => {
@@ -36,6 +36,28 @@ test("a match by ID goes before one by address", () => {
   // "a" moved away and "b" now has its old address.
   const list = mergeCastDevices([known("a", { manual: true })], [found("b"), found("a", "192.168.1.30")], true);
   assert.deepEqual(list.map((d) => [d.id, d.addAt]), [["a", "192.168.1.30"], ["b", "192.168.1.10"]]);
+});
+
+test("a device stored without a model shows the found one's, and is to be added again", () => {
+  for (const id of ["a", "manual-1"]) {
+    const server = [known(id, { manual: true, model: "" })];
+    const list = mergeCastDevices(server, [found("a")], true);
+    assert.deepEqual(list, [{ ...server[0], model: "Nest", kind: "audio", addAt: "192.168.1.10" }]);
+    assert.deepEqual(server, [known(id, { manual: true, model: "" })]);
+  }
+});
+
+test("only an admin adds it again, and only if it was added by hand with an address", () => {
+  for (const [over, admin] of [[{ manual: true, host: undefined }, false], [{ manual: true, host: "kitchen.local" }, true], [{ manual: false }, true]] as const) {
+    const server = [known("a", { ...over, model: "" })];
+    assert.deepEqual(mergeCastDevices(server, [found("a")], admin), [{ ...server[0], model: "Nest", kind: "audio" }]);
+  }
+});
+
+test("the server's model stays", () => {
+  for (const id of ["a", "manual-1"]) {
+    assert.deepEqual(mergeCastDevices([known(id, { manual: true })], [found("a")], true), [known(id, { manual: true })]);
+  }
 });
 
 test("the last search's devices stay until the running one is over", () => {

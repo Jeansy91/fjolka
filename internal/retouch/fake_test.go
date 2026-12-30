@@ -26,6 +26,7 @@ type fakeService struct {
 	ready     bool
 	noLogo    bool
 	failDetec bool
+	shift     int // moves the logo to the left
 	detector  int // 0 leaves the field out of /health, like older services
 	detects   atomic.Int32
 	inpaints  atomic.Int32
@@ -49,7 +50,7 @@ func newFake(t *testing.T) *fakeService {
 		f.detects.Add(1)
 		b, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
-		noLogo, fail := f.noLogo, f.failDetec
+		noLogo, fail, shift := f.noLogo, f.failDetec, f.shift
 		f.mu.Unlock()
 		if fail {
 			w.WriteHeader(http.StatusBadRequest)
@@ -65,7 +66,7 @@ func newFake(t *testing.T) *fakeService {
 		sz := img.Bounds().Size()
 		boxes := []Box{}
 		if !noLogo {
-			boxes = append(boxes, Box{X: sz.X - 20, Y: sz.Y - 12, W: 18, H: 10, Score: 0.9}, Box{X: 0, Y: 0, W: 5, H: 5, Score: 0.5})
+			boxes = append(boxes, Box{X: sz.X - 20 - shift, Y: sz.Y - 12, W: 18, H: 10, Score: 0.9}, Box{X: 0, Y: 0, W: 5, H: 5, Score: 0.5})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"width": sz.X, "height": sz.Y, "boxes": boxes})
 	})
@@ -104,6 +105,8 @@ func newFake(t *testing.T) *fakeService {
 
 func (f *fakeService) setReady(v bool)   { f.mu.Lock(); f.ready = v; f.mu.Unlock() }
 func (f *fakeService) setDetector(v int) { f.mu.Lock(); f.detector = v; f.mu.Unlock() }
+func (f *fakeService) setShift(v int)    { f.mu.Lock(); f.shift = v; f.mu.Unlock() }
+func (f *fakeService) setFail(v bool)    { f.mu.Lock(); f.failDetec = v; f.mu.Unlock() }
 func (f *fakeService) setNoLogo(v bool)  { f.mu.Lock(); f.noLogo = v; f.mu.Unlock() }
 
 // testImage returns a dark 100x80 image as JPEG or PNG.

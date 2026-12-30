@@ -48,10 +48,10 @@ func (s *Server) radioSeed(ctx context.Context, userID int64, raw string) (disco
 		return discovery.Seed{Kind: discovery.KindTrack, ID: id}, nil
 	case prefixArtist:
 		var one int64
-		if err := s.db.QueryRow(ctx, `SELECT id FROM artists WHERE id = $1`, id).Scan(&one); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT id FROM artists WHERE id = main_artist($1)`, id).Scan(&one); err != nil {
 			return discovery.Seed{}, notFoundOr(err, "Artist")
 		}
-		return discovery.Seed{Kind: discovery.KindArtist, ID: id}, nil
+		return discovery.Seed{Kind: discovery.KindArtist, ID: one}, nil
 	case prefixAlbum:
 		var artist int64
 		var compilation bool
@@ -153,14 +153,14 @@ func (s *Server) getTopSongs(c *call) error {
 	ids, err := s.ids(c.ctx(), `
 		SELECT t.id
 		  FROM tracks t
-		  JOIN artists ar ON ar.id = t.artist_id AND ar.name_key = $2
 		  JOIN albums al ON al.id = t.album_id
 		  LEFT JOIN (SELECT p.track_id, (count(*) FILTER (WHERE p.user_id = $1))::int AS own, count(*)::int AS total
 		               FROM plays p
 		              WHERE NOT p.skipped
-		                AND p.track_id IN (SELECT t2.id FROM tracks t2 JOIN artists a2 ON a2.id = t2.artist_id AND a2.name_key = $2)
+		                AND p.track_id IN (SELECT t2.id FROM tracks t2 WHERE t2.artist_id IN (SELECT id FROM artists_by_key(ARRAY[$2::text])))
 		              GROUP BY p.track_id) pc ON pc.track_id = t.id
 		  LEFT JOIN track_popularity pop ON pop.track_id = t.id
+		 WHERE t.artist_id IN (SELECT id FROM artists_by_key(ARRAY[$2::text]))
 		 ORDER BY coalesce(pc.own, 0) DESC, coalesce(pc.total, 0) DESC, coalesce(pop.listens, 0) DESC,
 		          al.year NULLS LAST, al.id, t.disc_no NULLS FIRST, t.track_no NULLS LAST, t.id
 		 LIMIT $3`, c.user.ID, textnorm.Fold(name), count)

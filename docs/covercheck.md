@@ -37,8 +37,11 @@ background returns behind it on more than 30 % of the lines) is taken for design
 configured and reachable, a cover without a result is sent to its detection (nothing is
 painted) before it is judged; covers already known to be free of the logo are skipped, like the
 retouch job does. Without that service only findings that are already stored are shown.
-"No logo" results are remembered with the version of the detector that gave them; once the
-service reports a newer one, the check and the retouch scan look at those covers again.
+Results are remembered with the version of the detector that gave them; once the service
+reports a newer one, the check and the retouch scan look again at covers without a logo and
+at automatic findings, so false ones disappear. A proposal stays if the logo is found at
+about the same place again. Boxes drawn by hand and accepted or rejected covers stay as
+they are.
 
 Which edition of the audio a cover belongs to (explicit, clean) is no issue: it says nothing
 about what the picture shows.

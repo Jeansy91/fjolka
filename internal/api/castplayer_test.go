@@ -138,7 +138,7 @@ func TestCastPlayer(t *testing.T) {
 		}
 	}
 	for _, host := range []string{"127.0.0.1", "8.8.8.8", "169.254.169.254", "a/b"} {
-		if res := send(t, admin, "POST", srv.URL+"/api/cast/devices", map[string]string{"host": host}); res.StatusCode != http.StatusBadRequest {
+		if res := send(t, admin, "POST", srv.URL+"/api/cast/devices", map[string]string{"host": host, "name": "TV", "model": "BRAVIA", "kind": "toaster"}); res.StatusCode != http.StatusBadRequest {
 			t.Errorf("add %s: %d", host, res.StatusCode)
 		}
 	}

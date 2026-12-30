@@ -301,6 +301,12 @@ func albumFromGroup(g musicbrainz.ReleaseGroup) Album {
 	return a
 }
 
+// mainFirst orders the library rows of one MusicBrainz ID, joined as ar: the
+// artist that stands for the merged names, then one carrying one of its names,
+// then any other ("X feat. Y").
+const mainFirst = `ar.merged_into IS NOT NULL,
+	EXISTS (SELECT 1 FROM artist_names n WHERE n.mbid = ar.mbid AND n.name_key = ar.name_key) DESC, ar.id`
+
 // artistStates tells for MusicBrainz artist IDs which are in the library
 // (with the library ID), monitored or requested.
 func (s *Service) artistStates(ctx context.Context, ids []string) (inLib map[string]int64, monitored, requested map[string]bool, err error) {
@@ -309,9 +315,9 @@ func (s *Service) artistStates(ctx context.Context, ids []string) (inLib map[str
 		return
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT ar.mbid::text, min(ar.id) FROM artists ar
+		SELECT DISTINCT ON (ar.mbid) ar.mbid::text, ar.id FROM artists ar
 		 WHERE ar.mbid = ANY($1::uuid[]) AND EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)
-		 GROUP BY ar.mbid`, ids)
+		 ORDER BY ar.mbid, `+mainFirst, ids)
 	if err != nil {
 		return
 	}
@@ -431,7 +437,8 @@ func (s *Service) libraryArtistIDs(ctx context.Context, albums []Album) (map[str
 	if len(mbids) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT mbid::text, min(id) FROM artists WHERE mbid = ANY($1::uuid[]) GROUP BY mbid`, mbids)
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT ON (ar.mbid) ar.mbid::text, ar.id FROM artists ar WHERE ar.mbid = ANY($1::uuid[])
+		ORDER BY ar.mbid, `+mainFirst, mbids)
 	if err != nil {
 		return nil, err
 	}

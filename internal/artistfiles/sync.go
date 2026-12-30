@@ -47,15 +47,17 @@ type artist struct {
 	mbid          string
 	catName       string // canonical MusicBrainz name and sort name
 	catSort       string
-	bioDE, bioEN  string
-	urlDE, urlEN  string
-	nfoBio        string
-	imgSource     string
-	imgPath       string
-	background    string
-	lookedUp      bool // the artist info job has looked at the artist
-	stored        bool // has a row in artist_files
-	row           filesRow
+	// merged are the names in the tags that are shown under this artist.
+	merged       []string
+	bioDE, bioEN string
+	urlDE, urlEN string
+	nfoBio       string
+	imgSource    string
+	imgPath      string
+	background   string
+	lookedUp     bool // the artist info job has looked at the artist
+	stored       bool // has a row in artist_files
+	row          filesRow
 }
 
 // pass is one run over all artists.
@@ -156,7 +158,8 @@ func (s *Service) loadArtists(ctx context.Context) ([]*artist, error) {
 		       coalesce(i.checked_at > 'epoch', false),
 		       f.artist_id IS NOT NULL, coalesce(f.folder, ''), coalesce(f.nfo_name, ''), coalesce(f.nfo_stamp, ''),
 		       coalesce(f.nfo_broken, false), coalesce(f.image_name, ''), coalesce(f.image_stamp, ''), coalesce(f.backdrop_name, ''),
-		       f.backdrop_failed_at, coalesce(f.written_bio, ''), coalesce(f.written_genres, ''), coalesce(f.written_image, '')
+		       f.backdrop_failed_at, coalesce(f.written_bio, ''), coalesce(f.written_genres, ''), coalesce(f.written_image, ''),
+		       ARRAY(SELECT m.name FROM artists m WHERE m.merged_into = ar.id ORDER BY m.name)
 		  FROM artists ar
 		  LEFT JOIN catalog_artists c ON c.mbid = ar.mbid
 		  LEFT JOIN artist_info i ON i.artist_id = ar.id
@@ -175,7 +178,7 @@ func (s *Service) loadArtists(ctx context.Context) ([]*artist, error) {
 		if err := rows.Scan(&a.id, &a.name, &a.sortKey, &a.mbid, &a.catName, &a.catSort, &albums,
 			&a.bioDE, &a.bioEN, &a.urlDE, &a.urlEN, &a.nfoBio, &a.imgSource, &a.imgPath, &a.background, &a.lookedUp,
 			&a.stored, &r.folder, &r.nfoName, &r.nfoStamp, &r.nfoBroken, &r.imageName, &r.imageStamp, &r.backdropName,
-			&r.backdropFailed, &r.writtenBio, &r.writtenGenres, &r.writtenImage); err != nil {
+			&r.backdropFailed, &r.writtenBio, &r.writtenGenres, &r.writtenImage, &a.merged); err != nil {
 			return nil, err
 		}
 		a.listed = albums && a.mbid != musicbrainz.VariousArtistsID && !metadata.IsVarious(a.name)
@@ -241,6 +244,15 @@ func (s *Service) locate(ctx context.Context, artists []*artist) (map[int64]stri
 			names = append(names, folderNames(a, configured)...)
 		}
 		x.addArtist(a.id, names)
+		var others []string
+		for _, n := range a.merged {
+			m := &artist{name: n}
+			others = append(others, folderNames(m, def)...)
+			if configured != nil {
+				others = append(others, folderNames(m, configured)...)
+			}
+		}
+		x.addOtherNames(a.id, others)
 	}
 	rows, err := s.o.Pool.Query(ctx, `SELECT al.artist_id, al.id, t.path FROM tracks t JOIN albums al ON al.id = t.album_id`)
 	if err != nil {

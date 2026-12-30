@@ -88,6 +88,57 @@ input:focus-visible {
   border-color: transparent;
 }
 
+/* The sliders of the player: 4 px track with a filled part; the thumb only shows
+   on hover/focus. --fj-range-rest colours the rest of the track on a tinted fill. */
+input.fj-range {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  background: transparent;
+  margin: 0;
+  cursor: pointer;
+}
+input.fj-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(var(--fj-text), var(--fj-text)) 0 / var(--p, 0%) 100% no-repeat var(--fj-range-rest, var(--fj-track));
+}
+input.fj-range::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(var(--fj-text), var(--fj-text)) 0 / var(--p, 0%) 100% no-repeat var(--fj-range-rest, var(--fj-track));
+}
+input.fj-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 7px;
+  background: var(--fj-text);
+  opacity: 0;
+}
+input.fj-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--fj-text);
+  opacity: 0;
+}
+input.fj-range:hover::-webkit-slider-thumb,
+input.fj-range:focus-visible::-webkit-slider-thumb {
+  opacity: 1;
+}
+input.fj-range:hover::-moz-range-thumb,
+input.fj-range:focus-visible::-moz-range-thumb {
+  opacity: 1;
+}
+input.fj-range:disabled {
+  cursor: default;
+}
+
 .num {
   font-variant-numeric: tabular-nums;
 }

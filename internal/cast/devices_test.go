@@ -227,7 +227,7 @@ func TestManualDevices(t *testing.T) {
 	})
 	r.m.eurekaPort = port
 	ctx := context.Background()
-	d, err := r.m.AddManual(ctx, "127.0.0.1", "ignored")
+	d, err := r.m.AddManual(ctx, "127.0.0.1", DeviceHint{Name: "ignored", Model: "ignored", Kind: "video"})
 	if err != nil || d.ID != "0000fake" || d.Name != "Office" || d.Model != "Nest Audio" || d.Kind != "audio" || !d.Manual {
 		t.Fatalf("add = %+v %v", d, err)
 	}
@@ -246,9 +246,13 @@ func TestManualDevices(t *testing.T) {
 
 	// No eureka_info: a TLS connection on the Cast port is enough.
 	eureka.Close()
-	d, err = r.m.AddManual(ctx, "127.0.0.1", "Bedroom")
-	if err != nil || d.Name != "Bedroom" || d.ID == "" {
+	d, err = r.m.AddManual(ctx, "127.0.0.1", DeviceHint{Name: "Bedroom", Model: " Nest\n Hub ", Kind: "group"})
+	if err != nil || d.Name != "Bedroom" || d.ID == "" || d.Model != "Nest Hub" || d.Kind != "video" {
 		t.Fatalf("fallback = %+v %v", d, err)
+	}
+	d, err = r.m.AddManual(ctx, "127.0.0.1", DeviceHint{Name: "Bedroom", Model: "Nest Mini", Kind: "audio"})
+	if err != nil || d.Model != "Nest Mini" || d.Kind != "audio" {
+		t.Fatalf("hinted = %+v %v", d, err)
 	}
 	// Same address as the found one: still listed once, and playable.
 	list, _, _ = r.m.Devices(ctx, true, false)
@@ -263,11 +267,31 @@ func TestManualDevices(t *testing.T) {
 	r.playing(0)
 
 	_ = r.f.ln.Close()
-	if _, err := r.m.AddManual(ctx, "127.0.0.1", ""); !errors.Is(err, ErrUnreachable) {
+	if _, err := r.m.AddManual(ctx, "127.0.0.1", DeviceHint{}); !errors.Is(err, ErrUnreachable) {
 		t.Errorf("nothing there: %v", err)
 	}
 	r.m.manualAllowed = manualAddr
-	if _, err := r.m.AddManual(ctx, "127.0.0.1", ""); !errors.Is(err, ErrAddress) {
+	if _, err := r.m.AddManual(ctx, "127.0.0.1", DeviceHint{}); !errors.Is(err, ErrAddress) {
 		t.Errorf("loopback: %v", err)
+	}
+}
+
+// A device that says neither its model nor whether it has a display leaves both
+// to the hint.
+func TestManualDeviceSilentEureka(t *testing.T) {
+	eureka := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"name":"Office","device_info":{"ssdp_udn":"0000-FA-KE"}}`))
+	}))
+	defer eureka.Close()
+	r := newRig(t, nil)
+	r.m.eurekaPort = eureka.Listener.Addr().(*net.TCPAddr).AddrPort().Port()
+	ctx := context.Background()
+	d, err := r.m.AddManual(ctx, "127.0.0.1", DeviceHint{Model: "Nest Mini", Kind: "audio"})
+	if err != nil || d.Name != "Office" || d.Model != "Nest Mini" || d.Kind != "audio" {
+		t.Fatalf("add = %+v %v", d, err)
+	}
+	d, err = r.m.AddManual(ctx, "127.0.0.1", DeviceHint{Kind: "toaster"})
+	if err != nil || d.Model != "" || d.Kind != "video" {
+		t.Fatalf("unknown kind = %+v %v", d, err)
 	}
 }

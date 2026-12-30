@@ -15,6 +15,9 @@ Pipeline:
    regular rhythm of the lettering, anywhere in the image). Its boxes are added when they do
    not overlap a box from steps 1-3. A second pass there covers the wider
    "PARENTAL GUIDANCE" variant.
+5. A box from either path must also carry the words of the logo (`wording.py`, on the full
+   resolution image for steps 1-3). That check and the structure score together give the final
+   score, which the threshold applies to.
 """
 
 from __future__ import annotations
@@ -24,10 +27,10 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from . import bands, template
+from . import bands, template, wording
 
-# Raise it when the detection changes, so Fjolka looks again at covers without a finding.
-DETECTOR_VERSION = 2
+# Raise it when the detection changes, so Fjolka looks again at covers with an older result.
+DETECTOR_VERSION = 3
 
 WORK_SIZE = 720  # longest side of the search image
 MIN_WIDTH_FRAC = 0.06
@@ -376,20 +379,23 @@ def detect(rgb_or_gray: np.ndarray, threshold: float = 0.6) -> list[Box]:
                 refined = _union(refined, anchored)
         if s <= 0:
             continue
-        score = float(np.clip(0.75 * s + 0.25 * min(1.0, ncc / 0.6), 0, 1))
-        if score < threshold:
+        rhythm = float(np.clip(0.75 * s + 0.25 * min(1.0, ncc / 0.6), 0, 1))
+        if rhythm < wording.RHYTHM_OK:
             continue
         x, y, w, h = refined
         x0, y0 = max(0, x), max(0, y)
         w, h = min(W, x + w) - x0, min(H, y + h) - y0
-        b = Box(x0, y0, w, h, score)
-        if all(iou((b.x, b.y, b.w, b.h), (r.x, r.y, r.w, r.h)) < 0.3 for r in results):
-            results.append(b)
+        if any(iou((x0, y0, w, h), (r.x, r.y, r.w, r.h)) >= 0.3 for r in results):
+            continue
+        checked = wording.check(gray, (x0, y0, w, h), pol)
+        if checked is None:
+            continue
+        score = wording.score(checked[0], rhythm)
+        if score >= threshold:
+            results.append(Box(x0, y0, w, h, score))
     bscale = min(1.0, bands.WORK_SIZE / max(H, W))
     bsmall = gray if bscale == 1.0 else cv2.resize(gray, (round(W * bscale), round(H * bscale)), interpolation=cv2.INTER_AREA)
-    for (bx, by, bw, bh), bscore in bands.find(bsmall.astype(np.float32)):
-        if bscore < threshold:
-            continue
+    for (bx, by, bw, bh), bscore in bands.find(bsmall.astype(np.float32), threshold):
         x0, y0 = max(0, round(bx / bscale)), max(0, round(by / bscale))
         x1, y1 = min(W, round((bx + bw) / bscale)), min(H, round((by + bh) / bscale))
         b = Box(x0, y0, x1 - x0, y1 - y0, bscore)

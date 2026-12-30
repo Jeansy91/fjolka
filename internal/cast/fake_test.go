@@ -44,16 +44,19 @@ type fake struct {
 	refuse         string // app ID that fails to launch
 	stops, closes  int
 
-	media     int
-	state     string
-	idle      string
-	time      float64
-	loads     []load
-	failLoad  func(url string) bool
-	volume    float64
-	muted     bool
-	commands  []string
-	transport string
+	media    int
+	state    string
+	idle     string
+	time     float64
+	loads    []load
+	failLoad func(url string) bool
+	volume   float64
+	muted    bool
+	// controlType of the volume; "" leaves it out. volumeSets counts SET_VOLUME.
+	controlType string
+	volumeSets  int
+	commands    []string
+	transport   string
 }
 
 func newFake(t *testing.T) *fake {
@@ -129,7 +132,11 @@ func (f *fake) send(c net.Conn, source, ns string, payload any) {
 }
 
 func (f *fake) receiverStatus(c net.Conn, req int) {
-	st := map[string]any{"volume": map[string]any{"level": f.volume, "muted": f.muted}}
+	vol := map[string]any{"level": f.volume, "muted": f.muted}
+	if f.controlType != "" {
+		vol["controlType"] = f.controlType
+	}
+	st := map[string]any{"volume": vol}
 	if f.appID != "" {
 		st["applications"] = []map[string]any{{"appId": f.appID, "sessionId": f.session, "transportId": f.transport}}
 	}
@@ -195,6 +202,7 @@ func (f *fake) handle(c net.Conn, m message) {
 			f.stops++
 			f.appID, f.media = "", 0
 		case "SET_VOLUME":
+			f.volumeSets++
 			if p.Volume.Level != nil {
 				f.volume = *p.Volume.Level
 			}
@@ -282,6 +290,7 @@ type view struct {
 	Volume, Time   float64
 	State, AppID   string
 	Muted          bool
+	VolumeSets     int
 }
 
 func (f *fake) view() view {
@@ -289,7 +298,7 @@ func (f *fake) view() view {
 	defer f.mu.Unlock()
 	return view{
 		Loads: slices.Clone(f.loads), Launched: slices.Clone(f.launched), Commands: slices.Clone(f.commands),
-		Stops: f.stops, Accepts: f.accepts, Volume: f.volume, Time: f.time, State: f.state, AppID: f.appID, Muted: f.muted,
+		Stops: f.stops, Accepts: f.accepts, Volume: f.volume, Time: f.time, State: f.state, AppID: f.appID, Muted: f.muted, VolumeSets: f.volumeSets,
 	}
 }
 
