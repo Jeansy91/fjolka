@@ -77,7 +77,9 @@ export default {
   castConfig: () => get<{ appId: string }>("/api/cast/config"),
   setCastAppId: (appId: string) => request<{ appId: string }>("PUT", "/api/settings/cast", { appId }),
   castDevices: (refresh = false) => get<{ items: CastDevice[]; discovery: "ok" | "none" }>(`/api/cast/devices${refresh ? "?refresh=1" : ""}`),
-  castAddDevice: (host: string, name?: string) => request<CastDevice>("POST", "/api/cast/devices", { host, name }),
+  /** `known` is what is known about the device; the server uses it for what the device doesn't say. */
+  castAddDevice: (host: string, known?: Pick<CastDevice, "name" | "model" | "kind">) =>
+    request<CastDevice>("POST", "/api/cast/devices", { host, name: known?.name, model: known?.model, kind: known?.kind }),
   castRemoveDevice: (id: string) => request<void>("DELETE", `/api/cast/devices/${encodeURIComponent(id)}`),
   castPlayer: (queue = false) => get<{ session: CastSession | null }>(`/api/cast/player${queue ? "?queue=1" : ""}`),
   castPlay: (body: CastPlayRequest) => request<{ session: CastSession | null }>("PUT", "/api/cast/player", body),

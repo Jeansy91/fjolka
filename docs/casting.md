@@ -152,7 +152,7 @@ All routes need a login.
 | Endpoint | |
 |----------|-|
 | `GET /api/cast/devices?refresh=1` | `{"items": [{"id", "name", "model", "kind": "video"\|"audio"\|"group", "manual", "inUse", "host" (admins only)}], "discovery": "ok"\|"none"}`; `none` means the query could not be sent or nothing ever answered |
-| `POST /api/cast/devices` | Admin: `{"host", "name"?}` adds a device by address |
+| `POST /api/cast/devices` | Admin: `{"host", "name"?, "model"?, "kind"?}` adds a device by address; `name`, `model` and `kind` (`video` or `audio`) only fill in what the device doesn't say itself |
 | `DELETE /api/cast/devices/{id}` | Admin: removes a device added by address |
 | `GET /api/cast/player?queue=1` | `{"session": null}` or `{"session": {"deviceId", "deviceName", "status": "connecting"\|"playing"\|"paused"\|"buffering"\|"ended"\|"error", "error", "index", "position", "duration", "volume", "muted", "volumeFixed", "queueVersion", "context", "updatedAt", "startedAt", "listenedMs"}}`; with `queue=1` also `tracks` and `keys`. `volumeFixed` is only there, as `true`, for a device that controls its volume itself; the `volume` command then does nothing |
 | `PUT /api/cast/player` | `{"deviceId", "trackIds", "keys", "index", "position", "play", "quality", "context", "startedAt"?, "listenedMs"?}` starts or moves a session (at most 5000 tracks). `startedAt` and `listenedMs` continue a play that began in the browser |

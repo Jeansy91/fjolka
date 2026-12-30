@@ -109,13 +109,15 @@ func (s *Server) castDevices(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) castAddDevice(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Host string `json:"host"`
-		Name string `json:"name"`
+		Host  string `json:"host"`
+		Name  string `json:"name"`
+		Model string `json:"model"`
+		Kind  string `json:"kind"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
-	d, err := s.cast.AddManual(r.Context(), body.Host, body.Name)
+	d, err := s.cast.AddManual(r.Context(), body.Host, cast.DeviceHint{Name: body.Name, Model: body.Model, Kind: body.Kind})
 	if err != nil {
 		s.castError(w, r, err)
 		return
