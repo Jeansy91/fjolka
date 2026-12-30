@@ -120,7 +120,7 @@
           </ol>
           {#if items.length < total}
             {#if failed}
-              <p class="muted fail">{m.pimport_section_failed()}</p>
+              <p class="muted fail more-failed">{m.pimport_section_failed()}</p>
               <button
                 type="button"
                 class="btn btn-secondary"
@@ -184,6 +184,9 @@
   }
   .fail {
     margin: 0 0 0 8px;
+  }
+  .more-failed {
+    margin-block: 16px 8px;
   }
 
   .list {
