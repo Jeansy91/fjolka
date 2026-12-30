@@ -19,7 +19,7 @@
   const PAGE = 24;
   let likedExtra = $state<RadioStation[]>([]);
   let likedMore = $state(false);
-  let likedLoading = false;
+  let likedLoading = $state(false);
   let likedFailed = $state(false);
 
   $effect(() => {
@@ -135,7 +135,7 @@
               >
             </div>
           {:else}
-            <LoadMore onvisible={loadMoreLiked} />
+            <LoadMore onvisible={loadMoreLiked} loading={likedLoading} />
           {/if}
         {/if}
       </section>

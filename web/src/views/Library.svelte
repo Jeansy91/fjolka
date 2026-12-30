@@ -271,7 +271,7 @@
       >
     </p>
   {:else if !done}
-    <LoadMore onvisible={loadMore} />
+    <LoadMore onvisible={loadMore} {loading} />
   {/if}
 </div>
 
