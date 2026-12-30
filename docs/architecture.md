@@ -80,7 +80,7 @@ Pipeline: **seed → candidates → scoring → sequencing.** Scoring weighs sim
 Features built on top:
 
 - **Song and artist radios**, endless and adaptive to skips. The Subsonic API exposes them as `getSimilarSongs` (the "instant mix" button of apps), the mixes as read-only playlists.
-- **Daily mixes** from clusters of the user's taste.
+- **Daily mixes** from clusters of the user's taste. Mixes and theme playlists leave out intros, interludes, skits and the like, recognised by title and length (`internal/discovery/interludes.go`); liked ones stay.
 - **Theme playlists.** A person names a theme ("Metal", "Kinderlieder") and gets a dynamic playlist; Fjolka also makes ready-made genre playlists "For you". Tracks are matched by genre tags of files, albums and artists (MusicBrainz and Last.fm genres, collected by the similarity job) and ranked by likes, plays and the discovery range. Made anew every day. See [development.md](development.md#theme-playlists).
 - **Weekly discovery** of new-to-you artists outside the library, with a request button (implemented, see [acquisition.md](acquisition.md#weekly-discovery-outside-the-library-neu-für-dich)). Audio previews (Deezer) are not built: they need another external host.
 - **Release radar** from new MusicBrainz releases of artists the person listens to, of the library and of monitored artists (implemented, see [acquisition.md](acquisition.md#release-radar)).

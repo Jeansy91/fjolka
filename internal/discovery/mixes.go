@@ -661,6 +661,11 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 	if err := e.score(ctx, userID, sc, o, cands); err != nil {
 		return nil, err
 	}
+	// Only now is it known what is liked; before freshSample, which prefers the
+	// first tracks of an album.
+	if err := e.dropInterludes(ctx, cands); err != nil {
+		return nil, err
+	}
 
 	size, share := mixSize, discoveryShare[rng]
 	var guaranteed []*cand
