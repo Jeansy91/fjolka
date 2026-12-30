@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/artistnames"
 	"github.com/jeansy91/fjolka/internal/job"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 )
@@ -197,6 +198,12 @@ func (m *Matcher) run(ctx context.Context, o Options) (err error) {
 				"processed", st.Processed, "matched", st.Matched, "unmatched", st.Unmatched, "failed", st.Failed)
 		}
 	}()
+	// New IDs can show that two rows are one artist.
+	defer func() {
+		if ctx.Err() == nil {
+			err = errors.Join(err, artistnames.Reconcile(ctx, m.pool))
+		}
+	}()
 
 	todo, err := m.todo(ctx, o)
 	if err != nil {
@@ -269,12 +276,12 @@ func (m *Matcher) albums(ctx context.Context, o Options) error {
 	var last int64
 	for {
 		rows, err := m.pool.Query(ctx, `
-			SELECT al.id, al.title, al.artist_id, ar.name, coalesce(al.year, 0), al.track_count,
+			SELECT al.id, al.title, ar.id, ar.name, coalesce(al.year, 0), al.track_count,
 			       coalesce(al.mbid::text, ''), coalesce(al.release_group_mbid::text, ''), coalesce(al.mb_source, ''),
 			       al.mbid IS NULL OR al.release_group_mbid IS NULL
 			       OR EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id
 			                   AND (t.mbid IS NULL OR t.release_track_mbid IS NULL))
-			  FROM albums al JOIN artists ar ON ar.id = al.artist_id
+			  FROM albums al JOIN artists ar ON ar.id = coalesce(al.credited_artist_id, al.artist_id)
 			 WHERE al.id > $1 AND `+dueSQL("al", "$2")+`
 			 ORDER BY al.id LIMIT $3`, last, o.RetryUnmatched, batchSize)
 		if err != nil {
@@ -387,8 +394,8 @@ func (m *Matcher) markAlbum(ctx context.Context, id int64, status string) error 
 // score of the match, or negative for an ID that came from the tags.
 func (m *Matcher) applyRelease(ctx context.Context, a albumRow, rel *musicbrainz.Release, matchScore float64) error {
 	rows, err := m.pool.Query(ctx, `
-		SELECT t.id, t.title, ar.name, t.artist_id, coalesce(t.disc_no, 0), coalesce(t.track_no, 0)
-		  FROM tracks t JOIN artists ar ON ar.id = t.artist_id
+		SELECT t.id, t.title, ar.name, ar.id, coalesce(t.disc_no, 0), coalesce(t.track_no, 0)
+		  FROM tracks t JOIN artists ar ON ar.id = coalesce(t.credited_artist_id, t.artist_id)
 		 WHERE t.album_id = $1`, a.id)
 	if err != nil {
 		return err

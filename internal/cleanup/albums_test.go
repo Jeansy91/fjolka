@@ -474,7 +474,8 @@ func TestDeleteOneOfTwoCopiesKeepsItWanted(t *testing.T) {
 // an album is deleted: a new one has to be added to the snapshot, or here.
 func TestAlbumSnapshotCoversEveryReference(t *testing.T) {
 	e := newEnv(t)
-	derived := []string{"track_similarity", "track_similarity_checked", "track_popularity", "mix_tracks", "artist_similarity"}
+	// artists.merged_into is worked out again from the names (artistnames).
+	derived := []string{"track_similarity", "track_similarity_checked", "track_popularity", "mix_tracks", "artist_similarity", "artists"}
 	known := append([]string{"tracks", "albums", "lyrics"}, derived...)
 	for _, p := range perUser {
 		known = append(known, p.table)

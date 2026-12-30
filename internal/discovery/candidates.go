@@ -121,11 +121,11 @@ func (e *Engine) resolve(ctx context.Context, userID int64, seed Seed) (*seedCtx
 		sc.trackIDs = []int64{sc.trackID}
 		sc.trackTitles[sc.trackID] = title
 	case KindArtist:
-		err := e.pool.QueryRow(ctx, `SELECT id, name FROM artists WHERE id = $1`, seed.ID).Scan(&sc.artistID, &sc.artistName)
+		err := e.pool.QueryRow(ctx, `SELECT id, name FROM artists WHERE id = main_artist($1)`, seed.ID).Scan(&sc.artistID, &sc.artistName)
 		if err != nil {
 			return nil, notFound(err)
 		}
-		sc.info = SeedInfo{Kind: KindArtist, ID: seed.ID, Name: sc.artistName, ArtistID: sc.artistID, ArtistName: sc.artistName}
+		sc.info = SeedInfo{Kind: KindArtist, ID: sc.artistID, Name: sc.artistName, ArtistID: sc.artistID, ArtistName: sc.artistName}
 	default:
 		return nil, library.ErrBadRequest
 	}

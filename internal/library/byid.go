@@ -31,11 +31,15 @@ func (l *Library) TracksByIDs(ctx context.Context, userID int64, ids []int64) ([
 }
 
 // ArtistsByIDs returns the artists with the given IDs in that order. Unknown
-// IDs are left out.
+// IDs are left out, merged ones stand for their main artist.
 func (l *Library) ArtistsByIDs(ctx context.Context, ids []int64) ([]Artist, error) {
 	out := make([]Artist, 0, len(ids))
 	if len(ids) == 0 {
 		return out, nil
+	}
+	ids, err := l.MainArtists(ctx, ids)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := l.pool.Query(ctx, `
 		SELECT `+artistCols+`

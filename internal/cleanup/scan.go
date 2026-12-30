@@ -350,8 +350,12 @@ const trackQuery = `
 	SELECT t.id, t.path, t.title, coalesce(t.disc_no, 0), coalesce(t.track_no, 0), ta.name, al.title, aa.name, coalesce(aa.mbid::text, ''), coalesce(al.year, 0),
 	       coalesce((SELECT max(x.disc_no) FROM tracks x WHERE x.album_id = t.album_id), 1),
 	       al.original_date, coalesce(t.bit_depth, 0), coalesce(t.sample_rate, 0),
-	       EXISTS (SELECT 1 FROM albums o WHERE o.artist_id = al.artist_id AND o.id <> al.id AND lower(o.title) = lower(al.title))
-	  FROM tracks t JOIN albums al ON al.id = t.album_id JOIN artists aa ON aa.id = al.artist_id JOIN artists ta ON ta.id = t.artist_id
+	       EXISTS (SELECT 1 FROM albums o WHERE o.artist_id = al.artist_id AND o.id <> al.id AND lower(o.title) = lower(al.title)
+	                  AND coalesce(o.credited_artist_id, o.artist_id) = aa.id)
+	  FROM tracks t JOIN albums al ON al.id = t.album_id
+	  -- The names the tags carry, also where the artist is merged into another.
+	  JOIN artists aa ON aa.id = coalesce(al.credited_artist_id, al.artist_id)
+	  JOIN artists ta ON ta.id = coalesce(t.credited_artist_id, t.artist_id)
 	 WHERE t.id > $1 ORDER BY t.id LIMIT $2`
 
 func (s *Service) tracksPhase(ctx context.Context, scanID, cursor int64, cfg Config, names map[string]string) error {

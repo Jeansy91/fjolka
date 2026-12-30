@@ -87,7 +87,7 @@ func (s *Server) getArtist(c *call) error {
 	if err != nil {
 		return err
 	}
-	ids, err := s.artistAlbumIDs(c.ctx(), id)
+	ids, err := s.artistAlbumIDs(c.ctx(), a.ID)
 	if err != nil {
 		return err
 	}
@@ -163,7 +163,7 @@ func (s *Server) getMusicDirectory(c *call) error {
 		if err != nil {
 			return err
 		}
-		ids, err := s.artistAlbumIDs(c.ctx(), id)
+		ids, err := s.artistAlbumIDs(c.ctx(), a.ID)
 		if err != nil {
 			return err
 		}
@@ -234,7 +234,7 @@ func (s *Server) getArtistInfo(id3 bool) handler {
 			return err
 		}
 		var bioDE, bioEN, nfoBio, imageURL *string
-		err = s.db.QueryRow(c.ctx(), `SELECT bio_de, bio_en, nfo_bio, image_url FROM artist_info WHERE artist_id = $1`, id).Scan(&bioDE, &bioEN, &nfoBio, &imageURL)
+		err = s.db.QueryRow(c.ctx(), `SELECT bio_de, bio_en, nfo_bio, image_url FROM artist_info WHERE artist_id = $1`, a.ID).Scan(&bioDE, &bioEN, &nfoBio, &imageURL)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -254,7 +254,7 @@ func (s *Server) getArtistInfo(id3 bool) handler {
 		var similar []artistRow
 		var absent []string
 		if n := clamp(c.p.int("count", 20), 0, 100); n > 0 {
-			sims, err := s.lib.SimilarArtists(c.ctx(), id, n)
+			sims, err := s.lib.SimilarArtists(c.ctx(), a.ID, n)
 			if err != nil {
 				return err
 			}

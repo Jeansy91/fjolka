@@ -213,7 +213,8 @@ func (s *Service) DeleteAlbum(ctx context.Context, albumID, userID int64) (Album
 func (s *Service) planDeletion(ctx context.Context, albumID int64) (deletion, error) {
 	d := deletion{albumID: albumID}
 	err := s.pool.QueryRow(ctx, `
-		SELECT al.title, ar.name, coalesce(al.release_group_mbid::text, '') FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = $1`,
+		SELECT al.title, ar.name, coalesce(al.release_group_mbid::text, '') FROM albums al
+		  JOIN artists ar ON ar.id = coalesce(al.credited_artist_id, al.artist_id) WHERE al.id = $1`,
 		albumID).Scan(&d.title, &d.artist, &d.group)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, ErrNoAlbum
@@ -300,11 +301,17 @@ func (r *runner) dropAlbum(ctx context.Context, d deletion) (artistGone bool, er
 	}
 	var artists, gone []int64
 	if err := tx.QueryRow(ctx, `
-		WITH mine AS (SELECT artist_id AS id FROM albums WHERE id = $1 UNION SELECT artist_id FROM tracks WHERE album_id = $1)
+		WITH mine AS (
+		  SELECT x.id FROM albums al, unnest(ARRAY[al.artist_id, al.credited_artist_id]) AS x(id) WHERE al.id = $1
+		  UNION
+		  SELECT x.id FROM tracks t, unnest(ARRAY[t.artist_id, t.credited_artist_id]) AS x(id) WHERE t.album_id = $1)
 		SELECT coalesce(array_agg(m.id), '{}'),
-		       coalesce(array_agg(m.id) FILTER (WHERE NOT EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = m.id AND al.id <> $1)
-		                                          AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = m.id AND t.album_id <> $1)), '{}')
-		  FROM mine m`, d.albumID).Scan(&artists, &gone); err != nil {
+		       coalesce(array_agg(m.id) FILTER (WHERE
+		           NOT EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = m.id AND al.id <> $1)
+		           AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = m.id AND t.album_id <> $1)
+		           AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.credited_artist_id = m.id AND al.id <> $1)
+		           AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.credited_artist_id = m.id AND t.album_id <> $1)), '{}')
+		  FROM mine m WHERE m.id IS NOT NULL`, d.albumID).Scan(&artists, &gone); err != nil {
 		return false, err
 	}
 	data, err := snapshotAlbum(ctx, tx, d, tracks, artists, gone)
@@ -701,24 +708,12 @@ func (rs *restorer) parent(table, unique string, row json.RawMessage) (old, now 
 
 // library brings back artists, album and tracks.
 func (rs *restorer) library() error {
-	for _, row := range rs.data.Artists {
-		// Similar artists are fetched again: they are not in the snapshot.
-		row, err := withField(row, "similarity_checked_at", nil)
-		if err != nil {
-			return err
-		}
-		old, now, err := rs.parent("artists", "name_key", row)
-		if err != nil {
-			return err
-		}
-		rs.ids["artist_id"][old] = now
+	if err := rs.artists(rs.data.Artists); err != nil {
+		return err
 	}
 	for _, row := range rs.data.Albums {
-		artist, err := field[int64](row, "artist_id")
+		row, err := rs.artistRefs(row)
 		if err != nil {
-			return err
-		}
-		if row, err = withField(row, "artist_id", rs.ids["artist_id"][artist]); err != nil {
 			return err
 		}
 		old, now, err := rs.parent("albums", "album_key", row)
@@ -730,15 +725,14 @@ func (rs *restorer) library() error {
 	for _, row := range rs.data.Tracks {
 		id, err1 := field[int64](row, "id")
 		album, err2 := field[int64](row, "album_id")
-		artist, err3 := field[int64](row, "artist_id")
-		if err := cmp.Or(err1, err2, err3); err != nil {
+		if err := cmp.Or(err1, err2); err != nil {
 			return err
 		}
 		row, err := withField(row, "album_id", rs.ids["album_id"][album])
 		if err != nil {
 			return err
 		}
-		if row, err = withField(row, "artist_id", rs.ids["artist_id"][artist]); err != nil {
+		if row, err = rs.artistRefs(row); err != nil {
 			return err
 		}
 		if err := insertRows(rs.ctx, rs.tx, "tracks", rows{row}); err != nil {
@@ -754,6 +748,86 @@ func (rs *restorer) library() error {
 		rs.ids["track_id"][id] = id
 	}
 	return nil
+}
+
+// artists brings back artist rows, or finds those that have their names now.
+// Which row they are merged into is set once all of them are there.
+func (rs *restorer) artists(list rows) error {
+	merged := map[int64]int64{}
+	for _, row := range list {
+		into, err := field[*int64](row, "merged_into")
+		if err != nil {
+			return err
+		}
+		// Similar artists are fetched again: they are not in the snapshot.
+		if row, err = withField(row, "similarity_checked_at", nil); err != nil {
+			return err
+		}
+		if row, err = withField(row, "merged_into", nil); err != nil {
+			return err
+		}
+		old, now, err := rs.parent("artists", "name_key", row)
+		if err != nil {
+			return err
+		}
+		rs.ids["artist_id"][old] = now
+		if into != nil && old == now {
+			merged[now] = *into
+		}
+	}
+	for id, into := range merged {
+		if now, ok := rs.ids["artist_id"][into]; ok {
+			into = now
+		}
+		// Only into a row that is there and stands for itself.
+		if _, err := rs.tx.Exec(rs.ctx, `UPDATE artists a SET merged_into = m.id FROM artists m
+			WHERE a.id = $1 AND m.id = $2 AND m.id <> a.id AND m.merged_into IS NULL`, id, into); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// mainArtist is the artist that stands for an id now.
+func (rs *restorer) mainArtist(id int64) (int64, error) {
+	err := rs.tx.QueryRow(rs.ctx, `SELECT main_artist($1)`, id).Scan(&id)
+	return id, err
+}
+
+// artistRefs points an album or track row at the artists there are now: the
+// row of the name in its tags, and the artist that one belongs to today.
+func (rs *restorer) artistRefs(row json.RawMessage) (json.RawMessage, error) {
+	artist, err1 := field[int64](row, "artist_id")
+	credited, err2 := field[*int64](row, "credited_artist_id") // missing in old snapshots
+	if err := cmp.Or(err1, err2); err != nil {
+		return nil, err
+	}
+	now := func(id int64) int64 {
+		if n, ok := rs.ids["artist_id"][id]; ok {
+			return n
+		}
+		return id
+	}
+	name := now(artist)
+	if credited != nil {
+		if ok, err := rs.there("artists", now(*credited)); err != nil {
+			return nil, err
+		} else if ok {
+			name = now(*credited)
+		}
+	}
+	main, err := rs.mainArtist(name)
+	if err != nil {
+		return nil, err
+	}
+	if row, err = withField(row, "artist_id", main); err != nil {
+		return nil, err
+	}
+	var other *int64
+	if name != main {
+		other = &name
+	}
+	return withField(row, "credited_artist_id", other)
 }
 
 // there reports whether table has a row with this id.
@@ -784,6 +858,15 @@ func (rs *restorer) userData() error {
 			row, id, err := rs.remap(row, t.column)
 			if err != nil {
 				return err
+			}
+			// What people had on an artist belongs to the one it is now part of.
+			if t.column == "artist_id" {
+				if id, err = rs.mainArtist(id); err != nil {
+					return err
+				}
+				if row, err = withField(row, t.column, id); err != nil {
+					return err
+				}
 			}
 			user, err := field[int64](row, "user_id")
 			if err != nil {

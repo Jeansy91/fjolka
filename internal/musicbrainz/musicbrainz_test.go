@@ -66,7 +66,7 @@ func TestClient(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(releaseJSON))
 		case "/ws/2/artist/a74b1b7f-71a5-4011-9441-d0b5e4122711":
-			if !strings.Contains(r.URL.RawQuery, "inc=url-rels") {
+			if !strings.Contains(r.URL.RawQuery, "inc=url-rels+aliases") {
 				t.Errorf("inc missing: %s", r.URL.RawQuery)
 			}
 			_, _ = w.Write([]byte(`{"id":"a74b1b7f-71a5-4011-9441-d0b5e4122711","name":"Radiohead","relations":[

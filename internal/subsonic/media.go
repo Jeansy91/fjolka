@@ -239,7 +239,7 @@ func (s *Server) getCoverArt(c *call) error {
 			return nil
 		}
 		err := s.db.QueryRow(ctx, `
-			SELECT id FROM albums WHERE artist_id = $1 AND (cover_path IS NOT NULL OR art_path IS NOT NULL)
+			SELECT id FROM albums WHERE artist_id = main_artist($1) AND (cover_path IS NOT NULL OR art_path IS NOT NULL)
 			 ORDER BY year DESC NULLS LAST, id LIMIT 1`, id).Scan(&albumID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound("Cover art")

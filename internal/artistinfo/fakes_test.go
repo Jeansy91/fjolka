@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	mbBjork  = "87c5dedd-371d-4a53-9f7f-80522fb7f3cb"
-	mbNobody = "11111111-1111-4111-8111-111111111111"
-	mbBroken = "22222222-2222-4222-8222-222222222222"
-	fanKey   = "secret-key"
+	mbBjork   = "87c5dedd-371d-4a53-9f7f-80522fb7f3cb"
+	mbNobody  = "11111111-1111-4111-8111-111111111111"
+	mbBroken  = "22222222-2222-4222-8222-222222222222"
+	mbCallboy = "cf075492-d880-4afc-b87b-d6b03e33dacc"
+	fanKey    = "secret-key"
 )
 
 func fixture(t testing.TB, name string) string {
@@ -102,12 +103,15 @@ func newFakes(t testing.TB) *fakes {
 			if f.onMB != nil {
 				f.onMB()
 			}
-			if r.URL.Query().Get("inc") != "url-rels" {
+			if r.URL.Query().Get("inc") != "url-rels+aliases" && r.URL.Query().Get("inc") != "url-rels aliases" {
 				t.Errorf("MusicBrainz inc: %s", r.URL.RawQuery)
 			}
 			switch strings.TrimPrefix(path, "/mb/ws/2/artist/") {
 			case mbBjork:
 				_, _ = w.Write([]byte(fixture(t, "mb-bjork.json")))
+			case mbCallboy:
+				_, _ = w.Write([]byte(`{"id":"` + mbCallboy + `","name":"Electric Callboy","relations":[],"aliases":[
+					{"name":"Eskimo Callboy","type":"Artist name","begin":null,"end":"2022-03-09","ended":true}]}`))
 			case mbNobody:
 				_, _ = w.Write([]byte(`{"id":"` + mbNobody + `","name":"Nobody","relations":[{"type":"social network","url":{"resource":"https://example.org/nobody"}}]}`))
 			case mbBroken:

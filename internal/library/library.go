@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/artistnames"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
 
@@ -96,6 +97,13 @@ type ArtistDetail struct {
 	// Similar are artists that sound alike, from ListenBrainz, Last.fm and
 	// what people here listen to together; see SimilarArtists.
 	Similar []SimilarArtist `json:"similar"`
+	// FormerNames are names MusicBrainz knows the artist no longer goes by,
+	// without the one shown. CurrentName is its name there if the library
+	// shows another one (only old albums are there), else null. OtherNames are
+	// names in the tags that are shown under this artist and are neither.
+	FormerNames []string `json:"formerNames"`
+	CurrentName *string  `json:"currentName"`
+	OtherNames  []string `json:"otherNames"`
 }
 
 type Album struct {
@@ -289,7 +297,11 @@ func (l *Library) Artists(ctx context.Context, after string, limit int) (Page[Ar
 
 func (l *Library) Artist(ctx context.Context, id, userID int64) (ArtistDetail, error) {
 	var d ArtistDetail
-	err := scanArtist(l.pool.QueryRow(ctx, `SELECT `+artistCols+` FROM artists ar WHERE ar.id = $1`, id), &d.Artist)
+	id, err := l.MainArtist(ctx, id)
+	if err != nil {
+		return d, err
+	}
+	err = scanArtist(l.pool.QueryRow(ctx, `SELECT `+artistCols+` FROM artists ar WHERE ar.id = $1`, id), &d.Artist)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, ErrNotFound
 	}
@@ -355,8 +367,68 @@ func (l *Library) Artist(ctx context.Context, id, userID int64) (ArtistDetail, e
 	if d.AppearsOn, err = collectAlbums(rows); err != nil {
 		return d, err
 	}
-	d.Similar, err = l.SimilarArtists(ctx, id, MaxSimilar)
-	return d, err
+	if d.Similar, err = l.SimilarArtists(ctx, id, MaxSimilar); err != nil {
+		return d, err
+	}
+	return d, l.artistNames(ctx, &d)
+}
+
+// MainArtist returns the artist that stands for an id: links to a row that was
+// merged into another open that one. Unknown ids are returned as they are.
+func (l *Library) MainArtist(ctx context.Context, id int64) (int64, error) {
+	err := l.pool.QueryRow(ctx, `SELECT main_artist($1)`, id).Scan(&id)
+	return id, err
+}
+
+// MainArtists is MainArtist for a list, which keeps its order; an artist named
+// several times stays at its first place.
+func (l *Library) MainArtists(ctx context.Context, ids []int64) ([]int64, error) {
+	rows, err := l.pool.Query(ctx, `
+		SELECT main_artist(x.id) FROM unnest($1::bigint[]) WITH ORDINALITY AS x(id, pos)
+		 GROUP BY 1 ORDER BY min(x.pos)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+// artistNames fills in the other names of an artist.
+func (l *Library) artistNames(ctx context.Context, d *ArtistDetail) error {
+	d.FormerNames, d.OtherNames = []string{}, []string{}
+	// Only for a row that carries one of the names: "X feat. Y" may have the
+	// ID of X without being X.
+	rows, err := l.pool.Query(ctx, `
+		SELECT n.name, n.kind FROM artists a
+		  JOIN artist_names own ON own.mbid = a.mbid AND own.name_key = a.name_key
+		  JOIN artist_names n ON n.mbid = a.mbid AND n.name_key <> a.name_key AND n.kind IN ('current', 'former')
+		 WHERE a.id = $1
+		 ORDER BY n.name`, d.ID)
+	if err != nil {
+		return err
+	}
+	var name, kind string
+	if _, err := pgx.ForEachRow(rows, []any{&name, &kind}, func() error {
+		if kind == artistnames.KindFormer {
+			d.FormerNames = append(d.FormerNames, name)
+		} else {
+			current := name
+			d.CurrentName = &current
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	rows, err = l.pool.Query(ctx, `
+		SELECT m.name FROM artists m
+		 WHERE m.merged_into = $1
+		   AND NOT EXISTS (SELECT 1 FROM artist_names n WHERE n.mbid = m.mbid AND n.name_key = m.name_key AND n.kind IN ('current', 'former'))
+		 ORDER BY m.name`, d.ID)
+	if err != nil {
+		return err
+	}
+	others, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	d.OtherNames = append(d.OtherNames, others...)
+	return err
 }
 
 // topTracks returns up to five most played songs by an artist, counting
@@ -380,6 +452,10 @@ func (l *Library) topTracks(ctx context.Context, artistID, userID int64, own boo
 // AllArtistTracks returns every song by an artist in album order, for
 // "play all" and shuffle. Capped at 1,000.
 func (l *Library) AllArtistTracks(ctx context.Context, artistID, userID int64) ([]Track, error) {
+	artistID, err := l.MainArtist(ctx, artistID)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := l.pool.Query(ctx, `
 		SELECT `+trackCols("$2")+`
 		  FROM tracks t`+trackJoins+`
@@ -589,11 +665,12 @@ func (l *Library) SearchPage(ctx context.Context, q, kind string, limit, offset 
 	}
 
 	if kind == "" || kind == SearchArtists {
+		where, orderBy := ArtistSearch("ar", "$1", "$2", "$3")
 		rows, err := l.pool.Query(ctx, `
 		SELECT `+artistCols+`
 		  FROM artists ar
-		 WHERE ar.search_key LIKE ALL ($1)
-		 ORDER BY `+order("ar.search_key")+`, ar.sort_key
+		 WHERE `+where+`
+		 ORDER BY `+orderBy+`, ar.sort_key
 		 LIMIT $4 OFFSET $5`, patterns, folded, prefix, limit, offset)
 		if err != nil {
 			return res, err
@@ -611,7 +688,7 @@ func (l *Library) SearchPage(ctx context.Context, q, kind string, limit, offset 
 			return res, err
 		}
 		if kind != "" {
-			err = l.pool.QueryRow(ctx, `SELECT count(*) FROM artists ar WHERE ar.search_key LIKE ALL ($1)`, patterns).Scan(&res.Total)
+			err = l.pool.QueryRow(ctx, `SELECT count(*) FROM artists ar WHERE `+where, patterns).Scan(&res.Total)
 			return res, err
 		}
 	}
@@ -653,6 +730,19 @@ func (l *Library) SearchPage(ctx context.Context, q, kind string, limit, offset 
 		err = l.pool.QueryRow(ctx, `SELECT count(*) FROM tracks t WHERE `+where, patterns).Scan(&res.Total)
 	}
 	return res, err
+}
+
+// ArtistSearch returns the condition and the order of an artist search by any
+// of an artist's names. patterns, exact and prefix are the placeholders of the
+// LIKE patterns, the folded query and its prefix pattern. Exact matches of a
+// name come first, then prefix matches, then shorter names.
+func ArtistSearch(alias, patterns, exact, prefix string) (where, orderBy string) {
+	key, alt := alias+".search_key", alias+".alt_keys"
+	where = alias + ".merged_into IS NULL AND (" + key + " LIKE ALL (" + patterns + ") OR " + alt + " LIKE ALL (" + patterns + "))"
+	orderBy = `(` + key + ` = ` + exact + ` OR ` + exact + ` = ANY(string_to_array(` + alt + `, E'\n'))) IS TRUE DESC,
+		(` + key + ` LIKE ` + prefix + ` OR ` + alt + ` LIKE ` + prefix + ` OR ` + alt + ` LIKE '%' || E'\n' || ` + prefix + `) IS TRUE DESC,
+		length(` + key + `)`
+	return where, orderBy
 }
 
 // titleKeyBatch is the number of rows FillTitleKeys updates at once.
@@ -736,12 +826,13 @@ type TrackSummary struct {
 	DurationMS int
 }
 
-// TrackSummary returns a track's file and names.
+// TrackSummary returns a track's file and names; the artist is the one the file
+// names, which lookups by name know the song as.
 func (l *Library) TrackSummary(ctx context.Context, id int64) (TrackSummary, error) {
 	var t TrackSummary
 	err := l.pool.QueryRow(ctx, `
 		SELECT t.path, t.title, ar.name, al.title, t.duration_ms
-		  FROM tracks t JOIN artists ar ON ar.id = t.artist_id JOIN albums al ON al.id = t.album_id
+		  FROM tracks t JOIN artists ar ON ar.id = coalesce(t.credited_artist_id, t.artist_id) JOIN albums al ON al.id = t.album_id
 		 WHERE t.id = $1`, id).Scan(&t.Path, &t.Title, &t.Artist, &t.Album, &t.DurationMS)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, ErrNotFound
@@ -783,7 +874,7 @@ func (l *Library) AlbumCover(ctx context.Context, id int64) (Cover, error) {
 // picture cache, or ErrNotFound.
 func (l *Library) ArtistImage(ctx context.Context, id int64) (string, error) {
 	var name string
-	err := l.pool.QueryRow(ctx, `SELECT image_path FROM artist_info WHERE artist_id = $1 AND image_path IS NOT NULL`, id).Scan(&name)
+	err := l.pool.QueryRow(ctx, `SELECT image_path FROM artist_info WHERE artist_id = main_artist($1) AND image_path IS NOT NULL`, id).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
 	}

@@ -96,6 +96,12 @@ export interface PlayReport {
 }
 
 export interface ArtistDetail extends Artist {
+  /** Names the artist had before, e.g. "Eskimo Callboy" for Electric Callboy. */
+  formerNames: string[];
+  /** The name today; only set when the library just has albums under an old name. */
+  currentName: string | null;
+  /** Other spellings in the library that belong to this artist. */
+  otherNames: string[];
   /** Wikipedia summary and the articles it is from (attribution). */
   bio: Localized;
   wikipediaUrl: Localized;

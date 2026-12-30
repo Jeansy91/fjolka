@@ -94,6 +94,12 @@ func (s *Server) star(on bool) handler {
 		if e.empty() {
 			return errMissing("id")
 		}
+		// Ids of merged artist rows stand for their artist.
+		if len(e.artists) > 0 {
+			if e.artists, err = s.lib.MainArtists(c.ctx(), e.artists); err != nil {
+				return err
+			}
+		}
 		tx, err := s.db.Begin(c.ctx())
 		if err != nil {
 			return err
@@ -162,6 +168,11 @@ func (s *Server) setRating(c *call) error {
 		k = 1
 	case prefixArtist:
 		k = 2
+		main, err := s.lib.MainArtist(c.ctx(), id)
+		if err != nil {
+			return err
+		}
+		id = main
 	default:
 		return errNotFound("Entry")
 	}

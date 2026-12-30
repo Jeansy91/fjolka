@@ -9,6 +9,7 @@ package musicbrainz
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -129,7 +130,7 @@ type Artist struct {
 	Type           string `json:"type"`
 	// Score is the search ranking, 0 to 100. Only set in search results.
 	Score int `json:"score"`
-	// Aliases come with search results.
+	// Aliases come with search results and ArtistWithLinks.
 	Aliases []Alias `json:"aliases"`
 	// Relations are the links to other sites; only set by ArtistWithLinks.
 	Relations []Relation `json:"relations"`
@@ -147,6 +148,31 @@ type Relation struct {
 type Alias struct {
 	Name     string `json:"name"`
 	SortName string `json:"sort-name"`
+	// Type is for example "Artist name" or "Legal name"; may be empty.
+	Type string `json:"type"`
+	// Ended is true for a name no longer in use. Begin and End may be partial
+	// dates or empty.
+	Ended bool   `json:"ended"`
+	Begin string `json:"begin"`
+	End   string `json:"end"`
+}
+
+// UnmarshalJSON also reads "begin-date" and "end-date", which search results
+// use instead of the "begin" and "end" of lookups.
+func (a *Alias) UnmarshalJSON(b []byte) error {
+	type plain Alias
+	var v struct {
+		plain
+		BeginDate string `json:"begin-date"`
+		EndDate   string `json:"end-date"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*a = Alias(v.plain)
+	a.Begin = cmp.Or(a.Begin, v.BeginDate)
+	a.End = cmp.Or(a.End, v.EndDate)
+	return nil
 }
 
 type ReleaseGroup struct {
@@ -512,10 +538,10 @@ func (c *Client) Release(ctx context.Context, mbid string) (*Release, error) {
 }
 
 // ArtistWithLinks looks up an artist with its URL relations (Wikidata,
-// Wikipedia, homepage). It returns ErrNotFound for unknown IDs; MusicBrainz
+// Wikipedia, homepage) and its aliases. It returns ErrNotFound for unknown IDs; MusicBrainz
 // redirects merged IDs itself.
 func (c *Client) ArtistWithLinks(ctx context.Context, mbid string) (*Artist, error) {
-	q := url.Values{"inc": {"url-rels"}}
+	q := url.Values{"inc": {"url-rels+aliases"}}
 	var a Artist
 	if err := c.get(ctx, "/ws/2/artist/"+url.PathEscape(mbid), q, &a); err != nil {
 		return nil, err
