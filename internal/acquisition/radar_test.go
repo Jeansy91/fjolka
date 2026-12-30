@@ -464,6 +464,45 @@ func TestUpgradeSearchNeedsABetterRelease(t *testing.T) {
 	}
 }
 
+func TestUpgradeSearchHonoursTheSizeLimit(t *testing.T) {
+	d := newDLEnv(t)
+	d.configure(t)
+	ctx := context.Background()
+	a := d.libraryAlbum(t, "Radiohead", radiohead, "OK Computer", okcMBID)
+	d.libraryTracks(t, a, "mp3", 320)
+	d.exec(t, `INSERT INTO wanted_albums (release_group_mbid, title, artist_name, primary_type, first_release_date, status, upgrade, source, requested_by)
+		VALUES ($1, 'OK Computer', 'Radiohead', 'Album', '1997-05-21', 'wanted', true, 'upgrade_manual', $2)`, okcMBID, d.admin.ID)
+	// A FLAC above the usual bound of an album.
+	r := d.prowlarr.rel(1, "Radiohead - OK Computer (1997) [FLAC]", "torrent", "a.torrent", 3000*mb, 30)
+	d.prowlarr.set("radiohead ok computer", r)
+	d.prowlarr.set("ok computer", r)
+	def, err := d.svc.profile(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		percent  int
+		tooLarge bool
+	}{{100, true}, {50, true}, {0, false}, {200, false}} {
+		if _, err := d.svc.UpdateProfile(ctx, def.ID, ProfileInput{MaxSizePercent: ptr(c.percent)}); err != nil {
+			t.Fatal(err)
+		}
+		res, err := d.svc.SearchAlbum(ctx, okcMBID)
+		if err != nil || len(res.Results) != 1 {
+			t.Fatalf("search at %d: %+v %v", c.percent, res, err)
+		}
+		rej := res.Results[0].Rejections
+		if got := len(rej) == 1 && rej[0].Code == release.TooLarge; got != c.tooLarge || !c.tooLarge && len(rej) != 0 {
+			t.Errorf("at %d percent: %+v", c.percent, rej)
+		}
+	}
+	// The job takes it with the raised limit.
+	d.run(t)
+	if w := d.wanted(t, okcMBID); w.Download == nil {
+		t.Errorf("not grabbed: %+v", w)
+	}
+}
+
 func mp3Opts() []string { return []string{"-b:a", "320k"} }
 
 // oldMP3Library puts a scanned MP3 copy of OK Computer in the library and returns its folder and one liked track.

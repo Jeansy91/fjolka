@@ -532,6 +532,9 @@ func TestProfiles(t *testing.T) {
 		"duplicate":      {Name: ptr("x"), Formats: &[]string{"flac", "flac"}},
 		"cutoff outside": {Name: ptr("x"), Formats: &[]string{"flac"}, Cutoff: ptr("mp3_320")},
 		"seeders":        {Name: ptr("x"), Formats: &[]string{"flac"}, MinSeeders: ptr(-1)},
+		"size too low":   {Name: ptr("x"), Formats: &[]string{"flac"}, MaxSizePercent: ptr(49)},
+		"size too high":  {Name: ptr("x"), Formats: &[]string{"flac"}, MaxSizePercent: ptr(1001)},
+		"size negative":  {Name: ptr("x"), Formats: &[]string{"flac"}, MaxSizePercent: ptr(-1)},
 		"long word":      {Name: ptr("x"), Formats: &[]string{"flac"}, IgnoredWords: &[]string{strings.Repeat("a", 61)}},
 	}
 	for name, in := range bad {
@@ -546,6 +549,23 @@ func TestProfiles(t *testing.T) {
 	p, err = d.svc.UpdateProfile(ctx, p.ID, ProfileInput{Formats: &[]string{"mp3_320", "mp3_v0", "aac_256"}, Cutoff: ptr("")})
 	if err != nil || len(p.Formats) != 3 || p.Formats[0] != "mp3_320" || p.Cutoff != "" || p.Name != "Unterwegs" {
 		t.Errorf("update: %+v %v", p, err)
+	}
+	// The size limit: 100 for existing and new profiles, kept by partial updates.
+	if list[0].MaxSizePercent != 100 || list[1].MaxSizePercent != 100 || p.MaxSizePercent != 100 {
+		t.Errorf("default size limit: %d %d %d", list[0].MaxSizePercent, list[1].MaxSizePercent, p.MaxSizePercent)
+	}
+	for _, n := range []int{50, 1000, 0} {
+		if _, err := d.svc.UpdateProfile(ctx, p.ID, ProfileInput{MaxSizePercent: ptr(n)}); err != nil {
+			t.Fatalf("size limit %d: %v", n, err)
+		}
+		u, err := d.svc.UpdateProfile(ctx, p.ID, ProfileInput{MinSeeders: ptr(3)})
+		if err != nil || u.MaxSizePercent != n {
+			t.Errorf("size limit %d after another update: %d %v", n, u.MaxSizePercent, err)
+		}
+	}
+	var bp ErrBadProfile
+	if _, err := d.svc.UpdateProfile(ctx, p.ID, ProfileInput{MaxSizePercent: ptr(49)}); !errors.As(err, &bp) {
+		t.Errorf("update to 49: %v", err)
 	}
 	if _, err := d.svc.UpdateProfile(ctx, 9999, ProfileInput{}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("update unknown: %v", err)

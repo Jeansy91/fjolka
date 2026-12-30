@@ -202,6 +202,8 @@ export interface FormatInfo {
   code: string;
   label: string;
   lossless: boolean;
+  /** Usual largest size of an album in this format, in bytes. */
+  maxAlbumBytes: number;
 }
 
 export interface QualityProfile {
@@ -217,10 +219,12 @@ export interface QualityProfile {
   upgrade: boolean;
   /** Releases marked clean/edited/censored rank last; clean albums of the library can be upgraded to explicit ones. */
   preferExplicit: boolean;
+  /** Upper size limit in percent of the usual one; 0 = none. */
+  maxSizePercent: number;
   inUse: number;
 }
 
-export type ProfileInput = Pick<QualityProfile, "name" | "formats" | "cutoff" | "minSeeders" | "preferredWords" | "ignoredWords" | "upgrade" | "preferExplicit">;
+export type ProfileInput = Pick<QualityProfile, "name" | "formats" | "cutoff" | "minSeeders" | "preferredWords" | "ignoredWords" | "upgrade" | "preferExplicit" | "maxSizePercent">;
 
 export interface Rejection {
   code: string;

@@ -4,6 +4,8 @@
   import Select from "../ui/Select.svelte";
   import { m } from "../../lib/paraglide/messages.js";
   import { api, ApiError, type FormatInfo, type QualityProfile } from "../../lib/api";
+  import { fileSize } from "../../lib/format";
+  import { prefs } from "../../lib/prefs.svelte";
   import Icon from "../ui/Icon.svelte";
   import Modal from "../ui/Modal.svelte";
 
@@ -30,6 +32,7 @@
   let ignored = $state((start?.ignoredWords ?? []).join(", "));
   let upgrade = $state(start?.upgrade ?? false);
   let preferExplicit = $state(start?.preferExplicit ?? true);
+  let maxSize = $state(String(start?.maxSizePercent ?? 100));
   let busy = $state(false);
   let error = $state("");
 
@@ -50,6 +53,21 @@
   }
   const remove = (code: string) => (allowed = allowed.filter((c) => c !== code));
   const add = (code: string) => (allowed = [...allowed, code]);
+  const sizes = [
+    { value: "50", label: m.dl_profile_max_size_50() },
+    { value: "100", label: m.dl_profile_max_size_100() },
+    { value: "150", label: m.dl_profile_max_size_150() },
+    { value: "200", label: m.dl_profile_max_size_200() },
+    { value: "300", label: m.dl_profile_max_size_300() },
+    { value: "500", label: m.dl_profile_max_size_500() },
+    { value: "0", label: m.dl_profile_max_size_none() },
+  ];
+  // A value set through the API stays selectable.
+  // svelte-ignore state_referenced_locally
+  if (!sizes.some((o) => o.value === maxSize)) sizes.push({ value: maxSize, label: m.dl_profile_max_size_percent({ n: maxSize }) });
+  const limits = $derived(
+    allowed.map((code) => `${label(code)} ${fileSize(((info(code)?.maxAlbumBytes ?? 0) * Number(maxSize)) / 100, prefs.locale)}`).join(", "),
+  );
   const words = (s: string) => s.split(",").map((w) => w.trim()).filter(Boolean);
 
   async function save(e: SubmitEvent) {
@@ -65,6 +83,7 @@
       ignoredWords: words(ignored),
       upgrade,
       preferExplicit,
+      maxSizePercent: Number(maxSize),
     };
     try {
       if (profile) await api.updateQualityProfile(profile.id, body);
@@ -129,6 +148,15 @@
     <label>
       <span>{m.dl_profile_min_seeders()}</span>
       <input bind:value={minSeeders} type="number" inputmode="numeric" min="0" max="1000" step="1" />
+    </label>
+    <label>
+      <span>{m.dl_profile_max_size()}</span>
+      <Select bind:value={maxSize} label={m.dl_profile_max_size()} options={sizes} />
+      {#if maxSize === "0"}
+        <small class="muted">{m.dl_profile_max_size_none_hint()}</small>
+      {:else if allowed.length}
+        <small class="muted">{m.dl_profile_max_size_hint({ list: limits })}</small>
+      {/if}
     </label>
     <label>
       <span>{m.dl_profile_preferred()}</span>

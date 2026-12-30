@@ -92,6 +92,7 @@ Ein Profil listet die erlaubten Formate, bestes zuerst. Zwei gibt es von Anfang 
 
 - **Gut genug ab:** Formate darüber zählen nicht höher.
 - **Mindestens Seeder**, **Bevorzugte Wörter**, **Ignorierte Wörter**.
+- **Höchstgröße** (standardmäßig üblich): wie groß ein Release sein darf, von der Hälfte der üblichen Größe bis zum Fünffachen, oder ohne Obergrenze. Das Formular zeigt für jedes erlaubte Format, wie viel das pro Album ist. Ohne Obergrenze kann ein Download auch mehr als das Album enthalten.
 - **Explicit-Versionen bevorzugen** (standardmäßig an): Releases, die als Clean, Edited oder Censored gekennzeichnet sind, werden nur genommen, wenn es nichts anderes gibt.
 - **Upgrades suchen** (standardmäßig aus): Alben unter der Grenze werden erneut gesucht und ersetzt.
 
@@ -153,6 +154,6 @@ Schlägt ein Download fehl, wird das Release gesperrt und das nächste probiert.
 | Test meldet, Schlüssel oder Passwort wurden abgelehnt | Neu kopieren. Nach einer geänderten Adresse musst du das Geheimnis neu eingeben. |
 | „Fjolka findet den Download-Ordner nicht“ | Pfadzuordnung und Volumes. |
 | Bibliothek nicht beschreibbar | `:ro` entfernen, Benutzer 1000 Schreibrechte geben. |
-| Nichts wird gefunden | Indexer in Prowlarr, Qualitätsprofil, mit **Manuell suchen** sehen, warum Releases abgelehnt werden. |
+| Nichts wird gefunden | Indexer in Prowlarr, Qualitätsprofil, mit **Manuell suchen** sehen, warum Releases abgelehnt werden. „Zu groß“ änderst du mit der **Höchstgröße** des Profils. |
 
 Mehr unter [Fehlerbehebung](troubleshooting.md) und in der [Download-Referenz](../../acquisition.md#downloads) (englisch). Für Musik, die schon im Download-Ordner liegt, siehe [Alte Musik im Download-Ordner](leftovers.md).

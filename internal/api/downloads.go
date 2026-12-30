@@ -179,7 +179,10 @@ func (s *Server) testDownloadClient(w http.ResponseWriter, r *http.Request) {
 
 // qualityProfiles lists the profiles and the formats they can allow (admin).
 //
-//	GET /api/quality-profiles → {"items": [...], "formats": [{"code", "label", "lossless"}]}
+//	GET /api/quality-profiles → {"items": [...], "formats": [{"code", "label", "lossless", "maxAlbumBytes"}]}
+//
+// maxAlbumBytes is the usual largest size of an album in that format, which a
+// profile's "maxSizePercent" scales.
 func (s *Server) qualityProfiles(w http.ResponseWriter, r *http.Request) {
 	items, err := s.acq.Profiles(r.Context())
 	if err != nil {
@@ -187,10 +190,18 @@ func (s *Server) qualityProfiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, r, map[string]any{"items": items, "formats": release.Formats})
+	type format struct {
+		release.FormatInfo
+		MaxAlbumBytes int64 `json:"maxAlbumBytes"`
+	}
+	formats := make([]format, len(release.Formats))
+	for i, f := range release.Formats {
+		formats[i] = format{f, release.MaxAlbumBytes(f.Code)}
+	}
+	writeJSON(w, r, map[string]any{"items": items, "formats": formats})
 }
 
-// POST /api/quality-profiles {"name", "formats", "cutoff", "minSeeders", "preferredWords", "ignoredWords"}
+// POST /api/quality-profiles {"name", "formats", "cutoff", "minSeeders", "preferredWords", "ignoredWords", "upgrade", "preferExplicit", "maxSizePercent"}
 func (s *Server) createQualityProfile(w http.ResponseWriter, r *http.Request) {
 	var in acquisition.ProfileInput
 	if !decode(w, r, &in) {

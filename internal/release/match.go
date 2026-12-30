@@ -56,6 +56,11 @@ type Profile struct {
 	// PreferExplicit ranks releases marked clean, edited or censored below
 	// every other release (see CleanPenalty) and explicit ones slightly above.
 	PreferExplicit bool
+	// SizePercent scales the largest plausible size of a release, in percent;
+	// 0 means 100, the usual bound.
+	SizePercent int
+	// NoMaxSize: no release is too large.
+	NoMaxSize bool
 }
 
 // Rejection says why a release can't be used. Codes are translated by the
@@ -142,6 +147,7 @@ func Evaluate(w Wanted, c Candidate, p Profile) Result {
 	// Size.
 	if in.Format != "" && c.Size > 0 {
 		lo, hi := sizeBounds(in.Format, w)
+		hi = p.maxSize(lo, hi)
 		switch {
 		case c.Size < lo:
 			reject(TooSmall, fmt.Sprintf("%d/%d", c.Size, lo))
@@ -289,6 +295,25 @@ func sizeBounds(format string, w Wanted) (lo, hi int64) {
 	}
 	const mb = 1 << 20
 	return int64(minM * r[0] * mb), int64(maxM * r[1] * mb)
+}
+
+// maxSize applies the profile's setting to the usual upper bound hi. It never
+// goes below the lower bound.
+func (p Profile) maxSize(lo, hi int64) int64 {
+	switch {
+	case p.NoMaxSize:
+		return math.MaxInt64
+	case p.SizePercent == 0 || hi == math.MaxInt64:
+		return hi
+	}
+	return max(lo, hi*int64(p.SizePercent)/100)
+}
+
+// MaxAlbumBytes is the usual largest size of an album in a format, before a
+// profile's setting.
+func MaxAlbumBytes(format string) int64 {
+	_, hi := sizeBounds(format, Wanted{Kind: "album"})
+	return hi
 }
 
 // ---- words ---------------------------------------------------------------

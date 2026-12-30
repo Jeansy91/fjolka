@@ -157,7 +157,7 @@ Everything is configured in the web app (Administration, Downloads, admin only).
 ### Quality profiles
 
 A profile is an ordered list of formats (best first), a "good enough" cutoff, a minimum seeder
-count and preferred and ignored words. Formats: `flac24`, `flac`, `alac`, `mp3_320`, `mp3_v0`,
+count, preferred and ignored words and a size limit (`maxSizePercent`, see Scoring). Formats: `flac24`, `flac`, `alac`, `mp3_320`, `mp3_v0`,
 `mp3_256`, `aac_256`, `mp3_v2`, `aac`, `ogg`, `mp3`. Two profiles are seeded ("Verlustfrei bevorzugt", the default,
 and "Nur verlustfrei"). Exactly one is the default; new wishes use it, and the manual search can choose another.
 
@@ -167,8 +167,11 @@ A release is rejected (with a code the manual search shows) when: `wrong_artist`
 `discography`, `compilation`, `live`, `karaoke` (unless the wish is such a release), `format_unknown`,
 `format_not_allowed`, `few_seeders` (torrents), `ignored_word`, `size_small`, `size_large`
 (bounds from typical bitrate per format times a typical length for album, EP or single), `blocklisted`.
+The upper bound can be changed per profile: `maxSizePercent` is a percentage of the usual one (100, the default;
+50 to 1000), 0 means no upper limit (migration `0053_max_size.sql`). The lower bound stays. It applies to searches
+for upgrades too. A larger limit also lets through downloads that hold more than the album.
 For an upgrade the playing time of the library album is known (each track once; only when every length is known): postings far too small
-for it are `size_small` before anything is downloaded. Longer releases stay possible, the typical upper bound holds.
+for it are `size_small` before anything is downloaded. Longer releases stay possible, the typical upper bound (as set in the profile) holds.
 
 The score of the rest: `(formats - rank) * 1000` where formats better than the cutoff count as the cutoff
 (so a well seeded FLAC beats a 24-bit release when FLAC is the cutoff) plus a small tie-break for the rank;
@@ -280,7 +283,7 @@ Migration `0028` also sends imports that were blocked before back to the importe
 | `GET /api/downloads` | Downloads with progress; members only see their own wishes (no release titles' URLs, no clients). `albumId` is the library album of an `imported` download (also for members). Status `set_aside` counts as active |
 | `GET`/`PUT /api/settings/prowlarr`, `POST .../test` | Admin: `{url, apiKey, enabled}`; test accepts unsaved values |
 | `GET`/`POST /api/download-clients`, `PATCH`/`DELETE .../{id}`, `POST .../test` | Admin |
-| `GET`/`POST /api/quality-profiles`, `PATCH`/`DELETE .../{id}`, `POST .../{id}/default` | Admin; a profile in use as default can't be deleted |
+| `GET`/`POST /api/quality-profiles`, `PATCH`/`DELETE .../{id}`, `POST .../{id}/default` | Admin; a profile in use as default can't be deleted. Profiles have `maxSizePercent` (0 or 50 to 1000); each entry of `formats` has `maxAlbumBytes`, the usual largest album size |
 | `POST /api/wanted/{mbid}/search` | Admin: interactive search, `{profileId?}`; returns releases with score, `rejected` codes and a `token` |
 | `POST /api/wanted/{mbid}/grab` | Admin: `{token}` or the release key; also lets rejected releases through ("Trotzdem laden"). When the album's live download is `import_blocked`, that one is discarded (kept waiting if the new release can't be sent) |
 | `POST /api/wanted/{mbid}/retry`, `PUT .../profile` | Admin: search again now; change the album's profile |

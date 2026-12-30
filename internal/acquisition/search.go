@@ -101,7 +101,7 @@ func (s *Service) profileFor(ctx context.Context, w wantedRow) (Profile, error) 
 	}
 	p, err := s.profile(ctx, 0)
 	if errors.Is(err, ErrNotFound) { // nothing configured at all: allow everything lossless
-		return Profile{Name: "default", Formats: []string{release.FLAC24, release.FLAC, release.ALAC}, Cutoff: release.FLAC, MinSeeders: 1, PreferExplicit: true}, nil
+		return Profile{Name: "default", Formats: []string{release.FLAC24, release.FLAC, release.ALAC}, Cutoff: release.FLAC, MinSeeders: 1, PreferExplicit: true, MaxSizePercent: 100}, nil
 	}
 	return p, err
 }
