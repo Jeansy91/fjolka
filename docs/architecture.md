@@ -75,12 +75,12 @@ Three signals are combined:
 2. **Collective:** similar artists and tracks from ListenBrainz and Last.fm, plus tags. Reaches music outside the library.
 3. **You:** plays, skips (with skip position), likes. Time of day and the Spotify taste import as a cold start are *planned*.
 
-Pipeline: **seed → candidates → scoring → sequencing.** Scoring weighs similarity, freshness, the user's history and skip penalties; sequencing adds diversity (no artist repeats back-to-back; smooth BPM/energy transitions from analysis data are *planned*).
+Pipeline: **seed → candidates → scoring → sequencing.** Scoring weighs similarity, freshness, the user's history and skip penalties; it drops intros, interludes, skits and the like that aren't liked, recognised by title and length (`internal/discovery/interludes.go`), from mixes, radios and playlist suggestions, and theme playlists leave them out the same way; sequencing adds diversity (no artist repeats back-to-back; smooth BPM/energy transitions from analysis data are *planned*).
 
 Features built on top:
 
 - **Song and artist radios**, endless and adaptive to skips. The Subsonic API exposes them as `getSimilarSongs` (the "instant mix" button of apps), the mixes as read-only playlists.
-- **Daily mixes** from clusters of the user's taste. Mixes and theme playlists leave out intros, interludes, skits and the like, recognised by title and length (`internal/discovery/interludes.go`); liked ones stay.
+- **Daily mixes** from clusters of the user's taste.
 - **Theme playlists.** A person names a theme ("Metal", "Kinderlieder") and gets a dynamic playlist; Fjolka also makes ready-made genre playlists "For you". Tracks are matched by genre tags of files, albums and artists (MusicBrainz and Last.fm genres, collected by the similarity job) and ranked by likes, plays and the discovery range. Made anew every day. See [development.md](development.md#theme-playlists).
 - **Weekly discovery** of new-to-you artists outside the library, with a request button (implemented, see [acquisition.md](acquisition.md#weekly-discovery-outside-the-library-neu-für-dich)). Audio previews (Deezer) are not built: they need another external host.
 - **Release radar** from new MusicBrainz releases of artists the person listens to, of the library and of monitored artists (implemented, see [acquisition.md](acquisition.md#release-radar)).

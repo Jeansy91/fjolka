@@ -11,8 +11,9 @@ import (
 )
 
 // Intros, interludes, skits, outros and the like belong to their album and
-// disturb in a mix, so daily mixes, the discovery mix and theme playlists
-// leave them out. Nothing tags them, so title and length have to tell.
+// disturb elsewhere, so mixes, radios, playlist suggestions and theme
+// playlists leave them out. Nothing tags them, so title and length have to
+// tell.
 
 const (
 	// interludeNamed: a title that is nothing but "Intro" or "Skit #2" says
@@ -149,7 +150,7 @@ func (e *Engine) interludes(ctx context.Context, ids []int64) (map[int64]bool, e
 }
 
 // dropInterludes removes intros, interludes and the like from the candidates
-// of a mix. A liked one stays: a like is a clear wish.
+// of a mix, radio or suggestion. A liked one stays: a like is a clear wish.
 func (e *Engine) dropInterludes(ctx context.Context, cands map[int64]*cand) error {
 	var ids []int64
 	for id, c := range cands {

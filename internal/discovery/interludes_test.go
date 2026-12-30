@@ -182,21 +182,51 @@ func TestMixesLeaveOutInterludes(t *testing.T) {
 	if fetched == 0 {
 		t.Error("no fetched track in the mixes")
 	}
+}
 
-	// A radio still plays them: here an artist with nothing else.
-	intros := s.tr[s.jazz[0]]
-	for _, id := range intros {
-		f.retitle(id, "Intro", 20)
-	}
-	n := 0
-	for _, p := range f.radio(Seed{Kind: KindArtist, ID: s.jazz[0]}, Options{Limit: 30}) {
-		if contains(intros, p.Track.ID) {
-			n++
+func TestRadiosAndSuggestionsLeaveOutInterludes(t *testing.T) {
+	f := newFx(t)
+	s := newScene(f)
+	f.exec(`UPDATE tracks SET duration_ms = 200000`)
+	skip := map[int64]bool{}
+	for _, tr := range append([][]int64{s.seedTr}, s.tr[s.similar[0]], s.tr[s.similar[1]], s.tr[s.similar[2]], s.tr[s.similar[3]], s.tr[s.similar[4]]) {
+		for _, id := range f.addInterludes(tr) {
+			skip[id] = true
 		}
 	}
-	if n == 0 {
-		t.Error("the radio left the intros out")
+	liked := s.tr[s.similar[0]][0]
+	f.like(liked)
+	delete(skip, liked)
+
+	check := func(name string, picks []Pick) {
+		t.Helper()
+		found := false
+		for _, p := range picks {
+			if skip[p.Track.ID] {
+				t.Errorf("%s has %q of %s", name, p.Track.Title, p.Track.Artist.Name)
+			}
+			found = found || p.Track.ID == liked
+		}
+		if !found {
+			t.Errorf("%s: the liked intro is missing", name)
+		}
 	}
+	check("artist radio", f.radio(Seed{Kind: KindArtist, ID: s.seed}, Options{Limit: MaxLimit}))
+	check("song radio", f.radio(Seed{Kind: KindTrack, ID: s.seedTr[4]}, Options{Limit: MaxLimit}))
+
+	// The song a radio starts from is played even if it is an intro.
+	intro := s.seedTr[0]
+	p := f.radio(Seed{Kind: KindTrack, ID: intro}, Options{Limit: MaxLimit})
+	if len(p) < 2 || p[0].Track.ID != intro {
+		t.Fatalf("radio of an intro: %v", ids(p))
+	}
+	check("radio of an intro", p[1:])
+
+	got, err := f.eng.PlaylistSuggestions(context.Background(), f.user, s.seedTr[3:6], nil, MaxSuggestions, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("playlist suggestions", got)
 }
 
 func TestThemeLeavesOutInterludes(t *testing.T) {

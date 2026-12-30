@@ -54,7 +54,10 @@ const (
 )
 
 // score fills in the user's signals for every candidate, drops those that
-// don't belong (disliked songs among them), and scores the rest.
+// don't belong (disliked songs, and intros and the like that aren't liked),
+// and scores the rest. Mixes, radios and playlist suggestions all pass through
+// here. The seed of a song radio is no candidate, so it stays even if it is an
+// intro.
 func (e *Engine) score(ctx context.Context, userID int64, sc *seedCtx, o Options, cands map[int64]*cand) error {
 	if sc.dis == nil {
 		var err error
@@ -115,6 +118,10 @@ func (e *Engine) score(ctx context.Context, userID int64, sc *seedCtx, o Options
 		if c.artistID == 0 { // deleted meanwhile
 			delete(cands, id)
 		}
+	}
+	// Only now is it known what is liked.
+	if err := e.dropInterludes(ctx, cands); err != nil {
+		return err
 	}
 
 	// What the person did with the artists.

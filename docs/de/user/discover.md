@@ -34,7 +34,7 @@ In einem breiten Fenster bietet **Radio starten** rechts bis zu drei Gruppen an:
 
 **Deine Mixe** werden jeden Tag neu zusammengestellt. Es gibt bis zu sechs Tagesmixe und den **Entdeckungs-Mix** nur mit Künstlern, die du noch nie gehört hast. Eine Karte zeigt die Songs, mit dem Play-Knopf startest du sie. Bei jedem Song steht, warum er dabei ist.
 
-Mixe, Genres und Themen lassen Intros, Interludes, Skits und Outros weg, außer du hast sie geliked.
+Mixe, Radios, Genres, Themen und Playlist-Vorschläge lassen Intros, Interludes, Skits und Outros weg, es sei denn, dir gefällt der Song (Herz). Ein Songradio beginnt trotzdem mit dem Song, den du gewählt hast.
 
 Dass ein Mix am nächsten Tag weg ist, ist normal. Willst du die Songs behalten, leg sie in eine [Playlist](playlists.md).
 
