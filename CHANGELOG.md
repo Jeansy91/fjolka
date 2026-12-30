@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **On phones the player stays within the display on the administration pages.** Content that was too wide made the whole page wider, so the player grew wider than the display, was partly cut off, and the page scrolled sideways.
 - **A Chromecast keeps its model and icon after you pick it in the Android app.** The model vanished from the list and the icon turned into a TV. Devices added earlier get theirs back with the next tap of an admin in the app.
 - **The pattern on the sign-in page fills the whole window.** On wide screens it covered only the middle and left the sides empty.
+- **Icons in the headings of the settings are centred on the text.** They sat too high, for example beside "In the car".
 
 ## [0.5.1] - 2026-12-26
 
