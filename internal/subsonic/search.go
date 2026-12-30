@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
 
@@ -73,13 +74,19 @@ func (s *Server) searchIDs(ctx context.Context, kind string, t searchTerms, coun
 		}
 		return s.ids(ctx, `SELECT x.id FROM `+table+` `+alias+where+` ORDER BY x.id LIMIT $1 OFFSET $2`, count, offset)
 	}
+	match := "x.search_key LIKE ALL ($1)"
+	order := "(x.search_key = $2) DESC, (x.search_key LIKE $3) DESC, length(x.search_key)"
+	if kind == prefixArtist {
+		// Under any of their names, like the web search.
+		match, order = library.ArtistSearch(alias, "$1", "$2", "$3")
+	}
 	if where != "" {
 		where += " AND "
 	}
 	return s.ids(ctx, `
 		SELECT x.id FROM `+table+` `+alias+`
-		 WHERE `+where+`x.search_key LIKE ALL ($1)
-		 ORDER BY (x.search_key = $2) DESC, (x.search_key LIKE $3) DESC, length(x.search_key), `+tie+`
+		 WHERE `+where+match+`
+		 ORDER BY `+order+`, `+tie+`
 		 LIMIT $4 OFFSET $5`, t.patterns, t.folded, t.prefix, count, offset)
 }
 

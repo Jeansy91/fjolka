@@ -201,9 +201,12 @@ func (s *Service) popularity(ctx context.Context, artistID int64) ([]popular, er
 // then by name. It uses the columns mbid and name_key of the alias e, and
 // excludes the artist whose id is in the parameter selfParam.
 func resolveSQL(selfParam string) string {
+	// Merged rows have no songs of their own, so inLibrary leaves them out.
 	return `coalesce(
-		(SELECT a.id FROM artists a WHERE e.mbid <> '' AND a.mbid = e.mbid::uuid AND a.id <> ` + selfParam + ` AND ` + inLibrary("a") + ` ORDER BY a.id LIMIT 1),
-		(SELECT a.id FROM artists a WHERE e.name_key <> '' AND a.name_key = e.name_key AND a.id <> ` + selfParam + ` AND ` + inLibrary("a") + `))`
+		(SELECT a.id FROM artists a WHERE e.mbid <> '' AND a.mbid = e.mbid::uuid AND a.id <> ` + selfParam + ` AND ` + inLibrary("a") + `
+		  ORDER BY (a.name_key = e.name_key) DESC, a.alt_keys IS NULL, a.id LIMIT 1),
+		(SELECT a.id FROM artists_by_key(ARRAY[e.name_key]) k JOIN artists a ON a.id = k.id
+		  WHERE e.name_key <> '' AND a.id <> ` + selfParam + ` AND ` + inLibrary("a") + ` ORDER BY a.id LIMIT 1))`
 }
 
 // saveArtist replaces the rows of the given sources for the artist, stores
@@ -275,43 +278,35 @@ func (s *Service) resolve(ctx context.Context) error {
 	}
 	// The rest match by folded name, which SQL can't compute: fold the
 	// names of unresolved edges here and look them up among library artists.
+	rows, err := tx.Query(ctx, `SELECT DISTINCT similar_name FROM artist_similarity WHERE similar_artist_id IS NULL`)
+	if err != nil {
+		return err
+	}
+	unresolved, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	keys := make([]string, len(unresolved))
+	for i, n := range unresolved {
+		keys[i] = textnorm.Fold(n)
+	}
+	rows, err = tx.Query(ctx, `SELECT k.key, min(a.id) FROM artists_by_key($1) k JOIN artists a ON a.id = k.id
+		WHERE `+inLibrary("a")+` GROUP BY k.key`, keys)
+	if err != nil {
+		return err
+	}
 	lib := map[string]int64{}
-	rows, err := tx.Query(ctx, `SELECT a.name_key, min(a.id) FROM artists a WHERE `+inLibrary("a")+` GROUP BY a.name_key`)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var k string
-		var id int64
-		if err := rows.Scan(&k, &id); err != nil {
-			rows.Close()
-			return err
-		}
-		lib[k] = id
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	rows, err = tx.Query(ctx, `SELECT DISTINCT similar_name FROM artist_similarity WHERE similar_artist_id IS NULL`)
-	if err != nil {
+	var key string
+	var id int64
+	if _, err := pgx.ForEachRow(rows, []any{&key, &id}, func() error { lib[key] = id; return nil }); err != nil {
 		return err
 	}
 	var names []string
 	var ids []int64
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			rows.Close()
-			return err
-		}
-		if id, ok := lib[textnorm.Fold(n)]; ok {
+	for i, n := range unresolved {
+		if id, ok := lib[keys[i]]; ok {
 			names, ids = append(names, n), append(ids, id)
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	if len(names) > 0 {
 		if _, err := tx.Exec(ctx, `

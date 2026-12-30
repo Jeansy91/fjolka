@@ -364,7 +364,10 @@ type libraryMatch struct {
 // tagged with a release the matcher hasn't resolved yet.
 func (s *Service) namedAlbums(ctx context.Context, artist, album string) ([]int64, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT a.id, a.title, ar.name FROM albums a JOIN artists ar ON ar.id = a.artist_id WHERE a.release_group_mbid IS NULL`)
+		SELECT a.id, a.title, ar.name, coalesce(m.name, ''), coalesce(m.alt_keys, '')
+		  FROM albums a JOIN artists ar ON ar.id = coalesce(a.credited_artist_id, a.artist_id)
+		  JOIN artists m ON m.id = a.artist_id
+		 WHERE a.release_group_mbid IS NULL`)
 	if err != nil {
 		return nil, err
 	}
@@ -373,11 +376,13 @@ func (s *Service) namedAlbums(ctx context.Context, artist, album string) ([]int6
 	ids := []int64{}
 	for rows.Next() {
 		var id int64
-		var title, name string
-		if err := rows.Scan(&id, &title, &name); err != nil {
+		var title, name, main, others string
+		if err := rows.Scan(&id, &title, &name, &main, &others); err != nil {
 			return nil, err
 		}
-		if textnorm.Fold(name) == wantArtist && slices.ContainsFunc(titleKeys(title), func(k string) bool { return slices.Contains(wantTitles, k) }) {
+		// Under any of the artist's names.
+		names := append(strings.Split(others, "\n"), textnorm.Fold(name), textnorm.Fold(main))
+		if slices.Contains(names, wantArtist) && slices.ContainsFunc(titleKeys(title), func(k string) bool { return slices.Contains(wantTitles, k) }) {
 			ids = append(ids, id)
 		}
 	}
@@ -398,7 +403,7 @@ func (s *Service) leftoverLibrary(ctx context.Context, group, releaseID, artist,
 		       t.format, coalesce(t.codec, ''), coalesce(t.bitrate, 0), coalesce(t.bit_depth, 0),
 		       a.title, ar.name, coalesce(a.release_group_mbid::text, ''),
 		       (a.release_group_mbid = $1::uuid OR a.mbid = $2::uuid OR a.album_key = $3 OR a.album_key = 'mb:' || $2) IS TRUE
-		  FROM tracks t JOIN albums a ON a.id = t.album_id JOIN artists ar ON ar.id = a.artist_id
+		  FROM tracks t JOIN albums a ON a.id = t.album_id JOIN artists ar ON ar.id = coalesce(a.credited_artist_id, a.artist_id)
 		 WHERE a.release_group_mbid = $1::uuid OR a.mbid = $2::uuid OR a.album_key = $3 OR a.album_key = 'mb:' || $2 OR a.id = ANY($4)
 		 ORDER BY t.id`, group, releaseID, key, named)
 	if err != nil {

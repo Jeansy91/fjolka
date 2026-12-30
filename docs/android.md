@@ -108,7 +108,7 @@ A server in a Docker bridge network receives no multicast and so [finds no Chrom
 - When the list of devices opens, the page sends `castSearch`. The app browses `_googlecast._tcp` with `NsdManager` for four seconds, holding a multicast lock. The search ends early when the app leaves the screen.
 - Only devices on port 8009 with a private IPv4 address are listed, at most 32. Speaker groups use other ports and are left out, as the server can't be given them.
 - The page shows one list: a device the server knows (same ID, else same address) appears as the server has it. Devices only the app found are shown to admins, because only they may add devices.
-- A tap on such a device adds it on the server (`POST /api/cast/devices`) and starts casting there. If a device that was added by IP address shows up at another address, the new one is saved first.
+- A tap on such a device adds it on the server (`POST /api/cast/devices`, with the name, model and kind the app found) and starts casting there. A device stored without a model shows the one the app found, and the next tap of an admin saves it, if the device was added by IP address. If a device that was added by IP address shows up at another address, the new one is saved first.
 - The server still does the casting, so it has to reach the device. If it can't, the page says so.
 
 ## Bluetooth devices

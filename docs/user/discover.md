@@ -38,7 +38,7 @@ A mix that is gone the next day is normal. To keep the songs, add them to a [pla
 
 ## Genres and themes
 
-The row **Genres & themes** has playlists made from genres that are big in your library, and your own themes.
+The row **Genres & themes** has playlists made from genres that are big in your library, and your own themes. A song gets in when its genre tag and what is known about its artist fit the theme. Songs that fit well come first. The others are only used when there are too few that fit, so such a playlist can be shorter.
 
 1. Choose **Create a theme**.
 2. Type a theme, for example "Metal", "children's songs" or "Christmas". A preview shows how many songs match.

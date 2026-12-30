@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,7 +38,10 @@ const (
 	// MaxCustomThemes is how many themes of their own a person can have.
 	MaxCustomThemes = 30
 	themeSize       = 50
-	maxForYou       = 8
+	// themeFillSize: tracks that fit less well only fill a playlist up to here;
+	// a shorter playlist that fits is better than a full one with misfits.
+	themeFillSize = 25
+	maxForYou     = 8
 	// minGenreCandidate: a genre needs this many tracks in the library to get
 	// a ready-made playlist; minGenreTheme tracks must be found for it.
 	minGenreCandidate = 25
@@ -433,7 +437,7 @@ func (e *Engine) CreateTheme(ctx context.Context, userID int64, rng int, query, 
 	if n >= MaxCustomThemes {
 		return ThemeDetail{}, ErrTooManyThemes
 	}
-	b, err := e.buildFor(ctx, userID, th, rng, nil)
+	b, err := e.buildFor(ctx, userID, th, rng, nil, nil)
 	if err != nil {
 		return ThemeDetail{}, err
 	}
@@ -626,7 +630,16 @@ func (e *Engine) ensureTheme(ctx context.Context, userID, id int64, rng int, for
 	if err != nil {
 		return err
 	}
-	b, err := e.buildFor(ctx, userID, themeFor(r.key, r.Query), rng, prev)
+	// A ready-made playlist shares its artists with the other ones.
+	var adjust func(*tcand) float64
+	if r.Kind == ThemeGenre {
+		inThemes, err := e.forYouArtists(ctx, userID, id)
+		if err != nil {
+			return err
+		}
+		adjust = sharedArtists(inThemes)
+	}
+	b, err := e.buildFor(ctx, userID, themeFor(r.key, r.Query), rng, prev, adjust)
 	if err != nil {
 		return err
 	}
@@ -700,27 +713,44 @@ type themeBuild struct {
 
 // buildFor matches the theme against the current genre vocabulary and builds
 // the playlist; nil if nothing matches.
-func (e *Engine) buildFor(ctx context.Context, userID int64, th theme, rng int, prev []int64) (*themeBuild, error) {
+func (e *Engine) buildFor(ctx context.Context, userID int64, th theme, rng int, prev []int64, adjust func(*tcand) float64) (*themeBuild, error) {
 	v, err := e.loadVocab(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return e.buildTheme(ctx, userID, th, v.match(th), rng, prev)
+	return e.buildTheme(ctx, userID, th, v.match(th), rng, prev, adjust)
 }
 
 // tcand is a track of a theme with what the ranking needs.
 type tcand struct {
 	*cand
 	albumID int64
-	theme   float64 // how well the track matches the theme, 0.5..1
+	theme   float64 // how well the track fits the theme, minThemeFit..1
 	label   string  // the matched genre, for the reason
 	skips   int
 	bonus   float64 // similarity to the person's artists of the theme
 	known   bool    // liked or played
+	demoted bool    // taken only after the fitting tracks, like a weak fit
 }
 
-// buildTheme ranks the tracks of the theme for the person and picks 50.
-func (e *Engine) buildTheme(ctx context.Context, userID int64, th theme, gm *genreMatch, rng int, prev []int64) (*themeBuild, error) {
+// themeCands are the tracks of a theme before the choice.
+type themeCands struct {
+	th          theme
+	gm          *genreMatch
+	known, disc []*tcand
+}
+
+// buildTheme ranks the tracks of the theme for the person and picks up to 50.
+func (e *Engine) buildTheme(ctx context.Context, userID int64, th theme, gm *genreMatch, rng int, prev []int64, adjust func(*tcand) float64) (*themeBuild, error) {
+	c, err := e.gatherTheme(ctx, userID, th, gm)
+	if err != nil || c == nil {
+		return nil, err
+	}
+	return e.pickTheme(ctx, userID, c, rng, prev, adjust)
+}
+
+// gatherTheme reads the tracks of the theme; nil if there are none.
+func (e *Engine) gatherTheme(ctx context.Context, userID int64, th theme, gm *genreMatch) (*themeCands, error) {
 	if !gm.selective(th) {
 		return nil, nil
 	}
@@ -742,7 +772,13 @@ func (e *Engine) buildTheme(ctx context.Context, userID int64, th theme, gm *gen
 	if err := e.themeBonus(ctx, known, disc); err != nil {
 		return nil, err
 	}
+	return &themeCands{th: th, gm: gm, known: known, disc: disc}, nil
+}
 
+// pickTheme ranks the gathered tracks and picks the playlist. adjust, if not
+// nil, returns a further penalty of a track and may demote it.
+func (e *Engine) pickTheme(ctx context.Context, userID int64, tc *themeCands, rng int, prev []int64, adjust func(*tcand) float64) (*themeBuild, error) {
+	th, gm, known, disc := tc.th, tc.gm, tc.known, tc.disc
 	recent := map[int64]bool{}
 	for _, id := range prev {
 		recent[id] = true
@@ -753,6 +789,13 @@ func (e *Engine) buildTheme(ctx context.Context, userID int64, th theme, gm *gen
 	}
 	for _, c := range disc {
 		c.score = themeDiscoveryKey(c, rng, e.jitter(), now) - penaltyIf(recent[c.id], themeRepeatPenalty)
+	}
+	if adjust != nil {
+		for _, l := range [][]*tcand{known, disc} {
+			for _, c := range l {
+				c.score -= adjust(c)
+			}
+		}
 	}
 	byScore := func(l []*tcand) {
 		sort.Slice(l, func(i, j int) bool {
@@ -883,7 +926,7 @@ func themeKnownKey(c *tcand, jitter float64, now time.Time) float64 {
 	}
 	aff += 0.3 * (1 - math.Exp(-float64(c.plays)/trackPlayHalf))
 	aff += 0.2 * (1 - math.Exp(-(float64(c.artistPlays)/artistPlayHalf + float64(c.artistLikes)/2)))
-	return 0.6*aff + 0.25*c.theme + 0.1*c.bonus + 0.15*jitter - themeCommon(c, now) - c.penalty
+	return 0.45*aff + 0.45*c.theme + 0.1*c.bonus + 0.15*jitter - themeCommon(c, now) - c.penalty
 }
 
 // themeDiscoveryKey ranks the tracks the person never played: how well they
@@ -908,17 +951,22 @@ func (p themePicked) len() int { return len(p.known) + len(p.disc) }
 // pickThemeTracks takes nKnown tracks of the pool of known tracks and nDisc of
 // the others, best first, at most 3 per artist and 2 per album; what one pool
 // can't fill the other does, and a theme too small for that rule gets it
-// relaxed (6 and 4).
+// relaxed (6 and 4). All of this happens first with the tracks that fit well
+// (from goodThemeFit on, not demoted), up to size tracks. Only when there are
+// fewer than themeFillSize of them, the others fill up to that many, in the
+// same way and with the pools in the same proportion.
 func pickThemeTracks(known, disc []*tcand, nKnown, nDisc, size int) themePicked {
 	var out themePicked
 	artists, albums := map[int64]int{}, map[int64]int{}
 	taken := map[int64]bool{}
+	fitting, limit := true, size
 	take := func(l []*tcand, n, maxArtist, maxAlbum int, into *[]*tcand) {
 		for _, c := range l {
-			if n <= 0 || out.len() >= size {
+			if n <= 0 || out.len() >= limit {
 				return
 			}
-			if taken[c.id] || artists[c.artistID] >= maxArtist || albums[c.albumID] >= maxAlbum {
+			if (c.theme >= goodThemeFit && !c.demoted) != fitting ||
+				taken[c.id] || artists[c.artistID] >= maxArtist || albums[c.albumID] >= maxAlbum {
 				continue
 			}
 			taken[c.id] = true
@@ -928,48 +976,56 @@ func pickThemeTracks(known, disc []*tcand, nKnown, nDisc, size int) themePicked 
 			n--
 		}
 	}
-	take(known, nKnown, themeArtistMax, themeAlbumMax, &out.known)
-	take(disc, nDisc, themeArtistMax, themeAlbumMax, &out.disc)
-	// What is missing comes from whichever pool has more, best of both first.
-	for _, caps := range [][2]int{{themeArtistMax, themeAlbumMax}, {themeArtistMaxRelaxed, themeAlbumRelx}} {
-		if out.len() >= size {
+	for _, fitting = range []bool{true, false} {
+		if !fitting {
+			limit = min(size, themeFillSize)
+		}
+		if out.len() >= limit {
 			break
 		}
-		take(known, size, caps[0], caps[1], &out.known)
-		take(disc, size, caps[0], caps[1], &out.disc)
+		take(known, nKnown*limit/size-len(out.known), themeArtistMax, themeAlbumMax, &out.known)
+		take(disc, nDisc*limit/size-len(out.disc), themeArtistMax, themeAlbumMax, &out.disc)
+		// What is missing comes from whichever pool has more, best of both first.
+		for _, caps := range [][2]int{{themeArtistMax, themeAlbumMax}, {themeArtistMaxRelaxed, themeAlbumRelx}} {
+			if out.len() >= limit {
+				break
+			}
+			take(known, size, caps[0], caps[1], &out.known)
+			take(disc, size, caps[0], caps[1], &out.disc)
+		}
 	}
 	return out
 }
 
 // themeSignals selects the tracks of a theme with what the person did with
-// them. $7 user, $8 now, $9 half life in days, $10 window in days, $11
+// them. $9 user, $10 now, $11 half life in days, $12 window in days, $13
 // whether to select the tracks the person knows (liked or played) or the
-// others, $12 seed that varies the sample of the others, $13 row limit, $14
-// disliked tracks, left out.
-const themeSignals = `
+// others, $14 seed that varies the sample of the others (the fitting ones
+// first), $15 row limit, $16 disliked tracks, left out.
+var themeSignals = `
 	WITH pl AS (
 	  SELECT track_id, count(*) FILTER (WHERE NOT skipped)::int AS plays, count(*) FILTER (WHERE skipped)::int AS skips,
 	         max(started_at) AS last,
-	         coalesce(bool_or(skipped AND started_at > $8::timestamptz - interval '30 days'), false) AS recent_skip,
-	         coalesce(sum(power(0.5, extract(epoch FROM $8::timestamptz - started_at) / 86400.0 / $9::float8))
-	                  FILTER (WHERE NOT skipped AND started_at > $8::timestamptz - make_interval(days => $10::int)), 0)::float8 AS w
-	    FROM plays WHERE user_id = $7 AND track_id IS NOT NULL GROUP BY track_id),
+	         coalesce(bool_or(skipped AND started_at > $10::timestamptz - interval '30 days'), false) AS recent_skip,
+	         coalesce(sum(power(0.5, extract(epoch FROM $10::timestamptz - started_at) / 86400.0 / $11::float8))
+	                  FILTER (WHERE NOT skipped AND started_at > $10::timestamptz - make_interval(days => $12::int)), 0)::float8 AS w
+	    FROM plays WHERE user_id = $9 AND track_id IS NOT NULL GROUP BY track_id),
 	apl AS (SELECT t2.artist_id, count(*)::int AS n FROM plays p JOIN tracks t2 ON t2.id = p.track_id
-	         WHERE p.user_id = $7 AND NOT p.skipped GROUP BY t2.artist_id),
+	         WHERE p.user_id = $9 AND NOT p.skipped GROUP BY t2.artist_id),
 	alk AS (SELECT t2.artist_id, count(*)::int AS n FROM likes l JOIN tracks t2 ON t2.id = l.track_id
-	         WHERE l.user_id = $7 GROUP BY t2.artist_id)
-	SELECT t.id, t.artist_id, t.album_id, ` + themeScore + ` AS score, coalesce(lower(t.genre), ''), coalesce(lower(al.genre), ''), coalesce(ag.gname, ''),
+	         WHERE l.user_id = $9 GROUP BY t2.artist_id)
+	SELECT t.id, t.artist_id, t.album_id, ` + themeScore + ` AS score, coalesce(lower(t.genre), ''), coalesce(lower(al.genre), ''),
 	       lk.track_id IS NOT NULL AS liked, coalesce(pl.plays, 0), coalesce(pl.skips, 0), pl.last, coalesce(pl.recent_skip, false),
 	       coalesce(apl.n, 0), coalesce(alk.n, 0)` + themeJoin + `
-	  LEFT JOIN likes lk ON lk.user_id = $7 AND lk.track_id = t.id
+	  LEFT JOIN likes lk ON lk.user_id = $9 AND lk.track_id = t.id
 	  LEFT JOIN pl ON pl.track_id = t.id
 	  LEFT JOIN apl ON apl.artist_id = t.artist_id
 	  LEFT JOIN alk ON alk.artist_id = t.artist_id` + themeWhere + `
-	   AND ((lk.track_id IS NOT NULL OR coalesce(pl.plays, 0) > 0) = $11::boolean)
-	   AND t.id <> ALL($14::bigint[])
-	 ORDER BY CASE WHEN $11::boolean THEN coalesce(pl.w, 0) + CASE WHEN lk.track_id IS NOT NULL THEN 3 ELSE 0 END ELSE ` + themeScore + ` END DESC,
-	          CASE WHEN $11::boolean THEN t.id ELSE hashtext(t.id::text || $12::text) END
-	 LIMIT $13`
+	   AND ((lk.track_id IS NOT NULL OR coalesce(pl.plays, 0) > 0) = $13::boolean)
+	   AND t.id <> ALL($16::bigint[])
+	 ORDER BY CASE WHEN $13::boolean THEN coalesce(pl.w, 0) + CASE WHEN lk.track_id IS NOT NULL THEN 3 ELSE 0 END ELSE (` + themeScore + ` >= ` + strconv.FormatFloat(goodThemeFit, 'g', -1, 64) + `)::int END DESC,
+	          CASE WHEN $13::boolean THEN t.id ELSE hashtext(t.id::text || $14::text) END
+	 LIMIT $15`
 
 // themeCandidates reads the known (or the other) tracks of the theme.
 func (e *Engine) themeCandidates(ctx context.Context, userID int64, th theme, gm *genreMatch, dis *dislikes, known bool, limit int) ([]*tcand, error) {
@@ -983,8 +1039,8 @@ func (e *Engine) themeCandidates(ctx context.Context, userID int64, th theme, gm
 	var out []*tcand
 	for rows.Next() {
 		c := &tcand{cand: &cand{}}
-		var tg, ag, gname string
-		if err := rows.Scan(&c.id, &c.artistID, &c.albumID, &c.theme, &tg, &ag, &gname, &c.liked, &c.plays, &c.skips, &c.last, &c.recentSkip,
+		var tg, ag string
+		if err := rows.Scan(&c.id, &c.artistID, &c.albumID, &c.theme, &tg, &ag, &c.liked, &c.plays, &c.skips, &c.last, &c.recentSkip,
 			&c.artistPlays, &c.artistLikes); err != nil {
 			return nil, err
 		}
@@ -995,8 +1051,8 @@ func (e *Engine) themeCandidates(ctx context.Context, userID int64, th theme, gm
 			c.label = gm.rawLabel[tg]
 		case gm.rawLabel[ag] != "":
 			c.label = gm.rawLabel[ag]
-		case gname != "":
-			c.label = titleCase(gname)
+		default:
+			c.label = gm.artistLabel[c.artistID]
 		}
 		out = append(out, c)
 	}

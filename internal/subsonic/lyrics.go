@@ -65,8 +65,10 @@ func (s *Server) getLyrics(c *call) error {
 	var id int64
 	err := s.db.QueryRow(c.ctx(), `
 		SELECT t.id FROM tracks t JOIN artists ar ON ar.id = t.artist_id
-		 WHERE t.search_key LIKE ALL ($1) AND lower(t.title) = lower($2) AND ($3 = '' OR lower(ar.name) = lower($3))
-		 ORDER BY t.id LIMIT 1`, patterns, title, artist).Scan(&id)
+		  JOIN artists cr ON cr.id = coalesce(t.credited_artist_id, t.artist_id)
+		 WHERE t.search_key LIKE ALL ($1) AND lower(t.title) = lower($2)
+		   AND ($3 = '' OR lower($3) IN (lower(ar.name), lower(cr.name)) OR $4 = ANY(string_to_array(ar.alt_keys, E'\n')))
+		 ORDER BY t.id LIMIT 1`, patterns, title, artist, textnorm.Fold(artist)).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

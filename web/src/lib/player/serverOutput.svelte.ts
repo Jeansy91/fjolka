@@ -217,7 +217,7 @@ export class ServerOutput implements Output {
   }
 
   setVolume(volume: number) {
-    serverCast.slide("volume", volume);
+    serverCast.setVolume(volume);
   }
 
   /** "next" on the last song: the session shows it again, paused. */

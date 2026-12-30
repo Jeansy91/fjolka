@@ -144,8 +144,8 @@ func (s *Service) localArtists(ctx context.Context, names []string) (map[string]
 	}
 	forms := nameForms(names)
 	rows, err := s.pool.Query(ctx, `
-		SELECT ar.name, coalesce(ar.mbid::text, ''), ar.id, EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)
-		  FROM artists ar WHERE ar.name_key = ANY($1)
+		SELECT k.key, coalesce(ar.mbid::text, ''), ar.id, EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)
+		  FROM artists_by_key($1) k JOIN artists ar ON ar.id = k.id
 		UNION ALL
 		SELECT name, mbid::text, 0, false FROM catalog_artists WHERE lower(name) = ANY($1)`, forms)
 	if err != nil {
@@ -236,10 +236,10 @@ func (s *Service) markForeign(ctx context.Context, albums []Album) error {
 	inLib := map[string]LibraryAlbum{}
 	groups := map[string][]knownGroup{}
 	rows, err := s.pool.Query(ctx, `
-		SELECT ar.name, al.title, al.id, al.cover_path IS NOT NULL OR al.art_path IS NOT NULL, al.art_rev,
+		SELECT k.key, al.title, al.id, al.cover_path IS NOT NULL OR al.art_path IS NOT NULL, al.art_rev,
 		       coalesce(al.release_group_mbid::text, '')
-		  FROM albums al JOIN artists ar ON ar.id = al.artist_id
-		 WHERE ar.name_key = ANY($1) ORDER BY al.id`, nameForms(names))
+		  FROM artists_by_key($1) k JOIN albums al ON al.artist_id = k.id
+		 ORDER BY al.id`, nameForms(names))
 	if err != nil {
 		return err
 	}
@@ -379,8 +379,8 @@ func (s *Service) deezerSongs(ctx context.Context, q string, limit int, broad bo
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT ar.name, t.title, t.id FROM tracks t JOIN artists ar ON ar.id = t.artist_id
-		 WHERE ar.name_key = ANY($1) ORDER BY t.id`, nameForms(names))
+		SELECT k.key, t.title, t.id FROM artists_by_key($1) k JOIN tracks t ON t.artist_id = k.id
+		 ORDER BY t.id`, nameForms(names))
 	if err != nil {
 		return nil, err
 	}

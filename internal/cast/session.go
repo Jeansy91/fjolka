@@ -98,6 +98,8 @@ type session struct {
 	volume   float64
 	muted    bool
 	setVol   bool // the volume was set before there was a connection
+	// volumeFixed: the device only controls its volume itself.
+	volumeFixed bool
 
 	listen
 	mark     time.Time // listening counts since then; zero while not playing
@@ -519,17 +521,25 @@ func (s *session) receiverStatus(in incoming) {
 		Volume       *struct {
 			Level *float64 `json:"level"`
 			Muted *bool    `json:"muted"`
+			// "attenuation", "master" or "fixed".
+			ControlType string `json:"controlType"`
 		} `json:"volume"`
 	}
 	if json.Unmarshal(in.Status, &st) != nil {
 		return
 	}
-	if v := st.Volume; v != nil && !s.setVol {
-		if v.Level != nil {
-			s.volume = math.Max(0, math.Min(1, *v.Level))
+	if v := st.Volume; v != nil {
+		s.volumeFixed = v.ControlType == "fixed"
+		if s.volumeFixed {
+			s.setVol = false // nothing to send; the device's own level counts
 		}
-		if v.Muted != nil {
-			s.muted = *v.Muted
+		if !s.setVol {
+			if v.Level != nil {
+				s.volume = math.Max(0, math.Min(1, *v.Level))
+			}
+			if v.Muted != nil {
+				s.muted = *v.Muted
+			}
 		}
 	}
 	var ours, other *application
@@ -919,6 +929,9 @@ func (s *session) command(action string, value float64) error {
 		if value < 0 || value > 1 {
 			return ErrBadCommand
 		}
+		if s.volumeFixed {
+			return nil
+		}
 		s.volume = value
 		if s.phase == phaseJoined {
 			s.sendVolume()
@@ -1019,7 +1032,7 @@ func (s *session) state(withQueue bool) *State {
 	now := s.m.o.Now()
 	st := &State{
 		DeviceID: s.dev.ID, DeviceName: s.dev.Name, Status: s.status, Error: s.errCode, Index: s.index,
-		Position: s.position(), Duration: s.duration(), Volume: s.volume, Muted: s.muted,
+		Position: s.position(), Duration: s.duration(), Volume: s.volume, Muted: s.muted, VolumeFixed: s.volumeFixed,
 		QueueVersion: s.version, Context: s.context, UpdatedAt: now.UTC().Format(time.RFC3339Nano),
 		StartedAt: s.startedAt, ListenedMS: s.listenedNow().Milliseconds(),
 	}

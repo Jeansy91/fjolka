@@ -6,7 +6,8 @@ import type { FoundDevice } from "./player/nativeBridge";
 export interface ListedDevice extends CastDevice {
   /**
    * The server has to be given this address before it can play there: only the
-   * app found the device, or it moved since it was added by hand.
+   * app found the device, or it moved since it was added by hand. Also set if it
+   * was added without a model, which the server then learns.
    */
   addAt?: string;
 }
@@ -18,6 +19,16 @@ export function joinFound(now: FoundDevice[], before: FoundDevice[]): FoundDevic
 }
 
 const isIPv4 = (host: string) => /^(\d{1,3}\.){3}\d{1,3}$/.test(host);
+
+// The server's entry for a found device. One added while the device didn't say
+// what it is has no model; the app knows it.
+function matchedEntry(d: CastDevice, f: FoundDevice, admin: boolean): ListedDevice {
+  const unknown = !d.model && !!f.model;
+  const entry = unknown ? { ...d, model: f.model, kind: f.kind } : d;
+  // Not for a name: that follows the device by itself.
+  if (!admin || !d.manual || !d.host || !isIPv4(d.host) || (!unknown && d.host === f.host)) return entry;
+  return { ...entry, addAt: f.host };
+}
 
 /**
  * Each device once: a found one is the server's with the same ID, else with the
@@ -36,14 +47,14 @@ export function mergeCastDevices(server: CastDevice[], found: FoundDevice[], adm
       continue;
     }
     matched.add(i);
-    const d = server[i];
-    // Not for a name: that follows the device by itself.
-    if (admin && d.manual && d.host && isIPv4(d.host) && d.host !== f.host) list[i] = { ...d, addAt: f.host };
+    list[i] = matchedEntry(server[i], f, admin);
   }
   for (const f of rest) {
     const i = server.findIndex((d, i) => !matched.has(i) && d.host === f.host);
-    if (i >= 0) matched.add(i);
-    else if (admin && !list.some((d) => d.id === f.id || d.addAt === f.host)) {
+    if (i >= 0) {
+      matched.add(i);
+      list[i] = matchedEntry(server[i], f, admin);
+    } else if (admin && !list.some((d) => d.id === f.id || d.addAt === f.host)) {
       list.push({ id: f.id, name: f.name, model: f.model, kind: f.kind, manual: false, inUse: false, addAt: f.host });
     }
   }

@@ -67,6 +67,12 @@ Biographies (German and English) and photos are fetched after matching.
 
 Fjolka also reads `artist.nfo` and pictures such as `folder.jpg` in your artist folders, like Jellyfin and Kodi. Your files win over online data. In the **Artist files** card you can switch on **Create missing files** and choose the **Biography language**. It needs a writable music folder and never changes an existing file. **Sync now** runs it at once. Details: [Artist files](../artist-files.md).
 
+## Renamed artists
+
+Some artists change their name, such as Eskimo Callboy, now Electric Callboy. Fjolka shows them as one artist, in the web app, in Android Auto and in Subsonic apps, and finds them by either name. It recognises them by their MusicBrainz ID and the names MusicBrainz knows for them.
+
+This happens by itself after a scan and once the artist information has been fetched. Your files and their tags are not changed. It needs the online lookups; with `FJOLKA_METADATA_ONLINE=false` no names are fetched from MusicBrainz.
+
 ## Similar music
 
 The **Discovery** card builds a graph of similar artists and tracks from ListenBrainz, Last.fm and what people on your server listen to. It updates by itself every few hours; **Check now** starts it at once. Radios and mixes use it. Without online lookups only your listening history counts.

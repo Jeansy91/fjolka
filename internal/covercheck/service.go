@@ -440,40 +440,41 @@ func (s *Service) serviceIssues(ctx context.Context, a album) []Issue {
 }
 
 // advisory returns the score of a Parental Advisory logo the retouch feature
-// found on the current cover. If it never looked at this cover, or found nothing
-// with an older detector, and its service is up, it asks for detection (no
-// rendering). Errors of the service are not errors of the check.
+// found on the current cover. If it never looked at this cover, or its result is
+// outdated (see retouch.OutdatedSQL), and its service is up, it asks for
+// detection (no rendering). Errors of the service are not errors of the check;
+// an outdated finding is reported until a detection succeeds.
 func (s *Service) advisory(ctx context.Context, a album) (float64, bool) {
 	read := func() (score float64, found, seen bool) {
 		var status string
 		var sc *float32
-		var detector int
-		err := s.pool.QueryRow(ctx, `SELECT status, score, detector FROM cover_retouch WHERE album_id = $1 AND base_rev = $2`,
-			a.id, a.rev).Scan(&status, &sc, &detector)
+		var outdated bool
+		err := s.pool.QueryRow(ctx, `SELECT cr.status, cr.score, `+retouch.OutdatedSQL+`
+			  FROM cover_retouch cr WHERE cr.album_id = $2 AND cr.base_rev = $3`,
+			s.retouch.DetectorVersion(ctx), a.id, a.rev).Scan(&status, &sc, &outdated)
 		if err != nil {
 			return 0, false, false
 		}
 		if sc != nil {
 			score = float64(*sc)
 		}
-		outdated := status == retouch.StatusNone && detector < s.retouch.DetectorVersion(ctx)
 		return score, status == retouch.StatusFound || status == retouch.StatusReady, !outdated
 	}
 	score, found, seen := read()
-	if found || seen {
+	if seen {
 		return score, found
 	}
 	// Albums marked clean are skipped, like the retouch job does.
 	if (a.clean != nil && *a.clean) || a.artSource == retouch.SourceRetouch || !s.retouch.Enabled() ||
 		s.paFails.Load() >= maxPAFailures || !s.retouch.Available(ctx) {
-		return 0, false
+		return score, found
 	}
 	if _, err := s.retouch.Detect(ctx, a.id); err != nil {
 		if ctx.Err() == nil && !errors.Is(err, retouch.ErrChanged) {
 			s.paFails.Add(1)
 			s.log.Debug("cover check: logo detection failed", "album", a.id, "err", err)
 		}
-		return 0, false
+		return score, found
 	}
 	s.paFails.Store(0)
 	score, found, _ = read()

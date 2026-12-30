@@ -4,6 +4,8 @@
   "cast_title": "Stream to other devices",
   "cast_playing_on": "Playing on {device}",
   "cast_device_fallback": "the Chromecast",
+  "cast_volume": "Volume of {device}",
+  "cast_volume_fixed": "This device only controls its volume itself.",
   "airplay_label": "Play on AirPlay device",
   "airplay_playing": "Playing on AirPlay",
   "cast_switch_label": "Google Cast in the browser",

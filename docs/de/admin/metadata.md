@@ -67,6 +67,12 @@ Biografien (Deutsch und Englisch) und Fotos werden nach dem Abgleich geholt.
 
 Fjolka liest auch `artist.nfo` und Bilder wie `folder.jpg` in deinen Künstlerordnern, wie Jellyfin und Kodi. Deine Dateien haben Vorrang vor Daten aus dem Internet. Auf der Karte **Künstlerdateien** schaltest du **Fehlende Dateien anlegen** ein und wählst die **Sprache der Biografie**. Dafür muss der Musikordner beschreibbar sein; vorhandene Dateien werden nie geändert. **Jetzt abgleichen** startet sofort. Details: [Künstlerdateien](../../artist-files.md) (englisch).
 
+## Umbenannte Künstler
+
+Manche Künstler ändern ihren Namen, etwa Eskimo Callboy, heute Electric Callboy. Fjolka zeigt sie als einen Künstler, in der Web-App, in Android Auto und in Subsonic-Apps, und findet sie unter beiden Namen. Erkannt werden sie an ihrer MusicBrainz-ID und an den Namen, die MusicBrainz für sie kennt.
+
+Das passiert von selbst nach einem Scan und sobald die Künstlerinfos geholt sind. Deine Dateien und ihre Tags werden nicht geändert. Dafür sind die Online-Abfragen nötig; mit `FJOLKA_METADATA_ONLINE=false` werden keine Namen von MusicBrainz geholt.
+
 ## Ähnliche Musik
 
 Die Karte **Entdecken** baut aus ListenBrainz, Last.fm und dem, was auf deinem Server gehört wird, ein Netz ähnlicher Künstler und Titel. Es aktualisiert sich alle paar Stunden von selbst; **Jetzt abgleichen** startet sofort. Radios und Mixe nutzen es. Ohne Online-Abfragen zählt nur euer Hörverlauf.

@@ -186,6 +186,7 @@ type State struct {
 	Duration     float64 `json:"duration"`
 	Volume       float64 `json:"volume"`
 	Muted        bool    `json:"muted"`
+	VolumeFixed  bool    `json:"volumeFixed,omitempty"`
 	QueueVersion int64   `json:"queueVersion"`
 	Context      string  `json:"context"`
 	UpdatedAt    string  `json:"updatedAt"`

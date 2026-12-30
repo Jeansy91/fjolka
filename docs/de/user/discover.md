@@ -38,7 +38,7 @@ Dass ein Mix am nächsten Tag weg ist, ist normal. Willst du die Songs behalten,
 
 ## Genres und Themen
 
-Die Reihe **Genres & Themen** enthält Playlists aus Genres, die in deiner Bibliothek groß sind, und deine eigenen Themen.
+Die Reihe **Genres & Themen** enthält Playlists aus Genres, die in deiner Bibliothek groß sind, und deine eigenen Themen. Ein Song kommt hinein, wenn sein Genre und das, was über seinen Künstler bekannt ist, zum Thema passen. Gut passende Songs kommen zuerst. Die anderen werden nur genommen, wenn es zu wenige passende gibt, und eine solche Playlist kann kürzer sein.
 
 1. Wähle **Thema erstellen**.
 2. Gib ein Thema ein, zum Beispiel „Metal“, „Kinderlieder“ oder „Weihnachten“. Eine Vorschau zeigt, wie viele Songs passen.

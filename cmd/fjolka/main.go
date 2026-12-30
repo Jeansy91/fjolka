@@ -20,6 +20,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/api"
 	"github.com/jeansy91/fjolka/internal/artistfiles"
 	"github.com/jeansy91/fjolka/internal/artistinfo"
+	"github.com/jeansy91/fjolka/internal/artistnames"
 	"github.com/jeansy91/fjolka/internal/artwork"
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/cleanup"
@@ -76,6 +77,10 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	if err := library.New(pool).FillTitleKeys(ctx); err != nil {
+		return err
+	}
+	// After the title keys, which the search keys are made of.
+	if err := artistnames.Reconcile(ctx, pool); err != nil {
 		return err
 	}
 

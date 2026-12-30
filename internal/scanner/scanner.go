@@ -21,6 +21,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jeansy91/fjolka/internal/artistnames"
+	"github.com/jeansy91/fjolka/internal/db"
 	"github.com/jeansy91/fjolka/internal/job"
 	"github.com/jeansy91/fjolka/internal/textnorm"
 )
@@ -360,7 +362,8 @@ func (s *Scanner) run(ctx context.Context, full bool, sub string) (err error) {
 			return fmt.Errorf("refresh albums: %w", err)
 		}
 	}
-	return nil
+	// Also without changes: names looked up meanwhile are applied.
+	return artistnames.Reconcile(ctx, s.pool)
 }
 
 func (s *Scanner) loadKnown(ctx context.Context) (map[string]known, error) {
@@ -384,7 +387,7 @@ func (s *Scanner) loadKnown(ctx context.Context) (map[string]known, error) {
 // writeAll consumes read results and stores them in batched transactions.
 // On error it cancels the scan and keeps draining so the readers can exit.
 func (s *Scanner) writeAll(ctx context.Context, results <-chan trackMeta, cancel context.CancelFunc) error {
-	w := &writer{artists: map[string]int64{}, albums: map[string]int64{}}
+	w := &writer{artists: map[string]artistRef{}, albums: map[string]int64{}}
 	batch := make([]trackMeta, 0, batchSize)
 	flush := func() error {
 		if len(batch) == 0 {
@@ -418,8 +421,20 @@ func (s *Scanner) writeAll(ctx context.Context, results <-chan trackMeta, cancel
 }
 
 type writer struct {
-	artists map[string]int64 // name_key -> id
-	albums  map[string]int64 // album_key -> id
+	artists map[string]artistRef // by name_key
+	albums  map[string]int64     // album_key -> id
+}
+
+// artistRef is the artist row of a name in the tags and the main artist it
+// belongs to, mostly the same.
+type artistRef struct{ id, main int64 }
+
+// credited is the value of credited_artist_id.
+func (a artistRef) credited() any {
+	if a.id == a.main {
+		return nil
+	}
+	return a.id
 }
 
 func nullable(s string) any {
@@ -436,12 +451,12 @@ func nullableInt(n int) any {
 	return n
 }
 
-func (w *writer) artistID(ctx context.Context, tx pgx.Tx, name, sortTag, mbid string) (int64, error) {
+func (w *writer) artistID(ctx context.Context, tx pgx.Tx, name, sortTag, mbid string) (artistRef, error) {
 	key := textnorm.Fold(name)
-	if id, ok := w.artists[key]; ok {
-		return id, nil
+	if a, ok := w.artists[key]; ok {
+		return a, nil
 	}
-	var id int64
+	var a artistRef
 	err := tx.QueryRow(ctx, `
 		INSERT INTO artists (name, name_key, sort_key, search_key, mbid, mb_source, mb_status)
 		VALUES ($1, $2, $3, $2, $4::uuid,
@@ -455,13 +470,13 @@ func (w *writer) artistID(ctx context.Context, tx pgx.Tx, name, sortTag, mbid st
 		                     THEN artists.mb_source ELSE 'tags' END,
 		    mb_status = CASE WHEN artists.mb_source = 'manual' OR excluded.mbid IS NULL
 		                     THEN artists.mb_status ELSE 'matched' END
-		RETURNING id`,
-		name, key, textnorm.SortKey(name, sortTag), nullable(mbid)).Scan(&id)
+		RETURNING id, coalesce(merged_into, id)`,
+		name, key, textnorm.SortKey(name, sortTag), nullable(mbid)).Scan(&a.id, &a.main)
 	if err != nil {
-		return 0, fmt.Errorf("upsert artist %q: %w", name, err)
+		return a, fmt.Errorf("upsert artist %q: %w", name, err)
 	}
-	w.artists[key] = id
-	return id, nil
+	w.artists[key] = a
+	return a, nil
 }
 
 func albumKey(m trackMeta) string {
@@ -475,7 +490,7 @@ func albumKey(m trackMeta) string {
 	return textnorm.Fold(m.albumArtist) + "\x1f" + textnorm.Fold(m.album)
 }
 
-func (w *writer) albumID(ctx context.Context, tx pgx.Tx, m trackMeta, artistID int64) (int64, error) {
+func (w *writer) albumID(ctx context.Context, tx pgx.Tx, m trackMeta, artist artistRef) (int64, error) {
 	key := albumKey(m)
 	if id, ok := w.albums[key]; ok {
 		return id, nil
@@ -483,12 +498,13 @@ func (w *writer) albumID(ctx context.Context, tx pgx.Tx, m trackMeta, artistID i
 	var id int64
 	err := tx.QueryRow(ctx, `
 		INSERT INTO albums (title, artist_id, album_key, sort_key, search_key, year, genre,
-		                    compilation, mbid, release_group_mbid, mb_source, title_key)
+		                    compilation, mbid, release_group_mbid, mb_source, title_key, credited_artist_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid, $10::uuid,
-		        CASE WHEN $9::uuid IS NULL THEN NULL ELSE 'tags' END, $11)
+		        CASE WHEN $9::uuid IS NULL THEN NULL ELSE 'tags' END, $11, $12)
 		ON CONFLICT (album_key) DO UPDATE SET
 		    title = excluded.title,
 		    artist_id = excluded.artist_id,
+		    credited_artist_id = excluded.credited_artist_id,
 		    sort_key = excluded.sort_key,
 		    search_key = excluded.search_key,
 		    title_key = excluded.title_key,
@@ -511,10 +527,10 @@ func (w *writer) albumID(ctx context.Context, tx pgx.Tx, m trackMeta, artistID i
 		                     THEN 'pending' ELSE albums.mb_status END,
 		    updated_at = now()
 		RETURNING id`,
-		m.album, artistID, key, textnorm.SortKey(m.album, ""),
+		m.album, artist.main, key, textnorm.SortKey(m.album, ""),
 		textnorm.Fold(m.album+" "+m.albumArtist), m.year, nullable(m.genre),
 		m.compilation, nullable(m.albumMBID), nullable(m.releaseGroupMBID),
-		textnorm.Fold(m.album)).Scan(&id)
+		textnorm.Fold(m.album), artist.credited()).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("upsert album %q: %w", m.album, err)
 	}
@@ -528,6 +544,10 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 		return 0, 0, err
 	}
 	defer tx.Rollback(ctx)
+	// Artist names aren't merged in the middle of a batch.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1, 0)`, db.ArtistNamesLockClass); err != nil {
+		return 0, 0, err
+	}
 
 	// The caches may hold ids created in this transaction; drop them if it fails.
 	committed := false
@@ -540,15 +560,15 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 
 	var b pgx.Batch
 	for _, m := range batch {
-		artistID, err := w.artistID(ctx, tx, m.artist, m.artistSort, m.artistMBID)
+		artist, err := w.artistID(ctx, tx, m.artist, m.artistSort, m.artistMBID)
 		if err != nil {
 			return 0, 0, err
 		}
-		albumArtistID, err := w.artistID(ctx, tx, m.albumArtist, m.albumArtistSort, m.albumArtistMBID)
+		albumArtist, err := w.artistID(ctx, tx, m.albumArtist, m.albumArtistSort, m.albumArtistMBID)
 		if err != nil {
 			return 0, 0, err
 		}
-		albumID, err := w.albumID(ctx, tx, m, albumArtistID)
+		albumID, err := w.albumID(ctx, tx, m, albumArtist)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -556,13 +576,14 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 			INSERT INTO tracks (path, size, mtime_us, title, album_id, artist_id, disc_no, track_no,
 			                    year, genre, duration_ms, format, codec, bitrate, sample_rate,
 			                    bit_depth, channels, mbid, release_track_mbid, cover_path, search_key,
-			                    mb_source, title_key, cover_small)
+			                    mb_source, title_key, cover_small, credited_artist_id)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
 			        $18::uuid, $19::uuid, $20, $21,
-			        CASE WHEN $18::uuid IS NULL AND $19::uuid IS NULL THEN NULL ELSE 'tags' END, $22, $23)
+			        CASE WHEN $18::uuid IS NULL AND $19::uuid IS NULL THEN NULL ELSE 'tags' END, $22, $23, $24)
 			ON CONFLICT (path) DO UPDATE SET
 			    size = excluded.size, mtime_us = excluded.mtime_us, title = excluded.title,
 			    album_id = excluded.album_id, artist_id = excluded.artist_id,
+			    credited_artist_id = excluded.credited_artist_id,
 			    disc_no = excluded.disc_no, track_no = excluded.track_no, year = excluded.year,
 			    genre = excluded.genre, duration_ms = excluded.duration_ms,
 			    format = excluded.format, codec = excluded.codec, bitrate = excluded.bitrate,
@@ -584,12 +605,12 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 			    search_key = excluded.search_key, title_key = excluded.title_key,
 			    updated_at = now()
 			RETURNING (xmax = 0)`,
-			m.path, m.size, m.mtimeUS, m.title, albumID, artistID, m.discNo, m.trackNo,
+			m.path, m.size, m.mtimeUS, m.title, albumID, artist.main, m.discNo, m.trackNo,
 			m.year, nullable(m.genre), m.durationMS, m.format, nullable(m.codec),
 			nullableInt(m.bitrate), nullableInt(m.sampleRate), nullableInt(m.bitDepth),
 			nullableInt(m.channels), nullable(m.mbid), nullable(m.releaseTrackMBID),
 			nullable(m.coverPath), textnorm.Fold(m.title+" "+m.artist+" "+m.album),
-			textnorm.Fold(m.title), m.coverSmall,
+			textnorm.Fold(m.title), m.coverSmall, artist.credited(),
 		).QueryRow(func(row pgx.Row) error {
 			var inserted bool
 			if err := row.Scan(&inserted); err != nil {
@@ -648,7 +669,10 @@ func (s *Scanner) refreshAggregates(ctx context.Context) error {
 		`DELETE FROM albums a WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)`,
 		`DELETE FROM artists ar
 		  WHERE NOT EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)
-		    AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = ar.id)`,
+		    AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = ar.id)
+		    -- Rows of another name of an artist stay while the tags name them.
+		    AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.credited_artist_id = ar.id)
+		    AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.credited_artist_id = ar.id)`,
 	}
 	for _, q := range stmts {
 		if _, err := tx.Exec(ctx, q); err != nil {

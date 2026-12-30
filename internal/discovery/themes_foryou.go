@@ -22,10 +22,22 @@ var genreBlocklist = map[string]bool{
 	"general": true, "unspecified": true, "(none)": true, "other music": true, "no genre": true,
 }
 
+// How the ready-made playlists share their artists.
+const (
+	// otherThemePenalty lowers the tracks of an artist who fits another genre
+	// of the run better, in full for an artist who doesn't fit this one at all.
+	otherThemePenalty = 0.3
+	// chosenThemePenalty lowers them for each ready-made playlist that already
+	// has the artist; from maxArtistThemes on they are demoted.
+	chosenThemePenalty = 0.2
+	maxArtistThemes    = 2
+)
+
 // genreCand is a genre that might get a ready-made playlist.
 type genreCand struct {
 	th     theme
-	name   string // English name; the catalogue key gives the localised ones
+	gm     *genreMatch // nil for a genre tag until it is among the ones built
+	name   string      // English name; the catalogue key gives the localised ones
 	est    int
 	listen float64
 	score  float64
@@ -51,33 +63,18 @@ func (e *Engine) ensureForYou(ctx context.Context, userID int64, rng int, force 
 	if err != nil {
 		return err
 	}
-	if len(cands) > forYouTries {
-		cands = cands[:forYouTries]
-	}
+	cands = matchBest(v, cands)
 	prev, err := e.forYouTracks(ctx, userID)
 	if err != nil {
 		return err
 	}
-	builds := make([]*themeBuild, len(cands))
-	errs := make([]error, len(cands))
-	sem := make(chan struct{}, 3)
-	var wg sync.WaitGroup
-	for i, c := range cands {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			builds[i], errs[i] = e.buildTheme(ctx, userID, c.th, v.match(c.th), rng, prev[themeIdent(c.th.Key, c.th.Query)])
-		}()
+	builds, err := e.buildForYou(ctx, userID, cands, rng, prev)
+	if err != nil {
+		return err
 	}
-	wg.Wait()
 	var chosen []int
-	for i := range cands {
-		if errs[i] != nil {
-			return errs[i]
-		}
-		if builds[i] != nil && len(builds[i].picks) >= minGenreTheme && len(chosen) < maxForYou {
+	for i, b := range builds {
+		if b != nil {
 			chosen = append(chosen, i)
 		}
 	}
@@ -147,6 +144,126 @@ func (e *Engine) ensureForYou(ctx context.Context, userID int64, rng int, force 
 	return nil
 }
 
+// matchBest returns the best forYouTries candidates that can fill a playlist,
+// matching the genre tags among them: a genre that artists only have among
+// many others may have too few fitting tracks.
+func matchBest(v *vocab, cands []*genreCand) []*genreCand {
+	var out []*genreCand
+	for _, c := range cands {
+		if len(out) == forYouTries {
+			break
+		}
+		if c.gm == nil {
+			c.gm = v.match(c.th)
+		}
+		if c.gm.est >= minGenreTheme {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// buildForYou builds the playlists of the candidates, up to maxForYou of them
+// with at least minGenreTheme tracks; the others stay nil. The tracks are read
+// in parallel; the playlists are picked one after another, best candidate
+// first, so that each knows which artists the ones before it have and they
+// don't all show the same ones.
+func (e *Engine) buildForYou(ctx context.Context, userID int64, cands []*genreCand, rng int, prev map[string][]int64) ([]*themeBuild, error) {
+	gathered := make([]*themeCands, len(cands))
+	errs := make([]error, len(cands))
+	sem := make(chan struct{}, 3)
+	var wg sync.WaitGroup
+	for i, c := range cands {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			gathered[i], errs[i] = e.gatherTheme(ctx, userID, c.th, c.gm)
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	bestShare := map[int64]float64{}
+	for _, c := range cands {
+		for id, a := range c.gm.artists {
+			bestShare[id] = max(bestShare[id], a.share)
+		}
+	}
+	builds := make([]*themeBuild, len(cands))
+	inThemes := map[int64]int{} // playlists chosen so far that have the artist
+	chosen := 0
+	for i, c := range cands {
+		if gathered[i] == nil || chosen >= maxForYou {
+			continue
+		}
+		shared := sharedArtists(inThemes)
+		b, err := e.pickTheme(ctx, userID, gathered[i], rng, prev[themeIdent(c.th.Key, c.th.Query)], func(t *tcand) float64 {
+			p := shared(t)
+			if a, ok := c.gm.artists[t.artistID]; ok && bestShare[t.artistID] > a.share {
+				p += otherThemePenalty * (1 - a.share/bestShare[t.artistID])
+			}
+			return p
+		})
+		if err != nil {
+			return nil, err
+		}
+		if b == nil || len(b.picks) < minGenreTheme {
+			continue
+		}
+		builds[i] = b
+		chosen++
+		has := map[int64]bool{}
+		for _, p := range b.picks {
+			if id := p.Track.Artist.ID; !has[id] {
+				has[id] = true
+				inThemes[id]++
+			}
+		}
+	}
+	return builds, nil
+}
+
+// sharedArtists is the adjust function of pickTheme for a ready-made
+// playlist; inThemes counts the other ready-made playlists that have each
+// artist.
+func sharedArtists(inThemes map[int64]int) func(*tcand) float64 {
+	return func(t *tcand) float64 {
+		n := inThemes[t.artistID]
+		t.demoted = n >= maxArtistThemes
+		return chosenThemePenalty * float64(n)
+	}
+}
+
+// forYouArtists counts for each artist the stored ready-made playlists of the
+// person that have it, leaving out the one with the ID except.
+func (e *Engine) forYouArtists(ctx context.Context, userID, except int64) (map[int64]int, error) {
+	rows, err := e.pool.Query(ctx, `
+		SELECT t.artist_id, count(DISTINCT p.id)::int
+		  FROM theme_playlists p JOIN theme_tracks tt ON tt.theme_id = p.id JOIN tracks t ON t.id = tt.track_id
+		 WHERE p.user_id = $1 AND p.kind = 'genre' AND p.id <> $2
+		 GROUP BY t.artist_id`, userID, except)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]int{}
+	for rows.Next() {
+		var id int64
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}
+
 // forYouFresh reports whether the ready-made playlists are from today and were
 // made with this range; no playlists count as fresh when none could be made today.
 func (e *Engine) forYouFresh(ctx context.Context, userID int64, rng int) bool {
@@ -208,19 +325,16 @@ func (e *Engine) genreCandidates(ctx context.Context, userID int64, v *vocab) ([
 	for _, d := range themeCatalog {
 		all = append(all, newTerms(d.Terms)...)
 	}
-	sumLocal := func(raws []string) float64 {
-		s := 0.0
-		for _, r := range raws {
-			s += listenLocal[r]
+	// listened weighs what the person listens to by how well it fits the genre.
+	listened := func(gm *genreMatch) float64 {
+		local, artist := 0.0, 0.0
+		for _, r := range gm.raw {
+			local += listenLocal[r] * gm.tags[r]
 		}
-		return s
-	}
-	sumArtist := func(names []string) float64 {
-		s := 0.0
-		for _, n := range names {
-			s += listenArtist[n]
+		for id, w := range listenArtist {
+			artist += w * gm.artists[id].score
 		}
-		return s
+		return max(local, artist)
 	}
 	var out []*genreCand
 	for _, d := range themeCatalog {
@@ -232,18 +346,21 @@ func (e *Engine) genreCandidates(ctx context.Context, userID int64, v *vocab) ([
 		if gm.est < minGenreCandidate {
 			continue
 		}
-		out = append(out, &genreCand{th: th, name: d.EN, est: gm.est, listen: max(sumLocal(gm.raw), sumArtist(gm.artist))})
+		out = append(out, &genreCand{th: th, gm: gm, name: d.EN, est: gm.est, listen: listened(gm)})
 	}
 
 	// Genres of the library that no catalogue theme knows.
 	type free struct {
 		label  string
 		n      int
-		raws   []string
-		names  []string
 		nLocal int
 		nArt   int
+		// Listening, by tag and by artist.
+		lLocal, lArt float64
 	}
+	// part is how much of the listening to a tag or artist goes to one of its
+	// genres, like the fit of a theme but cheap enough for every genre.
+	part := func(share float64) float64 { return min(1, share/fullThemeShare) }
 	frees := map[string]*free{}
 	get := func(ws []string, label string) *free {
 		k := strings.Join(ws, " ")
@@ -262,19 +379,34 @@ func (e *Engine) genreCandidates(ctx context.Context, userID int64, v *vocab) ([
 			if usable(tag.words, tag.label) {
 				f := get(tag.words, tag.label)
 				f.nLocal += vl.n
-				f.raws = append(f.raws, vl.raw)
+				f.lLocal += listenLocal[vl.raw] * part(1/float64(len(vl.tags)))
 			}
 		}
 	}
+	// A genre that artists have only as a rare tag gets no playlist.
+	ofArtists, listenedTo := make([]int, len(v.names)), make([]float64, len(v.names))
 	for _, va := range v.artist {
-		if usable(va.words, va.name) {
-			f := get(va.words, titleCase(va.name))
-			seen := 0
-			for _, at := range va.artists {
-				seen += at.n
+		total := 0.0
+		for _, g := range va.genres {
+			total += g.weight
+		}
+		for _, g := range va.genres {
+			if g.weight >= minGenreWeight {
+				ofArtists[g.name] += va.n
+				listenedTo[g.name] += listenArtist[va.id] * part(g.weight/total)
 			}
-			f.nArt += seen
-			f.names = append(f.names, va.name)
+		}
+	}
+	order := make([]int, len(v.names))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(i, j int) bool { return v.names[order[i]].name < v.names[order[j]].name })
+	for _, i := range order {
+		if vn := v.names[i]; ofArtists[i] > 0 && usable(vn.words, vn.name) {
+			f := get(vn.words, titleCase(vn.name))
+			f.nArt += ofArtists[i]
+			f.lArt += listenedTo[i]
 		}
 	}
 	keys := make([]string, 0, len(frees))
@@ -289,7 +421,7 @@ func (e *Engine) genreCandidates(ctx context.Context, userID int64, v *vocab) ([
 			continue
 		}
 		out = append(out, &genreCand{th: freeTheme(strings.ToLower(f.label)), name: f.label, est: f.n,
-			listen: max(sumLocal(f.raws), sumArtist(f.names))})
+			listen: max(f.lLocal, f.lArt)})
 	}
 
 	total := 0.0
@@ -314,11 +446,11 @@ func (e *Engine) genreCandidates(ctx context.Context, userID int64, v *vocab) ([
 	return out, nil
 }
 
-// genreListening returns how much the person listens to each genre: by genre
-// tag (lower case, of the track, else of the album) and by artist genre name.
-// Plays count with the decay of the taste profile, likes weigh 1.5 each and
-// dislikes take the same off; what is left with nothing is left out.
-func (e *Engine) genreListening(ctx context.Context, userID int64) (local, artist map[string]float64, err error) {
+// genreListening returns how much the person listens to each genre tag (lower
+// case, of the track, else of the album) and to each artist. Plays count with
+// the decay of the taste profile, likes weigh 1.5 each and dislikes take the
+// same off; what is left with nothing is left out.
+func (e *Engine) genreListening(ctx context.Context, userID int64) (local map[string]float64, artist map[int64]float64, err error) {
 	const weights = `
 		SELECT t.id AS track_id, t.artist_id, power(0.5, extract(epoch FROM $2::timestamptz - p.started_at) / 86400.0 / $3::float8) AS w
 		  FROM plays p JOIN tracks t ON t.id = p.track_id
@@ -330,7 +462,7 @@ func (e *Engine) genreListening(ctx context.Context, userID int64) (local, artis
 		SELECT t.id, t.artist_id, -$5::float8
 		  FROM dislikes d JOIN tracks t ON t.id = d.track_id WHERE d.user_id = $1`
 	args := []any{userID, e.now(), tasteHalfLife, tasteWindowDays, likeWeight}
-	local, artist = map[string]float64{}, map[string]float64{}
+	local, artist = map[string]float64{}, map[int64]float64{}
 	rows, err := e.pool.Query(ctx, `
 		SELECT lower(coalesce(nullif(t.genre, ''), al.genre)), sum(x.w)::float8
 		  FROM (`+weights+`) x JOIN tracks t ON t.id = x.track_id JOIN albums al ON al.id = t.album_id
@@ -352,22 +484,18 @@ func (e *Engine) genreListening(ctx context.Context, userID int64) (local, artis
 		return nil, nil, err
 	}
 	rows, err = e.pool.Query(ctx, `
-		SELECT g.name, sum(l.w * g.weight)::float8
-		  FROM (SELECT artist_id, sum(w) AS w FROM (`+weights+`) x GROUP BY artist_id HAVING sum(w) > 0) l
-		  JOIN (SELECT artist_id, name, max(weight) AS weight FROM artist_genres WHERE weight >= 0.5 GROUP BY artist_id, name) g
-		    ON g.artist_id = l.artist_id
-		 GROUP BY g.name`, args...)
+		SELECT artist_id, sum(w)::float8 FROM (`+weights+`) x GROUP BY artist_id HAVING sum(w) > 0`, args...)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var g string
+		var id int64
 		var w float64
-		if err := rows.Scan(&g, &w); err != nil {
+		if err := rows.Scan(&id, &w); err != nil {
 			return nil, nil, err
 		}
-		artist[g] = w
+		artist[id] = w
 	}
 	return local, artist, rows.Err()
 }

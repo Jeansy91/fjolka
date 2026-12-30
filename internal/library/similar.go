@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -48,8 +49,18 @@ type similarGroup struct {
 // that several sources agree on ranks higher. Artists in the library come
 // first, then the others, each by score.
 func (l *Library) SimilarArtists(ctx context.Context, artistID int64, limit int) ([]SimilarArtist, error) {
+	artistID, err := l.MainArtist(ctx, artistID)
+	if err != nil {
+		return nil, err
+	}
+	// The artist's own names, which a source may list as someone similar.
+	var own []string
+	if err := l.pool.QueryRow(ctx, `SELECT coalesce((SELECT array_append(string_to_array(alt_keys, E'\n'), name_key)
+		FROM artists WHERE id = $1), '{}')`, artistID).Scan(&own); err != nil {
+		return nil, err
+	}
 	rows, err := l.pool.Query(ctx, `
-		SELECT s.source, coalesce(s.similar_mbid::text, ''), s.similar_name, s.score, coalesce(s.similar_artist_id, 0)
+		SELECT s.source, coalesce(s.similar_mbid::text, ''), s.similar_name, s.score, coalesce(main_artist(s.similar_artist_id), 0)
 		  FROM artist_similarity s
 		 WHERE s.artist_id = $1`, artistID)
 	if err != nil {
@@ -66,6 +77,9 @@ func (l *Library) SimilarArtists(ctx context.Context, artistID int64, limit int)
 		if err := rows.Scan(&r.source, &r.mbid, &r.name, &r.score, &r.id); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if r.id == artistID || r.id == 0 && slices.Contains(own, textnorm.Fold(r.name)) {
+			continue
 		}
 		all = append(all, r)
 	}

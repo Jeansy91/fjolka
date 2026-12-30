@@ -290,9 +290,9 @@ const albumSongs = `
 	       t.id, t.path, t.title, ta.name, coalesce(t.mbid::text, ''), t.duration_ms, t.lossless, t.size
 	  FROM albums al
 	  LEFT JOIN catalog_release_groups c ON c.mbid = al.release_group_mbid
-	  JOIN artists aa ON aa.id = al.artist_id
+	  JOIN artists aa ON aa.id = coalesce(al.credited_artist_id, al.artist_id)
 	  JOIN tracks t ON t.album_id = al.id
-	  JOIN artists ta ON ta.id = t.artist_id`
+	  JOIN artists ta ON ta.id = coalesce(t.credited_artist_id, t.artist_id)`
 
 func (s *Service) loadAlbums(ctx context.Context, where string, args ...any) ([]*libAlbum, error) {
 	rows, err := s.pool.Query(ctx, albumSongs+` WHERE `+where+` ORDER BY al.id, t.disc_no, t.track_no, t.id`, args...)

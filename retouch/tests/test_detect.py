@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
+from app import wording
 from app.detect import detect, iou
 from synth import make_background, paste_logo, render_logo
 
@@ -262,3 +263,69 @@ def test_guidance_style_no_false_positives():
         covers.append(jpeg(np.asarray(im), 70))
     for i, img in enumerate(covers):
         assert not detect(img), f"false positive on wide look-alike {i}"
+
+
+# --- ordinary lettering is no logo ------------------------------------------------------------
+
+LETTERING_STYLES = {  # ink, cover, label behind the text
+    "light": ((255, 255, 255), (0, 0, 0), None),
+    "dark": ((0, 0, 0), (255, 255, 255), None),
+    "label": ((0, 0, 0), (30, 60, 90), (240, 200, 20)),
+}
+
+
+def _lettering(size: int, text: str, px: int, style: str) -> np.ndarray:
+    ink, paper, label = LETTERING_STYLES[style]
+    im = Image.new("RGB", (size, size), paper)
+    d = ImageDraw.Draw(im)
+    font = ImageFont.load_default(size=px)
+    x, y = 40, size // 2
+    lines = text.split("/")
+    if label:
+        width = max(d.textlength(line, font=font) for line in lines)
+        d.rectangle([x - px // 3, y - px // 4, x + width + px // 3, y + int(len(lines) * px * 1.15) + px // 4], fill=label)
+    for i, line in enumerate(lines):
+        d.text((x, y + i * px * 1.15), line, font=font, fill=ink)
+    return np.asarray(im)
+
+
+# (cover size, words, font size, style, JPEG quality or 0). All but the two "TROUBLE" cases and
+# the 20 px "SINATRA" were taken for the logo before the words were checked.
+LETTERING_CASES = [
+    (300, "SINATRA", 13, "label", 60),
+    (300, "SINATRA", 20, "light", 0),
+    (300, "TROUBLE", 14, "light", 60),
+    (300, "TROUBLE", 14, "dark", 60),
+    (300, "Philharmoniker", 9, "light", 0),
+    (300, "Philharmoniker", 10, "dark", 0),
+    (300, "Philharmoniker", 13, "light", 60),
+    (300, "Philharmoniker", 13, "label", 60),
+    (600, "Philharmoniker", 20, "light", 60),
+    (300, "BURNING", 11, "light", 60),
+    (300, "BURNING", 11, "dark", 60),
+    (300, "BURNING", 16, "label", 0),
+    (600, "BURNING", 32, "light", 60),
+    (300, "JOHNNY/HARTMAN", 8, "light", 60),
+    (300, "JOHNNY/HARTMAN", 8, "dark", 60),
+    (300, "JOHNNY/HARTMAN", 13, "label", 60),
+    (300, "MILES/DAVIS", 16, "label", 60),
+]
+
+
+@pytest.mark.parametrize("size,text,px,style,quality", LETTERING_CASES)
+def test_ordinary_lettering_is_no_logo(size, text, px, style, quality):
+    from synth import jpeg
+
+    img = _lettering(size, text, px, style)
+    boxes = detect(jpeg(img, quality) if quality else img)
+    assert not boxes, boxes
+
+
+def test_wording_weights_and_margin():
+    w, b = wording._weights()
+    assert w.shape == (768,) and w.dtype == np.float32 and b.shape == ()
+    # Right at either margin the score is the default threshold.
+    for v, rhythm in ((-wording.RHYTHM_BONUS, wording.RHYTHM_OK), (wording.NO_RHYTHM_PENALTY, 0.0)):
+        assert wording.score(v, rhythm) == pytest.approx(0.6)
+        assert wording.score(v, rhythm) >= 0.6
+        assert wording.score(v - 0.01, rhythm) < 0.6

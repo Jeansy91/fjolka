@@ -174,7 +174,7 @@ func (s *Service) resolveArtist(ctx context.Context, mbid string) (target, error
 		return t, err
 	}
 	// Library artists are known without MusicBrainz.
-	err = s.pool.QueryRow(ctx, `SELECT name FROM artists WHERE mbid = $1 LIMIT 1`, mbid).Scan(&t.title)
+	err = s.pool.QueryRow(ctx, `SELECT ar.name FROM artists ar WHERE ar.mbid = $1 ORDER BY `+mainFirst+` LIMIT 1`, mbid).Scan(&t.title)
 	if err == nil {
 		t.artist = t.title
 		return t, nil
