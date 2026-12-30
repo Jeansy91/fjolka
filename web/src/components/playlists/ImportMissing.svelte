@@ -16,7 +16,7 @@
   let total = $state(0);
   let loaded = $state(false);
   let failed = $state(false);
-  let fetching = false;
+  let fetching = $state(false);
   let wished = $state<Record<string, "queued" | "requested">>({});
   let wishing = $state<string | null>(null);
 
@@ -118,7 +118,21 @@
               </li>
             {/each}
           </ol>
-          {#if items.length < total}<LoadMore onvisible={more} />{/if}
+          {#if items.length < total}
+            {#if failed}
+              <p class="muted fail">{m.pimport_section_failed()}</p>
+              <button
+                type="button"
+                class="btn btn-secondary"
+                onclick={() => {
+                  failed = false;
+                  more();
+                }}>{m.retry()}</button
+              >
+            {:else}
+              <LoadMore onvisible={more} loading={fetching} />
+            {/if}
+          {/if}
         {/if}
       </div>
     {/if}

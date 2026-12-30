@@ -169,7 +169,7 @@
           </li>
         {/each}
       </ul>
-      {#if !list.ended}<LoadMore onvisible={() => list.more()} />{/if}
+      {#if !list.ended}<LoadMore onvisible={() => list.more()} loading={list.loading} />{/if}
       {#if list.total > list.items.length}
         <p class="muted num small">{m.retouch_more({ shown: number(list.items.length, prefs.locale), total: number(list.total, prefs.locale) })}</p>
       {/if}

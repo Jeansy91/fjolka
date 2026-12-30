@@ -239,7 +239,7 @@
       <button type="button" class="link" onclick={loadMore}>{m.ih_retry()}</button>
     </div>
   {:else if list.hasMore}
-    {#key list.items?.length}<LoadMore onvisible={loadMore} />{/key}
+    <LoadMore onvisible={loadMore} loading={list.loading} />
   {/if}
 </section>
 

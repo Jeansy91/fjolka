@@ -278,7 +278,7 @@
         </li>
       {/each}
     </ul>
-    {#if !list.ended}<LoadMore onvisible={() => list.more()} />{/if}
+    {#if !list.ended}<LoadMore onvisible={() => list.more()} loading={list.loading} />{/if}
     {#if list.total > list.items.length}
       <p class="muted num small">{m.cc_more({ shown: n(list.items.length), total: n(list.total) })}</p>
     {/if}
