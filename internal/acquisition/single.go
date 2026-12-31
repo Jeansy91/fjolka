@@ -170,7 +170,7 @@ func (s *Service) dropUnusable(ctx context.Context, j importJob, rep *ImportRepo
 		  FROM downloads WHERE release_group_mbid = $1`, j.MBID, errSingle, errIncomplete).Scan(&dropped, &incomplete, &aside); err != nil {
 		return false, err
 	}
-	items := []clientItem{{j.ClientID, j.ClientRef}}
+	items := []clientItem{{id: j.ID, protocol: j.Protocol, client: j.ClientID, ref: j.ClientRef, path: j.ClientPath, title: j.Title}}
 	if dropped%maxDropped == 0 {
 		rounds := dropped / maxDropped
 		var more []clientItem

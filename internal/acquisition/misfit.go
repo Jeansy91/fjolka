@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
@@ -74,11 +75,20 @@ func (s *Service) setAside(ctx context.Context, j importJob, rep *ImportReport) 
 	return true, nil
 }
 
-// clientItem is a download as its client knows it.
+// clientItem is a download as its client knows it, with what is needed to
+// delete the folder of a Usenet job; the row itself may be gone by then.
 type clientItem struct {
-	client *int64
-	ref    string
+	id        int64
+	protocol  string
+	client    *int64
+	ref       string
+	path      string // client_path
+	title     string
+	createdAt time.Time // only read by folderNeeded
 }
+
+// clientItemCols are the columns of downloads that clientItems reads.
+const clientItemCols = `id, protocol, client_id, client_ref, client_path, title`
 
 func clientItems(rows pgx.Rows, err error) ([]clientItem, error) {
 	if err != nil {
@@ -86,7 +96,7 @@ func clientItems(rows pgx.Rows, err error) ([]clientItem, error) {
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (clientItem, error) {
 		var it clientItem
-		err := row.Scan(&it.client, &it.ref)
+		err := row.Scan(&it.id, &it.protocol, &it.client, &it.ref, &it.path, &it.title)
 		return it, err
 	})
 }
@@ -97,25 +107,27 @@ func clientItems(rows pgx.Rows, err error) ([]clientItem, error) {
 func (s *Service) dropSetAside(ctx context.Context, tx pgx.Tx, mbid string) ([]clientItem, error) {
 	return clientItems(tx.Query(ctx, `
 		UPDATE downloads SET status = 'failed', error = $3, updated_at = $2
-		 WHERE release_group_mbid = $1 AND status = 'set_aside' RETURNING client_id, client_ref`, mbid, s.now(), errMisfit))
+		 WHERE release_group_mbid = $1 AND status = 'set_aside' RETURNING `+clientItemCols, mbid, s.now(), errMisfit))
 }
 
 // removeDropped deletes dropped downloads with their files at their clients, as
-// far as that works. A torrent another download of Fjolka uses as well (the
-// same content posted twice) stays.
+// far as that works, and the folders of finished Usenet jobs. A torrent another
+// download of Fjolka uses as well (the same content posted twice) stays.
 func (s *Service) removeDropped(ctx context.Context, items []clientItem) {
 	ctx = context.WithoutCancel(ctx)
 	for _, it := range items {
-		if it.client == nil || it.ref == "" {
+		if it.client == nil {
 			continue
 		}
-		var used bool
-		err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM downloads WHERE client_id = $1 AND lower(client_ref) = lower($2) AND status NOT IN ('failed', 'set_aside'))`,
-			*it.client, it.ref).Scan(&used)
-		if err != nil || used {
-			continue
+		if it.ref != "" {
+			var used bool
+			err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM downloads WHERE client_id = $1 AND lower(client_ref) = lower($2) AND status NOT IN ('failed', 'set_aside'))`,
+				*it.client, it.ref).Scan(&used)
+			if err != nil || used {
+				continue
+			}
 		}
-		s.removeFromClient(ctx, it.client, it.ref, downloadclient.RemoveOptions{DeleteFiles: true, PurgeHistory: true})
+		s.removeItem(ctx, it, downloadclient.RemoveOptions{DeleteFiles: true, PurgeHistory: true})
 	}
 }
 

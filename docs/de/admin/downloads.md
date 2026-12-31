@@ -119,6 +119,8 @@ Weitere Einstellungen auf derselben Karte:
 - **Nach dem Import aus dem SABnzbd-Verlauf löschen** (standardmäßig aus): löscht den Verlaufseintrag endgültig. Braucht den API-Schlüssel.
 - **Unvollständige Downloads automatisch löschen** (standardmäßig an): siehe [Was auf deine Prüfung wartet](#was-auf-deine-prüfung-wartet).
 
+Verwirft Fjolka einen fertigen Usenet-Download (unvollständig, von dir verworfen, mit Dateien abgebrochen und Ähnliches), löscht es den Job-Ordner selbst, weil SABnzbd das nicht tut. Dafür muss der Download-Ordner für Fjolka beschreibbar sein.
+
 ## 7. Das erste Album holen
 
 1. Öffne **Wünsche**, such ein Album und drücke **Wünschen** oder **Anfragen** (siehe [Anfragen](requests.md)).

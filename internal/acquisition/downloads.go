@@ -180,7 +180,7 @@ func (s *Service) DownloadsPage(ctx context.Context, o DownloadOptions) (Paged[D
 const maxFailures = 3
 
 // CancelDownload stops a download: it is removed from its client (with the files
-// if deleteFiles is set), the release is blocklisted for the album and the
+// if deleteFiles is set, the folder of a finished Usenet job included), the release is blocklisted for the album and the
 // album waits (status failed) until an admin retries; releases set aside for it
 // are dropped. Cancelling a set aside release only drops that one.
 func (s *Service) CancelDownload(ctx context.Context, id int64, deleteFiles bool) error {
@@ -204,8 +204,11 @@ func (s *Service) CancelDownload(ctx context.Context, id int64, deleteFiles bool
 	if aside {
 		reason, from = errMisfit, []string{DownloadSetAside}
 	}
-	tag, err := tx.Exec(ctx, `UPDATE downloads SET status = 'failed', error = $3, speed = 0, eta = -1, updated_at = $2 WHERE id = $1 AND status = ANY($4)`,
-		id, s.now(), reason, from)
+	// A set aside release whose files are kept forgets its path, so that nothing
+	// deletes them later: its reason is the one of those Fjolka gave up.
+	tag, err := tx.Exec(ctx, `UPDATE downloads SET status = 'failed', error = $3, speed = 0, eta = -1, updated_at = $2,
+		       client_path = CASE WHEN $5 THEN '' ELSE client_path END WHERE id = $1 AND status = ANY($4)`,
+		id, s.now(), reason, from, aside && !deleteFiles)
 	if err != nil {
 		return err
 	}
@@ -226,7 +229,8 @@ func (s *Service) CancelDownload(ctx context.Context, id int64, deleteFiles bool
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	s.removeFromClient(ctx, clientID, ref, downloadclient.RemoveOptions{DeleteFiles: deleteFiles, PurgeHistory: true})
+	s.removeItem(ctx, clientItem{id: id, protocol: d.Protocol, client: clientID, ref: ref, path: d.Path, title: d.Title},
+		downloadclient.RemoveOptions{DeleteFiles: deleteFiles, PurgeHistory: true})
 	s.removeDropped(ctx, dropped)
 	return nil
 }
@@ -286,14 +290,15 @@ func (s *Service) removeAtClient(ctx context.Context, clientID *int64, ref strin
 // purgeBatch is how many left over downloads are removed in one round.
 const purgeBatch = 20
 
-// purgePending removes downloads from their clients where that failed before.
+// purgePending removes downloads from their clients where that failed before,
+// with the folders of finished Usenet jobs.
 // After an error of a client its other downloads wait for the next round. It
 // reports whether there are some left.
 func (s *Service) purgePending(ctx context.Context) (bool, error) {
 	// The clients take turns, so one that is down doesn't hold up the others. A
 	// job another download still uses is left alone.
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, client_id, client_ref, error FROM downloads d
+		SELECT `+clientItemCols+`, error FROM downloads d
 		 WHERE purge_pending AND status = 'failed'
 		   AND NOT EXISTS (SELECT 1 FROM downloads o WHERE o.client_id = d.client_id AND lower(o.client_ref) = lower(d.client_ref)
 		                      AND o.status NOT IN ('failed', 'set_aside'))
@@ -302,14 +307,12 @@ func (s *Service) purgePending(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	type pending struct {
-		id       int64
-		clientID *int64
-		ref      string
-		reason   string
+		clientItem
+		reason string
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pending, error) {
 		var p pending
-		err := row.Scan(&p.id, &p.clientID, &p.ref, &p.reason)
+		err := row.Scan(&p.id, &p.protocol, &p.client, &p.ref, &p.path, &p.title, &p.reason)
 		return p, err
 	})
 	if err != nil {
@@ -321,15 +324,18 @@ func (s *Service) purgePending(ctx context.Context) (bool, error) {
 		if ctx.Err() != nil {
 			return true, nil
 		}
-		if p.clientID != nil && down[*p.clientID] {
+		if p.client != nil && down[*p.client] {
 			continue
 		}
 		// A cancel may have kept the files on purpose.
 		opts := downloadclient.RemoveOptions{DeleteFiles: p.reason != "cancelled", PurgeHistory: true}
-		if err := s.removeAtClient(ctx, p.clientID, p.ref, opts); err != nil {
-			s.log.Debug("could not remove the download from the client", "client", *p.clientID, "err", err)
-			down[*p.clientID], left = true, true
+		if err := s.removeAtClient(ctx, p.client, p.ref, opts); err != nil {
+			s.log.Debug("could not remove the download from the client", "client", *p.client, "err", err)
+			down[*p.client], left = true, true
 			continue
+		}
+		if opts.DeleteFiles {
+			s.deleteJobFolder(ctx, p.clientItem)
 		}
 		if _, err := s.pool.Exec(ctx, `UPDATE downloads SET purge_pending = false WHERE id = $1`, p.id); err != nil {
 			return true, err
@@ -690,23 +696,11 @@ func (s *Service) noteClientUp(id int64) {
 // removeActiveAtClients takes an album's unfinished and set aside downloads out
 // of their clients, with their files; used when an album leaves the wanted list.
 func (s *Service) removeActiveAtClients(ctx context.Context, mbid string) {
-	rows, err := s.pool.Query(ctx, `SELECT client_id, client_ref FROM downloads WHERE release_group_mbid = $1 AND status IN ('queued', 'downloading', 'set_aside')`, mbid)
+	items, err := clientItems(s.pool.Query(ctx, `SELECT `+clientItemCols+` FROM downloads WHERE release_group_mbid = $1 AND status IN ('queued', 'downloading', 'set_aside')`, mbid))
 	if err != nil {
 		return
 	}
-	type item struct {
-		client *int64
-		ref    string
-	}
-	var items []item
-	for rows.Next() {
-		var it item
-		if rows.Scan(&it.client, &it.ref) == nil {
-			items = append(items, it)
-		}
-	}
-	rows.Close()
 	for _, it := range items {
-		s.removeFromClient(ctx, it.client, it.ref, downloadclient.RemoveOptions{DeleteFiles: true, PurgeHistory: true})
+		s.removeItem(ctx, it, downloadclient.RemoveOptions{DeleteFiles: true, PurgeHistory: true})
 	}
 }

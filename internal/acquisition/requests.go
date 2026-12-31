@@ -427,7 +427,7 @@ func (s *Service) Remove(ctx context.Context, who Actor, id int64) error {
 	var aside []clientItem
 	if status == RequestApproved && kind == KindAlbum && group != nil {
 		// Releases set aside go with the album, out of their clients too.
-		items, err := clientItems(tx.Query(ctx, `SELECT client_id, client_ref FROM downloads WHERE release_group_mbid = $1::uuid AND status = 'set_aside'`, *group))
+		items, err := clientItems(tx.Query(ctx, `SELECT `+clientItemCols+` FROM downloads WHERE release_group_mbid = $1::uuid AND status = 'set_aside'`, *group))
 		if err != nil {
 			return err
 		}
