@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="light dark">
+  <title>Fjolka Cast-Test</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="test.css">
+</head>
+<body>
+  <main>
+    <h1>Fjolka Cast-Test</h1>
+    <p class="muted">Hier prüfst du, welchen Text das Display deiner Soundbar anzeigt.</p>
+
+    <p id="sdk-error" class="error" role="alert" hidden></p>
+
+    <section class="card">
+      <h2>1. Soundbar verbinden</h2>
+      <label for="app-id">Application-ID</label>
+      <input id="app-id" type="text" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="app-id-help">
+      <p id="app-id-help" class="muted small">Die ID hat 8 Zeichen. Sie muss zu einem Custom Receiver gehören, der auf die Seite receiver.html in diesem Ordner zeigt.</p>
+      <p id="app-id-error" class="error" role="alert" hidden></p>
+      <label for="device">Name dieses Geräts</label>
+      <input id="device" type="text" maxlength="120" value="Mein Handy" placeholder="Pixel 11" autocomplete="off">
+      <button id="connect" type="button" class="primary" disabled>Soundbar wählen</button>
+      <p id="connection" class="muted" role="status">Noch nicht verbunden.</p>
+      <p id="connect-error" class="error" role="alert" hidden></p>
+      <button id="stop" type="button" hidden>Beenden</button>
+    </section>
+
+    <section class="card">
+      <h2>2. Songs abspielen</h2>
+      <p id="look" class="notice" role="status" hidden></p>
+      <div>
+        <button id="song-1" type="button" disabled>Testsong 1</button>
+        <button id="song-2" type="button" disabled>Testsong 2</button>
+        <button id="auto" type="button" disabled>Automatischer Ablauf</button>
+      </div>
+      <p id="playing" class="muted" role="status">Verbinde zuerst die Soundbar.</p>
+      <p id="load-error" class="error" role="alert" hidden></p>
+    </section>
+
+    <section class="card">
+      <h2>Was die Soundbar anzeigen sollte</h2>
+      <p id="expected" class="big">Noch nichts.</p>
+      <h3>Das meldet die Technik zurück</h3>
+      <p class="muted small">Diese Angaben zeigen nur, was gesetzt wurde. Ob es auf dem Display steht, siehst nur du.</p>
+      <dl>
+        <dt>Antwort des Receivers</dt>
+        <dd id="receiver-text">Noch keine.</dd>
+        <dt>Statustext der Sitzung</dt>
+        <dd id="session-text">Noch keiner.</dd>
+      </dl>
+    </section>
+
+    <section class="card">
+      <h2>Was siehst du?</h2>
+      <div id="moments"></div>
+      <button id="copy" type="button" class="primary">Ergebnis kopieren</button>
+      <p id="copy-status" class="muted" role="status"></p>
+      <textarea id="summary" rows="12" readonly aria-label="Ergebnis zum Kopieren" hidden></textarea>
+    </section>
+  </main>
+
+  <script src="test.js" defer></script>
+  <script id="cast-sdk" src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1" defer></script>
+</body>
+</html>
