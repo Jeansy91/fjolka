@@ -15,6 +15,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/acquisition"
 	"github.com/jeansy91/fjolka/internal/auth"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
+	"github.com/jeansy91/fjolka/internal/release"
 	"github.com/jeansy91/fjolka/internal/settings"
 )
 
@@ -226,7 +227,13 @@ func TestQualityProfileAPI(t *testing.T) {
 	if len(formats) < 8 || formats[0].(map[string]any)["code"] != "flac24" {
 		t.Errorf("formats: %v", formats)
 	}
+	if got := formats[1].(map[string]any)["maxAlbumBytes"]; got != float64(release.MaxAlbumBytes(release.FLAC)) || got == float64(0) {
+		t.Errorf("max album bytes: %v", got)
+	}
 	first := items(list)[0].(map[string]any)
+	if first["maxSizePercent"] != float64(100) {
+		t.Errorf("default size limit: %v", first["maxSizePercent"])
+	}
 	if first["default"] != true || first["name"] != "Verlustfrei bevorzugt" {
 		t.Errorf("default profile: %v", first)
 	}
@@ -244,6 +251,17 @@ func TestQualityProfileAPI(t *testing.T) {
 	}
 	if status, u := call(t, admin, "PATCH", url, map[string]any{"formats": []string{"mp3_320", "aac_256"}, "cutoff": ""}); status != 200 || len(u["formats"].([]any)) != 2 {
 		t.Errorf("patch: %d %v", status, u)
+	}
+	if status, u := call(t, admin, "PATCH", url, map[string]any{"maxSizePercent": 300}); status != 200 || u["maxSizePercent"] != float64(300) {
+		t.Errorf("patch size limit: %d %v", status, u)
+	}
+	if status, u := call(t, admin, "PATCH", url, map[string]any{"minSeeders": 1}); status != 200 || u["maxSizePercent"] != float64(300) {
+		t.Errorf("size limit after another patch: %d %v", status, u)
+	}
+	for _, n := range []int{-1, 49, 1001} {
+		if status, e := call(t, admin, "PATCH", url, map[string]any{"maxSizePercent": n}); status != 400 || e["error"] == nil {
+			t.Errorf("size limit %d: %d %v", n, status, e)
+		}
 	}
 	if status, _ := call(t, admin, "PATCH", srv.URL+"/api/quality-profiles/999", map[string]any{"name": "x"}); status != 404 {
 		t.Errorf("patch unknown: %d", status)

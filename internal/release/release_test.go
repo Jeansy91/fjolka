@@ -1,6 +1,8 @@
 package release
 
 import (
+	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -189,6 +191,54 @@ func TestSizeBoundsKinds(t *testing.T) {
 	klo, khi := sizeBounds(FLAC, Wanted{Kind: "album", Minutes: 40})
 	if klo <= lo || khi >= hi {
 		t.Errorf("with 40 minutes: %d..%d MB, typical %d..%d MB", klo/mb, khi/mb, lo/mb, hi/mb)
+	}
+}
+
+func TestSizeLimit(t *testing.T) {
+	_, usual := sizeBounds(FLAC, kidA)
+	eval := func(size int64, percent int, none bool) Result {
+		p := lossless
+		p.SizePercent, p.NoMaxSize = percent, none
+		return Evaluate(kidA, Candidate{Title: "Radiohead - Kid A (2000) FLAC", Size: size, Torrent: true, Seeders: seeders(9)}, p)
+	}
+	for _, tc := range []struct {
+		name    string
+		size    int64
+		percent int
+		none    bool
+		reject  string
+	}{
+		{"unset at the bound", usual, 0, false, ""},
+		{"100 at the bound", usual, 100, false, ""},
+		{"unset above", usual + 1, 0, false, "size_large"},
+		{"100 above", usual + 1, 100, false, "size_large"},
+		{"200 takes more", usual + 1, 200, false, ""},
+		{"200 at its bound", 2 * usual, 200, false, ""},
+		{"200 above", 2*usual + 1, 200, false, "size_large"},
+		{"50 takes less", usual / 2, 50, false, ""},
+		{"50 above", usual/2 + 1, 50, false, "size_large"},
+		{"no limit", 1000 * usual, 100, true, ""},
+		{"too small with a higher limit", 20 * mb, 500, false, "size_small"},
+		{"too small without a limit", 20 * mb, 0, true, "size_small"},
+		{"too small with a lower limit", 20 * mb, 50, false, "size_small"},
+	} {
+		if got := codes(eval(tc.size, tc.percent, tc.none)); got != tc.reject {
+			t.Errorf("%s: rejections %q, want %q", tc.name, got, tc.reject)
+		}
+	}
+	r := eval(3*usual, 200, false)
+	if want := fmt.Sprintf("%d/%d", 3*usual, 2*usual); len(r.Rejections) != 1 || r.Rejections[0].Detail != want {
+		t.Errorf("detail %+v, want %s", r.Rejections, want)
+	}
+	// Never below the lower bound, and no overflow without an upper one.
+	if got := (Profile{SizePercent: 50}).maxSize(80, 100); got != 80 {
+		t.Errorf("hi below lo: %d", got)
+	}
+	if got := (Profile{SizePercent: 1000}).maxSize(0, math.MaxInt64); got != math.MaxInt64 {
+		t.Errorf("unbounded scaled to %d", got)
+	}
+	if MaxAlbumBytes(FLAC) != usual {
+		t.Errorf("album bytes %d, want %d", MaxAlbumBytes(FLAC), usual)
 	}
 }
 

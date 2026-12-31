@@ -1,6 +1,6 @@
 // Texts and small helpers for searching and downloading.
 import { m } from "./paraglide/messages.js";
-import type { ConnectionTest, Download, DownloadStatus, ImportReason, ImportSummary, Rejection, WantedAlbum } from "./api";
+import type { ConnectionTest, Download, DownloadStatus, FormatInfo, ImportReason, ImportSummary, QualityProfile, Rejection, WantedAlbum } from "./api";
 import { fileSize } from "./format";
 
 /** The result of a connection test as a sentence. */
@@ -42,6 +42,20 @@ export function testMessage(t: ConnectionTest, what: "prowlarr" | "client"): str
     default:
       return m.dl_test_unreachable({ message: t.message ?? "" });
   }
+}
+
+/** The positions of a profile's size slider, in percent of the usual size; 0 (no upper limit) is last. A value set through the API gets a position of its own. */
+export function sizeStops(current: number): number[] {
+  const stops = Array.from({ length: 11 }, (_, i) => 50 + i * 25);
+  if (current !== 0 && !stops.includes(current)) stops.push(current);
+  return [...stops.sort((a, b) => a - b), 0];
+}
+
+/** A profile's size limit as "FLAC up to 3.4 GB", for the cutoff or else the first allowed format; empty without a format or without a limit. */
+export function sizeLimitText(p: Pick<QualityProfile, "cutoff" | "formats" | "maxSizePercent">, formats: FormatInfo[], locale: string): string {
+  const format = formats.find((f) => f.code === (p.cutoff || p.formats[0]));
+  if (!format || p.maxSizePercent === 0) return "";
+  return m.dl_profile_max_size_line({ format: format.label, size: fileSize((format.maxAlbumBytes * p.maxSizePercent) / 100, locale) });
 }
 
 /** Why a release was rejected, in words. */

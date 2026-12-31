@@ -4,6 +4,9 @@
   import Select from "../ui/Select.svelte";
   import { m } from "../../lib/paraglide/messages.js";
   import { api, ApiError, type FormatInfo, type QualityProfile } from "../../lib/api";
+  import { sizeLimitText, sizeStops } from "../../lib/downloads";
+  import { fileSize } from "../../lib/format";
+  import { prefs } from "../../lib/prefs.svelte";
   import Icon from "../ui/Icon.svelte";
   import Modal from "../ui/Modal.svelte";
 
@@ -30,6 +33,7 @@
   let ignored = $state((start?.ignoredWords ?? []).join(", "));
   let upgrade = $state(start?.upgrade ?? false);
   let preferExplicit = $state(start?.preferExplicit ?? true);
+  let maxSize = $state(start?.maxSizePercent ?? 100);
   let busy = $state(false);
   let error = $state("");
 
@@ -50,6 +54,17 @@
   }
   const remove = (code: string) => (allowed = allowed.filter((c) => c !== code));
   const add = (code: string) => (allowed = [...allowed, code]);
+  // The slider works on the position in this list.
+  const stops = sizeStops(start?.maxSizePercent ?? 100);
+  const position = $derived(stops.indexOf(maxSize));
+  const fraction = $derived(position / (stops.length - 1));
+  const standard = stops.indexOf(100) / (stops.length - 1);
+  const sizeText = $derived(
+    !allowed.length ? "" : maxSize === 0 ? m.dl_profile_max_size_none() : sizeLimitText({ cutoff, formats: allowed, maxSizePercent: maxSize }, formats, prefs.locale),
+  );
+  const limits = $derived(
+    allowed.map((code) => `${label(code)} ${fileSize(((info(code)?.maxAlbumBytes ?? 0) * maxSize) / 100, prefs.locale)}`).join(", "),
+  );
   const words = (s: string) => s.split(",").map((w) => w.trim()).filter(Boolean);
 
   async function save(e: SubmitEvent) {
@@ -65,6 +80,7 @@
       ignoredWords: words(ignored),
       upgrade,
       preferExplicit,
+      maxSizePercent: maxSize,
     };
     try {
       if (profile) await api.updateQualityProfile(profile.id, body);
@@ -130,6 +146,35 @@
       <span>{m.dl_profile_min_seeders()}</span>
       <input bind:value={minSeeders} type="number" inputmode="numeric" min="0" max="1000" step="1" />
     </label>
+    <div class="size">
+      <div class="size-head">
+        <span>{m.dl_profile_max_size()}</span>
+        <strong class="num">{sizeText}</strong>
+      </div>
+      <input
+        class="fj-range"
+        type="range"
+        min="0"
+        max={stops.length - 1}
+        step="1"
+        value={position}
+        style:--p={`${fraction * 100}%`}
+        aria-label={m.dl_profile_max_size()}
+        aria-valuetext={sizeText || m.dl_profile_max_size()}
+        oninput={(e) => (maxSize = stops[Number(e.currentTarget.value)])}
+      />
+      <div class="scale muted" aria-hidden="true">
+        <span class="standard" style:--at={standard}>{m.dl_profile_max_size_standard()}</span>
+        <span class="end">{m.dl_profile_max_size_none()}</span>
+      </div>
+      <!-- Both hints share one cell, so the dialog keeps its height while dragging. -->
+      <div class="size-hints muted">
+        <small class:off={maxSize !== 0}>{m.dl_profile_max_size_none_hint()}</small>
+        {#if allowed.length}
+          <small class:off={maxSize === 0}>{m.dl_profile_max_size_hint({ list: limits })}</small>
+        {/if}
+      </div>
+    </div>
     <label>
       <span>{m.dl_profile_preferred()}</span>
       <input bind:value={preferred} autocomplete="off" spellcheck="false" placeholder="remastered, cd" />
@@ -196,6 +241,82 @@
   small {
     font-weight: 400;
     font-size: 13px;
+  }
+  .size {
+    display: flex;
+    flex-direction: column;
+    font-size: 14px;
+  }
+  .size-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    font-weight: 600;
+  }
+  .size-head strong {
+    font-weight: 700;
+    text-align: right;
+  }
+  /* A touch target of 44px; the thumb doesn't wait for a hover. */
+  .size input {
+    width: 100%;
+    height: 44px;
+    flex: none;
+  }
+  /* The focus ring goes around the thumb: around the whole input it would cross the texts. */
+  .size input:focus-visible {
+    outline: none;
+  }
+  .size input:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 3px var(--fj-surface), 0 0 0 5px var(--fj-text);
+  }
+  .size input:focus-visible::-moz-range-thumb {
+    box-shadow: 0 0 0 3px var(--fj-surface), 0 0 0 5px var(--fj-text);
+  }
+  .size input::-webkit-slider-thumb {
+    opacity: 1;
+  }
+  .size input::-moz-range-thumb {
+    opacity: 1;
+  }
+  .scale {
+    position: relative;
+    height: 26px;
+    margin-top: -10px;
+    font-size: 12px;
+  }
+  .scale span {
+    position: absolute;
+    top: 8px;
+    white-space: nowrap;
+  }
+  /* Under the thumb's centre, which travels from 7px to 7px before the end. */
+  .standard {
+    left: calc(7px + var(--at) * (100% - 14px));
+    transform: translateX(-50%);
+  }
+  .standard::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 100%;
+    width: 1px;
+    height: 6px;
+    background: currentColor;
+  }
+  .end {
+    right: 0;
+  }
+  .size-hints {
+    display: grid;
+    margin-top: 6px;
+  }
+  .size-hints small {
+    grid-area: 1 / 1;
+  }
+  .off {
+    visibility: hidden;
   }
   fieldset {
     border: 0;

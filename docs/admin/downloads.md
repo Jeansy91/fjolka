@@ -92,6 +92,7 @@ A profile lists the allowed formats, best first. Two exist at the start: "Verlus
 
 - **Good enough from:** formats above this one do not rank higher.
 - **Minimum seeders**, **Preferred words**, **Ignored words**.
+- **Size limit** (usual by default): how large a release may be. A slider shows the size in GB, up to no upper limit, and the form lists the size per album for each allowed format. Without an upper limit, a download can also contain more than the album.
 - **Prefer explicit editions** (on by default): releases marked clean, edited or censored are taken only when nothing else exists.
 - **Look for upgrades** (off by default): albums below the cutoff are searched again and replaced.
 
@@ -153,6 +154,6 @@ A release that fails to download is blocked and the next one is tried. After thr
 | Test says the key or password was refused | Copy it again. After you change an address, you must enter the secret again. |
 | "Fjolka can't find the download folder" | Path mapping and volumes. |
 | Library not writable | Remove `:ro`, give user 1000 write access. |
-| Nothing is found | Indexers in Prowlarr, the quality profile, **Search manually** to see why releases are rejected. |
+| Nothing is found | Indexers in Prowlarr, the quality profile, **Search manually** to see why releases are rejected. "Too large" is changed with the profile's **Size limit**. |
 
 More in [Troubleshooting](troubleshooting.md) and the [download reference](../acquisition.md#downloads). For music that already lies in the download folder, see [Old music in the download folder](leftovers.md).
