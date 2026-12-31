@@ -545,6 +545,16 @@ Whatever Fjolka gives up on is always deleted permanently (`archive=0`), indepen
 A cancel keeps the files when asked to. If the deletion of a failed Usenet download doesn't work, it is noted (`purge_pending`) and repeated, at most 20 per round.
 Only jobs Fjolka recorded are touched.
 
+A torrent client deletes the files of a removed torrent itself. SABnzbd deletes only the incomplete files of failed jobs, never the folder of a finished one, so Fjolka deletes
+that folder itself (the downloads folder must be writable for it) after the job was removed from SABnzbd. This applies to incomplete, single and discarded releases,
+to set aside ones that are dropped and to cancels with files. The folder stays, with a line in the log, unless all of this holds:
+
+- The recorded path (after path mapping) is a folder, not a link or single file, strictly inside a downloads folder.
+- Its name is the job name Fjolka sent (SABnzbd's `.1` suffix allowed), and it is neither a shared folder (downloads folder, save path or mapped folder of a client) nor part of or around the library.
+- No other download that isn't failed has a path equal to, inside or above it (nor a later cancelled one, or a running job of the same name that may have written it), and no old music in it is queued or being imported.
+
+A deletion that fails (read-only mount, permissions) is logged once and not repeated. If the download client was removed from Fjolka, its folders stay.
+
 A job that SABnzbd's duplicate detection **paused** (label "Duplicate", in any language) is resumed; jobs paused by hand or for another reason stay paused.
 
 ### Safe against crashes

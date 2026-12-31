@@ -363,12 +363,11 @@ func (s *Service) Grab(ctx context.Context, mbid string, indexerID int, guid str
 // discarded, and removed from its client once the new release was sent. When
 // sending fails it waits for the decision again.
 func (s *Service) grabInstead(ctx context.Context, w wantedRow, c scored) (Download, error) {
-	var id int64
+	var old clientItem
 	var indexerID int
-	var guid, ref string
-	var clientID *int64
-	err := s.pool.QueryRow(ctx, `SELECT id, indexer_id, guid, client_id, client_ref FROM downloads WHERE release_group_mbid = $1 AND status = 'import_blocked'`, w.MBID).
-		Scan(&id, &indexerID, &guid, &clientID, &ref)
+	var guid string
+	err := s.pool.QueryRow(ctx, `SELECT indexer_id, guid, `+clientItemCols+` FROM downloads WHERE release_group_mbid = $1 AND status = 'import_blocked'`, w.MBID).
+		Scan(&indexerID, &guid, &old.id, &old.protocol, &old.client, &old.ref, &old.path, &old.title)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s.grab(ctx, w, c, true)
 	}
@@ -384,29 +383,28 @@ func (s *Service) grabInstead(ctx context.Context, w wantedRow, c scored) (Downl
 	if _, err := s.prowlarrClient(ctx); err != nil {
 		return Download{}, err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = $2, updated_at = $3 WHERE id = $1 AND status = 'import_blocked'`, id, errDiscarded, s.now())
+	tag, err := s.pool.Exec(ctx, `UPDATE downloads SET status = 'failed', error = $2, updated_at = $3 WHERE id = $1 AND status = 'import_blocked'`, old.id, errDiscarded, s.now())
 	if err != nil {
 		return Download{}, err
 	}
 	if tag.RowsAffected() == 0 { // the import was decided meanwhile
 		return Download{}, ErrActiveDownload
 	}
-	old := []clientItem{{clientID, ref}}
 	again := indexerID == c.Rel.IndexerID && guid == c.Rel.GUID
 	if again { // the client must forget the release before it takes it again
-		s.removeDropped(ctx, old)
+		s.removeDropped(ctx, []clientItem{old})
 	}
 	d, err := s.grab(ctx, w, c, true)
 	if err != nil {
 		if !again {
-			if _, rerr := s.pool.Exec(context.WithoutCancel(ctx), `UPDATE downloads SET status = 'import_blocked', error = '' WHERE id = $1 AND status = 'failed'`, id); rerr != nil {
-				s.log.Warn("could not restore the download that waited for a decision", "id", id, "err", rerr)
+			if _, rerr := s.pool.Exec(context.WithoutCancel(ctx), `UPDATE downloads SET status = 'import_blocked', error = '' WHERE id = $1 AND status = 'failed'`, old.id); rerr != nil {
+				s.log.Warn("could not restore the download that waited for a decision", "id", old.id, "err", rerr)
 			}
 		}
 		return Download{}, err
 	}
 	if !again {
-		s.removeDropped(ctx, old)
+		s.removeDropped(ctx, []clientItem{old})
 	}
 	return d, nil
 }

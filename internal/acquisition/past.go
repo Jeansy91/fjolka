@@ -112,7 +112,7 @@ func dropWaitingCatalog(ctx context.Context, tx pgx.Tx, mbid string) ([]clientIt
 		   AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.kind = 'album' AND r.status = 'approved'
 		                    AND r.removed_at IS NULL AND r.release_group_mbid = w.release_group_mbid)
 		 RETURNING w.release_group_mbid)
-		SELECT d.client_id, d.client_ref FROM downloads d JOIN gone USING (release_group_mbid) WHERE d.status = 'set_aside'`, mbid, SourceCatalog))
+		SELECT d.id, d.protocol, d.client_id, d.client_ref, d.client_path, d.title FROM downloads d JOIN gone USING (release_group_mbid) WHERE d.status = 'set_aside'`, mbid, SourceCatalog))
 }
 
 // SetMonitorPast switches loading the older albums of a monitored artist.

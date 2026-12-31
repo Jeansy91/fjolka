@@ -119,6 +119,8 @@ Other settings on the same card:
 - **Delete from the SABnzbd history after the import** (off by default): deletes the history entry for good. Needs the API key.
 - **Delete incomplete downloads automatically** (on by default): see [What waits for review](#what-waits-for-review).
 
+When Fjolka gives up on a finished Usenet download (incomplete, discarded, cancelled with files and the like), it deletes the job folder itself, because SABnzbd doesn't. The download folder must be writable for Fjolka for this.
+
 ## 7. Get the first album
 
 1. Open **Requests**, search an album and press **Wish** or **Request** (see [Requests](requests.md)).

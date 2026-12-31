@@ -179,7 +179,7 @@ func (s *Service) skipEP(ctx context.Context, mbid string, albums []cleanup.Albu
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	// Releases set aside go with the EP, out of their clients too.
-	aside, err := clientItems(tx.Query(ctx, `SELECT client_id, client_ref FROM downloads WHERE release_group_mbid = $1::uuid AND status = 'set_aside'`, mbid))
+	aside, err := clientItems(tx.Query(ctx, `SELECT `+clientItemCols+` FROM downloads WHERE release_group_mbid = $1::uuid AND status = 'set_aside'`, mbid))
 	if err != nil {
 		return o, false, err
 	}

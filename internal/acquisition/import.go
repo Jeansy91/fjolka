@@ -802,7 +802,7 @@ func (s *Service) DiscardImport(ctx context.Context, id int64) error {
 	if !s.downloadFailed(ctx, activeRef{id: d.ID, mbid: d.MBID, clientID: clientID, ref: ref, status: d.Status}, errDiscarded) {
 		return ErrNotBlocked
 	}
-	s.removeDropped(ctx, []clientItem{{clientID, ref}})
+	s.removeDropped(ctx, []clientItem{{id: d.ID, protocol: d.Protocol, client: clientID, ref: ref, path: d.Path, title: d.Title}})
 	s.Kick()
 	return nil
 }
@@ -834,7 +834,7 @@ func (s *Service) discardInLibrary(ctx context.Context, d Download, ref string, 
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	s.removeDropped(ctx, append(dropped, clientItem{clientID, ref}))
+	s.removeDropped(ctx, append(dropped, clientItem{id: d.ID, protocol: d.Protocol, client: clientID, ref: ref, path: d.Path, title: d.Title}))
 	return nil
 }
 
