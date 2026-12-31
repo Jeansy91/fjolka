@@ -43,6 +43,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **A Chromecast keeps its model and icon after you pick it in the Android app.** The model vanished from the list and the icon turned into a TV. Devices added earlier get theirs back with the next tap of an admin in the app.
 - **The pattern on the sign-in page fills the whole window.** On wide screens it covered only the middle and left the sides empty.
 - **Icons in the headings of the settings are centred on the text.** They sat too high, for example beside "In the car".
+- **Downloads Fjolka gives up on are deleted from SABnzbd for good, and duplicates no longer hang.** Failed, cancelled and discarded downloads were only moved to SABnzbd's history archive, where its duplicate detection still counted them and paused new downloads, which then stayed "queued" forever. They are now deleted permanently (and tried again if SABnzbd doesn't answer), a download paused as a duplicate is resumed, and the failed downloads of the past are cleared out after the update. Database migration 0054.
+- **A Usenet release that can't be completed is not loaded again.** It stays blocked, also as the same posting from another indexer and after **Search again**. It no longer counts towards the three failures; instead the search pauses after every five broken releases of an album.
 
 ## [0.5.1] - 2026-12-26
 

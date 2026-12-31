@@ -200,10 +200,14 @@ func (f *fakeQB) addedCount() int {
 type fakeSAB struct {
 	*httptest.Server
 	mu      sync.Mutex
-	queue   []map[string]string
+	queue   []map[string]any
 	history []map[string]string
 	added   []string
-	modes   []string
+	// resumed lists the jobs that were told to go on.
+	resumed []string
+	// failDelete makes every deletion fail.
+	failDelete bool
+	modes      []string
 	// deleted lists deletions as mode:id:del_files, with :archive=x when that was sent.
 	deleted []string
 }
@@ -237,7 +241,16 @@ func newFakeSAB(t *testing.T) *fakeSAB {
 			return
 		}
 		f.modes = append(f.modes, q.Get("mode"))
+		if q.Get("name") == "resume" {
+			f.resumed = append(f.resumed, q.Get("value"))
+			_, _ = w.Write([]byte(`{"status":true}`))
+			return
+		}
 		if q.Get("name") == "delete" {
+			if f.failDelete {
+				_, _ = w.Write([]byte(`{"status":false,"error":"disk trouble"}`))
+				return
+			}
 			d := q.Get("mode") + ":" + q.Get("value") + ":" + q.Get("del_files")
 			if q.Has("archive") {
 				d += ":archive=" + q.Get("archive")
@@ -251,7 +264,7 @@ func newFakeSAB(t *testing.T) *fakeSAB {
 			_, _ = w.Write([]byte(`{"categories":["*","fjolka"]}`))
 		case "addfile":
 			f.added = append(f.added, q.Get("cat"))
-			_, _ = w.Write([]byte(`{"status":true,"nzo_ids":["SABnzbd_nzo_1"]}`))
+			_, _ = fmt.Fprintf(w, `{"status":true,"nzo_ids":["SABnzbd_nzo_%d"]}`, len(f.added))
 		case "queue":
 			_ = json.NewEncoder(w).Encode(map[string]any{"queue": map[string]any{"slots": f.queue}})
 		case "history":
@@ -833,6 +846,10 @@ func TestFailedDownloadTriesNextBest(t *testing.T) {
 	if failed != 1 {
 		t.Errorf("%d failed downloads in %+v", failed, dl)
 	}
+	var broken int
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM downloads WHERE broken OR purge_pending`).Scan(&broken); err != nil || broken != 0 {
+		t.Errorf("a torrent error says nothing about the release: %d %v", broken, err)
+	}
 	d.qb.mu.Lock()
 	removed := strings.Join(d.qb.deleted, ",")
 	d.qb.mu.Unlock()
@@ -940,7 +957,7 @@ func TestUsenetAndFallbackClient(t *testing.T) {
 		t.Fatalf("usenet: %+v sab %v", w, d.sab.added)
 	}
 	d.sab.mu.Lock()
-	d.sab.queue = []map[string]string{{"nzo_id": "SABnzbd_nzo_1", "filename": "x", "status": "Downloading", "percentage": "60", "mb": "330", "mbleft": "132", "timeleft": "0:01:00"}}
+	d.sab.queue = []map[string]any{{"nzo_id": "SABnzbd_nzo_1", "filename": "x", "status": "Downloading", "percentage": "60", "mb": "330", "mbleft": "132", "timeleft": "0:01:00"}}
 	d.sab.mu.Unlock()
 	d.run(t)
 	if w = d.wanted(t, okcMBID); w.Download.Status != "downloading" || w.Download.Progress < 0.59 || w.Download.Progress > 0.61 {

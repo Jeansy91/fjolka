@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -200,6 +201,21 @@ func (s *SABnzbd) Add(ctx context.Context, r AddRequest) (string, error) {
 	return out.IDs[0], nil
 }
 
+// The labels SABnzbd gives a job it paused as a duplicate, and the messages of
+// one it failed for that reason, in all of its languages. "ALTERNATIVE" is not
+// among them: SABnzbd resumes those itself.
+var (
+	sabDuplicateLabels = []string{"DUPLICATE", "*重复*", "DOUBLON", "DUBBEL", "DUBLETT", "DUPLICADO", "DUPLICAT", "DUPLICATO",
+		"DUPLIKAT", "DUPLIKERE", "DUPLIKÁT", "KAKSOISKAPPALE", "YİNELENMİŞ", "ДУПЛИКАТ", "ПОВТОР", "כפול"}
+	sabDuplicateFailures = []string{"Duplicate NZB", "Doppelte NZB", "Dubbele download", "Dublet NZB", "Duplicar NZB", "Duplikátní NZB",
+		"Dupliquer NZB", "NZB duplicat", "NZB duplicato", "NZB כפול", "Yinelenmiş NZB", "重复的 NZB 文件"}
+)
+
+func inList(list []string, s string) bool {
+	s = strings.TrimSpace(s)
+	return slices.ContainsFunc(list, func(x string) bool { return strings.EqualFold(x, s) })
+}
+
 type sabSlot struct {
 	ID         string `json:"nzo_id"`
 	Filename   string `json:"filename"`
@@ -212,6 +228,8 @@ type sabSlot struct {
 	Storage    string `json:"storage"`
 	FailMsg    string `json:"fail_message"`
 	Bytes      int64  `json:"bytes"`
+	// Labels of a queue job; may be missing.
+	Labels []string `json:"labels"`
 }
 
 // List reports ErrAddOnly with an NZB key: SABnzbd answers neither queue nor history then.
@@ -240,6 +258,8 @@ func (s *SABnzbd) List(ctx context.Context, f Query) ([]Item, error) {
 		it := Item{Ref: sl.ID, Name: sl.Filename, ETA: parseClock(sl.TimeLeft)}
 		it.Progress = clamp01(atof(sl.Percentage) / 100)
 		it.Size = int64(atof(sl.MB) * 1024 * 1024)
+		it.Duplicate = strings.EqualFold(sl.Status, "paused") &&
+			slices.ContainsFunc(sl.Labels, func(l string) bool { return inList(sabDuplicateLabels, l) })
 		switch strings.ToLower(sl.Status) {
 		case "queued", "paused", "propagating", "grabbing":
 			it.State = Queued
@@ -273,6 +293,7 @@ func (s *SABnzbd) List(ctx context.Context, f Query) ([]Item, error) {
 			it.State, it.Progress, it.Path, it.ETA = Completed, 1, sl.Storage, 0
 		case "failed":
 			it.State, it.Error = Failed, sl.FailMsg
+			it.Duplicate = inList(sabDuplicateFailures, sl.FailMsg)
 			if it.Error == "" {
 				it.Error = "failed"
 			}
@@ -282,6 +303,18 @@ func (s *SABnzbd) List(ctx context.Context, f Query) ([]Item, error) {
 		items = append(items, it)
 	}
 	return items, nil
+}
+
+// Resume lets a paused job go on. For a job paused as a duplicate SABnzbd
+// then drops the label, so a later pause by hand is respected. Nothing happens
+// with an NZB key.
+func (s *SABnzbd) Resume(ctx context.Context, ref string) error {
+	if kind, err := s.keyType(ctx); err != nil {
+		return err
+	} else if kind == keyNZB {
+		return nil
+	}
+	return s.call(ctx, url.Values{"mode": {"queue"}, "name": {"resume"}, "value": {ref}}, nil, nil)
 }
 
 // Remove does nothing with an NZB key, which may not delete.

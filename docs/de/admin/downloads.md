@@ -142,6 +142,10 @@ Passt ein von Fjolka gewähltes Release aus einem anderen Grund nicht, wird es z
 
 Schlägt ein Download fehl, wird das Release gesperrt und das nächste probiert. Nach drei Fehlschlägen gilt das Album als fehlgeschlagen, bis du **Erneut suchen** drückst.
 
+Ein Usenet-Release, das SABnzbd nicht fertigstellen kann, gilt als kaputt: Es bleibt gesperrt, auch von anderen Indexern und nach **Erneut suchen**. Diese zählen nicht zu den drei Fehlschlägen; stattdessen pausiert die Suche nach je fünf davon eine Weile. Passiert dir das oft, prüfe deinen Newsserver.
+
+Fehlgeschlagene, abgebrochene und verworfene Downloads werden immer endgültig aus SABnzbd gelöscht. **Nach dem Import aus dem Client entfernen** allein verschiebt importierte Downloads nur ins Verlaufsarchiv von SABnzbd; sollen sie endgültig weg, schalte auch **Nach dem Import aus dem SABnzbd-Verlauf löschen** ein. Pausiert SABnzbd einen Download von Fjolka als Duplikat, setzt Fjolka ihn fort.
+
 ## Importe nachsehen
 
 - **Wünsche**, Tab **Downloads:** die Aktivitätsliste mit Dateien, bereinigten Tags, Cover und Songtexten jedes Imports.
