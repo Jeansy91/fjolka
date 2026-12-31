@@ -3,7 +3,7 @@
   // tick off and replace where they are bad.
   import { m } from "../../lib/paraglide/messages.js";
   import { api, coverSrcset, coverUrl, type ImportCounts, type ImportHistoryItem, type ImportHistoryQuery, type ImportReviewItem } from "../../lib/api";
-  import { issueText } from "../../lib/coverIssues";
+  import { issueText, knownIssues } from "../../lib/coverIssues";
   import { covers } from "../../lib/covers.svelte";
   import { number } from "../../lib/format";
   import { groupByDay, nextOpen, sendReview, setReviewed, settleReview, worstIssue, type DayGroup } from "../../lib/importHistory";
@@ -207,7 +207,7 @@
       <ul class="grid">
         {#each g.items as item (item.albumId)}
           {@const rev = covers.rev(item.albumId, item.rev)}
-          {@const worst = worstIssue(item.issues)}
+          {@const worst = worstIssue(knownIssues(item.issues))}
           <li class:reviewed={item.reviewed}>
             <div class="art">
               <button type="button" class="cover" aria-label={m.ih_open_cover({ title: item.title })} onclick={() => (reviewing = item.albumId)}>

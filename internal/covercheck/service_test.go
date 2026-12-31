@@ -106,7 +106,7 @@ func TestRunStoresResults(t *testing.T) {
 	ctx := context.Background()
 	white := color.NRGBA{255, 255, 255, 255}
 	clean := e.album(t, "Clean", encodeJPEG(t, artwork(700, 700, 1), 95), ".jpg")
-	border := e.album(t, "Border", encodePNG(t, bordered(artwork(700, 700, 2), white, 40, 40, 40, 40)), ".png")
+	border := e.album(t, "Border", encodePNG(t, bordered(artwork(700, 700, 2), white, 40, 45, 30, 25)), ".png")
 	small := e.album(t, "Small", encodePNG(t, artwork(300, 300, 3)), ".png")
 	broken := e.album(t, "Broken", []byte("not an image"), ".jpg")
 	missing := e.album(t, "Missing", []byte("x"), ".jpg")
@@ -318,6 +318,25 @@ func TestIgnoreAndChanges(t *testing.T) {
 	none := e.album(t, "None", nil, "")
 	if _, err := e.svc.Check(ctx, none); !errors.Is(err, ErrNoCover) {
 		t.Errorf("album without a cover: %v", err)
+	}
+}
+
+// A cover that was ignored for a finding the checks no longer make leaves the
+// list once it is checked again.
+func TestRecheckClearsIgnored(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	id := e.album(t, "Fine", encodeJPEG(t, artwork(700, 700, 5), 95), ".jpg")
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, `UPDATE cover_check SET version = 1, status = 'ignored', severity = 'problem',
+		       issues = '[{"code": "uneven_edges", "severity": "problem", "sides": ["top"]}]'`)
+	if err := e.svc.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f := e.flag(t, id); f.Status != StatusOK || f.Severity != nil || len(f.Issues) != 0 {
+		t.Errorf("after the recheck: %+v", f)
 	}
 }
 

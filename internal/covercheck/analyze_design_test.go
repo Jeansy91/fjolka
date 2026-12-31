@@ -4,6 +4,8 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"math/rand/v2"
+	"slices"
 	"testing"
 
 	xdraw "golang.org/x/image/draw"
@@ -61,5 +63,107 @@ func TestDesignedFrameWithTitle(t *testing.T) {
 			}
 		}
 	}
-	wantNone(t, analyze(t, encodePNG(t, titled)), CodeBorder, CodeSkewed, CodeUnevenEdges)
+	wantNone(t, analyze(t, encodePNG(t, titled)), CodeBorder, CodeSkewed)
+}
+
+// busy is artwork with a strong fine pattern, so that no side of it looks like
+// a plain ground, as needed where only some sides get a margin.
+func busy(w, h int, seed uint64) *image.NRGBA {
+	img := artwork(w, h, seed)
+	rng := rand.New(rand.NewPCG(seed, 11))
+	const cell = 8
+	for y := 0; y < h; y += cell {
+		for x := 0; x < w; x += cell {
+			d := rng.IntN(161) - 80
+			for yy := y; yy < min(y+cell, h); yy++ {
+				for xx := x; xx < min(x+cell, w); xx++ {
+					o := img.PixOffset(xx, yy)
+					for c := range 3 {
+						img.Pix[o+c] = uint8(min(max(int(img.Pix[o+c])+d, 20), 170))
+					}
+				}
+			}
+		}
+	}
+	return img
+}
+
+// Each rule that takes a plain ground for part of the artwork, next to the
+// same picture without the sign, which is reported.
+func TestDesignIsNotABorder(t *testing.T) {
+	white := color.NRGBA{255, 255, 255, 255}
+	margins := func(c color.NRGBA, top, right, bottom, left int) *image.NRGBA {
+		return bordered(artwork(900, 900, 31), c, top, right, bottom, left)
+	}
+	unequal := func() *image.NRGBA { return margins(white, 50, 70, 40, 60) }
+
+	// A figure that reaches from the picture into the top margin.
+	figure := unequal()
+	for y := 8; y < 50; y++ {
+		half := (y - 8) * 4
+		for x := 500 - half; x < 500+half; x++ {
+			figure.SetNRGBA(x, y, color.NRGBA{30, 30, 30, 255})
+		}
+	}
+	// White top and bottom, and a right side that fades into white.
+	fading := func() *image.NRGBA { return bordered(busy(1000, 880, 32), white, 50, 0, 70, 0) }
+	open := fading()
+	for y := 50; y < 930; y++ {
+		for x := 860; x < 1000; x++ {
+			a := min(float64(x-860)/100, 1)
+			o := open.PixOffset(x, y)
+			for c := range 3 {
+				open.Pix[o+c] = uint8(float64(open.Pix[o+c])*(1-a) + 255*a)
+			}
+		}
+	}
+	// A top edge that is slightly wavy: too little to be rough, not a cut.
+	wavy := unequal()
+	for x := 60; x < 960; x++ {
+		for y := 50; y < 57+int(math.Round(7*math.Sin(float64(x)/23))); y++ {
+			wavy.SetNRGBA(x, y, white)
+		}
+	}
+
+	for name, c := range map[string]struct{ design, control *image.NRGBA }{
+		"equal frame":      {margins(white, 50, 50, 50, 50), unequal()},
+		"figure in ground": {figure, unequal()},
+		"ground on a side": {open, fading()},
+		"wavy edge":        {wavy, unequal()},
+		"saturated margin": {margins(color.NRGBA{200, 30, 30, 255}, 50, 70, 40, 60), margins(color.NRGBA{200, 200, 200, 255}, 50, 70, 40, 60)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantNone(t, analyze(t, encodePNG(t, c.design)), CodeBorder, CodeSkewed)
+			if res := analyze(t, encodePNG(t, c.control)); find(res, CodeBorder) == nil {
+				t.Errorf("control: %+v", res.Issues)
+			}
+		})
+	}
+}
+
+func TestScanMargins(t *testing.T) {
+	white := color.NRGBA{255, 255, 255, 255}
+	dark := color.NRGBA{12, 12, 12, 255}
+	for name, c := range map[string]struct {
+		img   *image.NRGBA
+		sides []string
+		skew  float64
+	}{
+		"unequal white":   {bordered(artwork(900, 900, 33), white, 50, 70, 40, 60), []string{"top", "right", "bottom", "left"}, 0},
+		"top and bottom":  {bordered(busy(1000, 872, 34), white, 64, 0, 64, 0), []string{"top", "bottom"}, 0},
+		"thin, two sides": {bordered(busy(980, 978, 35), white, 0, 20, 22, 0), []string{"right", "bottom"}, 0},
+		"dark":            {bordered(artwork(900, 900, 36), dark, 40, 30, 55, 45), []string{"top", "right", "bottom", "left"}, 0},
+		"skewed":          {rotated(artwork(850, 850, 37), 1000, 1.5), []string{"top", "right", "bottom", "left"}, 1.5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := analyze(t, encodePNG(t, c.img))
+			if b := find(res, CodeBorder); b == nil || !slices.Equal(b.Sides, c.sides) {
+				t.Errorf("border: %+v", res.Issues)
+			}
+			sk := find(res, CodeSkewed)
+			if (c.skew == 0) != (sk == nil) || (sk != nil && math.Abs(sk.Value-c.skew) > 0.5) {
+				t.Errorf("skew: %+v", res.Issues)
+			}
+		})
+	}
 }

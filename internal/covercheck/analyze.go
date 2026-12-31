@@ -23,7 +23,6 @@ const (
 	CodeNotSquare        = "not_square"
 	CodeBorder           = "border"
 	CodeSkewed           = "skewed"
-	CodeUnevenEdges      = "uneven_edges"
 	CodeParentalAdvisory = "parental_advisory"
 )
 
@@ -160,12 +159,27 @@ const (
 	// trimFrac is the share of a side's line dropped at both ends before a line
 	// is fitted to its profile (corners).
 	trimFrac = 0.12
-	// unevenRMS is the residual of the line fit, as a share of the shorter
-	// side, from which an edge is uneven; fitRMS is the most a straight edge may
-	// have to count for the angle.
-	unevenRMS, fitRMS = 0.008, 0.005
-	// unevenDropped is the share of outliers of the fit from which the edge is uneven.
-	unevenDropped = 0.15
+	// roughRMS is the residual of the line fit, as a share of the shorter
+	// side, from which an edge is ragged or wavy, and roughDropped the share of
+	// outliers of the fit from which it is. A rough side means a figure or
+	// lettering reaches into the plain ground, so no border is reported.
+	roughRMS, roughDropped = 0.008, 0.15
+	// openGroundDepth: a side without a border of its own whose plain colour
+	// still reaches this share of the image (median) has a ground that doesn't
+	// end in a straight sharp edge; it belongs to the artwork.
+	openGroundDepth = 0.02
+	// A scan is rarely exact: four straight borders (at most frameMaxAngle
+	// degrees) whose depths differ by no more than frameSpread of the side, or
+	// frameSpreadShare of the deepest, are a designed frame.
+	frameMaxAngle                 = 0.3
+	frameSpread, frameSpreadShare = 0.006, 0.12
+	// cutMaxRMS is the most the edge of a border may deviate from a line (as
+	// roughRMS): the edge of cut paper is straight.
+	cutMaxRMS = 0.0026
+	// marginMaxChroma is the largest difference between the channels of a
+	// border colour. Paper, a scanner lid or a table are white, grey, black or
+	// beige; a red or yellow margin is a design.
+	marginMaxChroma = 60
 	// skewMin is the angle in degrees from which a cover counts as skewed.
 	skewMin = 0.7
 	// skewSpread is how far in degrees the angles of the sides may differ.

@@ -129,7 +129,6 @@ export type CoverIssueCode =
   | "not_square"
   | "border"
   | "skewed"
-  | "uneven_edges"
   | "parental_advisory";
 
 export interface CoverIssue {

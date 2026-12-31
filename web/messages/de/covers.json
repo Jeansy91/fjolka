@@ -200,7 +200,6 @@
   "cc_issue_not_square": "Nicht quadratisch",
   "cc_issue_border": "Rand · {sides} · {value} %",
   "cc_issue_skewed": "Schief · {value}°",
-  "cc_issue_uneven_edges": "Unebene Kanten · {sides}",
   "cc_issue_parental_advisory": "Parental-Advisory-Logo",
   "cc_chip_problem": "Problem",
   "cc_chip_hint": "Hinweis",

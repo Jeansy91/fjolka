@@ -5,7 +5,7 @@
   import { m } from "../../lib/paraglide/messages.js";
   import JobProgress from "../ui/JobProgress.svelte";
   import { api, coverSrcset, coverUrl, type CoverCheckQuery, type CoverCheckStatus, type CoverFlag, type CoverIssueCode } from "../../lib/api";
-  import { codeText, issueText, sourceText, squareHelps } from "../../lib/coverIssues";
+  import { codeText, issueText, knownIssues, sourceText, squareHelps } from "../../lib/coverIssues";
   import { covers } from "../../lib/covers.svelte";
   import { number } from "../../lib/format";
   import { OffsetItems } from "../../lib/paged.svelte";
@@ -20,7 +20,7 @@
 
   const PAGE = 50;
   const MIN_SIZES = [300, 500, 800, 1000, 1400];
-  const CODES: CoverIssueCode[] = ["low_resolution", "upscaled", "jpeg_quality", "blocky", "not_square", "border", "skewed", "uneven_edges", "parental_advisory"];
+  const CODES: CoverIssueCode[] = ["low_resolution", "upscaled", "jpeg_quality", "blocky", "not_square", "border", "skewed", "parental_advisory"];
 
   type Tab = CoverCheckQuery["status"];
 
@@ -252,7 +252,7 @@
               <p class="small">{f.error}</p>
             {:else}
               <ul class="chips reasons">
-                {#each f.issues as i (i.code)}
+                {#each knownIssues(f.issues) as i (i.code)}
                   <li class="chip" class:problem={i.severity === "problem"} title={i.severity === "problem" ? m.cc_chip_problem() : m.cc_chip_hint()}>{issueText(i)}</li>
                 {/each}
               </ul>
