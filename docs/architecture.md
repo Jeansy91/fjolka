@@ -75,7 +75,7 @@ Three signals are combined:
 2. **Collective:** similar artists and tracks from ListenBrainz and Last.fm, plus tags. Reaches music outside the library.
 3. **You:** plays, skips (with skip position), likes. Time of day and the Spotify taste import as a cold start are *planned*.
 
-Pipeline: **seed → candidates → scoring → sequencing.** Scoring weighs similarity, freshness, the user's history and skip penalties; sequencing adds diversity (no artist repeats back-to-back; smooth BPM/energy transitions from analysis data are *planned*).
+Pipeline: **seed → candidates → scoring → sequencing.** Scoring weighs similarity, freshness, the user's history and skip penalties; it drops intros, interludes, skits and the like that aren't liked, recognised by title and length (`internal/discovery/interludes.go`), from mixes, radios and playlist suggestions, and theme playlists leave them out the same way; sequencing adds diversity (no artist repeats back-to-back; smooth BPM/energy transitions from analysis data are *planned*).
 
 Features built on top:
 

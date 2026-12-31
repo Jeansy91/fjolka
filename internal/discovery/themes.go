@@ -766,6 +766,9 @@ func (e *Engine) gatherTheme(ctx context.Context, userID int64, th theme, gm *ge
 	if err != nil {
 		return nil, err
 	}
+	if known, disc, err = e.dropThemeInterludes(ctx, known, disc); err != nil {
+		return nil, err
+	}
 	if len(known)+len(disc) == 0 {
 		return nil, nil
 	}

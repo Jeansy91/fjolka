@@ -34,6 +34,8 @@ In a wide window, **Start a radio** on the right offers up to three groups: **Yo
 
 **Your mixes** are put together anew every day. There are up to six daily mixes, plus the **Discovery mix** with only artists you have never played. Click a card to see the songs, or press play on it. Each song shows why it is there.
 
+Mixes, radios, genres, themes and playlist suggestions leave out intros, interludes, skits and outros, unless you liked them. A song radio still starts with the song you picked.
+
 A mix that is gone the next day is normal. To keep the songs, add them to a [playlist](playlists.md).
 
 ## Genres and themes

@@ -57,6 +57,8 @@ sealed interface PageMessage {
     data object Check : PageMessage
     /** Look for Chromecasts on the phone's network, see CastSearch. */
     data object CastSearch : PageMessage
+    /** Open the system's output switcher, see OutputPicker. */
+    data object OutputPicker : PageMessage
     /** Settings of the song cache; only what is given changes. */
     data class Cache(val limit: Long?, val mobile: Boolean?, val playlists: Boolean?, val clear: Boolean) : PageMessage
     /** `name`: the colour theme; null from an older server or if unknown. */
@@ -115,6 +117,7 @@ sealed interface PageMessage {
                 "report" -> report(json.getJSONObject("body"))
                 "check" -> Check
                 "castSearch" -> CastSearch
+                "outputPicker" -> OutputPicker
                 "cache" -> Cache(
                     (json.opt("limit") as? Number)?.toDouble()?.coerceIn(0.0, MAX_CACHE)?.toLong(),
                     json.opt("mobile") as? Boolean,
