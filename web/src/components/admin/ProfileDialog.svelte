@@ -264,6 +264,10 @@
     height: 44px;
     flex: none;
   }
+  /* The outline stays clear of the texts above and below. */
+  .size input:focus-visible {
+    outline-offset: -11px;
+  }
   .size input::-webkit-slider-thumb {
     opacity: 1;
   }
