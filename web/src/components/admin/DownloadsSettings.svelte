@@ -2,7 +2,8 @@
   // Administration → Downloads (admin): Prowlarr, download clients and quality profiles.
   import { m } from "../../lib/paraglide/messages.js";
   import { api, ApiError, type ConnectionTest, type DownloadClient, type FormatInfo, type ProwlarrConfig, type QualityProfile } from "../../lib/api";
-  import { testMessage } from "../../lib/downloads";
+  import { sizeLimitText, testMessage } from "../../lib/downloads";
+  import { prefs } from "../../lib/prefs.svelte";
   import { requests } from "../../lib/requests.svelte";
   import { toast } from "../../lib/toast.svelte";
   import ClientDialog from "./ClientDialog.svelte";
@@ -239,7 +240,7 @@
               {/each}
             </ol>
             <span class="muted small">
-              {[p.cutoff ? m.dl_profile_cutoff_line({ format: formatLabel(p.cutoff) }) : "", m.dl_profile_seeders_line({ n: String(p.minSeeders) }), p.preferExplicit ? m.dl_profile_explicit_line() : "", p.maxSizePercent === 0 ? m.dl_profile_max_size_none_line() : p.maxSizePercent !== 100 ? m.dl_profile_max_size_line({ n: String(p.maxSizePercent) }) : "", p.inUse ? m.dl_profile_in_use({ n: String(p.inUse) }) : ""].filter(Boolean).join(" · ")}
+              {[p.cutoff ? m.dl_profile_cutoff_line({ format: formatLabel(p.cutoff) }) : "", m.dl_profile_seeders_line({ n: String(p.minSeeders) }), p.preferExplicit ? m.dl_profile_explicit_line() : "", p.maxSizePercent === 0 ? m.dl_profile_max_size_none_line() : p.maxSizePercent !== 100 ? sizeLimitText(p, formats, prefs.locale) : "", p.inUse ? m.dl_profile_in_use({ n: String(p.inUse) }) : ""].filter(Boolean).join(" · ")}
             </span>
           </div>
           <div class="actions">

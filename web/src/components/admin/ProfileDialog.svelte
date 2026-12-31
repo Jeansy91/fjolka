@@ -4,6 +4,7 @@
   import Select from "../ui/Select.svelte";
   import { m } from "../../lib/paraglide/messages.js";
   import { api, ApiError, type FormatInfo, type QualityProfile } from "../../lib/api";
+  import { sizeLimitText, sizeStops } from "../../lib/downloads";
   import { fileSize } from "../../lib/format";
   import { prefs } from "../../lib/prefs.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -32,7 +33,7 @@
   let ignored = $state((start?.ignoredWords ?? []).join(", "));
   let upgrade = $state(start?.upgrade ?? false);
   let preferExplicit = $state(start?.preferExplicit ?? true);
-  let maxSize = $state(String(start?.maxSizePercent ?? 100));
+  let maxSize = $state(start?.maxSizePercent ?? 100);
   let busy = $state(false);
   let error = $state("");
 
@@ -53,20 +54,16 @@
   }
   const remove = (code: string) => (allowed = allowed.filter((c) => c !== code));
   const add = (code: string) => (allowed = [...allowed, code]);
-  const sizes = [
-    { value: "50", label: m.dl_profile_max_size_50() },
-    { value: "100", label: m.dl_profile_max_size_100() },
-    { value: "150", label: m.dl_profile_max_size_150() },
-    { value: "200", label: m.dl_profile_max_size_200() },
-    { value: "300", label: m.dl_profile_max_size_300() },
-    { value: "500", label: m.dl_profile_max_size_500() },
-    { value: "0", label: m.dl_profile_max_size_none() },
-  ];
-  // A value set through the API stays selectable.
-  // svelte-ignore state_referenced_locally
-  if (!sizes.some((o) => o.value === maxSize)) sizes.push({ value: maxSize, label: m.dl_profile_max_size_percent({ n: maxSize }) });
+  // The slider works on the position in this list.
+  const stops = sizeStops(start?.maxSizePercent ?? 100);
+  const position = $derived(stops.indexOf(maxSize));
+  const fraction = $derived(position / (stops.length - 1));
+  const standard = stops.indexOf(100) / (stops.length - 1);
+  const sizeText = $derived(
+    !allowed.length ? "" : maxSize === 0 ? m.dl_profile_max_size_none() : sizeLimitText({ cutoff, formats: allowed, maxSizePercent: maxSize }, formats, prefs.locale),
+  );
   const limits = $derived(
-    allowed.map((code) => `${label(code)} ${fileSize(((info(code)?.maxAlbumBytes ?? 0) * Number(maxSize)) / 100, prefs.locale)}`).join(", "),
+    allowed.map((code) => `${label(code)} ${fileSize(((info(code)?.maxAlbumBytes ?? 0) * maxSize) / 100, prefs.locale)}`).join(", "),
   );
   const words = (s: string) => s.split(",").map((w) => w.trim()).filter(Boolean);
 
@@ -83,7 +80,7 @@
       ignoredWords: words(ignored),
       upgrade,
       preferExplicit,
-      maxSizePercent: Number(maxSize),
+      maxSizePercent: maxSize,
     };
     try {
       if (profile) await api.updateQualityProfile(profile.id, body);
@@ -149,15 +146,35 @@
       <span>{m.dl_profile_min_seeders()}</span>
       <input bind:value={minSeeders} type="number" inputmode="numeric" min="0" max="1000" step="1" />
     </label>
-    <label>
-      <span>{m.dl_profile_max_size()}</span>
-      <Select bind:value={maxSize} label={m.dl_profile_max_size()} options={sizes} />
-      {#if maxSize === "0"}
-        <small class="muted">{m.dl_profile_max_size_none_hint()}</small>
-      {:else if allowed.length}
-        <small class="muted">{m.dl_profile_max_size_hint({ list: limits })}</small>
-      {/if}
-    </label>
+    <div class="size">
+      <div class="size-head">
+        <span>{m.dl_profile_max_size()}</span>
+        <strong class="num">{sizeText}</strong>
+      </div>
+      <input
+        class="fj-range"
+        type="range"
+        min="0"
+        max={stops.length - 1}
+        step="1"
+        value={position}
+        style:--p={`${fraction * 100}%`}
+        aria-label={m.dl_profile_max_size()}
+        aria-valuetext={sizeText || m.dl_profile_max_size()}
+        oninput={(e) => (maxSize = stops[Number(e.currentTarget.value)])}
+      />
+      <div class="scale muted" aria-hidden="true">
+        <span class="standard" style:--at={standard}>{m.dl_profile_max_size_standard()}</span>
+        <span class="end">{m.dl_profile_max_size_none()}</span>
+      </div>
+      <!-- Both hints share one cell, so the dialog keeps its height while dragging. -->
+      <div class="size-hints muted">
+        <small class:off={maxSize !== 0}>{m.dl_profile_max_size_none_hint()}</small>
+        {#if allowed.length}
+          <small class:off={maxSize === 0}>{m.dl_profile_max_size_hint({ list: limits })}</small>
+        {/if}
+      </div>
+    </div>
     <label>
       <span>{m.dl_profile_preferred()}</span>
       <input bind:value={preferred} autocomplete="off" spellcheck="false" placeholder="remastered, cd" />
@@ -224,6 +241,72 @@
   small {
     font-weight: 400;
     font-size: 13px;
+  }
+  .size {
+    display: flex;
+    flex-direction: column;
+    font-size: 14px;
+  }
+  .size-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    font-weight: 600;
+  }
+  .size-head strong {
+    font-weight: 700;
+    text-align: right;
+  }
+  /* A touch target of 44px; the thumb doesn't wait for a hover. */
+  .size input {
+    width: 100%;
+    height: 44px;
+    flex: none;
+  }
+  .size input::-webkit-slider-thumb {
+    opacity: 1;
+  }
+  .size input::-moz-range-thumb {
+    opacity: 1;
+  }
+  .scale {
+    position: relative;
+    height: 26px;
+    margin-top: -10px;
+    font-size: 12px;
+  }
+  .scale span {
+    position: absolute;
+    top: 8px;
+    white-space: nowrap;
+  }
+  /* Under the thumb's centre, which travels from 7px to 7px before the end. */
+  .standard {
+    left: calc(7px + var(--at) * (100% - 14px));
+    transform: translateX(-50%);
+  }
+  .standard::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 100%;
+    width: 1px;
+    height: 6px;
+    background: currentColor;
+  }
+  .end {
+    right: 0;
+  }
+  .size-hints {
+    display: grid;
+    margin-top: 6px;
+  }
+  .size-hints small {
+    grid-area: 1 / 1;
+  }
+  .off {
+    visibility: hidden;
   }
   fieldset {
     border: 0;

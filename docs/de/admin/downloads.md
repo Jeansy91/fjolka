@@ -92,7 +92,7 @@ Ein Profil listet die erlaubten Formate, bestes zuerst. Zwei gibt es von Anfang 
 
 - **Gut genug ab:** Formate darüber zählen nicht höher.
 - **Mindestens Seeder**, **Bevorzugte Wörter**, **Ignorierte Wörter**.
-- **Höchstgröße** (standardmäßig üblich): wie groß ein Release sein darf, von der Hälfte der üblichen Größe bis zum Fünffachen, oder ohne Obergrenze. Das Formular zeigt für jedes erlaubte Format, wie viel das pro Album ist. Ohne Obergrenze kann ein Download auch mehr als das Album enthalten.
+- **Höchstgröße** (standardmäßig üblich): wie groß ein Release sein darf. Ein Regler zeigt die Größe in GB, bis hin zu keiner Obergrenze, und das Formular nennt für jedes erlaubte Format, wie viel das pro Album ist. Ohne Obergrenze kann ein Download auch mehr als das Album enthalten.
 - **Explicit-Versionen bevorzugen** (standardmäßig an): Releases, die als Clean, Edited oder Censored gekennzeichnet sind, werden nur genommen, wenn es nichts anderes gibt.
 - **Upgrades suchen** (standardmäßig aus): Alben unter der Grenze werden erneut gesucht und ersetzt.
 

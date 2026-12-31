@@ -92,7 +92,7 @@ A profile lists the allowed formats, best first. Two exist at the start: "Verlus
 
 - **Good enough from:** formats above this one do not rank higher.
 - **Minimum seeders**, **Preferred words**, **Ignored words**.
-- **Size limit** (usual by default): how large a release may be, from half the usual size to five times, or no upper limit. The form shows the resulting size per album for each allowed format. Without an upper limit, a download can also contain more than the album.
+- **Size limit** (usual by default): how large a release may be. A slider shows the size in GB, up to no upper limit, and the form lists the size per album for each allowed format. Without an upper limit, a download can also contain more than the album.
 - **Prefer explicit editions** (on by default): releases marked clean, edited or censored are taken only when nothing else exists.
 - **Look for upgrades** (off by default): albums below the cutoff are searched again and replaced.
 
