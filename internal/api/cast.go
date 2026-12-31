@@ -2,14 +2,13 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/cast"
 	"github.com/jeansy91/fjolka/internal/logsafe"
 )
 
@@ -26,57 +25,19 @@ import (
 
 const castPrefix = "/api/cast/"
 
-// castAppKey is the setting with the ID of the server owner's own Cast
-// receiver; empty means Google's Default Media Receiver.
-const castAppKey = "cast_app_id"
-
-var castAppID = regexp.MustCompile(`^[0-9A-F]{8}$`)
-
 type castConfig struct {
 	AppID string `json:"appId"`
 }
 
 // castRoutes registers the routes of this file.
 func (s *Server) castRoutes(mux *http.ServeMux) {
-	stored := s.settings != nil
 	mux.HandleFunc("POST /api/cast/session", s.authed(optional(s.keys != nil, s.castSession)))
 	mux.HandleFunc("GET /api/cast/config", s.authed(s.castConfig))
-	mux.HandleFunc("PUT /api/settings/cast", s.admin(optional(stored, s.setCastSettings)))
 }
 
 // castConfig tells the web app which receiver to start (GET /api/cast/config).
 func (s *Server) castConfig(w http.ResponseWriter, r *http.Request) {
-	var c castConfig
-	if s.settings != nil {
-		var err error
-		if c.AppID, err = s.settings.Get(r.Context(), castAppKey, ""); err != nil {
-			s.fail(w, r, err)
-			return
-		}
-	}
-	writeJSON(w, r, c)
-}
-
-// setCastSettings stores the receiver ID (PUT /api/settings/cast,
-// {"appId": "..."}); an empty one goes back to the default receiver.
-func (s *Server) setCastSettings(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		AppID *string `json:"appId"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil || body.AppID == nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	id := strings.ToUpper(strings.TrimSpace(*body.AppID))
-	if id != "" && !castAppID.MatchString(id) {
-		writeError(w, http.StatusBadRequest, "appId must be empty or 8 hex characters")
-		return
-	}
-	if err := s.settings.Set(r.Context(), castAppKey, id); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	writeJSON(w, r, castConfig{AppID: id})
+	writeJSON(w, r, castConfig{AppID: cast.FjolkaAppID})
 }
 
 // castSession hands out a token for the signed-in person.

@@ -12,6 +12,11 @@ import (
 // DefaultAppID is Google's Default Media Receiver.
 const DefaultAppID = "CC1AD845"
 
+// FjolkaAppID is Fjolka's own Styled Media Receiver, registered in the Google
+// Cast SDK Developer Console, so devices show "Fjolka". Its skin is
+// website/public/cast/receiver.css. Empty means the default receiver.
+const FjolkaAppID = "9CA6CB6F"
+
 // Qualities are the stream qualities the web app offers.
 var Qualities = map[string]int{"original": 320, "max": 320, "high": 256, "normal": 160, "low": 96}
 

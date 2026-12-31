@@ -101,6 +101,5 @@ These need no variable and no restart.
 | **Administration › Tidy up** | [Cleaning up the library](cleanup.md) |
 | **Administration › Requests** | Approval and weekly limit for [requests](requests.md) |
 | **Administration › Downloads** | Prowlarr, download clients, quality profiles, import and release settings |
-| **Administration › Chromecast** | Your own receiver ID |
 | **Administration › People** | [Accounts and roles](users.md) |
 | **Settings** | Each person's profile, appearance, playback, password, apps and Spotify |

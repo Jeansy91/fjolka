@@ -13,7 +13,6 @@
   import AdminRequests from "../components/admin/AdminRequests.svelte";
   import DownloadsSettings from "../components/admin/DownloadsSettings.svelte";
   import AdminPeople from "../components/admin/AdminPeople.svelte";
-  import AdminCast from "../components/admin/AdminCast.svelte";
 
   let { section }: { section: AdminSection } = $props();
 
@@ -40,7 +39,6 @@
     { id: "leftovers", label: m.lo_section(), icon: "inbox" },
     { id: "requests", label: m.requests_section(), icon: "inbox" },
     { id: "downloads", label: m.downloads_section(), icon: "download" },
-    { id: "chromecast", label: m.cast_section(), icon: "cast" },
     { id: "people", label: m.users_section(), icon: "people" },
   ]);
   const sections = $derived(all.filter((s) => s.id === section || offered(s.id)));
@@ -61,8 +59,6 @@
     <AdminRequests />
   {:else if section === "downloads"}
     <DownloadsSettings />
-  {:else if section === "chromecast"}
-    <AdminCast />
   {:else if section === "people"}
     <AdminPeople />
   {/if}

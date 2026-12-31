@@ -37,25 +37,25 @@ Only one tab drives the receiver (Web Locks, lock `fjolka.cast`). Another tab th
 paused and leaves the receiver alone; pressing play or choosing a song there takes the receiver over, and the
 first tab falls silent.
 
-### Your own receiver name
+### Receiver name
 
-By default the device shows "Default Media Receiver". Google decides that name from the application ID, so
-another name needs your own receiver. Song title and artist are sent either way.
+Devices show "Fjolka". The application ID of Fjolka's receiver is built in, so there is nothing to set up. This
+holds for casting from the browser and through the server. Song title and artist are sent too.
 
-1. Open the [Google Cast SDK Developer Console](https://cast.google.com/publish) and sign in with a Google
-   account. Google charges a one-time, non-refundable $5 developer registration fee.
-2. **Add New Application**, then **Styled Media Receiver**. Name: `Fjolka` (the device shows this name). Leave
-   the skin URL empty. Tick **Supports casting to audio-only devices**, otherwise speakers and soundbars are
-   not found. Save and note the application ID.
-3. **Add New Device**: enter the serial number of each Chromecast or speaker and a description. Casting the
-   console page to the device shows the serial number or reads it aloud. Wait about 15 minutes until the
-   status is "Ready for Testing", then restart the device (unplug it). Publishing is not needed for your own
-   devices.
-4. In Fjolka, as an admin, enter the ID under Administration, Chromecast and save.
+The ID is the constant `FjolkaAppID` in `internal/cast/media.go`. The look of the receiver comes from
+`website/public/cast/receiver.css`, published at `https://jeansy91.github.io/fjolka/cast/receiver.css`. If the
+constant is empty, Google's Default Media Receiver is used.
 
-While the receiver is unpublished, only the devices registered for it are found. Empty the field to go back
-to the default receiver. The setting applies to everyone on the server; browsers that are already open use it
-after a reload.
+If the server casts and Fjolka's receiver does not start, it uses the Default Media Receiver instead.
+
+For a fork with its own name:
+
+1. Register a **Styled Media Receiver** in the
+   [Google Cast SDK Developer Console](https://cast.google.com/publish). Google charges a one-time fee.
+2. Tick **Supports casting to audio-only devices**, otherwise speakers and soundbars are not found.
+3. Publish the receiver. Until then it works only on devices registered in the console, and browsers find only
+   those.
+4. Put its application ID into `FjolkaAppID` and build Fjolka.
 
 ### A device shows up twice
 

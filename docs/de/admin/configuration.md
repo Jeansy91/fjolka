@@ -101,6 +101,5 @@ Dafür brauchst du weder Variable noch Neustart.
 | **Verwaltung › Aufräumen** | [Bibliothek aufräumen](cleanup.md) |
 | **Verwaltung › Wünsche** | Freigabe und Wochenlimit für [Anfragen](requests.md) |
 | **Verwaltung › Downloads** | Prowlarr, Download-Clients, Qualitätsprofile, Import und Neuerscheinungen |
-| **Verwaltung › Chromecast** | Eigene Empfänger-ID |
 | **Verwaltung › Personen** | [Konten und Rollen](users.md) |
 | **Einstellungen** | Profil, Darstellung, Wiedergabe, Passwort, Apps und Spotify, je Person |

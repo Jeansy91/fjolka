@@ -116,7 +116,6 @@ func TestJSONAnswers(t *testing.T) {
 		{"PUT", "/api/albums/999/cover", 1 << 10, invalidRequest, true, false, ""},
 		{"PUT", "/api/settings/artwork", 1 << 10, invalidRequest, false, false, ""},
 		{"POST", "/api/metadata/match", 1 << 10, invalidRequest, true, false, ""},
-		{"PUT", "/api/settings/cast", 1 << 10, invalidRequest, false, false, `"appId":"",`},
 		{"PUT", "/api/settings/discovery", 1 << 10, invalidRequest, false, false, ""},
 		{"PUT", "/api/artistfiles/settings", 1 << 10, "body must be {write, language}", false, true, ""},
 		{"PUT", "/api/covercheck/settings", 1 << 10, "body must be {minSize}", false, true, ""},

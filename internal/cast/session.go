@@ -1,6 +1,7 @@
 package cast
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"math"
@@ -288,16 +289,7 @@ func (s *session) dialed(r dialResult) {
 		s.phase = phaseRejoining
 		s.sendReceiver(map[string]any{"type": "GET_STATUS"})
 	} else {
-		s.appID = DefaultAppID
-		if f := s.m.o.AppID; f != nil {
-			ctx, cancel := context.WithTimeout(s.m.ctx, 5*time.Second)
-			defer cancel()
-			if id, err := f(ctx); err != nil {
-				s.m.o.Log.Warn("read cast receiver ID", "err", err)
-			} else if id != "" {
-				s.appID = id
-			}
-		}
+		s.appID = cmp.Or(s.m.o.AppID, DefaultAppID)
 		s.launch()
 	}
 	setTimer(&s.timeout, s.m.o.Timing.Launch)

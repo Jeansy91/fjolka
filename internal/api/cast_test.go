@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jeansy91/fjolka/internal/cast"
 )
 
 func TestCast(t *testing.T) {
@@ -156,7 +157,7 @@ func TestCast(t *testing.T) {
 }
 
 func TestCastConfig(t *testing.T) {
-	srv, _ := setupWith(t, func(d *Deps, pool *pgxpool.Pool, _ *slog.Logger) { d.Pool = pool })
+	srv, pool := setupWith(t, func(d *Deps, pool *pgxpool.Pool, _ *slog.Logger) { d.Pool = pool })
 	loginAdmin(t, srv)
 
 	config := func(c *http.Client) string {
@@ -174,33 +175,12 @@ func TestCastConfig(t *testing.T) {
 		}
 		return *v.AppID
 	}
-	set := func(c *http.Client, body any) int {
-		t.Helper()
-		return send(t, c, "PUT", srv.URL+"/api/settings/cast", body).StatusCode
+	// An ID an earlier version let admins enter is ignored.
+	if _, err := pool.Exec(t.Context(), `INSERT INTO settings (key, value) VALUES ('cast_app_id', '0BADF00D')`); err != nil {
+		t.Fatal(err)
 	}
-
-	if id := config(client); id != "" {
-		t.Errorf("default = %q", id)
-	}
-	if code := set(client, map[string]string{"appId": " 1a2b3c4d "}); code != http.StatusOK {
-		t.Fatalf("set: %d", code)
-	}
-	if id := config(client); id != "1A2B3C4D" {
-		t.Errorf("after set = %q", id)
-	}
-	for _, body := range []any{
-		map[string]string{"appId": "1234567"},
-		map[string]string{"appId": "123456789"},
-		map[string]string{"appId": "1234567G"},
-		map[string]any{"appId": 12345678},
-		map[string]string{},
-	} {
-		if code := set(client, body); code != http.StatusBadRequest {
-			t.Errorf("%v: %d, want 400", body, code)
-		}
-	}
-	if id := config(client); id != "1A2B3C4D" {
-		t.Errorf("after invalid = %q", id)
+	if id := config(client); id != cast.FjolkaAppID {
+		t.Errorf("admin sees %q, want %q", id, cast.FjolkaAppID)
 	}
 
 	send(t, client, "POST", srv.URL+"/api/users", map[string]string{"username": "gast", "password": "correct horse 2"})
@@ -208,21 +188,14 @@ func TestCastConfig(t *testing.T) {
 	if res := send(t, guest, "POST", srv.URL+"/api/auth/login", map[string]string{"username": "gast", "password": "correct horse 2"}); res.StatusCode != http.StatusOK {
 		t.Fatalf("guest login: %d", res.StatusCode)
 	}
-	if id := config(guest); id != "1A2B3C4D" {
-		t.Errorf("guest sees %q", id)
-	}
-	if code := set(guest, map[string]string{"appId": ""}); code != http.StatusForbidden {
-		t.Errorf("guest set: %d, want 403", code)
+	if id := config(guest); id != cast.FjolkaAppID {
+		t.Errorf("guest sees %q, want %q", id, cast.FjolkaAppID)
 	}
 	if res := send(t, &http.Client{}, "GET", srv.URL+"/api/cast/config", nil); res.StatusCode != http.StatusUnauthorized {
 		t.Errorf("signed out: %d, want 401", res.StatusCode)
 	}
-
-	if code := set(client, map[string]string{"appId": ""}); code != http.StatusOK {
-		t.Fatalf("clear: %d", code)
-	}
-	if id := config(client); id != "" {
-		t.Errorf("after clear = %q", id)
+	if res := send(t, client, "PUT", srv.URL+"/api/settings/cast", map[string]string{"appId": "1A2B3C4D"}); res.StatusCode != http.StatusNotFound {
+		t.Errorf("PUT /api/settings/cast: %d, want 404", res.StatusCode)
 	}
 }
 

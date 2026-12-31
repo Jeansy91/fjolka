@@ -76,8 +76,8 @@ type Options struct {
 	Token func(userID int64) string
 	// AlbumArtist names the artist of an album; optional.
 	AlbumArtist func(ctx context.Context, albumID int64) (string, error)
-	// AppID returns the own receiver ID, "" for the default; optional.
-	AppID func(ctx context.Context) (string, error)
+	// AppID is the receiver to start, "" for the default.
+	AppID string
 	// CanTranscode says whether MP3 transcodes are available; optional.
 	CanTranscode func() bool
 	Log          *slog.Logger

@@ -381,7 +381,7 @@ func TestOwnReceiver(t *testing.T) {
 		{"1234ABCD", []string{"1234ABCD", DefaultAppID}},
 	} {
 		r := newRig(t, func(o *Options, f *fake) {
-			o.AppID = func(context.Context) (string, error) { return "1234ABCD", nil }
+			o.AppID = "1234ABCD"
 			f.refuse = c.refuse
 		})
 		r.play(1, items(1), 0)

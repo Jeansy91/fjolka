@@ -40,7 +40,7 @@ Ein Container im Standardnetz von Docker empfängt keinen Multicast, der Server 
 
 Die Geräte laden die Songs von der Adresse, mit der die Wiedergabe gestartet wurde. Erreichen sie die nicht, setze `FJOLKA_CAST_URL`.
 
-Ein Gerät zeigt standardmäßig „Default Media Receiver“. Für einen eigenen Namen kannst du bei Google einen Empfänger registrieren (einmalige Gebühr) und seine ID unter **Verwaltung › Chromecast** bei **Eigener Empfänger-Name (Application-ID)** eintragen. Die Schaltfläche **So zeigt dein Gerät „Fjolka“** erklärt die Schritte.
+Beim Abspielen zeigen die Geräte „Fjolka“. Einrichten musst du dafür nichts.
 
 ## Subsonic-Apps
 

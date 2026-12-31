@@ -1,5 +1,5 @@
-// Chromecast through the Google Cast Web Sender SDK and its Default Media
-// Receiver, or the server owner's own receiver ID (see docs/casting.md). The
+// Chromecast through the Google Cast Web Sender SDK and Fjolka's receiver, or
+// Google's Default Media Receiver (see docs/casting.md). The
 // SDK is loaded on demand, only in Chromium browsers, only on a
 // secure origin (the SDK refuses to work elsewhere) and only when the person
 // has not switched Chromecast off, because loading it contacts Google.
@@ -135,7 +135,7 @@ class Cast {
   private mediaDone = true;
   private position = 0;
   private end = 0;
-  // The own receiver ID ("" = Google's default), and the one the SDK has.
+  // Fjolka's receiver ID ("" = Google's default), and the one the SDK has.
   private receiverId = "";
   private appliedId = "";
   // Resolves once the ID was read (or could not be); the SDK waits for it.
@@ -149,22 +149,17 @@ class Cast {
   }
 
   /**
-   * Reads the receiver setting; call whenever someone signed in (it needs a session,
+   * Reads the receiver ID; call whenever someone signed in (it needs a session,
    * and the player is created before that). On failure the default receiver is used.
    */
   async loadConfig() {
     try {
-      this.useReceiver((await api.castConfig()).appId);
+      this.receiverId = (await api.castConfig()).appId;
+      this.applyOptions();
     } catch {
       /* keep what there is */
     }
     this.configRead();
-  }
-
-  /** A new receiver ID. During a session it applies from the next page load. */
-  useReceiver(appId: string) {
-    this.receiverId = appId;
-    this.applyOptions();
   }
 
   private applyOptions() {

@@ -40,7 +40,7 @@ A container in Docker's default network receives no multicast, so the server fin
 
 The devices fetch songs from the address the playback was started with. Set `FJOLKA_CAST_URL` if they cannot reach it.
 
-By default a device shows "Default Media Receiver". For your own name you can register a receiver with Google (one-time fee) and enter its ID under **Administration › Chromecast**, **Own receiver name (application ID)**. The button **How to make your device show “Fjolka”** explains the steps.
+Devices show "Fjolka" while they play. There is nothing to set up.
 
 ## Subsonic apps
 
