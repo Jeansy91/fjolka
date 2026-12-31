@@ -166,6 +166,13 @@ func (s *Service) follow(ctx context.Context) (time.Duration, int) {
 	if open > 0 {
 		wait = activeInterval
 	}
+	left, err := s.purgePending(ctx)
+	if err != nil && ctx.Err() == nil {
+		s.log.Warn("remove old downloads from their clients", "err", err)
+	}
+	if left {
+		wait = activeInterval
+	}
 	if _, err := s.pool.Exec(ctx, `UPDATE wanted_albums SET status = 'wanted' WHERE status = 'searching' AND status_changed_at < $1`, s.now().Add(-stuckSearch)); err != nil && ctx.Err() == nil {
 		s.log.Warn("reset stuck searches", "err", err)
 	}

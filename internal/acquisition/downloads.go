@@ -226,7 +226,7 @@ func (s *Service) CancelDownload(ctx context.Context, id int64, deleteFiles bool
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	s.removeFromClient(ctx, clientID, ref, downloadclient.RemoveOptions{DeleteFiles: deleteFiles})
+	s.removeFromClient(ctx, clientID, ref, downloadclient.RemoveOptions{DeleteFiles: deleteFiles, PurgeHistory: true})
 	s.removeDropped(ctx, dropped)
 	return nil
 }
@@ -243,29 +243,105 @@ func (s *Service) downloadRef(ctx context.Context, id int64) (Download, string, 
 	return d, ref, clientID, err
 }
 
-// removeFromClient deletes a download at its client, as far as that works.
-func (s *Service) removeFromClient(ctx context.Context, clientID *int64, ref string, opts downloadclient.RemoveOptions) {
-	if clientID == nil || ref == "" {
-		return
+// removeFromClient deletes a download at its client and reports success; there
+// is nothing to do without a client or reference. A failed usenet download that
+// couldn't be removed is noted (purge_pending), so it is tried again.
+func (s *Service) removeFromClient(ctx context.Context, clientID *int64, ref string, opts downloadclient.RemoveOptions) bool {
+	err := s.removeAtClient(ctx, clientID, ref, opts)
+	if err == nil {
+		return true
 	}
+	s.log.Warn("could not remove the download from the client", "client", *clientID, "err", err)
+	if _, err := s.pool.Exec(context.WithoutCancel(ctx), `
+		UPDATE downloads SET purge_pending = true WHERE client_id = $1 AND client_ref = $2 AND status = 'failed' AND protocol = 'usenet'`,
+		*clientID, ref); err != nil {
+		s.log.Warn("note a download to remove later", "err", err)
+	}
+	return false
+}
+
+// removeAtClient deletes a download at its client. A client that no longer
+// exists has nothing left to delete.
+func (s *Service) removeAtClient(ctx context.Context, clientID *int64, ref string, opts downloadclient.RemoveOptions) error {
+	if clientID == nil || ref == "" {
+		return nil
+	}
+	ctx = context.WithoutCancel(ctx)
 	row, err := s.clientRow(ctx, *clientID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
 	if err != nil {
-		return
+		return err
 	}
 	cl, err := s.connect(row)
 	if err != nil {
-		return
+		return err
 	}
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if err := cl.Remove(rctx, ref, opts); err != nil {
-		s.log.Warn("could not remove the download from the client", "client", row.Name, "err", err)
+	return cl.Remove(rctx, ref, opts)
+}
+
+// purgeBatch is how many left over downloads are removed in one round.
+const purgeBatch = 20
+
+// purgePending removes downloads from their clients where that failed before.
+// After an error of a client its other downloads wait for the next round. It
+// reports whether there are some left.
+func (s *Service) purgePending(ctx context.Context) (bool, error) {
+	// The clients take turns, so one that is down doesn't hold up the others. A
+	// job another download still uses is left alone.
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, client_id, client_ref, error FROM downloads d
+		 WHERE purge_pending AND status = 'failed'
+		   AND NOT EXISTS (SELECT 1 FROM downloads o WHERE o.client_id = d.client_id AND lower(o.client_ref) = lower(d.client_ref)
+		                      AND o.status NOT IN ('failed', 'set_aside'))
+		 ORDER BY row_number() OVER (PARTITION BY client_id ORDER BY id), id LIMIT $1`, purgeBatch)
+	if err != nil {
+		return false, err
 	}
+	type pending struct {
+		id       int64
+		clientID *int64
+		ref      string
+		reason   string
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pending, error) {
+		var p pending
+		err := row.Scan(&p.id, &p.clientID, &p.ref, &p.reason)
+		return p, err
+	})
+	if err != nil {
+		return false, err
+	}
+	down := map[int64]bool{}
+	left := len(list) == purgeBatch
+	for _, p := range list {
+		if ctx.Err() != nil {
+			return true, nil
+		}
+		if p.clientID != nil && down[*p.clientID] {
+			continue
+		}
+		// A cancel may have kept the files on purpose.
+		opts := downloadclient.RemoveOptions{DeleteFiles: p.reason != "cancelled", PurgeHistory: true}
+		if err := s.removeAtClient(ctx, p.clientID, p.ref, opts); err != nil {
+			s.log.Debug("could not remove the download from the client", "client", *p.clientID, "err", err)
+			down[*p.clientID], left = true, true
+			continue
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE downloads SET purge_pending = false WHERE id = $1`, p.id); err != nil {
+			return true, err
+		}
+	}
+	return left, nil
 }
 
 // Retry searches a wanted album again right away. With clearBlocklist the
 // releases that failed before may be picked again; those that didn't fit, were
-// singles or incomplete or were discarded stay blocked (an admin can still take them by hand).
+// singles or incomplete, were discarded or are broken (the client couldn't
+// complete them) stay blocked (an admin can still take them by hand).
 func (s *Service) Retry(ctx context.Context, mbid string, clearBlocklist bool) error {
 	mbid, err := NormalizeID(mbid)
 	if err != nil {
@@ -290,7 +366,7 @@ func (s *Service) Retry(ctx context.Context, mbid string, clearBlocklist bool) e
 		return ErrActiveDownload
 	}
 	if clearBlocklist {
-		if _, err := tx.Exec(ctx, `DELETE FROM downloads WHERE release_group_mbid = $1 AND status = 'failed' AND error <> ALL($2)`, mbid, keptErrors); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM downloads WHERE release_group_mbid = $1 AND status = 'failed' AND error <> ALL($2) AND NOT broken`, mbid, keptErrors); err != nil {
 			return err
 		}
 	}
@@ -315,6 +391,8 @@ type activeRef struct {
 	status    string
 	title     string
 	createdAt time.Time
+	// broken: the client couldn't complete the release (set when it fails).
+	broken bool
 }
 
 // pollDownloads asks the clients about unfinished downloads and records
@@ -421,10 +499,20 @@ func (s *Service) pollClient(ctx context.Context, clientID int64, items []active
 			if msg == "" {
 				msg = "failed"
 			}
+			// A Usenet release that can't be completed is broken; a torrent error
+			// (a full disk, say) is the client's problem.
+			a.broken = downloadclient.Protocol(row.Kind) == "usenet" && !it.Duplicate
 			s.downloadFailed(ctx, a, msg)
-			s.removeFromClient(ctx, a.clientID, it.Ref, downloadclient.RemoveOptions{DeleteFiles: true})
+			s.removeFromClient(ctx, a.clientID, it.Ref, downloadclient.RemoveOptions{DeleteFiles: true, PurgeHistory: true})
 		default:
 			open++
+			if r, ok := cl.(downloadclient.Resumer); ok && it.Duplicate {
+				// Paused as a duplicate of an earlier job; Fjolka wants this one.
+				s.log.Info("resuming a download paused as a duplicate", "id", a.id)
+				if err := r.Resume(pctx, it.Ref); err != nil {
+					s.log.Warn("could not resume the download", "id", a.id, "err", err)
+				}
+			}
 			status := DownloadDownloading
 			if it.State == downloadclient.Queued {
 				status = DownloadQueued
@@ -455,10 +543,8 @@ func (s *Service) downloadCompleted(ctx context.Context, a activeRef, it downloa
 }
 
 // downloadFailed blocklists the release and sends the album back to the
-// search, unless it failed too often already; then a release set aside goes to
-// an admin. Releases that didn't fit, singles, incomplete and discarded ones
-// don't count as failures.
-// It reports whether the download was still unfinished and is failed now.
+// search. It reports whether the download was still unfinished and is failed
+// now.
 func (s *Service) downloadFailed(ctx context.Context, a activeRef, reason string) bool {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -466,25 +552,49 @@ func (s *Service) downloadFailed(ctx context.Context, a activeRef, reason string
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 	now := s.now()
-	tag, err := tx.Exec(ctx, `UPDATE downloads SET status = 'failed', error = $2, speed = 0, eta = -1, updated_at = $3
-		 WHERE id = $1 AND status IN ('queued', 'downloading', 'import_blocked')`, a.id, reason, now)
+	tag, err := tx.Exec(ctx, `UPDATE downloads SET status = 'failed', error = $2, broken = $4, speed = 0, eta = -1, updated_at = $3
+		 WHERE id = $1 AND status IN ('queued', 'downloading', 'import_blocked')`, a.id, reason, now, a.broken)
 	if err != nil || tag.RowsAffected() == 0 {
 		return false
 	}
-	var failures int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM downloads WHERE release_group_mbid = $1 AND status = 'failed' AND error <> 'cancelled' AND error <> ALL($2)`,
-		a.mbid, keptErrors).Scan(&failures); err != nil {
+	next := s.afterFailure
+	if a.broken {
+		next = s.afterBroken
+	}
+	count, dropped, err := next(ctx, tx, a.mbid, now)
+	if err != nil {
 		return false
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false
+	}
+	s.removeDropped(ctx, dropped)
+	s.wakeSearch()
+	s.log.Warn("download failed", "id", a.id, "reason", reason, "broken", a.broken, "failures", count)
+	return true
+}
+
+// afterFailure decides how an album goes on after a failed download: it is
+// searched again, unless it failed too often; then a release set aside goes to
+// an admin. Releases that didn't fit, singles, incomplete, discarded and broken
+// ones don't count. It returns the failures and the downloads to remove after
+// the commit.
+func (s *Service) afterFailure(ctx context.Context, tx pgx.Tx, mbid string, now time.Time) (int, []clientItem, error) {
+	var failures int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM downloads WHERE release_group_mbid = $1 AND status = 'failed' AND NOT broken AND error <> 'cancelled' AND error <> ALL($2)`,
+		mbid, keptErrors).Scan(&failures); err != nil {
+		return 0, nil, err
 	}
 	status, detail := "wanted", "download_failed"
 	if failures >= maxFailures {
 		status = "failed"
 	}
 	var upgrade bool
-	if err := tx.QueryRow(ctx, `SELECT upgrade FROM wanted_albums WHERE release_group_mbid = $1`, a.mbid).Scan(&upgrade); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return false
+	if err := tx.QueryRow(ctx, `SELECT upgrade FROM wanted_albums WHERE release_group_mbid = $1`, mbid).Scan(&upgrade); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil, err
 	}
 	var dropped []clientItem
+	var err error
 	promoted := false
 	switch {
 	case status == "failed" && upgrade:
@@ -492,31 +602,68 @@ func (s *Service) downloadFailed(ctx context.Context, a activeRef, reason string
 		if _, err := tx.Exec(ctx, `
 			UPDATE wanted_albums SET status = 'imported', upgrade = false, status_detail = 'upgrade_none', search_attempts = 0, next_search_at = NULL,
 			       upgrade_retry_at = $2, status_changed_at = $3
-			 WHERE release_group_mbid = $1 AND status IN `+ActiveWantedSQL, a.mbid, now.Add(upgradeRest), now); err != nil {
-			return false
+			 WHERE release_group_mbid = $1 AND status IN `+ActiveWantedSQL, mbid, now.Add(upgradeRest), now); err != nil {
+			return 0, nil, err
 		}
-		if dropped, err = s.dropSetAside(ctx, tx, a.mbid); err != nil {
-			return false
+		if dropped, err = s.dropSetAside(ctx, tx, mbid); err != nil {
+			return 0, nil, err
 		}
 	case status == "failed":
-		if promoted, dropped, err = s.promoteSetAside(ctx, tx, a.mbid); err != nil {
-			return false
+		if promoted, dropped, err = s.promoteSetAside(ctx, tx, mbid); err != nil {
+			return 0, nil, err
 		}
 	}
 	if !promoted && (status != "failed" || !upgrade) {
 		if _, err := tx.Exec(ctx, `
 			UPDATE wanted_albums SET status = $2, status_detail = $3, next_search_at = $4, status_changed_at = $4
-			 WHERE release_group_mbid = $1 AND status IN `+ActiveWantedSQL, a.mbid, status, detail, now); err != nil {
-			return false
+			 WHERE release_group_mbid = $1 AND status IN `+ActiveWantedSQL, mbid, status, detail, now); err != nil {
+			return 0, nil, err
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return false
+	return failures, dropped, nil
+}
+
+// afterBroken decides how an album goes on after a broken release: the next one
+// is tried right away. After every maxDropped of them the search pauses, so an
+// expired news server doesn't burn through every release. It returns the broken
+// releases and the downloads to remove after the commit.
+func (s *Service) afterBroken(ctx context.Context, tx pgx.Tx, mbid string, now time.Time) (int, []clientItem, error) {
+	var broken, aside int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE status = 'failed' AND broken), count(*) FILTER (WHERE status = 'set_aside')
+		  FROM downloads WHERE release_group_mbid = $1`, mbid).Scan(&broken, &aside); err != nil {
+		return 0, nil, err
 	}
-	s.removeDropped(ctx, dropped)
-	s.wakeSearch()
-	s.log.Warn("download failed", "id", a.id, "reason", reason, "failures", failures)
-	return true
+	var upgrade bool
+	err := tx.QueryRow(ctx, `
+		UPDATE wanted_albums SET status = 'wanted', status_detail = 'download_failed', next_search_at = $2, status_changed_at = $2
+		 WHERE release_group_mbid = $1 AND status IN `+ActiveWantedSQL+` RETURNING upgrade`, mbid, now).Scan(&upgrade)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return broken, nil, nil
+	}
+	if err != nil || broken%maxDropped != 0 {
+		return broken, nil, err
+	}
+	rounds := broken / maxDropped
+	var dropped []clientItem
+	switch {
+	case aside > 0 && !upgrade:
+		_, dropped, err = s.promoteSetAside(ctx, tx, mbid)
+	case upgrade && (aside > 0 || rounds >= maxUpgradeAttempts):
+		// The library keeps what it has.
+		if dropped, err = s.dropSetAside(ctx, tx, mbid); err == nil {
+			err = revertUpgrade(ctx, tx, mbid, now)
+		}
+	default:
+		wait := backoff(rounds)
+		if upgrade {
+			wait = upgradeBackoff(rounds)
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE wanted_albums SET search_attempts = $2, next_search_at = $3, last_searched_at = $4
+			 WHERE release_group_mbid = $1`, mbid, rounds, now.Add(wait), now)
+	}
+	return broken, dropped, err
 }
 
 func (s *Service) noteClientDown(id int64, err error) {
@@ -560,6 +707,6 @@ func (s *Service) removeActiveAtClients(ctx context.Context, mbid string) {
 	}
 	rows.Close()
 	for _, it := range items {
-		s.removeFromClient(ctx, it.client, it.ref, downloadclient.RemoveOptions{DeleteFiles: true})
+		s.removeFromClient(ctx, it.client, it.ref, downloadclient.RemoveOptions{DeleteFiles: true, PurgeHistory: true})
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"math"
 	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 
@@ -113,7 +115,7 @@ func (s *Service) removeDropped(ctx context.Context, items []clientItem) {
 		if err != nil || used {
 			continue
 		}
-		s.removeFromClient(ctx, it.client, it.ref, downloadclient.RemoveOptions{DeleteFiles: true})
+		s.removeFromClient(ctx, it.client, it.ref, downloadclient.RemoveOptions{DeleteFiles: true, PurgeHistory: true})
 	}
 }
 
@@ -225,25 +227,31 @@ func (s *Service) setAsideCount(ctx context.Context, mbid string) (int, error) {
 type blocklist struct {
 	// keys are releases by indexer and guid.
 	keys map[string]bool
-	// misfits are releases that didn't fit (deleted ones included); the same posting on another
-	// indexer won't fit either.
-	misfits []posting
+	// postings are releases that didn't fit (deleted ones included) or are
+	// broken; the same posting on another indexer is no better.
+	postings []posting
 }
 
 type posting struct {
-	title string // folded
+	title string // postingKey
 	size  int64
 }
 
+// postingKey compares posting titles regardless of punctuation: the letters and
+// digits of the folded title, everything between them as one space.
+func postingKey(title string) string {
+	return strings.Join(strings.FieldsFunc(textnorm.Fold(title), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), " ")
+}
+
 // has reports whether rel is blocked: the very release, or the posting of a
-// misfit (same title, size within 10 %).
+// misfit or broken one (same title, size within 10 %).
 func (b blocklist) has(rel prowlarr.Release) bool {
 	if b.keys[releaseKey(rel.IndexerID, rel.GUID)] {
 		return true
 	}
-	title := textnorm.Fold(rel.Title)
-	for _, p := range b.misfits {
-		if p.size > 0 && p.title == title && max(rel.Size-p.size, p.size-rel.Size) <= p.size/10 {
+	title := postingKey(rel.Title)
+	for _, p := range b.postings {
+		if p.size > 0 && title != "" && p.title == title && max(rel.Size-p.size, p.size-rel.Size) <= p.size/10 {
 			return true
 		}
 	}
@@ -254,7 +262,7 @@ func (b blocklist) has(rel prowlarr.Release) bool {
 func (s *Service) blocklist(ctx context.Context, mbid string) (blocklist, error) {
 	out := blocklist{keys: map[string]bool{}}
 	rows, err := s.pool.Query(ctx, `
-		SELECT indexer_id, guid, title, size, status = 'set_aside' OR error = ANY($2)
+		SELECT indexer_id, guid, title, size, status = 'set_aside' OR broken OR error = ANY($2)
 		  FROM downloads WHERE release_group_mbid = $1 AND status IN ('failed', 'set_aside')`, mbid, keptErrors)
 	if err != nil {
 		return out, err
@@ -264,13 +272,13 @@ func (s *Service) blocklist(ctx context.Context, mbid string) (blocklist, error)
 		var id int
 		var guid, title string
 		var size int64
-		var misfit bool
-		if err := rows.Scan(&id, &guid, &title, &size, &misfit); err != nil {
+		var anywhere bool
+		if err := rows.Scan(&id, &guid, &title, &size, &anywhere); err != nil {
 			return out, err
 		}
 		out.keys[releaseKey(id, guid)] = true
-		if misfit {
-			out.misfits = append(out.misfits, posting{textnorm.Fold(title), size})
+		if anywhere {
+			out.postings = append(out.postings, posting{postingKey(title), size})
 		}
 	}
 	return out, rows.Err()

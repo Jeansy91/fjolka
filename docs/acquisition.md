@@ -229,7 +229,16 @@ interactive search runs its queries at the same time and orders the results the 
 `wanted` with `next_search_at` backoff 30 min, 2 h, 6 h, then 24 h after ten tries. A failed or vanished download is
 blocklisted (its row stays with status `failed`) and the next best release is tried right away (deleted incomplete releases:
 [Releases that don't fit](#releases-that-dont-fit)); after 3 failures the album
-becomes `failed` until an admin retries. A search stuck for 15 minutes is reset. At most one live download per album
+becomes `failed` until an admin retries.
+
+A Usenet release the client reports as failed is **broken** (`broken`, migration `0054`), unless SABnzbd failed it as a duplicate. It stays
+blocklisted when the blocklist is cleared, and so is the same posting on other indexers (same title regardless of punctuation, size
+within 10 %). Broken releases don't count towards the 3 failures. Instead the search pauses after every 5 broken releases of an album
+(30 min, 2 h, 6 h ...), so an expired news server doesn't run through all of them; releases set aside then go to an admin, and an
+upgrade is given up after 4 such rounds or when releases were set aside. An admin can still take a broken release by hand. Torrent
+errors (a full disk, say) don't make a release broken.
+
+A search stuck for 15 minutes is reset. At most one live download per album
 (unique index). Completed downloads have status `completed` ("waits for import"); `client_path` is the path as the client sees it.
 
 ### Releases that don't fit
@@ -241,11 +250,11 @@ MusicBrainz release was chosen for the import), no one is asked yet:
 1. The download becomes **`set_aside`** (`error = misfit`, migration `0028`): its files stay at the client, and it is not the
    album's live download any more. The wanted album becomes `wanted` with detail `trying_next` and is searched right away.
 2. The release is **blocklisted**, and so is the same posting on other indexers (same title, size within 10 %). This holds for
-   releases an admin discards as well. Failed downloads are only blocked by their ID, as before.
+   releases an admin discards and for broken ones as well. Other failed downloads are only blocked by their ID.
 3. When the next release is imported, the set aside ones are removed from their clients with their files (`failed`, `misfit`).
 4. When nothing else is found, or **5 releases** are set aside, the best one (highest confidence, then fewest missing tracks,
    then score, then oldest) goes back to `import_blocked` for an admin to decide; the others are removed. The same happens when
-   three failed downloads would end the search. A query that failed or Prowlarr not answering decides nothing: the search is retried.
+   three failed downloads would end the search, or on a fifth broken release. A query that failed or Prowlarr not answering decides nothing: the search is retried.
 5. An **upgrade** is never put before an admin this way: the set aside releases are removed and the upgrade is given up
    (`upgrade_none`). The library keeps what it has.
 
@@ -528,8 +537,15 @@ Copied torrents are never removed.
 
 "Delete from the SABnzbd history after the import" (`import.clear_history`, off by default) permanently deletes the history entry of an imported Usenet download.
 Since SABnzbd 4.3 deleting a history entry only moves it to the history archive; Fjolka sends `archive=0` for this setting, which older versions ignore.
-The two settings are independent: with only this one on, the job is deleted from SABnzbd without asking it to delete files. It applies only to successfully imported downloads, not to
-cancelled, set aside or failed ones, and never to torrents. SABnzbd's own duplicate detection relies on its history, so it no longer recognizes a purged download.
+The two settings are independent: with only this one on, the job is deleted from SABnzbd without asking it to delete files. It applies only to successfully imported downloads,
+never to torrents. With "Remove from the client" alone, an imported download is only moved to SABnzbd's history archive. SABnzbd's own duplicate detection relies on its history
+(the archive included), so it no longer recognizes a purged download.
+
+Whatever Fjolka gives up on is always deleted permanently (`archive=0`), independent of these settings: failed, cancelled, discarded and set aside downloads that are dropped.
+A cancel keeps the files when asked to. If the deletion of a failed Usenet download doesn't work, it is noted (`purge_pending`) and repeated, at most 20 per round.
+Only jobs Fjolka recorded are touched.
+
+A job that SABnzbd's duplicate detection **paused** (label "Duplicate", in any language) is resumed; jobs paused by hand or for another reason stay paused.
 
 ### Safe against crashes
 

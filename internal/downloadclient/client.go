@@ -91,6 +91,9 @@ type Item struct {
 	// Tags are the torrent's tags (qBittorrent).
 	Tags  []string
 	Error string
+	// Duplicate marks a job SABnzbd's duplicate detection paused, or failed
+	// (when set to "Fail job").
+	Duplicate bool
 }
 
 // AddRequest is a release to download.
@@ -132,6 +135,12 @@ type Client interface {
 	List(ctx context.Context, q Query) ([]Item, error)
 	// Remove takes a download out of the client.
 	Remove(ctx context.Context, ref string, opts RemoveOptions) error
+}
+
+// Resumer is a client that pauses jobs on its own and can be told to go on
+// with one (SABnzbd and its duplicate detection).
+type Resumer interface {
+	Resume(ctx context.Context, ref string) error
 }
 
 // RemoveOptions say what goes when a download is removed.

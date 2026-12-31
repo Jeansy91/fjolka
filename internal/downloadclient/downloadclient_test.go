@@ -326,9 +326,10 @@ type fakeSAB struct {
 	deleted []string
 	// archive holds the archive parameter of each history deletion, "-" when none was sent.
 	archive []string
-	queue   []map[string]string
+	queue   []map[string]any
 	history []map[string]string
 	cats    []string
+	resumed []string
 }
 
 const sabNZBKey = "sabnzbkey" // gitleaks:allow
@@ -384,6 +385,11 @@ func newFakeSAB(t *testing.T) *fakeSAB {
 			f.added = append(f.added, q.Get("nzbname")+"|"+q.Get("cat"))
 			_, _ = w.Write([]byte(`{"status":true,"nzo_ids":["SABnzbd_nzo_abc123"]}`))
 		case "queue":
+			if q.Get("name") == "resume" {
+				f.resumed = append(f.resumed, q.Get("value"))
+				_, _ = w.Write([]byte(`{"status":true,"nzo_ids":[]}`))
+				return
+			}
 			if q.Get("name") == "delete" {
 				f.deleted = append(f.deleted, "queue:"+q.Get("value")+":"+q.Get("del_files"))
 				_, _ = w.Write([]byte(`{"status":true,"nzo_ids":[]}`))
@@ -523,7 +529,7 @@ func TestSABnzbdAdd(t *testing.T) {
 
 func TestSABnzbdList(t *testing.T) {
 	f := newFakeSAB(t)
-	f.queue = []map[string]string{
+	f.queue = []map[string]any{
 		{"nzo_id": "n1", "filename": "Kid A", "status": "Downloading", "percentage": "45", "mb": "400.0", "mbleft": "220.0", "timeleft": "0:12:34", "cat": "fjolka"},
 		{"nzo_id": "n2", "filename": "Amnesiac", "status": "Queued", "percentage": "0", "mb": "300.0", "mbleft": "300.0", "timeleft": "0:00:00", "cat": "fjolka"},
 		{"nzo_id": "n3", "filename": "Hail", "status": "Paused", "percentage": "10", "mb": "300", "mbleft": "270", "timeleft": "1:02:03:04"},
@@ -558,6 +564,44 @@ func TestSABnzbdList(t *testing.T) {
 	}
 	if h := by["h3"]; h.State != Downloading || h.Progress != 0.99 {
 		t.Errorf("post-processing: %+v", h)
+	}
+}
+
+func TestSABnzbdDuplicates(t *testing.T) {
+	f := newFakeSAB(t)
+	ctx := context.Background()
+	f.queue = []map[string]any{
+		{"nzo_id": "dup", "status": "Paused", "labels": []string{"ENCRYPTED", "DUPLICATE"}},
+		{"nzo_id": "german", "status": "Paused", "labels": []string{"DUPLIKAT"}},
+		{"nzo_id": "user", "status": "Paused", "labels": []string{}},
+		{"nzo_id": "null", "status": "Paused", "labels": nil},
+		{"nzo_id": "alt", "status": "Paused", "labels": []string{"ALTERNATIVE"}},
+		{"nzo_id": "resumed", "status": "Downloading", "labels": []string{"DUPLICATE"}},
+	}
+	f.history = []map[string]string{
+		{"nzo_id": "failed-dup", "status": "Failed", "fail_message": "Doppelte NZB"},
+		{"nzo_id": "failed", "status": "Failed", "fail_message": "Aborted, cannot be completed"},
+	}
+	c := f.client(t, "sabkey", "fjolka")
+	items, err := c.List(ctx, Query{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dups []string
+	for _, it := range items {
+		if it.Duplicate {
+			dups = append(dups, it.Ref)
+		}
+	}
+	if got := strings.Join(dups, ","); got != "dup,german,failed-dup" {
+		t.Errorf("duplicates: %s", got)
+	}
+	r, ok := c.(Resumer)
+	if !ok {
+		t.Fatal("SABnzbd can't resume")
+	}
+	if err := r.Resume(ctx, "dup"); err != nil || strings.Join(f.resumed, ",") != "dup" {
+		t.Errorf("resume: %v %v", f.resumed, err)
 	}
 }
 

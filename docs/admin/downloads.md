@@ -142,6 +142,10 @@ If a release Fjolka picked does not fit for another reason, it is set aside and 
 
 A release that fails to download is blocked and the next one is tried. After three failures the album is marked failed until you press **Search again**.
 
+A Usenet release that SABnzbd can't complete counts as broken: it stays blocked, also from other indexers and after **Search again**. These don't count towards the three failures; after every five of them the search pauses for a while instead. If that happens often, check your news server.
+
+Failed, cancelled and discarded downloads are always deleted from SABnzbd for good. **Remove from the client after the import** alone only moves imported downloads to SABnzbd's history archive; to delete them for good, also switch on **Delete from the SABnzbd history after the import**. If SABnzbd pauses a download of Fjolka as a duplicate, Fjolka resumes it.
+
 ## Look back at imports
 
 - **Requests**, tab **Downloads:** the activity list with files, cleaned tags, cover and lyrics of each import.
