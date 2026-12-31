@@ -28,6 +28,11 @@ function withoutComments(html) {
   } while (out !== before)
   return out
 }
+// The Cast SDKs may only be loaded from Google, so the custom receiver and its test page are the two
+// exceptions to "nothing from another host".
+const castPages = new Set(['cast/receiver.html', 'cast/test.html'])
+const castOrigin = 'https://www.gstatic.com'
+
 const pages = new Map() // file -> { html, ids }
 for (const file of walk(dist).filter((f) => f.endsWith('.html'))) {
   const html = withoutComments(readFileSync(file, 'utf8'))
@@ -50,7 +55,8 @@ for (const [file, { html }] of pages) {
         if (!ref || ref.startsWith('data:') || /^(mailto|tel):/.test(ref)) continue
         const target = new URL(ref, url)
         if (target.origin !== url.origin) {
-          if (loads) errors.push(`${name}: <${tag}> loads from another host: ${ref}`)
+          const castSdk = target.origin === castOrigin && castPages.has(name.split(path.sep).join('/'))
+          if (loads && !castSdk) errors.push(`${name}: <${tag}> loads from another host: ${ref}`)
           continue
         }
         // Absolute links to other sites on the same host are not ours to check.

@@ -1,0 +1,26 @@
+/* Look of Fjolka's custom web receiver (receiver.html), theme Nordlicht.
+   receiver.css next to it is the skin of the styled receiver and independent of this. */
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #0e1116;
+}
+
+cast-media-player {
+  --theme-hue: 164;
+  --progress-color: #3ddbb0;
+  --background-color: #0e1116;
+  --splash-color: #0e1116;
+  --splash-image: url('logo.png');
+  --splash-size: 40% auto;
+  --splash-repeat: no-repeat;
+  --logo-color: #0e1116;
+  --logo-image: url('logo.png');
+  --logo-size: 40% auto;
+  --logo-repeat: no-repeat;
+  --watermark-image: url('mark.png');
+  --watermark-size: 57px;
+  --watermark-position: top right;
+}
