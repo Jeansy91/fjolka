@@ -264,9 +264,15 @@
     height: 44px;
     flex: none;
   }
-  /* The outline stays clear of the texts above and below. */
+  /* The focus ring goes around the thumb: around the whole input it would cross the texts. */
   .size input:focus-visible {
-    outline-offset: -11px;
+    outline: none;
+  }
+  .size input:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 3px var(--fj-surface), 0 0 0 5px var(--fj-text);
+  }
+  .size input:focus-visible::-moz-range-thumb {
+    box-shadow: 0 0 0 3px var(--fj-surface), 0 0 0 5px var(--fj-text);
   }
   .size input::-webkit-slider-thumb {
     opacity: 1;
