@@ -35,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **The cover check no longer takes designed frames and plain backgrounds for scan margins.** Only margins that look like those of a scan or photograph are reported, so a few real ones can be missed. The "Uneven edges" finding is gone. After the update all covers are checked again once, and ignored ones that are clean now leave the list.
 - **Ordinary lettering is rarely taken for the Parental Advisory logo anymore, and small logos are found more often.** The retouch service now checks every find against the words of the logo. After you update both the app and the retouch image, existing automatic findings are checked again; the ones you accepted, rejected or drew yourself stay.
 - **Videos no longer count as missing songs.** Some releases on MusicBrainz have music videos, for example a DVD beside the CD. A complete audio download of such a release was treated as incomplete and could be deleted. Videos are now left out of the check; a file with the audio of one is still imported. Imports that wait because of missing songs or the number of discs are checked again after the update.
 - **On phones the player stays within the display on the administration pages.** Content that was too wide made the whole page wider, so the player grew wider than the display, was partly cut off, and the page scrolled sideways.

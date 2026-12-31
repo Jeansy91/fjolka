@@ -140,21 +140,21 @@ func TestCleanCover(t *testing.T) {
 
 func TestBorder(t *testing.T) {
 	white := color.NRGBA{255, 255, 255, 255}
-	all := analyze(t, encodePNG(t, bordered(artwork(900, 900, 2), white, 50, 50, 50, 50)))
+	all := analyze(t, encodePNG(t, bordered(artwork(900, 900, 2), white, 40, 60, 50, 30)))
 	b := find(all, CodeBorder)
-	if b == nil || len(b.Sides) != 4 || b.Value < 4 || b.Value > 6 || b.Severity != SeverityProblem {
+	if b == nil || len(b.Sides) != 4 || b.Value < 4 || b.Value > 7 || b.Severity != SeverityProblem {
 		t.Fatalf("all sides: %+v", all.Issues)
 	}
-	wantNone(t, all, CodeSkewed, CodeUnevenEdges)
+	wantNone(t, all, CodeSkewed)
 
 	tb := analyze(t, encodePNG(t, bordered(artwork(1000, 900, 3), white, 50, 0, 50, 0)))
 	b = find(tb, CodeBorder)
 	if b == nil || len(b.Sides) != 2 || b.Sides[0] != "top" || b.Sides[1] != "bottom" {
 		t.Fatalf("top and bottom: %+v", tb.Issues)
 	}
-	wantNone(t, tb, CodeSkewed, CodeUnevenEdges)
+	wantNone(t, tb, CodeSkewed)
 
-	black := analyze(t, encodePNG(t, bordered(artwork(900, 900, 4), color.NRGBA{0, 0, 0, 255}, 45, 45, 45, 45)))
+	black := analyze(t, encodePNG(t, bordered(artwork(900, 900, 4), color.NRGBA{0, 0, 0, 255}, 45, 60, 35, 50)))
 	if find(black, CodeBorder) == nil {
 		t.Errorf("black border: %+v", black.Issues)
 	}
@@ -166,13 +166,14 @@ func TestBorder(t *testing.T) {
 	wantNone(t, thin, CodeBorder)
 }
 
-// rotated pastes the picture, turned clockwise by deg degrees, on a grey noisy canvas.
+// rotated pastes the picture, turned clockwise by deg degrees, on a grey noisy
+// canvas, off centre as on a real scan.
 func rotated(art *image.NRGBA, size int, deg float64) *image.NRGBA {
 	out := image.NewNRGBA(image.Rect(0, 0, size, size))
 	rng := rand.New(rand.NewPCG(9, 9))
 	b := art.Bounds()
 	sin, cos := math.Sincos(deg * math.Pi / 180)
-	cx, cy := float64(size)/2, float64(size)/2
+	cx, cy := float64(size)/2+12, float64(size)/2-8
 	acx, acy := float64(b.Dx())/2, float64(b.Dy())/2
 	for y := range size {
 		for x := range size {
@@ -209,11 +210,10 @@ func TestSkewed(t *testing.T) {
 		if find(res, CodeBorder) == nil {
 			t.Errorf("rotated by %v: no border: %+v", deg, res.Issues)
 		}
-		wantNone(t, res, CodeUnevenEdges)
 	}
 	// Straight and level: a border but no skew.
 	straight := analyze(t, encodePNG(t, rotated(art, 1000, 0)))
-	wantNone(t, straight, CodeSkewed, CodeUnevenEdges)
+	wantNone(t, straight, CodeSkewed)
 	if find(straight, CodeBorder) == nil {
 		t.Errorf("straight: %+v", straight.Issues)
 	}
@@ -222,7 +222,7 @@ func TestSkewed(t *testing.T) {
 	wantNone(t, slight, CodeSkewed)
 }
 
-func TestUnevenEdges(t *testing.T) {
+func TestRaggedEdgeIsNotReported(t *testing.T) {
 	art := artwork(1000, 1000, 8)
 	out := image.NewNRGBA(art.Bounds())
 	fill(out, color.NRGBA{250, 250, 250, 255})
@@ -237,11 +237,7 @@ func TestUnevenEdges(t *testing.T) {
 		}
 	}
 	res := analyze(t, encodePNG(t, out))
-	u := find(res, CodeUnevenEdges)
-	if u == nil || len(u.Sides) == 0 || find(res, CodeBorder) == nil {
-		t.Fatalf("wavy: %+v", res.Issues)
-	}
-	wantNone(t, res, CodeSkewed)
+	wantNone(t, res, CodeBorder, CodeSkewed)
 }
 
 func TestSizes(t *testing.T) {
@@ -328,7 +324,7 @@ func TestFlatAndMinimal(t *testing.T) {
 			}
 		}
 		res := analyze(t, encodePNG(t, img))
-		wantNone(t, res, CodeBorder, CodeSkewed, CodeUnevenEdges)
+		wantNone(t, res, CodeBorder, CodeSkewed)
 	}
 
 	// A large shape on a flat field is not a border either.
@@ -341,7 +337,7 @@ func TestFlatAndMinimal(t *testing.T) {
 			}
 		}
 	}
-	wantNone(t, analyze(t, encodePNG(t, img)), CodeBorder, CodeSkewed, CodeUnevenEdges)
+	wantNone(t, analyze(t, encodePNG(t, img)), CodeBorder, CodeSkewed)
 }
 
 // Pictures without borders must stay clean, whatever the seed.
@@ -362,7 +358,7 @@ func TestNoFalseAlarms(t *testing.T) {
 			}
 		}
 	}
-	wantNone(t, analyze(t, encodePNG(t, art)), CodeBorder, CodeSkewed, CodeUnevenEdges)
+	wantNone(t, analyze(t, encodePNG(t, art)), CodeBorder, CodeSkewed)
 }
 
 // Colour bars have plain edges too, but they differ along the side.
@@ -384,7 +380,7 @@ func TestBarsAreNotBorders(t *testing.T) {
 			img.SetNRGBA(x, y, c)
 		}
 	}
-	wantNone(t, analyze(t, encodePNG(t, img)), CodeBorder, CodeSkewed, CodeUnevenEdges)
+	wantNone(t, analyze(t, encodePNG(t, img)), CodeBorder, CodeSkewed)
 }
 
 func TestWebP(t *testing.T) {

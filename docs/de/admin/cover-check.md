@@ -16,8 +16,10 @@ Sie findet unter anderem:
 | **Hochskaliert** | ein kleines Bild, das vergrößert wurde |
 | **JPEG-Artefakte**, **Blockartefakte** | starke Kompression |
 | **Nicht quadratisch** | Breite und Höhe weichen um mehr als 2 % ab |
-| **Rand**, **Schief**, **Unebene Kanten** | abfotografiertes oder gescanntes Cover |
+| **Rand**, **Schief** | Rand eines abfotografierten oder gescannten Covers |
 | **Parental-Advisory-Logo** | braucht den Retusche-Dienst |
+
+Rahmen und einfarbige Hintergründe, die zur Gestaltung gehören, werden nicht gemeldet.
 
 Zuerst kommen **Probleme**, dann **Hinweise**. Die Schwellen sind vorsichtig, manches schlechte Cover rutscht durch. Details: [Cover-Prüfung](../../covercheck.md) (englisch).
 
