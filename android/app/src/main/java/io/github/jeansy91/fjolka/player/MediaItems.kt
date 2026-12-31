@@ -3,6 +3,7 @@
 package io.github.jeansy91.fjolka.player
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.core.net.toUri
@@ -49,10 +50,17 @@ object MediaItems {
         .setMediaMetadata(playing(context, entry))
         .build()
 
-    // What the car shows of the song that plays: links to its pages and the lossless mark.
+    // What the car shows of the song that plays: the line under its title, links to its pages and the lossless mark.
     private fun playing(context: Context, entry: Entry): MediaMetadata {
         val track = entry.track
         val metadata = metadata(track)
+        // Android Auto shows one line under the title. Cars with Android built in show album and mark
+        // by themselves, and would link that whole line to the artist.
+        if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_AUTOMOTIVE)) {
+            val line = listOf(track.artist, track.albumTitle, if (entry.lossless) "Lossless" else "")
+            // Without a display title, the car reads the artist instead of the subtitle.
+            metadata.setDisplayTitle(track.title).setSubtitle(line.filter { it.isNotBlank() }.joinToString(" · "))
+        }
         val extras = Bundle()
         if (track.artistId > 0) extras.putString(SUBTITLE_LINK, "$ARTIST_ALBUMS${track.artistId}")
         if (track.albumTitle.isNotBlank()) {

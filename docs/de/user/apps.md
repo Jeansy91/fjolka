@@ -61,7 +61,7 @@ Im Auto gibt es vier Seiten, dazu Suche und Sprachbefehle:
 
 Es gibt Knöpfe für Gefällt mir, Zufall, Radio und Gefällt mir nicht.
 
-Je nach Auto kannst du beim laufenden Song den Künstler oder das Album antippen, um die Seite dazu zu öffnen, und verlustfreie Musik trägt ein Zeichen.
+Unter dem Titel des laufenden Songs zeigt Android Auto Künstler, Album und bei verlustfreier Musik „Lossless“. In manchen Autos mit eingebautem Android kannst du stattdessen den Künstler oder das Album antippen, um die Seite dazu zu öffnen, und verlustfreie Musik trägt ein Zeichen.
 
 Mit **Automatisch abspielen** (unter **Einstellungen › Wiedergabe**, **Im Auto**) spielt Fjolka beim Verbinden dort weiter, wo du aufgehört hast. Damit du unterwegs deinen Server erreichst, brauchst du eine `https://`-Adresse oder ein VPN. Frag deinen Admin, oder lade Musik vorher herunter.
 

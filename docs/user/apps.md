@@ -61,7 +61,7 @@ In the car there are four pages, plus search and voice:
 
 There are buttons to like, shuffle, start a radio and dislike.
 
-Depending on the car, you can tap the artist or the album of the current song to open their page, and lossless music carries a mark.
+Under the title of the current song, Android Auto shows artist, album and "Lossless" for lossless music. In some cars with Android built in, you can instead tap the artist or the album to open their page, and lossless music carries a mark.
 
 **Start playing automatically** (under **Settings › Playback**, **In the car**) lets Fjolka go on where you stopped when the phone connects. To reach your server on the road, you need an `https://` address or a VPN. Ask your admin, or download music beforehand.
 

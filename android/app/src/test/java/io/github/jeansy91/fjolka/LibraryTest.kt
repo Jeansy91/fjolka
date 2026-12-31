@@ -583,7 +583,8 @@ class LibraryTest {
             "tracks":${Harness.tracks(11, 12)}}"""
         playFirstOfThePlaylist()
         val playing = browser.currentMediaItem!!.mediaMetadata
-        assertEquals("Artist", playing.subtitle.toString())
+        assertEquals("Artist · Album", playing.subtitle.toString())
+        assertEquals("Artist", playing.artist.toString())
         assertEquals("Album", playing.description.toString())
         assertEquals(listOf("albums/artist/7", "album/3"), links.map { playing.extras?.getString(it) })
 
@@ -603,6 +604,10 @@ class LibraryTest {
         assertEquals("album/3", legacy.getString(MediaItems.DESCRIPTION_LINK))
         assertEquals("albums/artist/7", legacy.getString(MediaItems.SUBTITLE_LINK))
         assertEquals("Album", legacy.getString("android.media.metadata.DISPLAY_DESCRIPTION"))
+        assertEquals("Artist · Album", legacy.getString("android.media.metadata.DISPLAY_SUBTITLE"))
+        assertEquals("Artist", legacy.getString("android.media.metadata.ARTIST"))
+        // Hosts read the subtitle only beside a display title, else the artist.
+        assertEquals(legacy.getString("android.media.metadata.TITLE"), legacy.getString("android.media.metadata.DISPLAY_TITLE"))
     }
 
     // The metadata the framework session was given; Robolectric can't read it back from there.
@@ -642,6 +647,35 @@ class LibraryTest {
         val row = item("playlist/3", "playlist/3/track/11/0")
         assertEquals(null, row.description)
         (links + icons).forEach { assertEquals(null, row.extras?.getString(it)) }
+    }
+
+    private fun line(entry: Entry) = MediaItems.of(app.context, entry).mediaMetadata.subtitle.toString()
+
+    private fun flac(album: String = "Album") = Harness.track(11, "flac").put("lossless", true)
+        .also { it.getJSONObject("album").put("name", album) }
+        .let { Track.from(it)!! }
+
+    @Test
+    fun theLineUnderTheTitleNamesArtistAlbumAndLossless() {
+        app.hello()
+        val item = MediaItems.of(app.context, app.controller.build(0, flac())).mediaMetadata
+        assertEquals("Artist · Album · Lossless", item.subtitle.toString())
+        assertEquals("Artist", item.artist.toString())
+        assertEquals("Artist · Album", line(app.controller.build(0, Track.from(Harness.track(12, "mp3"))!!)))
+        assertEquals("Artist · Lossless", line(app.controller.build(0, flac(album = " "))))
+        app.hello(quality = "high", transcode = true)
+        assertEquals("Artist · Album", line(app.controller.build(0, flac())))
+    }
+
+    @Test
+    fun aCarWithAndroidBuiltInGetsThePlainArtist() {
+        org.robolectric.Shadows.shadowOf(app.context.packageManager)
+            .setSystemFeature(android.content.pm.PackageManager.FEATURE_AUTOMOTIVE, true)
+        app.hello()
+        val item = MediaItems.of(app.context, app.controller.build(0, flac())).mediaMetadata
+        assertEquals("Artist", item.subtitle.toString())
+        assertEquals(null, item.displayTitle)
+        assertEquals("Album", item.description.toString())
     }
 
     @Test
