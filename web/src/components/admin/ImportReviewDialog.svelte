@@ -5,7 +5,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { m } from "../../lib/paraglide/messages.js";
   import { coverUrl, type ImportHistoryItem, type ImportReviewItem } from "../../lib/api";
-  import { issueText, sourceText, squareHelps } from "../../lib/coverIssues";
+  import { issueText, knownIssues, sourceText, squareHelps } from "../../lib/coverIssues";
   import { covers } from "../../lib/covers.svelte";
   import { number } from "../../lib/format";
   import { nextOpen } from "../../lib/importHistory";
@@ -244,9 +244,9 @@
           <a class="artist" href={`/artists/${item.artistId}`} onclick={() => dialog.close()}>{item.artist}</a>
           <p class="muted">{kindText[item.kind]?.()} · {dateFmt.format(new Date(item.importedAt))}</p>
           {#if meta}<p class="muted num">{meta}</p>{/if}
-          {#if item.issues.length > 0}
+          {#if knownIssues(item.issues).length > 0}
             <ul class="chips">
-              {#each item.issues as i (i.code)}
+              {#each knownIssues(item.issues) as i (i.code)}
                 <li class="chip" class:problem={i.severity === "problem"}>{issueText(i)}</li>
               {/each}
             </ul>

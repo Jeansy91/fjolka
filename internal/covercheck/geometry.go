@@ -28,14 +28,13 @@ type edge struct {
 	med   float64 // median depth as a share of span
 	slope float64 // depth change per line
 	rms   float64 // residual of the line fit, share of the shorter image side
-	rough bool    // the edge is uneven
+	rough bool    // the edge is ragged or wavy
 	// framed is the share of lines where the background resumes behind
 	// something that isn't the picture: type or a logo in the margin.
 	framed float64
 }
 
-// geometry looks for borders, skew and uneven edges on a small copy of the
-// image.
+// geometry looks for borders and skew on a small copy of the image.
 func (sc *scratch) geometry(img image.Image) []Issue {
 	wk := sc.workingCopy(img)
 	if wk.w < 32 || wk.h < 32 || lumaStd(wk) < flatStdMax {
@@ -79,37 +78,23 @@ func (sc *scratch) geometry(img image.Image) []Issue {
 			maxDepth = max(maxDepth, e.med)
 		}
 	}
-	if len(border) < minBorderSides {
+	if len(border) < minBorderSides || partOfArtwork(&edges) {
 		return nil
-	}
-	// Type or a logo in the margin: the frame is part of the design.
-	for s := range edges {
-		if edges[s].valid && edges[s].framed > framedMax {
-			return nil
-		}
 	}
 	issues := []Issue{{Code: CodeBorder, Severity: SeverityProblem, Value: round(maxDepth*100, 1), Sides: border}}
 
 	// Skew: the straight edges all lean the same way.
 	var angles []float64
-	var uneven []string
 	for s := range edges {
 		e := &edges[s]
 		if !e.valid {
-			continue
-		}
-		if e.rough {
-			uneven = append(uneven, sideNames[s])
-			continue
-		}
-		if e.rms > fitRMS {
 			continue
 		}
 		b := e.slope
 		if s == sideBottom || s == sideLeft {
 			b = -b
 		}
-		angles = append(angles, math.Atan(b)*180/math.Pi)
+		angles = append(angles, degrees(b))
 	}
 	if len(angles) >= 2 {
 		mean := 0.0
@@ -125,10 +110,46 @@ func (sc *scratch) geometry(img image.Image) []Issue {
 			issues = append(issues, Issue{Code: CodeSkewed, Severity: SeverityProblem, Value: round(mean, 1)})
 		}
 	}
-	if len(uneven) > 0 {
-		issues = append(issues, Issue{Code: CodeUnevenEdges, Severity: SeverityProblem, Sides: uneven})
-	}
 	return issues
+}
+
+// degrees is the angle of an edge with this slope.
+func degrees(slope float64) float64 { return math.Atan(slope) * 180 / math.Pi }
+
+// partOfArtwork reports whether the judged sides show that the plain ground
+// belongs to the picture (a designed frame or background), so that nothing is
+// reported although some sides look like a margin. The thresholds say why.
+func partOfArtwork(edges *[4]edge) bool {
+	for s := range edges {
+		e := &edges[s]
+		if !e.valid {
+			if e.med > openGroundDepth {
+				return true // the ground goes in deep without a straight, sharp end
+			}
+			continue
+		}
+		if e.rough || // a figure or lettering reaches into the ground
+			e.framed > framedMax || // type or a logo in the margin
+			e.rms > cutMaxRMS || // not a cut edge
+			max(e.bg[0], e.bg[1], e.bg[2])-min(e.bg[0], e.bg[1], e.bg[2]) > marginMaxChroma {
+			return true
+		}
+	}
+	return evenFrame(edges)
+}
+
+// evenFrame reports whether all four sides have a straight border of the same
+// width: a designed frame.
+func evenFrame(edges *[4]edge) bool {
+	lo, hi := 1.0, 0.0
+	for s := range edges {
+		e := &edges[s]
+		if !e.valid || math.Abs(degrees(e.slope)) > frameMaxAngle {
+			return false
+		}
+		lo, hi = min(lo, e.med), max(hi, e.med)
+	}
+	return hi-lo <= max(frameSpread, frameSpreadShare*hi)
 }
 
 // lumaStd is the standard deviation of the brightness of the image.
@@ -241,6 +262,7 @@ func (wk rgbImage) walk(base, step, limit int, e *edge) int {
 
 // judge decides whether a side has a border and fits a line to its edge. The
 // ends of the side are left out: there the perpendicular borders reach in.
+// e.med is set for every side long enough to judge, also without a border.
 func (sc *scratch) judge(wk rgbImage, side int, e *edge) bool {
 	n := len(e.depth)
 	lo, hi := int(float64(n)*trimFrac), n-int(float64(n)*trimFrac)
@@ -408,6 +430,6 @@ func fitProfile(depth []int, side float64) (slope, rms float64, rough bool) {
 		}
 	}
 	rms = math.Sqrt(sq/max(n, 1)) / side
-	rough = rms > unevenRMS || float64(dropped) > unevenDropped*float64(hi-lo)
+	rough = rms > roughRMS || float64(dropped) > roughDropped*float64(hi-lo)
 	return b, rms, rough
 }

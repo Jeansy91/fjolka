@@ -28,21 +28,25 @@ export function issueText(i: CoverIssue): string {
       return m.cc_issue_border({ sides: sideText(i.sides), value: decimal(v) });
     case "skewed":
       return m.cc_issue_skewed({ value: decimal(Math.abs(v)) });
-    case "uneven_edges":
-      return m.cc_issue_uneven_edges({ sides: sideText(i.sides) });
     case "parental_advisory":
       return m.cc_issue_parental_advisory();
     default:
-      return i.code;
+      return "";
   }
 }
+
+/**
+ * The findings this app has a text for. Stored results can hold others, from an
+ * older or newer server, until the cover is checked again.
+ */
+export const knownIssues = (issues: CoverIssue[]) => issues.filter((i) => issueText(i) !== "");
 
 /** Plain label of an issue code, for filter chips (no values). */
 export const codeText = (code: CoverIssueCode) =>
   issueText({ code, severity: "hint", value: undefined, sides: undefined }).split(" · ")[0];
 
 /** Whether cutting a cover square can fix a finding (scan edges and borders too). */
-export const squareHelps = (code: CoverIssueCode) => code === "not_square" || code === "border" || code === "uneven_edges";
+export const squareHelps = (code: CoverIssueCode) => code === "not_square" || code === "border";
 
 const sources = { local: () => m.cc_source_local(), embedded: () => m.cc_source_embedded(), online: () => m.cc_source_online(), upload: () => m.cc_source_upload(), retouch: () => m.cc_source_retouch() };
 

@@ -200,7 +200,6 @@
   "cc_issue_not_square": "Not square",
   "cc_issue_border": "Border · {sides} · {value}%",
   "cc_issue_skewed": "Skewed · {value}°",
-  "cc_issue_uneven_edges": "Uneven edges · {sides}",
   "cc_issue_parental_advisory": "Parental Advisory logo",
   "cc_chip_problem": "Problem",
   "cc_chip_hint": "Hint",

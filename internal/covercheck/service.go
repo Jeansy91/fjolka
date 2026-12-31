@@ -44,7 +44,7 @@ var (
 const (
 	// checkerVersion is stored with every result. Raising it (when the checks
 	// change) makes the job check all covers again.
-	checkerVersion = 1
+	checkerVersion = 2
 
 	batchSize = 50
 	// scanBatch is how many albums one query reads while looking for due ones.

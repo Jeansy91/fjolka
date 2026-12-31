@@ -16,8 +16,10 @@ It finds, among others:
 | **Upscaled** | a small picture that was enlarged |
 | **JPEG artifacts**, **Blocky artifacts** | heavy compression |
 | **Not square** | width and height differ by more than 2 % |
-| **Border**, **Skewed**, **Uneven edges** | a photographed or scanned cover |
+| **Border**, **Skewed** | the margin of a photographed or scanned cover |
 | **Parental Advisory logo** | needs the retouch service |
+
+Frames and plain backgrounds that are part of the design are left alone.
 
 **Problems** come first, then **Hints**. The thresholds are careful, so some bad covers slip through. Details: [Cover check](../covercheck.md).
 

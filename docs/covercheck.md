@@ -20,18 +20,29 @@ reported as failed instead of being decoded.
 | `jpeg_quality` | problem below 60, hint below 75 | estimated quality | JPEG whose quantisation table is an IJG table scaled to a low quality; tables of other encoders are skipped |
 | `blocky` | hint | blockiness ratio | visible 8x8 blocks (step across block edges over step inside blocks above 1.5), for JPEGs below quality 75 and for images of unknown history with a size divisible by 8 (PNG and WebP only above 2.2, because minimalist art reaches 1.7 by chance) |
 | `not_square` | hint | width / height | aspect ratio more than 2 % away from 1 |
-| `border` | problem | depth in % of the side (largest) | photographed or scanned covers and covers with a frame: a plain background colour reaches at least 1.5 % (and less than 20 %) into the image on at least two sides, ending in a sharp edge |
+| `border` | problem | depth in % of the side (largest) | the margin of a scan or photograph: a plain white, grey, black or beige colour reaches at least 1.5 % (and less than 20 %) into the image on at least two sides, ending in a straight, sharp edge |
 | `skewed` | problem | angle in degrees (positive = clockwise) | the straight edges of the border lean the same way by 0.7 degrees or more |
-| `uneven_edges` | problem | | the edge of a border is wavy or ragged instead of straight |
 | `parental_advisory` | problem | detector score | the retouch feature found the logo on this cover |
 
-The border, skew and uneven edge checks work on a copy scaled down to 512 px. The background
-colour is taken from the outer pixels of each side and followed inwards, tolerating noise and
-slight gradients. They report nothing for flat covers, when the background covers more than
-55 % of the image (minimal designs), when the edge is not one plain colour, or when the
-"border" is a large area of the design. Black or white borders only count if the interior
-differs clearly. A plain white or black frame with type or a logo in the margin (the
-background returns behind it on more than 30 % of the lines) is taken for design. Glare, stickers and other logos are not detected.
+The border and skew checks work on a copy scaled down to 512 px. The background colour is
+taken from the outer pixels of each side and followed inwards, tolerating noise and slight
+gradients. They report nothing for flat covers, when the background covers more than 55 % of
+the image (minimal designs), when the edge is not one plain colour, or when the "border" is a
+large area of the design. Black or white borders only count if the interior differs clearly.
+
+Many covers have a frame or a plain background by design. These are left alone, so nothing is
+reported when:
+
+- a figure or lettering reaches into the plain ground, which makes an edge ragged;
+- on one side the plain colour goes more than 2 % deep without ending in a straight, sharp edge;
+- all four sides have a straight border of about the same width (a scan is rarely that exact);
+- an edge is not quite straight (cut paper is);
+- the margin has a strong colour such as red or yellow;
+- type or a logo stands in the margin (the background returns behind it on more than 30 % of
+  the lines).
+
+The price is that some real margins are missed, for example one that is equally wide on all
+four sides and not skewed. Glare, stickers and other logos are not detected.
 
 `parental_advisory` uses the results of the retouch feature. If a retouch service is
 configured and reachable, a cover without a result is sent to its detection (nothing is
@@ -73,7 +84,7 @@ Admins find the flagged albums under Administration, Cover check. Problems come 
 can be checked again, ignored or unignored. An ignored album stays ignored while its cover
 stays the same; a new cover (or a changed file) is checked again from scratch.
 
-Entries with `not_square`, `border` or `uneven_edges` offer "Make square": keep a section of the
+Entries with `not_square` or `border` offer "Make square": keep a section of the
 cover or stretch it (also behind the button on the cover of an album, and in the import review). The files in the music
 folder stay unchanged.
 
