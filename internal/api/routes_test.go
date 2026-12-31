@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jeansy91/fjolka/internal/auth"
+	"github.com/jeansy91/fjolka/internal/cast"
 	"github.com/jeansy91/fjolka/internal/discovery"
 	"github.com/jeansy91/fjolka/internal/library"
 	"github.com/jeansy91/fjolka/internal/playback"
@@ -45,7 +46,7 @@ const (
 	noSession    = `401 {"error":"not logged in"}`
 	adminOnly    = `403 {"error":"admin only"}`
 	badCastToken = `401 {"error":"invalid or expired token"}`
-	noCastApp    = `200 {"appId":""}`
+	castApp      = `200 {"appId":"` + cast.FjolkaAppID + `"}`
 	retouchOff   = `200 {"enabled":false,"available":false,"running":false,"progress":{"running":false,"processed":0,"queued":0,"proposed":0,"failed":0},` +
 		`"counts":{"none":0,"found":0,"ready":0,"accepted":0,"rejected":0,"failed":0,"pending":0}}`
 )
@@ -69,7 +70,7 @@ var routeTable = []struct {
 	{"PUT /api/me/avatar", session, ""},
 	{"DELETE /api/me/avatar", session, ""},
 	{"POST /api/cast/session", session, notFound},
-	{"GET /api/cast/config", session, noCastApp},
+	{"GET /api/cast/config", session, castApp},
 	{"GET /api/cast/devices", session, notFound},
 	{"POST /api/cast/devices", admin, notFound},
 	{"DELETE /api/cast/devices/{id}", admin, notFound},
@@ -291,7 +292,6 @@ var routeTable = []struct {
 	{"POST /api/discovery/sync", admin, notFound},
 	{"GET /api/settings/discovery", admin, notFound},
 	{"PUT /api/settings/discovery", admin, notFound},
-	{"PUT /api/settings/cast", admin, notFound},
 	{"GET /api/users", admin, ""},
 	{"POST /api/users", admin, ""},
 	{"PATCH /api/users/{id}", admin, ""},

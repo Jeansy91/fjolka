@@ -48,10 +48,8 @@ func (s *Server) newCastManager(ctx context.Context, d Deps) *cast.Manager {
 		Token: func(userID int64) string {
 			return d.Keys.NewCastToken(userID, time.Now().Add(auth.CastTokenTTL))
 		},
-		AlbumArtist: d.Library.AlbumArtist,
-		AppID: func(ctx context.Context) (string, error) {
-			return s.settings.Get(ctx, castAppKey, "")
-		},
+		AlbumArtist:  d.Library.AlbumArtist,
+		AppID:        cast.FjolkaAppID,
 		CanTranscode: s.tc.Available,
 		Log:          d.Log,
 	}

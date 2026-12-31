@@ -4,8 +4,8 @@ import { tick } from "svelte";
 
 export type SettingsSection = "profile" | "appearance" | "playback" | "downloads" | "password" | "apps" | "spotify";
 const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "downloads", "password", "apps", "spotify"];
-export type AdminSection = "library" | "covers" | "imports" | "cleanup" | "leftovers" | "requests" | "downloads" | "chromecast" | "people";
-const adminSections: AdminSection[] = ["library", "covers", "imports", "cleanup", "leftovers", "requests", "downloads", "chromecast", "people"];
+export type AdminSection = "library" | "covers" | "imports" | "cleanup" | "leftovers" | "requests" | "downloads" | "people";
+const adminSections: AdminSection[] = ["library", "covers", "imports", "cleanup", "leftovers", "requests", "downloads", "people"];
 export type LibraryTab = "albums" | "artists" | "liked" | "history";
 const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history"];
 

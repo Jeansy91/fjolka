@@ -1,0 +1,29 @@
+/* Skin of Fjolka's Styled Media Receiver (Google Cast), theme Nordlicht.
+   Google supports only these classes. */
+
+/* Behind everything. */
+.background {
+  background: #0e1116;
+}
+
+/* While the receiver starts. */
+.logo {
+  background: url('logo.png') center / 40% auto no-repeat;
+}
+
+/* While nothing plays. */
+.splash {
+  background: url('logo.png') center / 40% auto no-repeat;
+}
+
+.progressBar {
+  background-color: #3ddbb0;
+}
+
+/* The mark in a corner while music plays. */
+.watermark {
+  background-image: url('mark.png');
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 57px 57px;
+}

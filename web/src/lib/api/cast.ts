@@ -73,9 +73,8 @@ export type CastAction = "play" | "pause" | "next" | "previous" | "jump" | "seek
 export default {
   /** A short-lived token for a Chromecast, which fetches songs and covers without our cookie. */
   castSession: () => request<{ token: string; expiresAt: string }>("POST", "/api/cast/session"),
-  /** The own Cast receiver ID; "" means Google's default receiver. */
+  /** Fjolka's Cast receiver ID; "" means Google's default receiver. */
   castConfig: () => get<{ appId: string }>("/api/cast/config"),
-  setCastAppId: (appId: string) => request<{ appId: string }>("PUT", "/api/settings/cast", { appId }),
   castDevices: (refresh = false) => get<{ items: CastDevice[]; discovery: "ok" | "none" }>(`/api/cast/devices${refresh ? "?refresh=1" : ""}`),
   /** `known` is what is known about the device; the server uses it for what the device doesn't say. */
   castAddDevice: (host: string, known?: Pick<CastDevice, "name" | "model" | "kind">) =>
