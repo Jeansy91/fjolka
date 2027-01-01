@@ -540,7 +540,7 @@ Since SABnzbd 4.3 deleting a history entry only moves it to the history archive;
 With only this one on, the job is deleted from SABnzbd without asking it to delete files. Both settings apply only to successfully imported downloads, and this one
 never to torrents. SABnzbd's own duplicate detection relies on its history (the archive included), so it no longer recognizes a purged download.
 
-When either setting is switched on, and with migration 0056 for installations that have one of them on, earlier imported Usenet downloads are deleted at SABnzbd too.
+When either setting is switched on, and with migration 0057 for installations that have one of them on, earlier imported Usenet downloads are deleted at SABnzbd too.
 Only their entry goes, never a folder.
 
 Whatever Fjolka gives up on is always deleted permanently (`archive=0`), independent of these settings: failed, cancelled, discarded and set aside downloads that are dropped.

@@ -154,6 +154,9 @@ type Track struct {
 	Disliked bool `json:"disliked"`
 	// Lossless is true when the file is stored in a lossless format.
 	Lossless bool `json:"lossless"`
+	// CreditIDs are the single artists of a joint credit, for keeping them
+	// apart; negative ones have no artist page.
+	CreditIDs []int64 `json:"creditIds,omitempty"`
 }
 
 type Page[T any] struct {
@@ -242,7 +245,7 @@ func trackCols(userParam string) string {
 	t.duration_ms, t.format, t.bitrate, (al.cover_path IS NOT NULL OR al.art_path IS NOT NULL),
 	EXISTS (SELECT 1 FROM likes lk WHERE lk.user_id = ` + userParam + ` AND lk.track_id = t.id),
 	EXISTS (SELECT 1 FROM dislikes dl WHERE dl.user_id = ` + userParam + ` AND dl.track_id = t.id), al.art_rev,
-	t.lossless`
+	t.lossless, ar.credit_ids`
 }
 
 // trackJoins joins the artist and album of t.
@@ -252,7 +255,7 @@ const trackJoins = `
 
 func scanTrack(row pgx.Row, t *Track, extra ...any) error {
 	return row.Scan(append([]any{&t.ID, &t.Title, &t.Artist.ID, &t.Artist.Name, &t.Album.ID, &t.Album.Name,
-		&t.DiscNo, &t.TrackNo, &t.DurationMS, &t.Format, &t.Bitrate, &t.HasCover, &t.Liked, &t.Disliked, &t.CoverRev, &t.Lossless}, extra...)...)
+		&t.DiscNo, &t.TrackNo, &t.DurationMS, &t.Format, &t.Bitrate, &t.HasCover, &t.Liked, &t.Disliked, &t.CoverRev, &t.Lossless, &t.CreditIDs}, extra...)...)
 }
 
 // Artists lists album artists alphabetically.

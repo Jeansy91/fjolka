@@ -1019,7 +1019,8 @@ var themeSignals = `
 	         WHERE l.user_id = $9 GROUP BY t2.artist_id)
 	SELECT t.id, t.artist_id, t.album_id, ` + themeScore + ` AS score, coalesce(lower(t.genre), ''), coalesce(lower(al.genre), ''),
 	       lk.track_id IS NOT NULL AS liked, coalesce(pl.plays, 0), coalesce(pl.skips, 0), pl.last, coalesce(pl.recent_skip, false),
-	       coalesce(apl.n, 0), coalesce(alk.n, 0)` + themeJoin + `
+	       coalesce(apl.n, 0), coalesce(alk.n, 0), ar.credit_ids` + themeJoin + `
+	  JOIN artists ar ON ar.id = t.artist_id
 	  LEFT JOIN likes lk ON lk.user_id = $9 AND lk.track_id = t.id
 	  LEFT JOIN pl ON pl.track_id = t.id
 	  LEFT JOIN apl ON apl.artist_id = t.artist_id
@@ -1044,7 +1045,7 @@ func (e *Engine) themeCandidates(ctx context.Context, userID int64, th theme, gm
 		c := &tcand{cand: &cand{}}
 		var tg, ag string
 		if err := rows.Scan(&c.id, &c.artistID, &c.albumID, &c.theme, &tg, &ag, &c.liked, &c.plays, &c.skips, &c.last, &c.recentSkip,
-			&c.artistPlays, &c.artistLikes); err != nil {
+			&c.artistPlays, &c.artistLikes, &c.credits); err != nil {
 			return nil, err
 		}
 		c.known = known

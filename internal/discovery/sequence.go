@@ -5,7 +5,8 @@ import (
 	"sort"
 )
 
-// Diversity rules of the sequencer.
+// Diversity rules of the sequencer. A joint credit ("A x B") counts as every
+// artist in it (see cand.artists).
 const (
 	// artistGap: tracks of one artist are at least this many positions apart,
 	// or as far as the candidates allow.
@@ -39,7 +40,7 @@ type pool struct {
 type sequencing struct {
 	sc *seedCtx
 	// hist are the artists of the tracks before the batch, oldest first.
-	hist  []int64
+	hist  [][]int64
 	pools []pool // candidates best first
 	// lead is the fixed first track, of pool leadPool (-1: of none).
 	lead     *cand
@@ -48,12 +49,12 @@ type sequencing struct {
 }
 
 // sequence orders the scored candidates: best first, but the tracks of one
-// artist artistGap apart. Where the candidates can't fill the batch like that,
+// artist artistGap apart, joint credits included. Where the candidates can't fill the batch like that,
 // the largest gap that does is used (see pool.raw for which take part). With several pools each gets exactly its
 // quota, spread over the batch; o.Limit is the sum of the quotas. Song radios
 // start with the seed track, artist radios with one of the artist's best known
 // tracks. hist are the artists of the tracks the batch continues after.
-func (e *Engine) sequence(sc *seedCtx, o Options, hist []int64, pools ...pool) []*cand {
+func (e *Engine) sequence(sc *seedCtx, o Options, hist [][]int64, pools ...pool) []*cand {
 	s := &sequencing{sc: sc, hist: hist, leadPool: -1}
 	for _, p := range pools {
 		l := slices.Clone(p.cands)
@@ -71,7 +72,7 @@ func (e *Engine) sequence(sc *seedCtx, o Options, hist []int64, pools ...pool) [
 		s.slots += p.quota
 	}
 	if sc.kind == KindTrack && !contains(o.Exclude, sc.trackID) {
-		s.lead = &cand{id: sc.trackID, artistID: sc.artistID, isSeed: true}
+		s.lead = &cand{id: sc.trackID, artistID: sc.artistID, credits: sc.credits, isSeed: true}
 		s.slots++
 	}
 	if sc.kind == KindArtist && len(s.pools) > 0 {
@@ -117,25 +118,36 @@ func fitting(l []*cand, n int) []*cand {
 	return out
 }
 
+// artists are the artists the gap applies to: the artist of the track and
+// those in a joint credit.
+func (c *cand) artists() []int64 {
+	if c.who == nil {
+		c.who = append([]int64{c.artistID}, c.credits...)
+	}
+	return c.who
+}
+
 // attempt fills the batch with the tracks of an artist at least gap apart and
 // stops when no candidate fits; force then takes what is left.
 func (s *sequencing) attempt(gap int, force bool) []*cand {
 	var out []*cand
 	placed := map[*cand]bool{}
 	lastAt := map[int64]int{} // position of the artist's latest track, history included
-	var runArtist int64       // artist of the latest tracks and how many in a row
-	run, pos := 0, 0
-	note := func(artist int64) {
-		if artist != runArtist {
-			runArtist, run = artist, 0
+	run := map[int64]int{}    // artists of the latest track and how many in a row
+	pos := 0
+	note := func(artists []int64) {
+		next := make(map[int64]int, len(artists))
+		for _, a := range artists {
+			next[a] = run[a] + 1
+			lastAt[a] = pos
 		}
-		run++
-		lastAt[artist] = pos
+		run = next
 		pos++
 	}
 	for _, a := range s.hist {
 		note(a)
 	}
+	seedArtists := (&cand{artistID: s.sc.artistID, credits: s.sc.credits}).artists()
 
 	var artists []int64 // in order of appearance, so nothing depends on map order
 	seen := map[int64]bool{}
@@ -151,21 +163,25 @@ func (s *sequencing) attempt(gap int, force bool) []*cand {
 		left[i] = map[int64]int{}
 		total[i], quota[i] = len(lists[i]), p.quota
 		for _, c := range lists[i] {
-			left[i][c.artistID]++
-			if !seen[c.artistID] {
-				seen[c.artistID] = true
-				artists = append(artists, c.artistID)
+			for _, a := range c.artists() {
+				left[i][a]++
+				if !seen[a] {
+					seen[a] = true
+					artists = append(artists, a)
+				}
 			}
 		}
 	}
 	push := func(c *cand, i int) {
 		out = append(out, c)
 		placed[c] = true
-		note(c.artistID)
+		note(c.artists())
 		if i >= 0 {
 			quota[i]--
 			if slices.Contains(lists[i], c) { // the start track may be a weak one
-				left[i][c.artistID]--
+				for _, a := range c.artists() {
+					left[i][a]--
+				}
 				total[i]--
 			}
 		}
@@ -186,7 +202,7 @@ func (s *sequencing) attempt(gap int, force bool) []*cand {
 			return n
 		}
 		dist := func(a int64) int {
-			if s.sc.kind == KindArtist && a == s.sc.artistID {
+			if s.sc.kind == KindArtist && slices.Contains(seedArtists, a) {
 				return min(gap, seedArtistGap)
 			}
 			return gap
@@ -196,14 +212,17 @@ func (s *sequencing) attempt(gap int, force bool) []*cand {
 			if !ok || pos-at >= dist(a) {
 				return true
 			}
-			if !force || a != runArtist {
+			if !force || run[a] == 0 {
 				return false
 			}
 			// An artist with more tracks than the others can separate comes
 			// back to back, in runs of even length over the whole batch.
 			n := needAll(a)
 			others := max(0, rest-n)
-			return run < (run+n+others)/(others+1)
+			return run[a] < (run[a]+n+others)/(others+1)
+		}
+		allFit := func(c *cand) bool {
+			return !slices.ContainsFunc(c.artists(), func(a int64) bool { return !fits(a) })
 		}
 
 		// The pool that is most behind its share goes first.
@@ -248,10 +267,12 @@ func (s *sequencing) attempt(gap int, force bool) []*cand {
 		var pick *cand
 		from := -1
 		if len(urgent) > 0 {
-			pick, from = first(func(c *cand, i int) bool { return urgent[c.artistID] && need(i, c.artistID) > 0 })
+			pick, from = first(func(c *cand, i int) bool {
+				return slices.ContainsFunc(c.artists(), func(a int64) bool { return urgent[a] && need(i, a) > 0 }) && allFit(c)
+			})
 		}
 		if pick == nil {
-			pick, from = first(func(c *cand, _ int) bool { return fits(c.artistID) })
+			pick, from = first(func(c *cand, _ int) bool { return allFit(c) })
 		}
 		if pick == nil && force {
 			pick, from = first(func(*cand, int) bool { return true })
@@ -268,7 +289,7 @@ func (s *sequencing) attempt(gap int, force bool) []*cand {
 // known tracks of the artist (most played by the person, liked, then most
 // listened to on ListenBrainz). There is none if the artist was heard too
 // short a while ago.
-func (e *Engine) startTrack(sc *seedCtx, list []*cand, hist []int64) *cand {
+func (e *Engine) startTrack(sc *seedCtx, list []*cand, hist [][]int64) *cand {
 	var own []*cand
 	for _, c := range list {
 		if c.artistID == sc.artistID && c.sameArtist {
@@ -276,7 +297,11 @@ func (e *Engine) startTrack(sc *seedCtx, list []*cand, hist []int64) *cand {
 		}
 	}
 	recent := hist[max(0, len(hist)-(seedArtistGap-1)):]
-	if len(own) == 0 || slices.Contains(recent, sc.artistID) {
+	seed := (&cand{artistID: sc.artistID, credits: sc.credits}).artists()
+	heard := slices.ContainsFunc(recent, func(artists []int64) bool {
+		return slices.ContainsFunc(artists, func(a int64) bool { return slices.Contains(seed, a) })
+	})
+	if len(own) == 0 || heard {
 		return nil
 	}
 	sort.SliceStable(own, func(i, j int) bool {

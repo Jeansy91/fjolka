@@ -1,7 +1,8 @@
 // Shuffle that feels random to a listener: a plain random order often plays
 // one artist again soon, so artists (and within them albums) are spread
 // evenly over the list, an artist's songs are kept ARTIST_GAP places apart
-// where the list allows it, and songs heard lately come later. Pure, no imports.
+// where the list allows it, and songs heard lately come later. The artists of a
+// joint credit count one by one. Pure, no imports.
 
 /** Songs of one artist are at least this many places apart where possible. */
 export const ARTIST_GAP = 8;
@@ -10,13 +11,21 @@ export interface Shufflable {
   id: number;
   artist: { id: number };
   album: { id: number };
+  /** The single artists of a joint credit; left out for ordinary artists. */
+  creditIds?: number[];
+}
+
+/** The artists of a song: its credit first, then the single artists of a joint one. */
+export function persons(track: Pick<Shufflable, "artist" | "creditIds">): number[] {
+  const { artist, creditIds } = track;
+  return creditIds?.length ? [...new Set([artist.id, ...creditIds])] : [artist.id];
 }
 
 export interface ShuffleOptions {
   /** Track id -> when it was last heard (ms). */
   recent?: ReadonlyMap<number, number>;
   /** The songs that play before the list, oldest first: they count for the artists' distance. */
-  after?: readonly Pick<Shufflable, "artist">[];
+  after?: readonly Pick<Shufflable, "artist" | "creditIds">[];
   random?: () => number;
 }
 
@@ -25,19 +34,30 @@ interface Placed<T> {
   pos: number;
 }
 
+// A placed song with its persons.
+type Song<T> = Placed<T> & { who: number[] };
+
 /** A new order of the songs; every entry of the input appears exactly once. */
 export function shuffleTracks<T extends Shufflable>(tracks: readonly T[], options: ShuffleOptions = {}): T[] {
   const random = options.random ?? Math.random;
   const rank = recency(tracks, options.recent);
 
-  const groups: Placed<T>[][] = [];
-  for (const songs of groupBy(tracks, (t) => t.artist.id)) {
+  // How many songs of the list each person is on.
+  const count = new Map<number, number>();
+  const who = tracks.map(persons);
+  for (const list of who) for (const p of list) count.set(p, (count.get(p) ?? 0) + 1);
+  // A song goes with its person who is on the most songs (the first one of equals).
+  const leader = (t: T) => persons(t).reduce((best, p) => (count.get(p)! > count.get(best)! ? p : best));
+
+  const groups: Song<T>[][] = [];
+  const add = (placed: Placed<T>[]) => groups.push(placed.map((s) => ({ ...s, who: persons(s.item) })));
+  for (const songs of groupBy(tracks, leader)) {
     const n = songs.length;
     if (n === 1) {
       const r = rank.get(songs[0].id);
       // A lately heard song goes to the back half, the latest ones furthest.
       const pos = r === undefined ? random() : 0.5 + 0.25 * (r + random());
-      groups.push([{ item: songs[0], pos }]);
+      add([{ item: songs[0], pos }]);
       continue;
     }
     // The artist's own order: albums spread, lately heard songs towards the end.
@@ -49,9 +69,9 @@ export function shuffleTracks<T extends Shufflable>(tracks: readonly T[], option
       byAlbum.map((item, i) => ({ item, at: (i + random()) / n })),
       (e) => e.at + (rank.get(e.item.id) ?? 0),
     ).map((e) => e.item);
-    groups.push(place(own, random));
+    add(place(own, random));
   }
-  return partRepeats(separate(groups, options.after?.slice(1 - ARTIST_GAP).map((t) => t.artist.id) ?? []));
+  return partRepeats(separate(groups, options.after?.slice(1 - ARTIST_GAP).map(persons) ?? [], count));
 }
 
 // A song that is in the list twice (same track id) shouldn't follow itself:
@@ -92,31 +112,31 @@ export function spread<T>(songs: readonly T[], extras: readonly T[]): T[] {
 
 /**
  * Changes which extra stands in which of the extras' places of `list`, so that
- * an artist doesn't come again within ARTIST_GAP places; the songs and the
+ * no person comes again within ARTIST_GAP places; the songs and the
  * places of the extras stay. Where nothing fits, the farthest one is taken.
  * `before` are the songs that play before the list, oldest first.
  */
 export function spaceExtras<T>(
   list: readonly T[],
   isExtra: (item: T) => boolean,
-  artistOf: (item: T) => number,
-  before: readonly Pick<Shufflable, "artist">[] = [],
+  artistOf: (item: T) => number[],
+  before: readonly Pick<Shufflable, "artist" | "creditIds">[] = [],
 ): T[] {
-  const history = before.slice(1 - ARTIST_GAP).map((t) => t.artist.id);
-  // The artists by place; the extras' places are empty until they are filled.
-  const artists: (number | undefined)[] = [...history, ...list.map((t) => (isExtra(t) ? undefined : artistOf(t)))];
+  const history = before.slice(1 - ARTIST_GAP).map(persons);
+  // The persons by place; the extras' places are empty until they are filled.
+  const artists: (number[] | undefined)[] = [...history, ...list.map((t) => (isExtra(t) ? undefined : artistOf(t)))];
   const pool = list.filter(isExtra);
   return list.map((item, i) => {
     if (!isExtra(item)) return item;
     const at = history.length + i;
     const near = new Map<number, number>();
     for (let d = ARTIST_GAP - 1; d > 0; d--) {
-      for (const artist of [artists[at - d], artists[at + d]]) if (artist !== undefined) near.set(artist, d);
+      for (const who of [artists[at - d], artists[at + d]]) for (const p of who ?? []) near.set(p, d);
     }
     let best = 0;
     let distance = 0;
     for (let j = 0; j < pool.length && distance < ARTIST_GAP; j++) {
-      const d = near.get(artistOf(pool[j])) ?? ARTIST_GAP;
+      const d = Math.min(...artistOf(pool[j]).map((p) => near.get(p) ?? ARTIST_GAP));
       if (d > distance) [best, distance] = [j, d];
     }
     const [extra] = pool.splice(best, 1);
@@ -176,13 +196,12 @@ function spreadOut<T>(groups: T[][], random: () => number): T[] {
     .map((p) => p.item);
 }
 
-// Merges the artists' songs by position, keeping each artist's songs its gap
+// Merges the groups' songs by position, keeping each person's songs its gap
 // apart wherever the numbers allow it: ARTIST_GAP places, less for an artist
 // with too many songs for that (which leaves the others' gaps alone). An artist
 // whose songs only just fit into what is left goes as soon as it may, and one
 // with half of what is left (rounded up) has to go now.
-function separate<T extends Shufflable>(groups: Placed<T>[][], before: number[]): T[] {
-  const artistOf = groups.map((g) => g[0].item.artist.id);
+function separate<T>(groups: Song<T>[][], before: number[][], count: Map<number, number>): T[] {
   const next = groups.map(() => 0);
   const left = groups.map((g) => g.length);
   // Artists by the number of songs they have left.
@@ -191,12 +210,12 @@ function separate<T extends Shufflable>(groups: Placed<T>[][], before: number[])
   let max = byCount.length - 1;
   let total = left.reduce((sum, c) => sum + c, 0);
 
-  const gap = left.map((c) => Math.max(2, Math.min(ARTIST_GAP, Math.floor(total / c))));
-  // Where the artist played last; the songs before the list have negative places.
-  const last = artistOf.map((id) => {
-    const i = before.lastIndexOf(id);
-    return i < 0 ? -Infinity : i - before.length;
-  });
+  const gapOf = new Map([...count].map(([p, c]) => [p, Math.max(2, Math.min(ARTIST_GAP, Math.floor(total / c)))]));
+  // A group has the gap of the person it goes by, who is on the most of its first song.
+  const gap = groups.map((g) => Math.min(...g[0].who.map((p) => gapOf.get(p)!)));
+  // Where each person played last; the songs before the list have negative places.
+  const last = new Map<number, number>();
+  before.forEach((who, i) => who.forEach((p) => last.set(p, i - before.length)));
   // The places an artist's remaining songs take up at its gap. Once that is all
   // that is left (or more) it is urgent; only a few artists can be at a time.
   const need = (a: number) => (left[a] - 1) * gap[a] + 1;
@@ -248,18 +267,22 @@ function separate<T extends Shufflable>(groups: Placed<T>[][], before: number[])
   groups.forEach((_, a) => push(a));
 
   const out: T[] = [];
-  let prev = before.at(-1);
+  let prev = before.at(-1) ?? [];
+  const song = (a: number) => groups[a][next[a]];
+  const repeats = (a: number) => song(a).who.some((p) => prev.includes(p));
   while (total > 0) {
     while (!byCount[max]?.size) max--;
     for (const a of due[total] ?? []) if (need(a) === total) urgent.add(a);
     const big: number = byCount[max].values().next().value!;
     const at = out.length;
-    const allowed = (a: number) => at - last[a] >= gap[a];
+    // How many places the group's next song is short of the gaps of its persons.
+    const short = (a: number) => Math.max(...song(a).who.map((p) => (last.has(p) ? gapOf.get(p)! - (at - last.get(p)!) : -Infinity)));
+    const allowed = (a: number) => short(a) <= 0;
     // With more songs of one artist than the others can separate, it may follow itself.
     const dominated = 2 * max > total + 1;
     let pick: number | undefined;
     // ... but no other song is wasted next to another one.
-    if (2 * max > total && artistOf[big] !== prev && (!dominated || at > 0)) {
+    if (2 * max > total && !repeats(big) && (!dominated || at > 0)) {
       pick = big;
     } else {
       const pos = (a: number) => groups[a][next[a]].pos;
@@ -279,16 +302,16 @@ function separate<T extends Shufflable>(groups: Placed<T>[][], before: number[])
         }
         // None: the one closest to its gap, not the same again if that can be helped.
         if (pick === undefined) {
-          const short = (a: number) => (artistOf[a] === prev ? ARTIST_GAP : 0) + gap[a] - (at - last[a]);
-          pick = blocked.reduce((best, a) => (short(a) < short(best) || (short(a) === short(best) && need(a) > need(best)) ? a : best));
+          const far = (a: number) => (repeats(a) ? ARTIST_GAP : 0) + short(a);
+          pick = blocked.reduce((best, a) => (far(a) < far(best) || (far(a) === far(best) && need(a) > need(best)) ? a : best));
         }
         for (const a of blocked) if (a !== pick) push(a);
       }
     }
     const a: number = pick;
-    out.push(groups[a][next[a]].item);
-    prev = artistOf[a];
-    last[a] = at;
+    out.push(song(a).item);
+    prev = song(a).who;
+    for (const p of prev) last.set(p, at);
     byCount[left[a]].delete(a);
     urgent.delete(a);
     next[a]++;
@@ -296,8 +319,44 @@ function separate<T extends Shufflable>(groups: Placed<T>[][], before: number[])
     total--;
     if (left[a] > 0) (byCount[left[a]] ??= new Set()).add(a);
     schedule(a);
-    // Offer the artist's next song; an older entry of a forced pick is stale now.
+    // Offer the group's next song; an older entry of a forced pick is stale now.
     push(a);
   }
+  // A person in several groups can be left over too close, mostly at the end.
+  const groupOf = new Map<number, number>();
+  const shared = groups.some((g, a) => g.some((s) => s.who.some((p) => (groupOf.get(p) ?? groupOf.set(p, a).get(p)) !== a)));
+  if (shared) mend(out, groups.flat(), before, gapOf);
   return out;
+}
+
+// How far mend looks for a song to swap with, and how many swaps it tries in
+// all; that keeps long lists quick.
+const REACH = 200;
+const TRIES = 100_000;
+
+// Swaps each song that is too close to an earlier one with the nearest song
+// where both then keep all their persons' gaps.
+function mend<T>(list: T[], songs: Song<T>[], before: number[][], gapOf: Map<number, number>) {
+  const of = new Map(songs.map((s) => [s.item, s.who]));
+  const who = (i: number) => (i < 0 ? before[before.length + i] : of.get(list[i]!));
+  const near = (i: number, step: number) =>
+    of.get(list[i]!)!.some((p) => {
+      for (let d = 1; d < gapOf.get(p)!; d++) if (who(i + step * d)?.includes(p)) return true;
+      return false;
+    });
+  const fits = (i: number) => !near(i, -1) && !near(i, 1);
+  const swap = (i: number, j: number) => ([list[i], list[j]] = [list[j]!, list[i]!]);
+  let tries = TRIES;
+  for (let i = 0; i < list.length && tries > 0; i++) {
+    if (!near(i, -1)) continue;
+    for (let d = 1; d <= 2 * REACH && tries > 0; d++) {
+      // Before, after, one further before, ...
+      const j = d % 2 ? i - (d + 1) / 2 : i + d / 2;
+      if (j < 0 || j >= list.length) continue;
+      tries--;
+      swap(i, j);
+      if (fits(i) && fits(j)) break;
+      swap(i, j);
+    }
+  }
 }

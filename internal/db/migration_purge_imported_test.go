@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Migration 0056 marks the imported Usenet downloads for removal when one of
+// Migration 0057 marks the imported Usenet downloads for removal when one of
 // the settings that remove them from the client is on.
 func TestPurgeImportedMigration(t *testing.T) {
 	url := os.Getenv("FJOLKA_TEST_DATABASE_URL")
@@ -42,7 +42,7 @@ func TestPurgeImportedMigration(t *testing.T) {
 			// The database as it was before the migration.
 			exec(`DROP SCHEMA public CASCADE; CREATE SCHEMA public`)
 			for _, m := range migrations {
-				if m.version < 56 {
+				if m.version < 57 {
 					exec(m.sql)
 				}
 			}
@@ -66,7 +66,7 @@ func TestPurgeImportedMigration(t *testing.T) {
 					c.name, c.protocol, c.status, c.ref, c.noClient)
 			}
 			for _, m := range migrations {
-				if m.version == 56 {
+				if m.version == 57 {
 					exec(m.sql)
 				}
 			}

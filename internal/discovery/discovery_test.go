@@ -290,11 +290,11 @@ func TestArtistsStayApartAcrossBatches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var want []int64
+	var want [][]int64
 	for _, x := range append(slices.Clone(all[3:10]), all[0]) {
-		want = append(want, x.Track.Artist.ID)
+		want = append(want, []int64{x.Track.Artist.ID})
 	}
-	if !slices.Equal(hist, want) {
+	if !slices.EqualFunc(hist, want, slices.Equal) {
 		t.Errorf("history %v, want %v", hist, want)
 	}
 }

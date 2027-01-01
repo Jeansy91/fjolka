@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ARTIST_GAP, permutation, shuffleTracks, spaceExtras, spread, type Shufflable } from "./shuffle.ts";
+import { ARTIST_GAP, permutation, persons, shuffleTracks, spaceExtras, spread, type Shufflable } from "./shuffle.ts";
 
 // A small seeded generator (mulberry32), so failures can be repeated.
 function seeded(seed: number) {
@@ -141,10 +141,104 @@ test("the songs before the list count for the gap", () => {
 test("spaceExtras only trades the extras' places", () => {
   const item = (artist: number, extra = false) => ({ artist: { id: artist }, extra });
   const list = [item(1), item(2, true), item(2), item(3), item(4, true)];
-  const out = spaceExtras(list, (t) => t.extra, (t) => t.artist.id);
+  const out = spaceExtras(list, (t) => t.extra, persons);
   assert.deepEqual(out, [list[0], list[4], list[2], list[3], list[1]]);
   // Artist 2 played just before: the other extra goes first.
-  assert.equal(spaceExtras([item(2, true), item(4, true)], () => true, (t) => t.artist.id, [item(2)])[0].artist.id, 4);
+  assert.equal(spaceExtras([item(2, true), item(4, true)], () => true, persons, [item(2)])[0].artist.id, 4);
+});
+
+/** A song of a joint credit: the credit's own artist id and its single artists. */
+const joint = (id: number, credit: number, ...creditIds: number[]): Shufflable => ({ id, artist: { id: credit }, album: { id: 1000 + id }, creditIds });
+
+/** The closest two songs of each person come to each other. */
+function personDistances(list: Pick<Shufflable, "artist" | "creditIds">[]) {
+  const seen = new Map<number, number>();
+  const min = new Map<number, number>();
+  list.forEach((t, i) => {
+    for (const p of persons(t)) {
+      const j = seen.get(p);
+      if (j !== undefined) min.set(p, Math.min(i - j, min.get(p) ?? Infinity));
+      seen.set(p, i);
+    }
+  });
+  return min;
+}
+
+test("persons of a song", () => {
+  assert.deepEqual(persons({ artist: { id: 4 } }), [4]);
+  assert.deepEqual(persons({ artist: { id: 4 }, creditIds: [1, -2, 4] }), [4, 1, -2]);
+});
+
+test("joint credits keep their persons the gap apart", () => {
+  // Artist 1 solo and on three joint credits, among many others.
+  const list = [
+    ...songs([3, ...Array.from({ length: 40 }, () => 2)]),
+    joint(201, 101, 1, 2),
+    joint(202, 102, 1, -3),
+    joint(203, 103, 1, -4, -5),
+  ];
+  for (let seed = 1; seed <= 2000; seed++) {
+    const out = shuffleTracks(list, { random: seeded(seed) });
+    assert.deepEqual(ids(out), ids(list));
+    const min = Math.min(...personDistances(out).values());
+    assert.ok(min >= ARTIST_GAP, `seed ${seed}: ${min}`);
+  }
+});
+
+test("a guest shared between artists keeps the gap", () => {
+  // Person -1 is a guest of three artists who each have more songs of their own.
+  const list = [...songs([6, 6, 6, ...Array.from({ length: 30 }, () => 2)]), joint(201, 101, 1, -1), joint(202, 102, 2, -1), joint(203, 103, 3, -1)];
+  for (let seed = 1; seed <= 2000; seed++) {
+    const out = shuffleTracks(list, { random: seeded(seed) });
+    assert.deepEqual(ids(out), ids(list));
+    const min = Math.min(...personDistances(out).values());
+    assert.ok(min >= ARTIST_GAP, `seed ${seed}: ${min}`);
+  }
+});
+
+test("a person on most of the list still leaves every song exactly once", () => {
+  const list = [...songs([10, 1, 1]), ...Array.from({ length: 30 }, (_, i) => joint(201 + i, 101 + (i % 5), 1, 2 + (i % 3), -1))];
+  for (let seed = 1; seed <= 500; seed++) assert.deepEqual(ids(shuffleTracks(list, { after: [list.at(-1)!], random: seeded(seed) })), ids(list));
+});
+
+test("joint credits before the list count for the gap", () => {
+  const list = [...songs([2, 2, ...Array.from({ length: 20 }, () => 1)]), joint(201, 101, -1, -2)];
+  // Artists 1 and 2 and both guests were just heard, on joint credits.
+  const before = [joint(301, 110, 1, -1), joint(302, 111, 2, -2)];
+  for (let seed = 1; seed <= 500; seed++) {
+    const all = [...before, ...shuffleTracks(list, { after: before, random: seeded(seed) })];
+    const min = Math.min(...personDistances(all).values());
+    assert.ok(min >= ARTIST_GAP, `seed ${seed}: ${min}`);
+  }
+});
+
+// Taken from the order before joint credits were known.
+const GOLDEN = [13, 1, 12, 6, 3, 9, 11, 5, 8, 4, 10, 2, 7];
+
+test("without creditIds the order is what it was", () => {
+  const list = songs([5, 3, 2, 1, 1, 1]);
+  const order = (l: Shufflable[]) => shuffleTracks(l, { after: [list[0]], random: seeded(7) }).map((t) => t.id);
+  assert.deepEqual(order(list), GOLDEN);
+  assert.deepEqual(order(list.map((t) => ({ ...t, creditIds: [] }))), GOLDEN);
+});
+
+test("10,000 songs with joint credits are quick", () => {
+  const random = seeded(1);
+  const list = Array.from({ length: 10000 }, (_, i) =>
+    joint(i + 1, 1 + Math.floor(random() * 2000), 5000 + Math.floor(random() * 300), 6000 + Math.floor(random() * 300)),
+  );
+  shuffleTracks(list); // warm up
+  const t = performance.now();
+  shuffleTracks(list);
+  const ms = performance.now() - t;
+  assert.ok(ms < 500, `${ms} ms`);
+});
+
+test("spaceExtras keeps persons apart", () => {
+  const item = (id: number, extra: boolean, artist: number, ...creditIds: number[]) => ({ artist: { id: artist }, creditIds, extra, id });
+  const list = [item(1, false, 10, 1, 2), item(2, true, 1), item(3, false, 5), item(4, true, 6)];
+  assert.deepEqual(spaceExtras(list, (t) => t.extra, persons).map((t) => t.id), [1, 4, 3, 2]);
+  assert.equal(spaceExtras([item(1, true, 11, 7, 1), item(2, true, 4)], () => true, persons, [item(3, false, 12, 1, 8)])[0].id, 2);
 });
 
 test("spread lays extras evenly between songs", () => {

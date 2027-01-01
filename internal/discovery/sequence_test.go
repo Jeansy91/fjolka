@@ -26,8 +26,12 @@ func seqArtists(from, to int64, n int) []*cand {
 }
 
 func seqRun(limit int, hist []int64, pools ...pool) []*cand {
+	var h [][]int64
+	for _, a := range hist {
+		h = append(h, []int64{a})
+	}
 	e := &Engine{jitter: func() float64 { return 0 }}
-	return e.sequence(&seedCtx{kind: KindCluster}, Options{Limit: limit}, hist, pools...)
+	return e.sequence(&seedCtx{kind: KindCluster}, Options{Limit: limit}, h, pools...)
 }
 
 // minGap is the smallest distance between two tracks of one artist, the
@@ -276,5 +280,62 @@ func TestSequenceIsDeterministic(t *testing.T) {
 		if got := run(); !slices.Equal(got, want) {
 			t.Fatalf("%v, then %v", want, got)
 		}
+	}
+}
+
+// minSharedGap is minGap for tracks with joint credits.
+func minSharedGap(out []*cand) int {
+	last := map[int64]int{}
+	gap := 1000
+	for i, c := range out {
+		for _, a := range c.artists() {
+			if j, ok := last[a]; ok {
+				gap = min(gap, i-j)
+			}
+			last[a] = i
+		}
+	}
+	return gap
+}
+
+func TestSequenceKeepsSharedArtistsApart(t *testing.T) {
+	// Three credits with one singer, scored best, among many others.
+	cands := seqArtists(10, 30, 1)
+	for a := int64(1); a <= 3; a++ {
+		c := seqCands(a, 1, 10)[0]
+		c.credits = []int64{-7, 100 + a}
+		cands = append(cands, c)
+	}
+	out := seqRun(24, nil, pool{cands: cands, quota: 24})
+	if len(out) != 24 {
+		t.Fatalf("got %d", len(out))
+	}
+	if g := minSharedGap(out); g < artistGap {
+		t.Errorf("gap %d", g)
+	}
+	// Also after the history.
+	out = seqRun(20, []int64{-7}, pool{cands: cands, quota: 20})
+	if i := slices.IndexFunc(out, func(c *cand) bool { return len(c.credits) > 0 }); i < artistGap-1 {
+		t.Errorf("shared artist again at %d", i)
+	}
+}
+
+func TestSequenceUsesTheLargestPossibleGapForSharedArtists(t *testing.T) {
+	// Ten rows, but the songs of row n and n+5 share a singer.
+	cands := seqArtists(1, 10, 6)
+	for _, c := range cands {
+		c.credits = []int64{-1 - c.artistID%5}
+	}
+	out := seqRun(40, nil, pool{cands: cands, quota: 40})
+	if len(out) != 40 || minSharedGap(out) != 5 {
+		t.Errorf("got %d, gap %d, want 40 and 5", len(out), minSharedGap(out))
+	}
+	// Everything shares one: all are placed still.
+	cands = seqArtists(1, 5, 2)
+	for _, c := range cands {
+		c.credits = []int64{-1}
+	}
+	if out = seqRun(10, nil, pool{cands: cands, quota: 10}); len(out) != 10 {
+		t.Errorf("got %d", len(out))
 	}
 }

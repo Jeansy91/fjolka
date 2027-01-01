@@ -171,10 +171,10 @@ func (e *Engine) Radio(ctx context.Context, userID int64, seed Seed, o Options) 
 	return e.picks(ctx, userID, sc, o, order)
 }
 
-// recentArtists returns the artists of the last tracks before the batch,
-// oldest first: the end of o.Exclude, which clients send in playback order,
+// recentArtists returns the artists (see cand.artists) of the last tracks
+// before the batch, oldest first: the end of o.Exclude, which clients send in playback order,
 // and o.After.
-func (e *Engine) recentArtists(ctx context.Context, o Options) ([]int64, error) {
+func (e *Engine) recentArtists(ctx context.Context, o Options) ([][]int64, error) {
 	ids := slices.Clone(o.Exclude[max(0, len(o.Exclude)-(artistGap-1)):])
 	if o.After > 0 && (len(ids) == 0 || ids[len(ids)-1] != o.After) {
 		ids = append(ids, o.After)
@@ -183,14 +183,19 @@ func (e *Engine) recentArtists(ctx context.Context, o Options) ([]int64, error) 
 		return nil, nil
 	}
 	rows, err := e.pool.Query(ctx, `
-		SELECT t.artist_id
+		SELECT t.artist_id, ar.credit_ids
 		  FROM unnest($1::bigint[]) WITH ORDINALITY AS u(id, ord)
 		  JOIN tracks t ON t.id = u.id
+		  JOIN artists ar ON ar.id = t.artist_id
 		 ORDER BY u.ord`, ids)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[int64])
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) ([]int64, error) {
+		c := &cand{}
+		err := row.Scan(&c.artistID, &c.credits)
+		return c.artists(), err
+	})
 }
 
 func values(cands map[int64]*cand) []*cand {
