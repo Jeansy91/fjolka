@@ -267,8 +267,9 @@ func (s *Server) defaultQualityProfile(w http.ResponseWriter, r *http.Request) {
 // downloads lists active and recent downloads: all of them for admins, those of
 // their own wishes for members (without release, indexer, client and error details).
 //
-//	GET /api/downloads?filter=active|failed|done&limit=&cursor= → {"items": [...], "next": "<cursor>", "total": 0}
+//	GET /api/downloads?filter=active|failed|done|past&limit=&cursor= → {"items": [...], "next": "<cursor>", "total": 0}
 //
+// "past" lists the imported, failed and set aside ones.
 // A page has 100 downloads unless a limit (at most 500) says otherwise.
 func (s *Server) downloads(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)

@@ -94,10 +94,26 @@ results are the exception, see [Deezer](#deezer).
 | `DELETE /api/requests?done=1` | Remove all of your finished wishes (rejected, cancelled, approved artists, approved albums that are imported or no longer wanted); answers `{removed: n}` |
 | `POST /api/requests/{id}/approve`, `.../reject` | Admin; reject takes `{"note"}` |
 | `GET /api/monitored`, `PATCH`/`DELETE /api/monitored/{mbid}` | List (each with `monitorNew`, `monitorPast` and `pastPending`: older albums wanted but not queued yet); admin: `{"monitorNew", "monitorPast"}` (both optional, at least one, else 400), remove. `GET /api/acquisition/artists/{mbid}` has `monitorPast` on the artist |
-| `GET /api/wanted`, `DELETE /api/wanted/{mbid}` | List; admin: remove |
+| `GET /api/wanted?filter=active\|loading\|searching\|failed\|done&mbids=&limit=&cursor=`, `DELETE /api/wanted/{mbid}` | List, see [Wanted list](#wanted-list); admin: remove |
+| `GET /api/acquisition/counts` | `{pending, blocked, wanted, failed, downloads, active, monitored, releases, arrivals}`; `pending`, `blocked` and `failed` (wanted albums with status `failed`) are 0 for members |
 | `GET`/`PUT /api/settings/requests` | Admin: the defaults `{approval, weeklyQuota}` |
 | `GET /api/settings/requests/users` | Admin: people with overrides, `{items: [{id, approval, weeklyQuota}]}` |
 | `PUT /api/settings/requests/users/{id}` | Admin: `{approval: "always"\|"never"\|null, weeklyQuota: null\|0\|N}`; null = default |
+
+## Wanted list
+
+`GET /api/wanted` lists albums newest first. Filters: `active` (status `wanted`, `searching` or
+`downloading`), `failed`, `done` (imported), and two that split `active` without overlap:
+
+- `loading`: the current download is `queued`, `downloading`, `completed` or `importing` (for
+  members `import_blocked` too), or the status is `downloading` and there is no blocked or set
+  aside download.
+- `searching`: every other active album (a `set_aside` download means searching). For admins,
+  albums whose current download is `import_blocked` are in neither, as the import review shows
+  them.
+
+The `download` of an album has `title` (release name), `indexer`, `client`, `size` (bytes) and
+`error` (code) for admins only.
 
 ## Search
 
@@ -289,7 +305,7 @@ Migration `0028` also sends imports that were blocked before back to the importe
 
 | Endpoint | |
 |----------|-|
-| `GET /api/downloads` | Downloads with progress; members only see their own wishes (no release titles' URLs, no clients). `albumId` is the library album of an `imported` download (also for members). Status `set_aside` counts as active |
+| `GET /api/downloads?filter=active\|failed\|done\|past&limit=&cursor=` | Downloads with progress; `past` is `imported`, `failed` and `set_aside`; members only see their own wishes (no release titles' URLs, no clients). `albumId` is the library album of an `imported` download (also for members). Status `set_aside` counts as active |
 | `GET`/`PUT /api/settings/prowlarr`, `POST .../test` | Admin: `{url, apiKey, enabled}`; test accepts unsaved values |
 | `GET`/`POST /api/download-clients`, `PATCH`/`DELETE .../{id}`, `POST .../test` | Admin |
 | `GET`/`POST /api/quality-profiles`, `PATCH`/`DELETE .../{id}`, `POST .../{id}/default` | Admin; a profile in use as default can't be deleted. Profiles have `maxSizePercent` (0 or 50 to 1000); each entry of `formats` has `maxAlbumBytes`, the usual largest album size |

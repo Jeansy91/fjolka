@@ -119,7 +119,8 @@ type DownloadOptions struct {
 	// Limit defaults to 100 and is at most 500.
 	Limit  int
 	Cursor string
-	// Filter is "" (all), "active" (not yet in the library), "failed" or "done" (imported).
+	// Filter is "" (all), "active" (not yet in the library), "failed", "done"
+	// (imported) or "past" (imported, failed or set aside).
 	Filter string
 }
 
@@ -133,6 +134,8 @@ func downloadStatuses(filter string) ([]string, bool) {
 		return []string{"failed"}, true
 	case "done":
 		return []string{"imported"}, true
+	case "past":
+		return []string{"imported", "failed", "set_aside"}, true
 	}
 	return nil, false
 }
