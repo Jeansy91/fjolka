@@ -27,7 +27,9 @@ It may also show how many wishes you have left this week. Withdrawn wishes don't
 
 ## Follow your wishes
 
-In the tab **Wishes**, **My wishes** shows each one:
+The page has three tabs: **Albums** shows what is going on, **Artists** who is monitored, and **History** your own wishes and finished downloads. Each group shows the first few entries; its title or **Show all** opens the whole list.
+
+In the tab **History**, **My wishes** shows each wish:
 
 | State | Meaning |
 | --- | --- |
@@ -36,11 +38,17 @@ In the tab **Wishes**, **My wishes** shows each one:
 | **Rejected** | Declined, sometimes with a reason. |
 | **Withdrawn** | You took it back. |
 
-You can **Withdraw** an open wish and **Remove** old ones. **Remove finished** clears them all. **New in your library** lists wishes that have arrived and can be played.
+You can **Withdraw** an open wish and **Remove** old ones. **Remove finished** clears them all.
 
-Other tabs appear once there is something in them: **Wanted** (albums being searched), **Downloads** (running downloads), **New releases** and **Monitored**.
+The tab **Albums** sorts by state; empty groups are hidden:
 
-An album stays wanted for a long time? Fjolka may not find a good copy. Ask your admin.
+- **Waiting for approval**: your wishes an admin has not decided yet.
+- **On the way**: albums being downloaded, with progress.
+- **Being searched**: albums Fjolka is looking for.
+- **Failed**: albums whose downloads failed too often.
+- **New in your library**: wishes that have arrived and can be played.
+
+An album is being searched for a long time? Fjolka may not find a good copy. Ask your admin.
 
 ## Monitor an artist
 
@@ -52,7 +60,7 @@ Monitoring means Fjolka fetches new releases of an artist by itself.
 
 A member with a weekly limit needs an admin's approval for older albums. Only admins can stop monitoring.
 
-**New releases** shows what is **Coming soon** and what is **Newly released** by monitored artists. The **Release radar** on [Discover](discover.md#new-releases-and-weekly-tips) covers artists you listen to as well.
+On the **Albums** tab, **Coming soon** and **Newly released** show what monitored artists bring out. The **Release radar** on [Discover](discover.md#new-releases-and-weekly-tips) covers artists you listen to as well.
 
 ## When the search does not work
 

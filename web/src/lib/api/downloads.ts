@@ -17,6 +17,12 @@ export interface WantedDownload {
   eta: number;
   format: string;
   formatLabel: string;
+  /** Admins only, like `indexer`, `client`, `size` and `error`: the release name. */
+  title?: string;
+  indexer?: string;
+  client?: string;
+  size?: number;
+  error?: string;
 }
 
 /** An entry of the download activity. Release, indexer, client and error are only sent to admins. */

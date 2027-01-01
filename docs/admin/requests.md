@@ -8,7 +8,7 @@ This page is for deciding who may get new music: approvals, limits, monitored ar
 
 1. Someone searches under **Requests** and presses **Request** (or **Wish**) on an album, or asks to monitor an artist.
 2. If approval is needed, it waits for an admin.
-3. An approved album appears on the **Wanted** tab and is searched. An approved artist is monitored.
+3. An approved album appears under **Being searched** on the **Albums** tab. An approved artist is monitored.
 
 Admin wishes are approved at once and have no limit.
 
@@ -23,7 +23,7 @@ For one person, open **Administration › People** and set **Wishes need approva
 
 ## Decide on requests
 
-On the **Wishes** tab, **Approvals** lists open requests. Press **Approve** or **Reject**, with an optional reason.
+Under **Requests**, the **Albums** tab starts with **Waiting for you**: open requests, imports to review and albums whose downloads failed. On a request, press **Approve** or **Reject**, with an optional reason. **Show all** opens the full list.
 
 **Remove** takes a wish off the list. Removing an approved album also drops it from the wanted list, unless it is downloading or imported.
 
@@ -31,9 +31,9 @@ On the **Wishes** tab, **Approvals** lists open requests. Press **Approve** or *
 
 **Monitor artist** (members: **Request monitoring**) follows new releases. It does not fetch the old albums unless you tick **Also load older albums**.
 
-On the **Monitored** tab, admins switch per artist:
+On the **Artists** tab, admins switch per artist:
 
-- **New releases:** new albums are searched on their release day.
+- **New:** new albums are searched on their release day.
 - **Older albums:** all earlier studio albums missing from the library go on the wanted list. Live albums and compilations do not.
 
 A member with a weekly limit who asks for older albums always needs approval. Older albums are searched only when nothing else is waiting. Switching **Older albums** off removes those not yet downloaded.
@@ -50,9 +50,9 @@ Under **Administration › Downloads**, card **New releases and upgrades**:
 | **Skip EPs that are fully on albums** | on by default; an EP is not loaded automatically when all its songs are on albums in the library. Wishes are always loaded |
 | **Upgrades for the whole library** | also look for better copies of albums that were there before Fjolka |
 
-Below this setting, **Skipped EPs** lists what was left out, with the albums the songs are on. **Load anyway** fetches the EP after all. While an album of the same artist is still being loaded, an automatic EP shows **Waiting for an album** on the **Wanted** tab. More: [EPs that are on albums already](../acquisition.md#eps-that-are-on-albums-already). EPs that are in the library already are handled under [Tidy up](cleanup.md#singles-and-eps).
+Below this setting, **Skipped EPs** lists what was left out, with the albums the songs are on. **Load anyway** fetches the EP after all. While an album of the same artist is still being loaded, an automatic EP shows **Waiting for an album** under **Being searched**. More: [EPs that are on albums already](../acquisition.md#eps-that-are-on-albums-already). EPs that are in the library already are handled under [Tidy up](cleanup.md#singles-and-eps).
 
-The **New releases** tab shows **Coming soon** and **Newly released** for monitored artists. Upgrades need **Look for upgrades** in the quality profile. On an album page, **Look for upgrade** marks one album.
+On the **Albums** tab, **Coming soon** and **Newly released** show what monitored artists bring out. Upgrades need **Look for upgrades** in the quality profile. On an album page, **Look for upgrade** marks one album.
 
 ## Release radar and weekly picks
 

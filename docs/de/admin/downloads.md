@@ -124,8 +124,8 @@ Verwirft Fjolka einen fertigen Usenet-Download (unvollständig, von dir verworfe
 ## 7. Das erste Album holen
 
 1. Öffne **Wünsche**, such ein Album und drücke **Wünschen** oder **Anfragen** (siehe [Anfragen](requests.md)).
-2. Der Tab **Gesucht** zeigt die Suche. Willst du selbst ein Release wählen, drücke **Manuell suchen**, dann **Laden**. **Trotzdem laden** nimmt ein abgelehntes.
-3. Der Tab **Downloads** zeigt den Fortschritt.
+2. **Wird gesucht** im Tab **Alben** zeigt die Suche. Willst du selbst ein Release wählen, drücke im **⋯**-Menü **Manuell suchen**, dann **Laden**. **Trotzdem laden** nimmt ein abgelehntes.
+3. **Unterwegs** zeigt den Fortschritt.
 4. Ist der Download fertig, importiert Fjolka ihn. Solange etwas läuft, schaut es alle 30 Sekunden nach.
 5. Der Status wird **In der Bibliothek**.
 
@@ -135,7 +135,7 @@ Ein Import läuft nur dann von selbst, wenn jeder Titel eine Datei hat, jede Dat
 
 Hat Fjolka das Release selbst gewählt und es fehlen eindeutig Songs des Albums, löscht es den Download mit seinen Dateien, sperrt das Release für dieses Album und probiert das nächste. Gibt es nur unvollständige, steht beim Album **Nur unvollständige gefunden** und Fjolka sucht einmal am Tag erneut. Willst du selbst entscheiden, schalte unter **Import** die Option **Unvollständige Downloads automatisch löschen** aus.
 
-Passt ein von Fjolka gewähltes Release aus einem anderen Grund nicht, wird es zurückgelegt und das nächste probiert, bis zu fünf. Von dir gewählte Releases warten immer auf dich. Alles, was dich braucht, erscheint im Tab **Downloads** unter **Import prüfen**, mit Gründen und einem Vergleich Titel für Titel:
+Passt ein von Fjolka gewähltes Release aus einem anderen Grund nicht, wird es zurückgelegt und das nächste probiert, bis zu fünf. Von dir gewählte Releases warten immer auf dich. Alles, was dich braucht, erscheint unter **Wünsche**, **Wartet auf dich**. **Prüfen** zeigt die Gründe und einen Vergleich Titel für Titel:
 
 - **Mit diesem Release importieren:** übernimmt, was passt.
 - **Anderes Release suchen:** mit einer anderen MusicBrainz-Veröffentlichung vergleichen.
@@ -150,7 +150,7 @@ Fehlgeschlagene, abgebrochene und verworfene Downloads werden immer endgültig a
 
 ## Importe nachsehen
 
-- **Wünsche**, Tab **Downloads:** die Aktivitätsliste mit Dateien, bereinigten Tags, Cover und Songtexten jedes Imports.
+- **Wünsche**, Tab **Verlauf**, **Downloads:** die Downloads der letzten 7 Tage mit Dateien, bereinigten Tags, Cover und Songtexten jedes Imports.
 - **Verwaltung › Import-Historie:** die Cover aller Neuzugänge zum Abhaken oder Austauschen. Siehe [Cover-Prüfung und Retusche](cover-check.md#import-historie).
 
 ## Wenn etwas nicht klappt

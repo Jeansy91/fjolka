@@ -16,9 +16,12 @@ export interface AcqCounts {
   monitored: number;
   releases: number;
   arrivals: number;
+  /** Wanted albums that failed (admins). */
+  failed: number;
 }
 
-export type ListFilter = "" | "active" | "failed" | "done";
+/** `loading` and `searching` are of wanted albums, `past` (the last 7 days) of downloads. */
+export type ListFilter = "" | "active" | "failed" | "done" | "loading" | "searching" | "past";
 
 /** What a MusicBrainz release group means for the library. */
 export type AcqStatus = "none" | "library" | "wanted" | "requested";

@@ -8,7 +8,7 @@ Auf dieser Seite legst du fest, wer neue Musik bekommt: Freigaben, Limits, beoba
 
 1. Jemand sucht unter **Wünsche** und drückt bei einem Album **Anfragen** (oder **Wünschen**), oder fragt, einen Künstler zu beobachten.
 2. Ist eine Freigabe nötig, wartet er auf einen Admin.
-3. Ein freigegebenes Album erscheint im Tab **Gesucht** und wird gesucht. Ein freigegebener Künstler wird beobachtet.
+3. Ein freigegebenes Album erscheint im Tab **Alben** unter **Wird gesucht**. Ein freigegebener Künstler wird beobachtet.
 
 Wünsche von Admins werden sofort angenommen und haben kein Limit.
 
@@ -23,7 +23,7 @@ Für eine einzelne Person öffnest du **Verwaltung › Personen** und setzt **W�
 
 ## Über Wünsche entscheiden
 
-Im Tab **Wünsche** listet **Freigaben** die offenen Anfragen. Drücke **Freigeben** oder **Ablehnen**, mit optionalem Grund.
+Unter **Wünsche** beginnt der Tab **Alben** mit **Wartet auf dich**: offene Anfragen, Importe zum Prüfen und Alben, deren Downloads fehlgeschlagen sind. Bei einer Anfrage drückst du **Freigeben** oder **Ablehnen**, mit optionalem Grund. **Alle anzeigen** öffnet die ganze Liste.
 
 **Entfernen** nimmt einen Wunsch aus der Liste. Bei einem freigegebenen Album fällt es auch von der Liste der gesuchten Alben, außer es lädt gerade oder ist importiert.
 
@@ -31,9 +31,9 @@ Im Tab **Wünsche** listet **Freigaben** die offenen Anfragen. Drücke **Freigeb
 
 **Künstler beobachten** (Mitglieder: **Beobachten anfragen**) verfolgt Neuerscheinungen. Ältere Alben kommen nur, wenn du **Auch ältere Alben laden** anhakst.
 
-Im Tab **Beobachtet** schalten Admins je Künstler:
+Im Tab **Künstler** schalten Admins je Künstler:
 
-- **Neue Veröffentlichungen:** Neue Alben werden am Erscheinungstag gesucht.
+- **Neues:** Neue Alben werden am Erscheinungstag gesucht.
 - **Ältere Alben:** Alle bisherigen Studioalben, die in der Bibliothek fehlen, kommen auf die Wunschliste. Livealben und Compilations nicht.
 
 Ein Mitglied mit Wochenlimit, das ältere Alben will, braucht immer eine Freigabe. Ältere Alben werden erst gesucht, wenn nichts anderes wartet. Schaltest du **Ältere Alben** aus, verschwinden die noch nicht geladenen.
@@ -50,9 +50,9 @@ Unter **Verwaltung › Downloads**, Karte **Neuerscheinungen und Upgrades**:
 | **EPs auslassen, die ganz auf Alben enthalten sind** | standardmäßig an; eine EP wird nicht von selbst geladen, wenn alle ihre Songs auf Alben in der Bibliothek sind. Wünsche werden immer geladen |
 | **Upgrades für die ganze Bibliothek** | sucht auch bessere Kopien von Alben, die schon vor Fjolka da waren |
 
-Unter dieser Einstellung listet **Ausgelassene EPs**, was nicht geladen wurde, mit den Alben, auf denen die Songs sind. **Trotzdem laden** holt die EP doch. Solange ein Album desselben Künstlers noch geladen wird, steht bei einer automatisch gesuchten EP im Tab **Gesucht** **Wartet auf ein Album**. Mehr dazu: [EPs, die schon auf Alben sind](../../acquisition.md#eps-that-are-on-albums-already) (englisch). EPs, die schon in der Bibliothek liegen, behandelst du unter [Aufräumen](cleanup.md#singles-und-eps).
+Unter dieser Einstellung listet **Ausgelassene EPs**, was nicht geladen wurde, mit den Alben, auf denen die Songs sind. **Trotzdem laden** holt die EP doch. Solange ein Album desselben Künstlers noch geladen wird, steht bei einer automatisch gesuchten EP unter **Wird gesucht** **Wartet auf ein Album**. Mehr dazu: [EPs, die schon auf Alben sind](../../acquisition.md#eps-that-are-on-albums-already) (englisch). EPs, die schon in der Bibliothek liegen, behandelst du unter [Aufräumen](cleanup.md#singles-und-eps).
 
-Der Tab **Neuerscheinungen** zeigt **Demnächst** und **Neu erschienen** der beobachteten Künstler. Upgrades brauchen **Upgrades suchen** im Qualitätsprofil. Auf einer Albumseite merkt **Upgrade suchen** ein einzelnes Album vor.
+Im Tab **Alben** zeigen **Demnächst** und **Neu erschienen**, was beobachtete Künstler veröffentlichen. Upgrades brauchen **Upgrades suchen** im Qualitätsprofil. Auf einer Albumseite merkt **Upgrade suchen** ein einzelnes Album vor.
 
 ## Release-Radar und Wochentipps
 

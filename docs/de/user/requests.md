@@ -27,7 +27,9 @@ Oft steht dort auch, wie viele Wünsche du diese Woche noch hast. Zurückgezogen
 
 ## Deine Wünsche verfolgen
 
-Im Reiter **Wünsche** zeigt **Meine Wünsche** jeden einzelnen:
+Die Seite hat drei Reiter: **Alben** zeigt, was gerade passiert, **Künstler**, wer beobachtet wird, und **Verlauf** deine eigenen Wünsche und fertige Downloads. Jede Gruppe zeigt die ersten Einträge; der Titel oder **Alle anzeigen** öffnet die ganze Liste.
+
+Im Reiter **Verlauf** zeigt **Meine Wünsche** jeden einzelnen:
 
 | Stand | Bedeutung |
 | --- | --- |
@@ -36,11 +38,17 @@ Im Reiter **Wünsche** zeigt **Meine Wünsche** jeden einzelnen:
 | **Abgelehnt** | Abgelehnt, manchmal mit Grund. |
 | **Zurückgezogen** | Du hast ihn zurückgenommen. |
 
-Offene Wünsche kannst du mit **Zurückziehen** stoppen, alte mit **Entfernen** löschen. **Erledigte entfernen** räumt alle auf. Unter **Neu in deiner Bibliothek** stehen Wünsche, die angekommen sind und gehört werden können.
+Offene Wünsche kannst du mit **Zurückziehen** stoppen, alte mit **Entfernen** löschen. **Erledigte entfernen** räumt alle auf.
 
-Weitere Reiter erscheinen, sobald etwas darin steht: **Gesucht** (Alben, die gesucht werden), **Downloads** (laufende Downloads), **Neuerscheinungen** und **Beobachtet**.
+Der Reiter **Alben** ist nach Stand sortiert, leere Gruppen sind ausgeblendet:
 
-Ein Album steht lange unter „Gesucht“? Vielleicht findet Fjolka keine gute Kopie. Frag deinen Admin.
+- **Wartet auf Freigabe**: deine Wünsche, über die noch kein Admin entschieden hat.
+- **Unterwegs**: Alben, die gerade geladen werden, mit Fortschritt.
+- **Wird gesucht**: Alben, nach denen Fjolka sucht.
+- **Fehlgeschlagen**: Alben, deren Downloads zu oft fehlgeschlagen sind.
+- **Neu in deiner Bibliothek**: Wünsche, die angekommen sind und gehört werden können.
+
+Ein Album steht lange unter „Wird gesucht“? Vielleicht findet Fjolka keine gute Kopie. Frag deinen Admin.
 
 ## Einen Künstler beobachten
 
@@ -52,7 +60,7 @@ Beobachten heißt, Fjolka holt neue Veröffentlichungen eines Künstlers von sel
 
 Hast du ein Wochenlimit, muss ein Admin die älteren Alben freigeben. Nur Admins können das Beobachten beenden.
 
-**Neuerscheinungen** zeigt, was **Demnächst** erscheint und was beobachtete Künstler **Neu erschienen** veröffentlicht haben. Das **Release-Radar** auf [Entdecken](discover.md#neuerscheinungen-und-wochentipps) berücksichtigt auch Künstler, die du hörst.
+Im Reiter **Alben** zeigen **Demnächst** und **Neu erschienen**, was beobachtete Künstler veröffentlichen. Das **Release-Radar** auf [Entdecken](discover.md#neuerscheinungen-und-wochentipps) berücksichtigt auch Künstler, die du hörst.
 
 ## Wenn die Suche nicht geht
 
