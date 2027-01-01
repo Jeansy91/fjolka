@@ -11,6 +11,11 @@ class Track private constructor(val json: JSONObject) {
     val title: String = json.getString("title")
     val artist: String = json.getJSONObject("artist").optString("name")
     val artistId: Long = json.getJSONObject("artist").optLong("id")
+    /** The single artists of a joint credit; empty for ordinary artists. */
+    val creditIds: List<Long> = json.optJSONArray("creditIds")
+        ?.let { ids -> List(ids.length()) { ids.optLong(it) }.filter { it != 0L } }.orEmpty()
+    /** The artists of the song: its credit first, then the single artists of a joint one. */
+    val persons: List<Long> = if (creditIds.isEmpty()) listOf(artistId) else (listOf(artistId) + creditIds).distinct()
     val albumTitle: String = json.getJSONObject("album").optString("name")
     val albumId: Long = json.getJSONObject("album").optLong("id")
     val durationMs: Long = json.optLong("durationMs")

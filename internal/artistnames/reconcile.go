@@ -116,7 +116,8 @@ UPDATE albums al SET search_key = w.key
 
 // Reconcile brings the library in line with the names: which rows are one
 // artist, where tracks and albums point, what people had on the merged rows,
-// and the other names artists, albums and songs are found by. It runs in one
+// the other names artists, albums and songs are found by, and the single
+// artists of joint credits. It runs in one
 // transaction and changes nothing when nothing changed.
 func Reconcile(ctx context.Context, pool *pgxpool.Pool) error {
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
@@ -139,6 +140,9 @@ func Reconcile(ctx context.Context, pool *pgxpool.Pool) error {
 			if _, err := tx.Exec(ctx, q); err != nil {
 				return err
 			}
+		}
+		if err := saveCredits(ctx, tx); err != nil {
+			return err
 		}
 		after, err := ids(ctx, tx, named)
 		if err != nil {

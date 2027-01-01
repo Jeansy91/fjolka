@@ -76,7 +76,7 @@ func (e *Engine) score(ctx context.Context, userID int64, sc *seedCtx, o Options
 		ids = append(ids, id)
 	}
 	rows, err := e.pool.Query(ctx, `
-		SELECT t.id, t.artist_id, ar.name, t.title,
+		SELECT t.id, t.artist_id, ar.name, ar.credit_ids, t.title,
 		       coalesce($2::text <> '' AND (lower(t.genre) = $2 OR lower(al.genre) = $2), false),
 		       coalesce($3::int > 0 AND coalesce(t.year, al.year) BETWEEN $3 AND $3 + 9, false),
 		       EXISTS (SELECT 1 FROM likes lk WHERE lk.user_id = $1 AND lk.track_id = t.id),
@@ -98,15 +98,16 @@ func (e *Engine) score(ctx context.Context, userID int64, sc *seedCtx, o Options
 		var genre, decade, liked, skip bool
 		var aid int64
 		var artist, title string
+		var credits []int64
 		var plays int
 		var last *time.Time
 		var listens *int64
-		if err := rows.Scan(&id, &aid, &artist, &title, &genre, &decade, &liked, &plays, &last, &skip, &listens); err != nil {
+		if err := rows.Scan(&id, &aid, &artist, &credits, &title, &genre, &decade, &liked, &plays, &last, &skip, &listens); err != nil {
 			rows.Close()
 			return err
 		}
 		c := cands[id]
-		c.artistID, c.artistName, c.title = aid, artist, title
+		c.artistID, c.artistName, c.credits, c.title = aid, artist, credits, title
 		c.genreMatch, c.decadeMatch, c.liked, c.plays, c.last, c.recentSkip, c.listens = genre, decade, liked, plays, last, skip, listens
 		artistSet[aid] = true
 	}

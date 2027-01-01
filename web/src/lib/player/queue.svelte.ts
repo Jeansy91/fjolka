@@ -3,7 +3,7 @@
 // while shuffled. It knows nothing about audio, the network or storage.
 import type { RadioReason, Track } from "../api";
 import type { ProgressState, QueueState } from "../playbackState";
-import { shuffleTracks, spaceExtras, spread } from "../shuffle";
+import { persons, shuffleTracks, spaceExtras, spread } from "../shuffle";
 
 /** What a stored state says about the queue besides its songs; positions are indices. */
 export type StoredOrder = Pick<QueueState, "reasons" | "suggestions" | "shuffled" | "original" | "next"> & Pick<ProgressState, "played">;
@@ -201,7 +201,7 @@ export class PlayQueue {
         .filter((k) => !taken.has(k))
         .map((k) => {
           const t = byKey.get(k)!;
-          return { key: k, id: t.id, artist: t.artist, album: t.album };
+          return { key: k, id: t.id, artist: t.artist, creditIds: t.creditIds, album: t.album };
         });
       // The artists just heard or coming keep their distance from the mix.
       const head = [...before, key, ...next];
@@ -209,7 +209,7 @@ export class PlayQueue {
       const mix = (list: typeof rest) => shuffleTracks(list, { recent, after: ahead });
       // Suggestions stay spread between the songs.
       const blended = spread(mix(rest.filter((t) => !this.suggested[t.key])), mix(rest.filter((t) => this.suggested[t.key])));
-      const spaced = spaceExtras(blended, (t) => !!this.suggested[t.key], (t) => t.artist.id, ahead);
+      const spaced = spaceExtras(blended, (t) => !!this.suggested[t.key], persons, ahead);
       keys = [...head, ...spaced.map((t) => t.key)];
     }
     this.tracks = keys.map((k) => byKey.get(k)!);
