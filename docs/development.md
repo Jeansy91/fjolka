@@ -490,6 +490,11 @@ in for it; up to 4 every candidate takes part. A radio keeps the distance across
 songs of `exclude` (sent in playback order) and `after` count as heard. Song radios start with the
 seed song, artist radios with one of the artist's three best known songs.
 
+A joint credit ("A x B") counts as each artist in it. Package `artistnames` keeps them in
+`artists.credit_ids`: from the MusicBrainz IDs in the tags (`tag_mbids`), or without any from the
+name, which is only split where known artists are in it. Negative ids are artists without a row of
+their own. The API sends them as `creditIds` of a track, which the shuffle of the clients uses.
+
 **Reasons** (`reason.code`): `seed`, `similar_track`, `similar_artist`, `same_artist`, `co_listened`,
 `liked`, `often_played`, `new_to_you`, `deep_cut`, `genre`, `fetched` (new music loaded for the person, `artistName` is the artist it is similar to, if known), `library` (filler). Own history comes
 first at range 0 and 1, deep cuts at range 3 and 4, relations in between.
