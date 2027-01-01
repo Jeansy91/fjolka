@@ -148,7 +148,6 @@
   }
   .lead {
     margin: 0;
-    max-width: 66ch;
   }
   .list {
     list-style: none;
