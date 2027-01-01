@@ -58,9 +58,11 @@ type trackMeta struct {
 	artist           string
 	artistSort       string
 	artistMBID       string
+	artistMBIDs      []string // all of them, also several in one value
 	albumArtist      string
 	albumArtistSort  string
 	albumArtistMBID  string
+	albumArtistMBIDs []string
 	album            string
 	albumMBID        string
 	releaseGroupMBID string
@@ -117,9 +119,11 @@ func readTrack(f fileInfo, coverFor func(dir string) folderCover) (trackMeta, er
 		artist:           joined(taglib.Artist),
 		artistSort:       first(taglib.ArtistSort),
 		artistMBID:       uuidOrEmpty(first(taglib.MusicBrainzArtistID)),
+		artistMBIDs:      allUUIDs(tags[taglib.MusicBrainzArtistID]),
 		albumArtist:      joined(taglib.AlbumArtist),
 		albumArtistSort:  first(taglib.AlbumArtistSort),
 		albumArtistMBID:  uuidOrEmpty(first(taglib.MusicBrainzAlbumArtistID)),
+		albumArtistMBIDs: allUUIDs(tags[taglib.MusicBrainzAlbumArtistID]),
 		album:            first(taglib.Album),
 		albumMBID:        uuidOrEmpty(first(taglib.MusicBrainzAlbumID)),
 		releaseGroupMBID: uuidOrEmpty(first(taglib.MusicBrainzReleaseGroupID)),
@@ -157,6 +161,7 @@ func readTrack(f fileInfo, coverFor func(dir string) folderCover) (trackMeta, er
 			m.albumArtist = m.artist
 			m.albumArtistSort = m.artistSort
 			m.albumArtistMBID = m.artistMBID
+			m.albumArtistMBIDs = m.artistMBIDs
 		}
 	}
 	if m.album == "" {
@@ -293,7 +298,26 @@ func parseYear(values ...string) *int {
 	return nil
 }
 
-var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+const uuidPattern = `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`
+
+var (
+	uuidRe  = regexp.MustCompile(`^` + uuidPattern + `$`)
+	uuidsRe = regexp.MustCompile(uuidPattern)
+)
+
+// allUUIDs are the distinct IDs in the values of a tag, in order. Picard joins
+// several with "/" in ID3v2.3.
+func allUUIDs(values []string) []string {
+	var out []string
+	for _, v := range values {
+		for _, id := range uuidsRe.FindAllString(v, -1) {
+			if id = strings.ToLower(id); !slices.Contains(out, id) {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
 
 func uuidOrEmpty(s string) string {
 	if uuidRe.MatchString(s) {

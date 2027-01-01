@@ -6,10 +6,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.senan.xyz/taglib"
 
 	"github.com/jeansy91/fjolka/internal/testaudio"
 	"github.com/jeansy91/fjolka/internal/testdb"
@@ -235,5 +237,45 @@ func TestBusyWhileHeld(t *testing.T) {
 	release()
 	if s.Busy() {
 		t.Error("busy after the release")
+	}
+}
+
+func TestScanReadsAllArtistIDs(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	const a, b = "aaaaaaaa-1111-4111-8111-111111111111", "bbbbbbbb-2222-4222-8222-222222222222"
+
+	// Several values, one value as Picard writes it to ID3v2.3, and a first
+	// file of an artist without IDs.
+	multi := filepath.Join(root, "A", "01.flac")
+	testaudio.Write(t, multi, map[string]string{"title": "One", "artist": "A x B", "album": "One"})
+	if err := taglib.WriteTags(multi, map[string][]string{taglib.MusicBrainzArtistID: {a, b}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	testaudio.Write(t, filepath.Join(root, "B", "01.mp3"), map[string]string{"title": "Two", "artist": "C x D", "album": "Two"})
+	testaudio.Write(t, filepath.Join(root, "B", "02.mp3"), map[string]string{"title": "Three", "artist": "C x D", "album": "Two",
+		"MusicBrainz Artist Id": a + "/" + b})
+	s := New(pool, root, 1, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := s.Run(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"A x B", "C x D"} {
+		var got []string
+		if err := pool.QueryRow(ctx, `SELECT tag_mbids::text[] FROM artists WHERE name = $1`, name).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, []string{a, b}) {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	// A rescan without IDs keeps the known ones.
+	testaudio.Write(t, filepath.Join(root, "B", "02.mp3"), map[string]string{"title": "Three", "artist": "C x D", "album": "Two"})
+	if err := s.Run(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT cardinality(tag_mbids) FROM artists WHERE name = 'C x D'`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("%d IDs, %v", n, err)
 	}
 }

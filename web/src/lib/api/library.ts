@@ -51,6 +51,8 @@ export interface Track {
   id: number;
   title: string;
   artist: Ref;
+  /** The single artists of a joint credit (negative: no page in the library); left out for ordinary artists. */
+  creditIds?: number[];
   album: Ref;
   discNo: number | null;
   trackNo: number | null;

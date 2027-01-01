@@ -41,9 +41,10 @@ type seedCtx struct {
 	trackID    int64 // song radio: the seed track
 	artistID   int64
 	artistName string
-	genre      string // lower case, "" if unknown
-	genreLabel string // as tagged
-	decade     int    // 1990, 0 if unknown
+	credits    []int64 // single artists of a joint credit
+	genre      string  // lower case, "" if unknown
+	genreLabel string  // as tagged
+	decade     int     // 1990, 0 if unknown
 	// trackIDs are the tracks whose neighbours count: the seed track, or the
 	// most played tracks of the seed artist.
 	trackIDs    []int64
@@ -72,6 +73,9 @@ type cand struct {
 	title        string
 	artistName   string
 	isSeed       bool
+	// credits are the single artists of a joint credit, who the artist all
+	// are for keeping tracks apart; who is set by artists.
+	credits, who []int64
 
 	// Relation to the seed.
 	sameArtist               bool
@@ -111,9 +115,9 @@ func (e *Engine) resolve(ctx context.Context, userID int64, seed Seed) (*seedCtx
 	case KindTrack:
 		var title string
 		err := e.pool.QueryRow(ctx, `
-			SELECT t.id, t.title, ar.id, ar.name, coalesce(nullif(t.genre, ''), nullif(al.genre, '')), coalesce(t.year, al.year)
+			SELECT t.id, t.title, ar.id, ar.name, ar.credit_ids, coalesce(nullif(t.genre, ''), nullif(al.genre, '')), coalesce(t.year, al.year)
 			  FROM tracks t JOIN artists ar ON ar.id = t.artist_id JOIN albums al ON al.id = t.album_id
-			 WHERE t.id = $1`, seed.ID).Scan(&sc.trackID, &title, &sc.artistID, &sc.artistName, &genre, &year)
+			 WHERE t.id = $1`, seed.ID).Scan(&sc.trackID, &title, &sc.artistID, &sc.artistName, &sc.credits, &genre, &year)
 		if err != nil {
 			return nil, notFound(err)
 		}
@@ -121,7 +125,7 @@ func (e *Engine) resolve(ctx context.Context, userID int64, seed Seed) (*seedCtx
 		sc.trackIDs = []int64{sc.trackID}
 		sc.trackTitles[sc.trackID] = title
 	case KindArtist:
-		err := e.pool.QueryRow(ctx, `SELECT id, name FROM artists WHERE id = main_artist($1)`, seed.ID).Scan(&sc.artistID, &sc.artistName)
+		err := e.pool.QueryRow(ctx, `SELECT id, name, credit_ids FROM artists WHERE id = main_artist($1)`, seed.ID).Scan(&sc.artistID, &sc.artistName, &sc.credits)
 		if err != nil {
 			return nil, notFound(err)
 		}

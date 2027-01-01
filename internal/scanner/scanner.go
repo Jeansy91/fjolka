@@ -427,7 +427,10 @@ type writer struct {
 
 // artistRef is the artist row of a name in the tags and the main artist it
 // belongs to, mostly the same.
-type artistRef struct{ id, main int64 }
+type artistRef struct {
+	id, main int64
+	tagged   bool // tag_mbids were written
+}
 
 // credited is the value of credited_artist_id.
 func (a artistRef) credited() any {
@@ -451,17 +454,24 @@ func nullableInt(n int) any {
 	return n
 }
 
-func (w *writer) artistID(ctx context.Context, tx pgx.Tx, name, sortTag, mbid string) (artistRef, error) {
+func (w *writer) artistID(ctx context.Context, tx pgx.Tx, name, sortTag, mbid string, mbids []string) (artistRef, error) {
 	key := textnorm.Fold(name)
 	if a, ok := w.artists[key]; ok {
+		if !a.tagged && len(mbids) > 0 {
+			if _, err := tx.Exec(ctx, `UPDATE artists SET tag_mbids = $2::uuid[] WHERE id = $1`, a.id, mbids); err != nil {
+				return a, fmt.Errorf("update artist %q: %w", name, err)
+			}
+			a.tagged = true
+			w.artists[key] = a
+		}
 		return a, nil
 	}
 	var a artistRef
 	err := tx.QueryRow(ctx, `
-		INSERT INTO artists (name, name_key, sort_key, search_key, mbid, mb_source, mb_status)
+		INSERT INTO artists (name, name_key, sort_key, search_key, mbid, mb_source, mb_status, tag_mbids)
 		VALUES ($1, $2, $3, $2, $4::uuid,
 		        CASE WHEN $4::uuid IS NULL THEN NULL ELSE 'tags' END,
-		        CASE WHEN $4::uuid IS NULL THEN 'pending' ELSE 'matched' END)
+		        CASE WHEN $4::uuid IS NULL THEN 'pending' ELSE 'matched' END, $5::uuid[])
 		ON CONFLICT (name_key) DO UPDATE SET
 		    -- An ID from the tags replaces one found by the matcher, never a manual one.
 		    mbid = CASE WHEN artists.mb_source = 'manual' THEN artists.mbid
@@ -469,12 +479,14 @@ func (w *writer) artistID(ctx context.Context, tx pgx.Tx, name, sortTag, mbid st
 		    mb_source = CASE WHEN artists.mb_source = 'manual' OR excluded.mbid IS NULL
 		                     THEN artists.mb_source ELSE 'tags' END,
 		    mb_status = CASE WHEN artists.mb_source = 'manual' OR excluded.mbid IS NULL
-		                     THEN artists.mb_status ELSE 'matched' END
+		                     THEN artists.mb_status ELSE 'matched' END,
+		    tag_mbids = coalesce(excluded.tag_mbids, artists.tag_mbids)
 		RETURNING id, coalesce(merged_into, id)`,
-		name, key, textnorm.SortKey(name, sortTag), nullable(mbid)).Scan(&a.id, &a.main)
+		name, key, textnorm.SortKey(name, sortTag), nullable(mbid), mbids).Scan(&a.id, &a.main)
 	if err != nil {
 		return a, fmt.Errorf("upsert artist %q: %w", name, err)
 	}
+	a.tagged = len(mbids) > 0
 	w.artists[key] = a
 	return a, nil
 }
@@ -560,11 +572,11 @@ func (w *writer) write(ctx context.Context, pool *pgxpool.Pool, batch []trackMet
 
 	var b pgx.Batch
 	for _, m := range batch {
-		artist, err := w.artistID(ctx, tx, m.artist, m.artistSort, m.artistMBID)
+		artist, err := w.artistID(ctx, tx, m.artist, m.artistSort, m.artistMBID, m.artistMBIDs)
 		if err != nil {
 			return 0, 0, err
 		}
-		albumArtist, err := w.artistID(ctx, tx, m.albumArtist, m.albumArtistSort, m.albumArtistMBID)
+		albumArtist, err := w.artistID(ctx, tx, m.albumArtist, m.albumArtistSort, m.albumArtistMBID, m.albumArtistMBIDs)
 		if err != nil {
 			return 0, 0, err
 		}
