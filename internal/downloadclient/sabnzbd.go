@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -278,31 +279,78 @@ func (s *SABnzbd) List(ctx context.Context, f Query) ([]Item, error) {
 	} else if f.Category != "" {
 		h.Set("cat", f.Category)
 	}
+	slots, err := s.historySlots(ctx, h)
+	if err != nil {
+		return nil, err
+	}
+	for _, sl := range slots {
+		items = append(items, historyItem(sl))
+	}
+	archived, err := s.listArchived(ctx, f.Refs, items)
+	if err != nil {
+		return nil, err
+	}
+	return append(items, archived...), nil
+}
+
+// listArchived looks for the refs that are neither in the queue nor in the
+// history in the history archive, where SABnzbd may move jobs on its own (its
+// history retention). Versions before 4.3 ignore the parameter.
+func (s *SABnzbd) listArchived(ctx context.Context, refs []string, found []Item) ([]Item, error) {
+	missing := map[string]bool{}
+	for _, r := range refs {
+		missing[r] = true
+	}
+	for _, it := range found {
+		delete(missing, it.Ref)
+	}
+	if len(missing) == 0 {
+		return nil, nil
+	}
+	ids := slices.Sorted(maps.Keys(missing))
+	slots, err := s.historySlots(ctx, url.Values{"mode": {"history"}, "archive": {"1"},
+		"limit": {strconv.Itoa(max(100, len(ids)))}, "nzo_ids": {strings.Join(ids, ",")}})
+	if err != nil {
+		return nil, err
+	}
+	var items []Item
+	for _, sl := range slots {
+		if missing[sl.ID] {
+			delete(missing, sl.ID)
+			items = append(items, historyItem(sl))
+		}
+	}
+	return items, nil
+}
+
+func (s *SABnzbd) historySlots(ctx context.Context, params url.Values) ([]sabSlot, error) {
 	var hist struct {
 		History struct {
 			Slots []sabSlot `json:"slots"`
 		} `json:"history"`
 	}
-	if err := s.call(ctx, h, nil, &hist); err != nil {
+	if err := s.call(ctx, params, nil, &hist); err != nil {
 		return nil, err
 	}
-	for _, sl := range hist.History.Slots {
-		it := Item{Ref: sl.ID, Name: sl.Name, Size: sl.Bytes, ETA: -1, Speed: 0}
-		switch strings.ToLower(sl.Status) {
-		case "completed":
-			it.State, it.Progress, it.Path, it.ETA = Completed, 1, sl.Storage, 0
-		case "failed":
-			it.State, it.Error = Failed, sl.FailMsg
-			it.Duplicate = inList(sabDuplicateFailures, sl.FailMsg)
-			if it.Error == "" {
-				it.Error = "failed"
-			}
-		default: // queued for post-processing, verifying, repairing, extracting, moving ...
-			it.State, it.Progress = Downloading, 0.99
+	return hist.History.Slots, nil
+}
+
+// historyItem is a job of the history, finished or still in post-processing.
+func historyItem(sl sabSlot) Item {
+	it := Item{Ref: sl.ID, Name: sl.Name, Size: sl.Bytes, ETA: -1, Speed: 0}
+	switch strings.ToLower(sl.Status) {
+	case "completed":
+		it.State, it.Progress, it.Path, it.ETA = Completed, 1, sl.Storage, 0
+	case "failed":
+		it.State, it.Error = Failed, sl.FailMsg
+		it.Duplicate = inList(sabDuplicateFailures, sl.FailMsg)
+		if it.Error == "" {
+			it.Error = "failed"
 		}
-		items = append(items, it)
+	default: // queued for post-processing, verifying, repairing, extracting, moving ...
+		it.State, it.Progress = Downloading, 0.99
 	}
-	return items, nil
+	return it
 }
 
 // Resume lets a paused job go on. For a job paused as a duplicate SABnzbd
@@ -317,7 +365,8 @@ func (s *SABnzbd) Resume(ctx context.Context, ref string) error {
 	return s.call(ctx, url.Values{"mode": {"queue"}, "name": {"resume"}, "value": {ref}}, nil, nil)
 }
 
-// Remove does nothing with an NZB key, which may not delete.
+// Remove does nothing with an NZB key, which may not delete. It reports
+// ErrStillThere when SABnzbd still lists the job afterwards.
 func (s *SABnzbd) Remove(ctx context.Context, ref string, opts RemoveOptions) error {
 	if kind, err := s.keyType(ctx); err != nil {
 		return err
@@ -340,7 +389,34 @@ func (s *SABnzbd) Remove(ctx context.Context, ref string, opts RemoveOptions) er
 			firstErr = err
 		}
 	}
-	return firstErr
+	if firstErr != nil {
+		return firstErr
+	}
+	return s.checkRemoved(ctx, ref, opts.PurgeHistory)
+}
+
+// checkRemoved asks the history whether the job is gone: a deletion during
+// post-processing is answered with success but does nothing. Only a permanent
+// deletion has to be gone from the archive too.
+func (s *SABnzbd) checkRemoved(ctx context.Context, ref string, purged bool) error {
+	archives := []string{""}
+	if purged {
+		archives = append(archives, "1")
+	}
+	for _, archive := range archives {
+		p := url.Values{"mode": {"history"}, "nzo_ids": {ref}}
+		if archive != "" {
+			p.Set("archive", archive)
+		}
+		slots, err := s.historySlots(ctx, p)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(slots, func(sl sabSlot) bool { return sl.ID == ref }) {
+			return ErrStillThere
+		}
+	}
+	return nil
 }
 
 func atof(s string) float64 {

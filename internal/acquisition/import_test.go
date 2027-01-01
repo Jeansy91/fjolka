@@ -400,7 +400,7 @@ func TestImportClearsSABHistory(t *testing.T) {
 	}{
 		"history only": {false, true, "queue:abc123:0,history:abc123:0:archive=0"},
 		"both":         {true, true, "queue:abc123:1,history:abc123:1:archive=0"},
-		"removal only": {true, false, "queue:abc123:1,history:abc123:1"},
+		"removal only": {true, false, "queue:abc123:1,history:abc123:1:archive=0"},
 		"neither":      {false, false, ""},
 	} {
 		t.Run(name, func(t *testing.T) {

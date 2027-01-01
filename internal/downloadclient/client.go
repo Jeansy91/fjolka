@@ -42,6 +42,9 @@ var (
 	ErrAddOnly = errors.New("the key of the download client only allows adding downloads")
 	// ErrNotClient means the address answered, but not like this kind of client.
 	ErrNotClient = errors.New("unexpected answer, is this the right kind of client and address?")
+	// ErrStillThere means the client answered a removal but still lists the job:
+	// SABnzbd ignores it during post-processing. It is to be tried again.
+	ErrStillThere = errors.New("the job is still being processed")
 )
 
 // Config says how to reach a client.

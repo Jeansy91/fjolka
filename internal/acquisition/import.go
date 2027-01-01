@@ -389,7 +389,8 @@ func (s *Service) finishImported(ctx context.Context, j importJob, out importOut
 	if err == nil && j.ClientID != nil {
 		usenet := j.Protocol == "usenet"
 		remove := cfg.RemoveFromClient && (out.mode == importer.ModeMove || usenet)
-		purge := cfg.ClearHistory && usenet
+		// Removed means gone: SABnzbd would otherwise only archive the entry.
+		purge := usenet && (remove || cfg.ClearHistory)
 		if remove || purge {
 			// Clearing the history alone leaves the files where they are.
 			s.removeFromClient(ctx, j.ClientID, j.ClientRef, downloadclient.RemoveOptions{DeleteFiles: remove, PurgeHistory: purge})

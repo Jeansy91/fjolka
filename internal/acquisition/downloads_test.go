@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -202,12 +203,16 @@ type fakeSAB struct {
 	mu      sync.Mutex
 	queue   []map[string]any
 	history []map[string]string
-	added   []string
+	// archived is the history archive.
+	archived []map[string]string
+	added    []string
 	// resumed lists the jobs that were told to go on.
 	resumed []string
 	// failDelete makes every deletion fail.
 	failDelete bool
-	modes      []string
+	// failArchive makes listing the archive fail.
+	failArchive bool
+	modes       []string
 	// deleted lists deletions as mode:id:del_files, with :archive=x when that was sent.
 	deleted []string
 }
@@ -256,6 +261,7 @@ func newFakeSAB(t *testing.T) *fakeSAB {
 				d += ":archive=" + q.Get("archive")
 			}
 			f.deleted = append(f.deleted, d)
+			f.delete(q.Get("mode"), q.Get("value"), q.Get("archive") == "0")
 			_, _ = w.Write([]byte(`{"status":true}`))
 			return
 		}
@@ -268,11 +274,47 @@ func newFakeSAB(t *testing.T) *fakeSAB {
 		case "queue":
 			_ = json.NewEncoder(w).Encode(map[string]any{"queue": map[string]any{"slots": f.queue}})
 		case "history":
-			_ = json.NewEncoder(w).Encode(map[string]any{"history": map[string]any{"slots": f.history}})
+			slots := f.history
+			if q.Get("archive") == "1" {
+				if f.failArchive {
+					_, _ = w.Write([]byte(`{"status":false,"error":"database is locked"}`))
+					return
+				}
+				slots = f.archived
+			}
+			if ids := q.Get("nzo_ids"); ids != "" {
+				slots = slices.DeleteFunc(slices.Clone(slots), func(s map[string]string) bool {
+					return !slices.Contains(strings.Split(ids, ","), s["nzo_id"])
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"history": map[string]any{"slots": slots}})
 		}
 	}))
 	t.Cleanup(f.Close)
 	return f
+}
+
+// delete does what SABnzbd does: a job in post-processing stays, and a history
+// entry deleted without archive=0 moves to the archive.
+func (f *fakeSAB) delete(mode, ref string, purge bool) {
+	if mode == "queue" {
+		f.queue = slices.DeleteFunc(f.queue, func(s map[string]any) bool { return s["nzo_id"] == ref })
+		return
+	}
+	is := func(s map[string]string) bool { return s["nzo_id"] == ref }
+	i := slices.IndexFunc(f.history, is)
+	if i >= 0 {
+		if st := f.history[i]["status"]; st != "Completed" && st != "Failed" {
+			return
+		}
+		if !purge {
+			f.archived = append(f.archived, f.history[i])
+		}
+		f.history = slices.Delete(f.history, i, i+1)
+	}
+	if purge {
+		f.archived = slices.DeleteFunc(f.archived, is)
+	}
 }
 
 // dlEnv is an environment with Prowlarr, qBittorrent and SABnzbd fakes.

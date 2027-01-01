@@ -248,16 +248,21 @@ func (s *Service) downloadRef(ctx context.Context, id int64) (Download, string, 
 }
 
 // removeFromClient deletes a download at its client and reports success; there
-// is nothing to do without a client or reference. A failed usenet download that
-// couldn't be removed is noted (purge_pending), so it is tried again.
+// is nothing to do without a client or reference. A failed or imported usenet
+// download that couldn't be removed is noted (purge_pending), so it is tried
+// again.
 func (s *Service) removeFromClient(ctx context.Context, clientID *int64, ref string, opts downloadclient.RemoveOptions) bool {
 	err := s.removeAtClient(ctx, clientID, ref, opts)
 	if err == nil {
 		return true
 	}
-	s.log.Warn("could not remove the download from the client", "client", *clientID, "err", err)
+	if errors.Is(err, downloadclient.ErrStillThere) {
+		s.log.Info("the job is still being processed, removing it later", "client", *clientID)
+	} else {
+		s.log.Warn("could not remove the download from the client", "client", *clientID, "err", err)
+	}
 	if _, err := s.pool.Exec(context.WithoutCancel(ctx), `
-		UPDATE downloads SET purge_pending = true WHERE client_id = $1 AND client_ref = $2 AND status = 'failed' AND protocol = 'usenet'`,
+		UPDATE downloads SET purge_pending = true WHERE client_id = $1 AND client_ref = $2 AND status IN ('failed', 'imported') AND protocol = 'usenet'`,
 		*clientID, ref); err != nil {
 		s.log.Warn("note a download to remove later", "err", err)
 	}
@@ -290,29 +295,35 @@ func (s *Service) removeAtClient(ctx context.Context, clientID *int64, ref strin
 // purgeBatch is how many left over downloads are removed in one round.
 const purgeBatch = 20
 
+// purgeBudget ends a round of removals early, so that a slow client doesn't
+// hold up the imports. A variable for the tests.
+var purgeBudget = 10 * time.Second
+
 // purgePending removes downloads from their clients where that failed before,
-// with the folders of finished Usenet jobs.
+// with the folders of finished Usenet jobs. Of imported downloads only the
+// client's entry goes, never a folder.
 // After an error of a client its other downloads wait for the next round. It
 // reports whether there are some left.
 func (s *Service) purgePending(ctx context.Context) (bool, error) {
 	// The clients take turns, so one that is down doesn't hold up the others. A
-	// job another download still uses is left alone.
+	// job another download still uses is left alone. Per client the failed
+	// downloads, which may block new ones, go before the imported ones.
 	rows, err := s.pool.Query(ctx, `
-		SELECT `+clientItemCols+`, error FROM downloads d
-		 WHERE purge_pending AND status = 'failed'
-		   AND NOT EXISTS (SELECT 1 FROM downloads o WHERE o.client_id = d.client_id AND lower(o.client_ref) = lower(d.client_ref)
-		                      AND o.status NOT IN ('failed', 'set_aside'))
-		 ORDER BY row_number() OVER (PARTITION BY client_id ORDER BY id), id LIMIT $1`, purgeBatch)
+		SELECT `+clientItemCols+`, error, status FROM downloads d
+		 WHERE purge_pending AND status IN ('failed', 'imported')
+		   AND NOT EXISTS (SELECT 1 FROM downloads o WHERE o.id <> d.id AND o.client_id = d.client_id AND lower(o.client_ref) = lower(d.client_ref)
+		                      AND o.status NOT IN ('failed', 'set_aside') AND NOT (d.status = 'imported' AND o.status = 'imported'))
+		 ORDER BY row_number() OVER (PARTITION BY client_id ORDER BY status = 'imported', id), status = 'imported', id LIMIT $1`, purgeBatch)
 	if err != nil {
 		return false, err
 	}
 	type pending struct {
 		clientItem
-		reason string
+		reason, status string
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pending, error) {
 		var p pending
-		err := row.Scan(&p.id, &p.protocol, &p.client, &p.ref, &p.path, &p.title, &p.reason)
+		err := row.Scan(&p.id, &p.protocol, &p.client, &p.ref, &p.path, &p.title, &p.reason, &p.status)
 		return p, err
 	})
 	if err != nil {
@@ -320,7 +331,11 @@ func (s *Service) purgePending(ctx context.Context) (bool, error) {
 	}
 	down := map[int64]bool{}
 	left := len(list) == purgeBatch
-	for _, p := range list {
+	start := time.Now()
+	for i, p := range list {
+		if i > 0 && time.Since(start) >= purgeBudget {
+			return true, nil
+		}
 		if ctx.Err() != nil {
 			return true, nil
 		}
@@ -328,8 +343,12 @@ func (s *Service) purgePending(ctx context.Context) (bool, error) {
 			continue
 		}
 		// A cancel may have kept the files on purpose.
-		opts := downloadclient.RemoveOptions{DeleteFiles: p.reason != "cancelled", PurgeHistory: true}
-		if err := s.removeAtClient(ctx, p.client, p.ref, opts); err != nil {
+		opts := downloadclient.RemoveOptions{DeleteFiles: p.status == DownloadFailed && p.reason != "cancelled", PurgeHistory: true}
+		if err := s.removeAtClient(ctx, p.client, p.ref, opts); errors.Is(err, downloadclient.ErrStillThere) {
+			s.log.Debug("the job is still being processed, removing it later", "client", *p.client, "id", p.id)
+			left = true
+			continue
+		} else if err != nil {
 			s.log.Debug("could not remove the download from the client", "client", *p.client, "err", err)
 			down[*p.client], left = true, true
 			continue
