@@ -255,6 +255,17 @@ func (s *Service) SetImportSettings(ctx context.Context, in ImportInput) (Import
 		}
 		switchedOn = old != "1"
 	}
+	// Switched on, removing from the client applies to earlier imports too.
+	purgeImported := false
+	for key, v := range map[string]*bool{SettingImportRemoveFromClient: in.RemoveFromClient, SettingImportClearHistory: in.ClearHistory} {
+		if v != nil && *v {
+			old, err := s.settings.Get(ctx, key, "0")
+			if err != nil {
+				return ImportInfo{}, err
+			}
+			purgeImported = purgeImported || old != "1"
+		}
+	}
 	if in.TagRemove != nil {
 		b, _ := json.Marshal(*in.TagRemove)
 		err = errors.Join(err, store(SettingImportTagRemove, string(b)))
@@ -312,8 +323,23 @@ func (s *Service) SetImportSettings(ctx context.Context, in ImportInput) (Import
 			return ImportInfo{}, err
 		}
 	}
+	if purgeImported {
+		if err := s.markImportedForPurge(ctx); err != nil {
+			return ImportInfo{}, err
+		}
+	}
 	s.Kick()
 	return s.ImportInfo(ctx)
+}
+
+// markImportedForPurge notes the imported Usenet downloads to be removed from
+// their clients (purgePending): earlier ones may only have been archived. Like
+// migration 0056.
+func (s *Service) markImportedForPurge(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE downloads SET purge_pending = true
+		 WHERE status = 'imported' AND protocol = 'usenet' AND client_id IS NOT NULL AND client_ref <> ''`)
+	return err
 }
 
 // ImportInfo returns the settings and whether the library can be written to.

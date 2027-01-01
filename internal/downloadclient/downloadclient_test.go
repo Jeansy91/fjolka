@@ -330,6 +330,10 @@ type fakeSAB struct {
 	history []map[string]string
 	cats    []string
 	resumed []string
+	// archived is the history archive; asked lists how it was queried.
+	archived    []map[string]string
+	asked       []string
+	failArchive bool
 }
 
 const sabNZBKey = "sabnzbkey" // gitleaks:allow
@@ -407,7 +411,16 @@ func newFakeSAB(t *testing.T) *fakeSAB {
 				_, _ = w.Write([]byte(`{"status":true}`))
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"history": map[string]any{"slots": f.history}})
+			slots := f.history
+			if q.Get("archive") == "1" {
+				f.asked = append(f.asked, q.Get("nzo_ids"))
+				if f.failArchive {
+					_, _ = w.Write([]byte(`{"status":false,"error":"database is locked"}`))
+					return
+				}
+				slots = f.archived
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"history": map[string]any{"slots": slots}})
 		default:
 			_, _ = w.Write([]byte(`{"status":false,"error":"not implemented"}`))
 		}
@@ -564,6 +577,55 @@ func TestSABnzbdList(t *testing.T) {
 	}
 	if h := by["h3"]; h.State != Downloading || h.Progress != 0.99 {
 		t.Errorf("post-processing: %+v", h)
+	}
+}
+
+func TestSABnzbdListAsksTheArchive(t *testing.T) {
+	f := newFakeSAB(t)
+	ctx := context.Background()
+	c := f.client(t, "sabkey", "fjolka")
+	f.queue = []map[string]any{{"nzo_id": "q", "status": "Queued"}}
+	f.history = []map[string]string{{"nzo_id": "h", "status": "Completed"}}
+	// A version before 4.3 ignores the parameter and repeats the history.
+	f.archived = []map[string]string{{"nzo_id": "a", "status": "Completed", "storage": "/complete/a"}, {"nzo_id": "h", "status": "Completed"}, {"nzo_id": "foreign", "status": "Completed"}}
+	if _, err := c.List(ctx, Query{Refs: []string{"q", "h"}}); err != nil || len(f.asked) != 0 {
+		t.Errorf("nothing missing: %v %v", f.asked, err)
+	}
+	items, err := c.List(ctx, Query{Refs: []string{"q", "h", "a", "gone"}})
+	if err != nil || len(items) != 3 || items[2].Ref != "a" || items[2].State != Completed || items[2].Path != "/complete/a" {
+		t.Errorf("items: %+v %v", items, err)
+	}
+	if got := strings.Join(f.asked, ";"); got != "a,gone" {
+		t.Errorf("asked the archive for %q", got)
+	}
+	f.failArchive = true
+	if _, err := c.List(ctx, Query{Refs: []string{"a"}}); err == nil {
+		t.Error("a half answer")
+	}
+}
+
+func TestSABnzbdRemoveStillThere(t *testing.T) {
+	f := newFakeSAB(t)
+	ctx := context.Background()
+	c := f.client(t, "sabkey", "fjolka")
+	purge, archive := RemoveOptions{PurgeHistory: true}, RemoveOptions{}
+	f.history = []map[string]string{{"nzo_id": "busy", "status": "Extracting"}}
+	for _, o := range []RemoveOptions{purge, archive} {
+		if err := c.Remove(ctx, "busy", o); !errors.Is(err, ErrStillThere) {
+			t.Errorf("in post-processing, %+v: %v", o, err)
+		}
+	}
+	f.history, f.archived = nil, []map[string]string{{"nzo_id": "old", "status": "Completed"}}
+	if err := c.Remove(ctx, "old", purge); !errors.Is(err, ErrStillThere) {
+		t.Errorf("still archived: %v", err)
+	}
+	// Moved to the archive is what an archiving removal is meant to do.
+	if err := c.Remove(ctx, "old", archive); err != nil {
+		t.Errorf("archived: %v", err)
+	}
+	f.failArchive = true
+	if err := c.Remove(ctx, "x", purge); err == nil || errors.Is(err, ErrStillThere) {
+		t.Errorf("failing check: %v", err)
 	}
 }
 

@@ -146,7 +146,7 @@ A release that fails to download is blocked and the next one is tried. After thr
 
 A Usenet release that SABnzbd can't complete counts as broken: it stays blocked, also from other indexers and after **Search again**. These don't count towards the three failures; after every five of them the search pauses for a while instead. If that happens often, check your news server.
 
-Failed, cancelled and discarded downloads are always deleted from SABnzbd for good. **Remove from the client after the import** alone only moves imported downloads to SABnzbd's history archive; to delete them for good, also switch on **Delete from the SABnzbd history after the import**. If SABnzbd pauses a download of Fjolka as a duplicate, Fjolka resumes it.
+Failed, cancelled and discarded downloads are always deleted from SABnzbd for good. **Remove from the client after the import** deletes imported downloads for good too, from the history and its archive. **Delete from the SABnzbd history after the import** deletes only the entry and leaves the files. If SABnzbd is still processing a job or doesn't answer, Fjolka tries again later. When you switch one of the two on, earlier imports are cleaned up as well. If SABnzbd archives finished jobs by itself, Fjolka still finds them there. If SABnzbd pauses a download of Fjolka as a duplicate, Fjolka resumes it.
 
 ## Look back at imports
 

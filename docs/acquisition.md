@@ -533,17 +533,23 @@ Administration, Downloads, Import (admin; stored as `import.mode_torrent`, `impo
 | `hardlink` | Link instead of copy when the tags already fit and both folders share a file system; otherwise copy, so a seeded file is never changed | |
 
 "Remove from the client after the import" (off by default) takes Usenet downloads and moved torrents out of the client, with their files.
-Copied torrents are never removed.
+Copied torrents are never removed. A Usenet download is removed for good, from SABnzbd's history and history archive (`archive=0`).
 
-"Delete from the SABnzbd history after the import" (`import.clear_history`, off by default) permanently deletes the history entry of an imported Usenet download.
-Since SABnzbd 4.3 deleting a history entry only moves it to the history archive; Fjolka sends `archive=0` for this setting, which older versions ignore.
-The two settings are independent: with only this one on, the job is deleted from SABnzbd without asking it to delete files. It applies only to successfully imported downloads,
-never to torrents. With "Remove from the client" alone, an imported download is only moved to SABnzbd's history archive. SABnzbd's own duplicate detection relies on its history
-(the archive included), so it no longer recognizes a purged download.
+"Delete from the SABnzbd history after the import" (`import.clear_history`, off by default) permanently deletes only the entry of an imported Usenet download; the files stay.
+Since SABnzbd 4.3 deleting a history entry only moves it to the history archive; Fjolka sends `archive=0`, which older versions ignore.
+With only this one on, the job is deleted from SABnzbd without asking it to delete files. Both settings apply only to successfully imported downloads, and this one
+never to torrents. SABnzbd's own duplicate detection relies on its history (the archive included), so it no longer recognizes a purged download.
+
+When either setting is switched on, and with migration 0056 for installations that have one of them on, earlier imported Usenet downloads are deleted at SABnzbd too.
+Only their entry goes, never a folder.
 
 Whatever Fjolka gives up on is always deleted permanently (`archive=0`), independent of these settings: failed, cancelled, discarded and set aside downloads that are dropped.
-A cancel keeps the files when asked to. If the deletion of a failed Usenet download doesn't work, it is noted (`purge_pending`) and repeated, at most 20 per round.
-Only jobs Fjolka recorded are touched.
+A cancel keeps the files when asked to. If the deletion of a failed or imported Usenet download doesn't work, it is noted (`purge_pending`) and repeated: at most 20 per round,
+failed ones first, and a slow round ends after about 10 seconds. SABnzbd ignores a deletion while it still processes a job (verifying, extracting, moving) and reports success,
+so Fjolka checks the history afterwards and tries again later. Only jobs Fjolka recorded are touched.
+
+SABnzbd can archive finished jobs by itself (its history retention). When a download of Fjolka is neither in the queue nor in the history, Fjolka looks for it in the
+archive before counting it as gone.
 
 A torrent client deletes the files of a removed torrent itself. SABnzbd deletes only the incomplete files of failed jobs, never the folder of a finished one, so Fjolka deletes
 that folder itself (the downloads folder must be writable for it) after the job was removed from SABnzbd. This applies to incomplete, single and discarded releases,

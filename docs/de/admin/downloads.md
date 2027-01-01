@@ -146,7 +146,7 @@ Schlägt ein Download fehl, wird das Release gesperrt und das nächste probiert.
 
 Ein Usenet-Release, das SABnzbd nicht fertigstellen kann, gilt als kaputt: Es bleibt gesperrt, auch von anderen Indexern und nach **Erneut suchen**. Diese zählen nicht zu den drei Fehlschlägen; stattdessen pausiert die Suche nach je fünf davon eine Weile. Passiert dir das oft, prüfe deinen Newsserver.
 
-Fehlgeschlagene, abgebrochene und verworfene Downloads werden immer endgültig aus SABnzbd gelöscht. **Nach dem Import aus dem Client entfernen** allein verschiebt importierte Downloads nur ins Verlaufsarchiv von SABnzbd; sollen sie endgültig weg, schalte auch **Nach dem Import aus dem SABnzbd-Verlauf löschen** ein. Pausiert SABnzbd einen Download von Fjolka als Duplikat, setzt Fjolka ihn fort.
+Fehlgeschlagene, abgebrochene und verworfene Downloads werden immer endgültig aus SABnzbd gelöscht. **Nach dem Import aus dem Client entfernen** löscht auch importierte Downloads endgültig, aus Verlauf und Archiv. **Nach dem Import aus dem SABnzbd-Verlauf löschen** löscht nur den Eintrag, die Dateien bleiben. Verarbeitet SABnzbd einen Job noch oder antwortet nicht, versucht Fjolka es später erneut. Schaltest du eine der beiden Einstellungen ein, werden auch frühere Importe aufgeräumt. Archiviert SABnzbd fertige Jobs selbst, findet Fjolka sie dort trotzdem. Pausiert SABnzbd einen Download von Fjolka als Duplikat, setzt Fjolka ihn fort.
 
 ## Importe nachsehen
 
