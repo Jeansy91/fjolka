@@ -19,6 +19,9 @@ import (
 // dislikeArtistPenalty*(1-exp(-net/3)) for the artist (not for the seed artist
 // of an artist radio) and dislikeSimilarPenalty*(best track_similarity score to
 // a disliked song). Disliked songs themselves are dropped.
+//
+// In daily mixes and playlist suggestions the relation of a similar artist
+// includes how well it fits, relative to the best one (see fit.go).
 type weights struct{ sim, aff, newTrack, newArtist, deep, second float64 }
 
 // rangeWeights by range: 0 favourites, 1 familiar, 2 close, 3 new, 4 uncharted.

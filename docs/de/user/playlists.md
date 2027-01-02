@@ -24,6 +24,8 @@ Schalte bei deiner Playlist **Für andere freigeben** ein. Alle Profile auf dies
 
 Schalte bei einer Playlist **Entdeckungen einstreuen** ein. Dann erscheinen passende Songs, die nicht in der Liste sind, zwischen ihren Songs, markiert als **Vorschlag**. Du kannst einen Vorschlag übernehmen oder verwerfen. Intros, Interludes, Skits und Outros werden nicht vorgeschlagen, es sei denn, dir gefällt der Song (Herz).
 
+Die Vorschläge passen zur Playlist als Ganzes. Fjolka vergleicht die Genres eines Künstlers mit denen aller Künstler in der Liste. Eine Rap-Playlist bekommt keine Rockband, nur weil sie berühmt ist. Eine Liste mit Rap und Rock bekommt beides. Je weiter außen dein [Entdeckungsradius](discover.md#den-entdeckungsradius-einstellen) steht, desto mehr andere Genres kommen hinein. Ein Künstler mit ungenauen Genres kann herausfallen.
+
 Wie oft das passiert, stellst du unter **Einstellungen › Wiedergabe** bei **Vorschläge in Playlists** ein: **Aus**, **Wenig** (nach je 5 Songs), **Mittel** (je 3) oder **Viel** (je 2).
 
 ## Themen- und Genre-Playlists

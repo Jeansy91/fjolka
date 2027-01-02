@@ -524,8 +524,8 @@ none, and no discovery mix.
 **Tracks.** 36 per mix. *Familiar:* the group's played and liked songs (most played and liked first,
 recent plays and skips sink). *Discovery:* songs of similar library artists, neighbours of the most played
 songs in `track_similarity`, unplayed songs of the group's artists, and with a thin graph its genre; the
-candidates and the score are those of the radio, with the group as the seed (relation of an artist is
-the weighted sum over the group). The discovery share depends on the range: 10 %, 22 %, 35 %, 52 %, 70 %
+score is that of the radio, with the group as the seed. Which artists are similar and may take part is
+decided by the fit (below). The discovery share depends on the range: 10 %, 22 %, 35 %, 52 %, 70 %
 (0 to 4); a short pool gives its place to the other. The sequencer of the radios orders them: each pool
 (familiar, discovery, and in the discovery mix the guaranteed fetched songs) gets exactly its number of
 places, spread over the mix, with the same distance between songs of an artist. Songs of the previous mixes
@@ -533,6 +533,20 @@ count slightly less, and an order identical to the previous day's is shuffled ag
 
 **Reasons** are those of the radio (`same_artist` for a known artist, `liked`, `often_played`,
 `similar_artist` with the group artist it comes from, `co_listened`, `deep_cut`, `new_to_you` ...).
+
+**Fit** (`fit.go`; daily mixes and playlist suggestions, not radios, themes or the discovery mix).
+Artists are counted per person: `artists.credit_ids[1]` of a joint credit, else the artist. The genres of a
+person come from `artist_genres` of its own row (MusicBrainz, else Last.fm, else NFO), else of its joint
+credits, else from the tags of its songs; spellings are unified and "rap" alone is "hip hop". Each person
+has a vector of weight times idf (`ln(1 + N/df)` over the artists with genres, cached for 5 minutes). The
+profile is the sum of the members' vectors, each by `0.5 + 0.5*weight/maxWeight`; the fit is the cosine.
+A similar artist is as close as its average relation to the members (the best row pair per member), times
+`min(1, fit/0.5)`, or times 0.3 without genres. The best 40 persons take part, their relation scaled so
+that the best is 1, with at most 15 songs per person. Below a fit of 0.25 (ranges 0 to 2), 0.18 (3) or
+0.10 (4) an artist's songs are dropped, also those from `track_similarity` and the genre. Both limits are
+relative to the members' own fit (their mean cosine to the profile, weighted like the profile): below 0.5,
+as in a very diverse playlist, the full fit is that value and the minimum shrinks in proportion. Songs of the
+members, joint credits included, always stay. Without any genres among the members nothing is filtered.
 
 **Discovery mix.** 30 songs, only never played songs of artists the person never played or liked, similar
 to their ten strongest artists, scored like range 3 at least; reasons `similar_artist`, `co_listened` or

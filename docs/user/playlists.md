@@ -24,6 +24,8 @@ Switch on **Share with others** on your playlist. Everyone with a profile on thi
 
 Switch on **Mix in discoveries** on a playlist, and fitting songs that are not in it appear between its songs, marked **Suggestion**. You can add a suggestion to the list or drop it. Intros, interludes, skits and outros are not suggested, unless you liked them.
 
+Suggestions fit the playlist as a whole. Fjolka compares the genres of an artist with those of all artists in the list. A rap playlist gets no rock band just because it is famous. A list with rap and rock gets both. The further out your [discovery range](discover.md#set-the-discovery-range), the more other genres get in. An artist with inaccurate genres may be left out.
+
 How often this happens is set under **Settings › Playback**, **Suggestions in playlists**: **Off**, **Few** (after every 5 songs), **Some** (every 3) or **Many** (every 2).
 
 ## Theme and genre playlists

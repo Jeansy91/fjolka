@@ -79,7 +79,7 @@ type cand struct {
 
 	// Relation to the seed.
 	sameArtist               bool
-	artSum, artExt, artLocal float64 // first-degree artist similarity (sum of weighted scores / split)
+	artSum, artExt, artLocal float64 // first-degree artist similarity (0..1 / weighted scores by source group)
 	second                   float64 // second-degree similarity, damped
 	secVia                   int64
 	via                      int64   // mixes: the cluster artist the relation comes from
@@ -521,16 +521,22 @@ func (e *Engine) addIDs(ctx context.Context, g *gatherer, sql string, args ...an
 // sampleTracks calls fn for up to caps[i] tracks of artistIDs[i]: liked ones
 // first, then a random sample. Tracks in excl are left out.
 func (e *Engine) sampleTracks(ctx context.Context, userID int64, artistIDs []int64, caps []int32, excl []int64, fn func(id, artistID int64)) error {
+	return e.sampleGrouped(ctx, userID, artistIDs, artistIDs, caps, excl, fn)
+}
+
+// sampleGrouped is sampleTracks where the artists of one group (groups[i] is
+// that of artistIDs[i]) share a cap.
+func (e *Engine) sampleGrouped(ctx context.Context, userID int64, artistIDs, groups []int64, caps []int32, excl []int64, fn func(id, artistID int64)) error {
 	rows, err := e.pool.Query(ctx, `
 		SELECT id, artist_id FROM (
-		  SELECT t.id, t.artist_id,
-		         row_number() OVER (PARTITION BY t.artist_id
+		  SELECT t.id, t.artist_id, w.cap,
+		         row_number() OVER (PARTITION BY w.grp
 		           ORDER BY (lk.track_id IS NOT NULL) DESC, random()) AS rn
 		    FROM tracks t
+		    JOIN unnest($2::bigint[], $3::int[], $5::bigint[]) AS w(artist_id, cap, grp) ON w.artist_id = t.artist_id
 		    LEFT JOIN likes lk ON lk.user_id = $1 AND lk.track_id = t.id
 		   WHERE t.artist_id = ANY($2) AND t.id <> ALL($4)) x
-		  JOIN unnest($2::bigint[], $3::int[]) AS w(artist_id, cap) USING (artist_id)
-		 WHERE rn <= cap`, userID, artistIDs, caps, excl)
+		 WHERE rn <= cap`, userID, artistIDs, caps, excl, groups)
 	if err != nil {
 		return err
 	}
