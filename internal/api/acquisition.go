@@ -42,7 +42,7 @@ func (s *Server) acquisitionRoutes(mux *http.ServeMux) {
 
 // acquisitionCounts are the numbers for the badges and tabs of the wishes page.
 //
-//	GET /api/acquisition/counts → {"pending", "blocked", "wanted", "downloads", "active", "monitored", "releases", "arrivals"}
+//	GET /api/acquisition/counts → {"pending", "blocked", "wanted", "failed", "downloads", "active", "monitored", "releases", "arrivals"}
 func (s *Server) acquisitionCounts(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	c, err := s.acq.Counts(r.Context(), u.ID, u.IsAdmin())
@@ -463,12 +463,15 @@ func (s *Server) removeMonitored(w http.ResponseWriter, r *http.Request) {
 
 // wantedAlbums lists the wanted albums.
 //
-//	GET /api/wanted?filter=active|failed|done&mbids=a,b&limit=&cursor= → {"items": [...], "next": "<cursor>", "total": 0}
+//	GET /api/wanted?filter=active|loading|searching|failed|done&mbids=a,b&limit=&cursor= → {"items": [...], "next": "<cursor>", "total": 0}
 //
-// Without a limit all of them are listed.
+// Without a limit all of them are listed. "loading" and "searching" split
+// "active" (see acquisition.WantedOptions); for admins albums with a blocked
+// import are in neither. Only admins get the release title, indexer, client,
+// size and error of a download.
 func (s *Server) wantedAlbums(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	o := acquisition.WantedOptions{Limit: queryInt(r, "limit"), Cursor: q.Get("cursor"), Filter: q.Get("filter")}
+	o := acquisition.WantedOptions{Limit: queryInt(r, "limit"), Cursor: q.Get("cursor"), Filter: q.Get("filter"), Admin: currentUser(r).IsAdmin()}
 	if ids := q.Get("mbids"); ids != "" {
 		o.MBIDs = strings.Split(ids, ",")
 		if len(o.MBIDs) > 200 {

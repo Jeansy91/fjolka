@@ -262,6 +262,8 @@ request("mira", r, "approved", 12)
 wanted(r, "failed", "mira", detail="no release found", days=11)
 wanted(release("Saffron Avenue", "Brass Weather", -2000), "wanted", days=8)
 wanted(release("Ondine Vale", "Tidewater Sessions", -3600), "wanted", source="catalog", days=2)
+request("demo", release("Saffron Avenue", "Brass Weather", -2000), "approved", 8)
+request("demo", {"mbid": None, "title": "Ondine Vale", "artist": "Ondine Vale"}, "approved", 20, kind="artist")
 dl = [(wanted(release("Marlow Quist", "Harbour Letters", -6), "downloading", source="new_release"), "qbittorrent", TORRENTS[0], "flac"),
       (wanted(release("Neonfjord", "Polar Static", -40), "downloading", "jonas"), "qbittorrent", TORRENTS[1], "mp3_320"),
       (wanted(release("Kestrel Static", "Night Ferry", -15), "downloading", source="new_release"), "sabnzbd", NZBS[0], "flac")]
@@ -270,6 +272,26 @@ for r, kind, item, fmt in dl:
            protocol="usenet" if kind == "sabnzbd" else "torrent", format=fmt, score=900, size=412_000_000,
            client_id=clients[kind], client_name="SABnzbd" if kind == "sabnzbd" else "qBittorrent", client_ref=item[0],
            status="downloading", progress=(item[2] / 100 if kind == "sabnzbd" else item[2]))
+
+# A finished download the importer isn't sure about.
+r = wanted(release("Saffron Avenue", "Copper Kites", -5200), "downloading", days=1)
+titles = ["First Flight", "Copper Kites", "Long Shadows", "Tin Roof", "Over the Fence", "Last Light"]
+rows = [{"disc": 1, "track": k + 1, "title": t, "lengthMs": 201000 + k * 13000,
+         **({"file": f"{k + 1:02} {t}.flac", "fileTitle": t, "fileMs": 201000 + k * 13000, "score": 1} if k < 4 else {})}
+        for k, t in enumerate(titles)]
+report = {"reasons": [{"code": "missing_tracks", "n": 2}], "files": 4, "candidates": [
+    {"mbid": mbid("Saffron Avenue", "Copper Kites", "release"), "title": r["title"], "artist": r["artist"], "date": r["date"],
+     "country": "GB", "format": "CD", "tracks": 6, "discs": 1, "confidence": 0.67, "missing": 2, "extra": 0, "best": True, "rows": rows}]}
+insert("downloads", release_group_mbid=r["mbid"], title="Saffron Avenue - Copper Kites (2012) [FLAC]", guid="demo-blocked", indexer="Demo Indexer",
+       protocol="torrent", format="flac", score=900, size=214_000_000, client_name="qBittorrent", status="import_blocked", progress=1,
+       completed_at=now - timedelta(hours=3), import_report=json.dumps(report))
+
+# What the monitored artists bring out, for "Coming soon" and "Newly released".
+sql("""INSERT INTO release_events (release_group_mbid, artist_mbid, artist_name, title, primary_type, first_release_date, detected_at, handled_at, auto_wanted)
+       SELECT g.mbid, m.artist_mbid, g.artist_name, g.title, g.primary_type, g.first_release_date, now() - interval '1 day',
+              CASE WHEN g.first_release_date <= current_date::text THEN now() END, g.first_release_date <= current_date::text
+         FROM catalog_release_groups g JOIN monitored_artists m ON m.artist_mbid = g.artist_mbids[1]
+        WHERE g.first_release_date > (current_date - 30)::text ON CONFLICT DO NOTHING""")
 
 # Import history: albums that came in through downloads during the last weeks.
 imported = [al for k, al in enumerate(albums) if k % 17 != 9 and k % 4 == 1][:11]

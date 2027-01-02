@@ -115,7 +115,7 @@
       {:else if (route.name === "requests" || route.name === "requestArtist") && requests.configured === false}
         <RequestsOff />
       {:else if route.name === "requests"}
-        <Requests q={route.q} tab={route.tab} />
+        <Requests q={route.q} tab={route.tab} group={route.group} importId={route.importId} />
       {:else if route.name === "requestArtist"}
         <RequestArtist mbid={route.mbid} />
       {:else if route.name === "settings"}

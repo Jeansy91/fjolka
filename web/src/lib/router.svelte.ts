@@ -1,6 +1,7 @@
 // A tiny History API router. Fjolka has few routes, so a dependency
 // would cost more than it saves.
 import { tick } from "svelte";
+import { movedRequests, requestsPage, type RequestsGroup, type RequestsTab } from "./requestsPage";
 
 export type SettingsSection = "profile" | "appearance" | "playback" | "downloads" | "password" | "apps" | "spotify";
 const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "downloads", "password", "apps", "spotify"];
@@ -8,11 +9,6 @@ export type AdminSection = "library" | "covers" | "imports" | "cleanup" | "lefto
 const adminSections: AdminSection[] = ["library", "covers", "imports", "cleanup", "leftovers", "requests", "downloads", "people"];
 export type LibraryTab = "albums" | "artists" | "liked" | "history";
 const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history"];
-
-/** The tabs of the wishes page: /requests, /requests/wanted, /requests/downloads, … */
-export type RequestsTab = "wishes" | "wanted" | "downloads" | "releases" | "monitored";
-export const requestsTabs: RequestsTab[] = ["wishes", "wanted", "downloads", "releases", "monitored"];
-export const requestsTabPath = (tab: RequestsTab) => (tab === "wishes" ? "/requests" : `/requests/${tab}`);
 
 /** The chips of the search page: /search?q=…&type=artists|albums|songs|playlists; no type means all. */
 export type SearchType = "all" | "artists" | "albums" | "songs" | "playlists";
@@ -35,7 +31,7 @@ export type Route =
   | { name: "playlist"; id: number }
   | { name: "imports" }
   | { name: "importDetail"; id: number }
-  | { name: "requests"; q: string; tab: RequestsTab }
+  | { name: "requests"; q: string; tab: RequestsTab; group: RequestsGroup | null; importId: number | null }
   | { name: "requestArtist"; mbid: string }
   | { name: "settings"; section: SettingsSection }
   | { name: "admin"; section: AdminSection }
@@ -75,10 +71,10 @@ function parse(url: URL): Route {
         return { name: "requestArtist", mbid: parts[2].toLowerCase() };
       }
       {
-        // /requests/<tab>; ?tab=<tab> works as well, for links that are typed by hand.
-        const name = parts[1] ?? url.searchParams.get("tab") ?? "wishes";
-        if (parts.length > 2 || !requestsTabs.includes(name as RequestsTab)) return { name: "notfound" };
-        return { name: "requests", q: url.searchParams.get("q") ?? "", tab: name as RequestsTab };
+        // /requests, /requests/<tab> and /requests/<group>.
+        const page = parts.length > 2 ? null : requestsPage(parts[1]);
+        if (!page) return { name: "notfound" };
+        return { name: "requests", q: url.searchParams.get("q") ?? "", ...page, importId: Number(url.searchParams.get("import")) || null };
       }
     case "radio":
     case "disliked":
@@ -109,9 +105,11 @@ function parse(url: URL): Route {
 /**
  * Pages that moved: old links lead to where they are now. The downloads of the
  * app were a tab of the library, and the admin sections were part of the
- * settings (a name the settings use themselves stays there).
+ * settings (a name the settings use themselves stays there). The tabs of the
+ * wishes page became groups.
  */
 function moved(path: string): string {
+  if (path.startsWith("/requests")) return movedRequests(path);
   const tab = /^\/library\/downloads(?=\/|\?|#|$)/.exec(path);
   if (tab) return `/settings/downloads${path.slice(tab[0].length)}`;
   const old = /^\/settings\/([a-z]+)(?=\/|\?|#|$)/.exec(path);

@@ -11,6 +11,7 @@
   import ImportCompare from "./ImportCompare.svelte";
   import MusicBrainzLink from "../library/MusicBrainzLink.svelte";
   import ReleasePicker from "./ReleasePicker.svelte";
+  import RowMenu from "./RowMenu.svelte";
   import ReleaseSearchDialog from "./ReleaseSearchDialog.svelte";
   import StatusChip from "../ui/StatusChip.svelte";
 
@@ -59,13 +60,16 @@
   <ul class="list">
     {#each items as it (it.id)}
       {@const cur = shown(it)}
-      <li class="card item">
+      <li class="card item" id={`import-${it.id}`}>
         <div class="top">
           <Cover albumId={it.mbid.charCodeAt(0) + it.mbid.charCodeAt(1)} hasCover={online} src={releaseCoverUrl(it.mbid)} size="56px" radius="12px" />
           <div class="who">
             <strong class="album">{it.album}</strong>
             <span class="info">{[it.artist, it.formatLabel, m.imp_files({ n: String(it.report.files) })].filter(Boolean).join(" · ")}</span>
             {#if it.title}<span class="info rel">{it.title}</span>{/if}
+          </div>
+          <div class="more">
+            <RowMenu name={it.album} items={[{ label: m.req_remove(), aria: m.req_remove_aria({ name: it.album }), onpick: () => act(it, () => api.removeWanted(it.mbid)) }]} />
           </div>
         </div>
 
@@ -144,7 +148,6 @@
   }
   .lead {
     margin: 0;
-    max-width: 66ch;
   }
   .list {
     list-style: none;
@@ -155,6 +158,7 @@
     gap: 16px;
   }
   .item {
+    scroll-margin-top: calc(var(--fj-header-h) + 16px);
     padding: 22px 24px;
     display: flex;
     flex-direction: column;
@@ -165,6 +169,9 @@
     gap: 14px;
     align-items: center;
     min-width: 0;
+  }
+  .more {
+    margin-left: auto;
   }
   .who {
     display: flex;
@@ -245,6 +252,8 @@
 
   @media (max-width: 720px) {
     .item {
+      /* The header has two rows on phones. */
+      scroll-margin-top: 128px;
       padding: 18px 16px;
     }
     .actions .btn {

@@ -148,7 +148,8 @@ type Wanted struct {
 	Download *WantedDownload `json:"download"`
 }
 
-// WantedDownload is the download of a wanted album as everybody sees it.
+// WantedDownload is the download of a wanted album. Title, Indexer, Client,
+// Size and Error are for admins and stay empty for everybody else.
 type WantedDownload struct {
 	ID          int64   `json:"id"`
 	Status      string  `json:"status"`
@@ -157,6 +158,12 @@ type WantedDownload struct {
 	ETA         int     `json:"eta"`
 	Format      string  `json:"format"`
 	FormatLabel string  `json:"formatLabel"`
+	// Title is the release title, Error the code of downloads.error.
+	Title   string `json:"title,omitempty"`
+	Indexer string `json:"indexer,omitempty"`
+	Client  string `json:"client,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // WantedAlbums lists the wanted albums, newest first.
@@ -171,10 +178,20 @@ type WantedOptions struct {
 	Limit  int
 	Cursor string
 	// Filter is "" (all), "active" (waiting, searched or downloading),
-	// "failed" or "done" (imported).
+	// "loading", "searching", "failed" or "done" (imported).
+	//
+	// "loading" and "searching" split "active" without overlap. Loading albums
+	// are on their way: the current download is queued, downloading, completed
+	// or importing (for members import_blocked too), or the album is
+	// downloading without a blocked or set aside download. Searching are all
+	// other active albums, except that for admins those with a blocked import
+	// are in neither (the import review shows them).
 	Filter string
 	// MBIDs limits the list to these albums.
 	MBIDs []string
+	// Admin is true when an admin looks: it decides where blocked imports go
+	// and fills the admin fields of the downloads.
+	Admin bool
 }
 
 // wantedStatuses are the statuses behind the filters of the wanted list.
@@ -182,7 +199,7 @@ func wantedStatuses(filter string) ([]string, bool) {
 	switch filter {
 	case "":
 		return nil, true
-	case "active":
+	case "active", "loading", "searching":
 		return []string{"wanted", "searching", "downloading"}, true
 	case "failed":
 		return []string{"failed"}, true
@@ -210,17 +227,26 @@ func (s *Service) WantedPage(ctx context.Context, o WantedOptions) (Paged[Wanted
 		}
 		mbids = append(mbids, id)
 	}
+	var group string // the part of the active albums asked for
+	if o.Filter == "loading" || o.Filter == "searching" {
+		group = o.Filter
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT w.release_group_mbid::text, w.title, w.artist_name, w.artist_mbid::text, w.primary_type,
 		       nullif(left(w.first_release_date, 4), ''), w.status, w.status_detail, w.search_attempts, w.next_search_at,
 		       w.quality_profile_id, u.id, u.display_name, w.added_at, w.source, w.upgrade,
-		       d.id, d.status, d.progress, d.speed, d.eta, d.format, count(*) OVER()
+		       d.id, d.status, d.progress, d.speed, d.eta, d.format, d.title, d.indexer, d.client_name, d.size, d.error, count(*) OVER()
 		  FROM wanted_albums w LEFT JOIN users u ON u.id = w.requested_by
 		  LEFT JOIN LATERAL (SELECT * FROM downloads x WHERE x.release_group_mbid = w.release_group_mbid
 		                        AND x.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked', 'set_aside', 'imported')
 		                      ORDER BY (x.status = 'set_aside'), x.id DESC LIMIT 1) d ON true
 		 WHERE ($3::text[] IS NULL OR w.status = ANY($3)) AND ($4::text[] IS NULL OR w.release_group_mbid::text = ANY($4))
-		 ORDER BY w.added_at DESC, w.release_group_mbid LIMIT $1 OFFSET $2`, p.sqlLimit(), p.offset, statuses, mbids)
+		   AND ($5::text = '' OR ($5::text = 'loading') = (
+		         coalesce(d.status, '') IN ('queued', 'downloading', 'completed', 'importing')
+		         OR (coalesce(d.status, '') = 'import_blocked' AND NOT $6::boolean)
+		         OR (w.status = 'downloading' AND coalesce(d.status, '') NOT IN ('import_blocked', 'set_aside'))))
+		   AND NOT ($5::text = 'searching' AND $6::boolean AND coalesce(d.status, '') = 'import_blocked')
+		 ORDER BY w.added_at DESC, w.release_group_mbid LIMIT $1 OFFSET $2`, p.sqlLimit(), p.offset, statuses, mbids, group, o.Admin)
 	if err != nil {
 		return Paged[Wanted]{}, err
 	}
@@ -237,14 +263,21 @@ func (s *Service) WantedPage(ctx context.Context, o WantedOptions) (Paged[Wanted
 		var dprogress *float32
 		var dspeed *int64
 		var deta *int
+		var dtitle, dindexer, dclient, derror *string
+		var dsize *int64
 		if err := rows.Scan(&w.MBID, &w.Title, &w.Artist, &w.ArtistMBID, &w.PrimaryType, &year, &w.Status, &w.Detail, &w.Attempts, &w.NextSearchAt,
-			&w.ProfileID, &uid, &uname, &w.AddedAt, &w.Source, &w.Upgrade, &did, &dstatus, &dprogress, &dspeed, &deta, &dformat, &total); err != nil {
+			&w.ProfileID, &uid, &uname, &w.AddedAt, &w.Source, &w.Upgrade, &did, &dstatus, &dprogress, &dspeed, &deta, &dformat,
+			&dtitle, &dindexer, &dclient, &dsize, &derror, &total); err != nil {
 			return Paged[Wanted]{}, err
 		}
 		if did != nil {
 			w.Download = &WantedDownload{ID: *did, Status: *dstatus, Progress: float64(*dprogress), Speed: *dspeed, ETA: *deta, Format: *dformat}
 			if *dformat != "" {
 				w.Download.FormatLabel = release.Label(*dformat)
+			}
+			if o.Admin {
+				w.Download.Title, w.Download.Indexer, w.Download.Client = *dtitle, *dindexer, *dclient
+				w.Download.Size, w.Download.Error = *dsize, *derror
 			}
 		}
 		if year != nil {

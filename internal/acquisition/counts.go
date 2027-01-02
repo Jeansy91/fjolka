@@ -14,6 +14,8 @@ type Counts struct {
 	Blocked int `json:"blocked"`
 	// Wanted are the albums that are not in the library yet.
 	Wanted int `json:"wanted"`
+	// Failed are the wanted albums that are no longer searched (admins only, else 0).
+	Failed int `json:"failed"`
 	// Downloads are the downloads in the list; Active those still on their way.
 	Downloads int `json:"downloads"`
 	Active    int `json:"active"`
@@ -36,6 +38,7 @@ func (s *Service) Counts(ctx context.Context, userID int64, admin bool) (Counts,
 		  (SELECT count(*) FROM requests WHERE status = 'pending' AND $3),
 		  (SELECT count(*) FROM downloads WHERE status = 'import_blocked' AND $3),
 		  (SELECT count(*) FROM wanted_albums WHERE status <> 'imported'),
+		  (SELECT count(*) FROM wanted_albums WHERE status = 'failed' AND $3),
 		  (SELECT count(*) FROM downloads d JOIN wanted_albums w ON w.release_group_mbid = d.release_group_mbid
 		    WHERE ($1 = 0 OR w.requested_by = $1)
 		      AND (d.status IN ('queued', 'downloading', 'completed', 'importing', 'import_blocked', 'set_aside') OR d.updated_at > $2)),
@@ -45,7 +48,7 @@ func (s *Service) Counts(ctx context.Context, userID int64, admin bool) (Counts,
 		  (SELECT count(*) FROM release_events e JOIN monitored_artists m ON m.artist_mbid = e.artist_mbid
 		    WHERE e.handled_at IS NULL OR e.detected_at > $4)`,
 		who, s.now().Add(-7*24*time.Hour), admin, s.now().Add(-recentWindow)).
-		Scan(&c.Pending, &c.Blocked, &c.Wanted, &c.Downloads, &c.Active, &c.Monitored, &c.Releases)
+		Scan(&c.Pending, &c.Blocked, &c.Wanted, &c.Failed, &c.Downloads, &c.Active, &c.Monitored, &c.Releases)
 	if err != nil {
 		return c, err
 	}

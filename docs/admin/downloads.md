@@ -124,8 +124,8 @@ When Fjolka gives up on a finished Usenet download (incomplete, discarded, cance
 ## 7. Get the first album
 
 1. Open **Requests**, search an album and press **Wish** or **Request** (see [Requests](requests.md)).
-2. The **Wanted** tab shows the search. To choose a release yourself, press **Search manually**, then **Download**. **Download anyway** takes one that was rejected.
-3. The **Downloads** tab shows the progress.
+2. **Being searched** on the **Albums** tab shows the search. To choose a release yourself, open the **⋯** menu, press **Search manually**, then **Download**. **Download anyway** takes one that was rejected.
+3. **On the way** shows the progress.
 4. When the download is done, Fjolka imports it. It looks for finished downloads every 30 seconds while something is running.
 5. The status turns to **In the library**.
 
@@ -135,7 +135,7 @@ An import runs by itself only if every track has a file, every file has a track,
 
 If Fjolka picked the release itself and songs of the album are clearly missing, it deletes the download with its files, blocks the release for this album and tries the next one. If only incomplete ones turn up, the album shows **Only incomplete ones found** and is searched again once a day. To decide yourself, switch off **Delete incomplete downloads automatically** under **Import**.
 
-If a release Fjolka picked does not fit for another reason, it is set aside and the next one is tried, up to five. Releases you picked yourself always wait for you. Everything that needs you appears under **Review imports** on the **Downloads** tab, with the reasons and a track-by-track comparison:
+If a release Fjolka picked does not fit for another reason, it is set aside and the next one is tried, up to five. Releases you picked yourself always wait for you. Everything that needs you appears under **Requests**, **Waiting for you**. **Review** shows the reasons and a track-by-track comparison:
 
 - **Import with this release:** takes what fits.
 - **Find another release:** compare with a different MusicBrainz release.
@@ -150,7 +150,7 @@ Failed, cancelled and discarded downloads are always deleted from SABnzbd for go
 
 ## Look back at imports
 
-- **Requests**, tab **Downloads:** the activity list with files, cleaned tags, cover and lyrics of each import.
+- **Requests**, tab **History**, **Downloads:** the downloads of the last 7 days with files, cleaned tags, cover and lyrics of each import.
 - **Administration › Import history:** the covers of everything new, to tick off or replace. See [Cover check and retouch](cover-check.md#import-history).
 
 ## If something does not work

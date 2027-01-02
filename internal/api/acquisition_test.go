@@ -542,3 +542,50 @@ func TestMonitorPastOverHTTP(t *testing.T) {
 		t.Errorf("unknown: %d", code)
 	}
 }
+
+// The groups of the wishes page over HTTP: who is admin comes from the session.
+func TestWantedGroupsOverHTTP(t *testing.T) {
+	srv, pool, admin, anna := setupAcquisition(t, true)
+	for _, sql := range []string{
+		`INSERT INTO wanted_albums (release_group_mbid, title, status) VALUES
+			('` + acqOKC + `', 'OK Computer', 'downloading'), ('` + acqKidA + `', 'Kid A', 'downloading'), ('` + acqAmn + `', 'Amnesiac', 'failed')`,
+		`INSERT INTO downloads (release_group_mbid, title, guid, indexer, client_name, protocol, size, status, error) VALUES
+			('` + acqOKC + `', 'Secret.Release', 'a', 'SecretIndexer', 'SecretClient', 'torrent', 1234, 'downloading', ''),
+			('` + acqKidA + `', 'Secret.Blocked', 'b', 'SecretIndexer', 'SecretClient', 'torrent', 1234, 'import_blocked', 'missing_tracks')`,
+	} {
+		if _, err := pool.Exec(context.Background(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		who                        string
+		client                     *http.Client
+		loading, searching, failed float64
+	}{{"admin", admin, 1, 0, 1}, {"member", anna, 2, 0, 0}} {
+		for filter, want := range map[string]float64{"loading": c.loading, "searching": c.searching} {
+			code, m := call(t, c.client, "GET", srv.URL+"/api/wanted?limit=1&filter="+filter, nil)
+			if code != 200 || m["total"] != want {
+				t.Errorf("%s %s: %d %v", c.who, filter, code, m)
+			}
+		}
+		_, m := call(t, c.client, "GET", srv.URL+"/api/wanted?filter=loading", nil)
+		for _, it := range items(m) {
+			d := it.(map[string]any)["download"].(map[string]any)
+			for _, k := range []string{"title", "indexer", "client", "size", "error"} {
+				v, ok := d[k]
+				if c.who == "member" && ok {
+					t.Errorf("member sees %s: %v", k, v)
+				}
+				if c.who == "admin" && k != "error" && !ok {
+					t.Errorf("admin misses %s: %v", k, d)
+				}
+			}
+		}
+		if _, m := call(t, c.client, "GET", srv.URL+"/api/acquisition/counts", nil); m["failed"] != c.failed {
+			t.Errorf("%s counts: %v", c.who, m)
+		}
+		if code, m := call(t, c.client, "GET", srv.URL+"/api/downloads?filter=past", nil); code != 200 {
+			t.Errorf("%s past: %d %v", c.who, code, m)
+		}
+	}
+}

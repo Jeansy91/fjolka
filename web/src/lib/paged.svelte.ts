@@ -17,10 +17,12 @@ export class PagedItems<T> {
   /**
    * @param fetchPage loads `limit` items after `cursor`
    * @param maxLimit the most the API returns at once (for refresh)
+   * @param pageSize how many items a page has
    */
   constructor(
     private fetchPage: (limit: number, cursor?: string) => Promise<Page<T>>,
     private maxLimit = 500,
+    private pageSize = PAGE_SIZE,
   ) {}
 
   get hasMore() {
@@ -43,7 +45,7 @@ export class PagedItems<T> {
     this.failed = false;
     const gen = this.generation;
     try {
-      const p = await this.fetchPage(PAGE_SIZE, this.items === null ? undefined : this.next);
+      const p = await this.fetchPage(this.pageSize, this.items === null ? undefined : this.next);
       if (gen !== this.generation) return;
       this.items = [...(this.items ?? []), ...p.items];
       this.next = p.next || undefined;
@@ -61,7 +63,7 @@ export class PagedItems<T> {
     this.loading = true;
     const gen = this.generation;
     try {
-      const p = await this.fetchPage(Math.min(Math.max(PAGE_SIZE, this.items.length), this.maxLimit));
+      const p = await this.fetchPage(Math.min(Math.max(this.pageSize, this.items.length), this.maxLimit));
       if (gen !== this.generation) return;
       this.items = p.items;
       this.next = p.next || undefined;
