@@ -5,8 +5,8 @@ import { movedRequests, requestsPage, type RequestsGroup, type RequestsTab } fro
 
 export type SettingsSection = "profile" | "appearance" | "playback" | "downloads" | "password" | "apps" | "spotify";
 const settingsSections: SettingsSection[] = ["profile", "appearance", "playback", "downloads", "password", "apps", "spotify"];
-export type AdminSection = "library" | "covers" | "imports" | "cleanup" | "leftovers" | "requests" | "downloads" | "people";
-const adminSections: AdminSection[] = ["library", "covers", "imports", "cleanup", "leftovers", "requests", "downloads", "people"];
+export type AdminSection = "library" | "covers" | "imports" | "cleanup" | "leftovers" | "requests" | "downloads" | "devices" | "people";
+const adminSections: AdminSection[] = ["library", "covers", "imports", "cleanup", "leftovers", "requests", "downloads", "devices", "people"];
 export type LibraryTab = "albums" | "artists" | "liked" | "history";
 const libraryTabs: LibraryTab[] = ["albums", "artists", "liked", "history"];
 

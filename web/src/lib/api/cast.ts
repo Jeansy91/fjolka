@@ -13,12 +13,16 @@ export interface CastDevice {
   inUse: boolean;
   /** Admins only. */
   host?: string;
+  /** A player of Music Assistant; unset for a Chromecast. */
+  via?: "music-assistant";
 }
 
 /** Playback the server runs on a Chromecast; it goes on without the browser. */
 export interface CastSession {
   deviceId: string;
   deviceName: string;
+  /** The session runs through Music Assistant. */
+  via?: "music-assistant";
   status: "connecting" | "playing" | "paused" | "buffering" | "ended" | "error";
   error?: string;
   index: number;

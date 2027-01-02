@@ -21,7 +21,8 @@
       "./messages/{locale}/cleanup.json",
       "./messages/{locale}/leftovers.json",
       "./messages/{locale}/covers.json",
-      "./messages/{locale}/metadata.json"
+      "./messages/{locale}/metadata.json",
+      "./messages/{locale}/music-assistant.json"
     ]
   }
 }
