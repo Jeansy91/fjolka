@@ -610,7 +610,7 @@ func (s *Service) UpdateUser(ctx context.Context, id int64, upd UserUpdate) (Use
 }
 
 // ChangePassword lets users change their own password. Other sessions of
-// the user are signed out; keepToken stays valid. All app passwords are revoked. Wrong current passwords
+// the user are signed out; keepToken stays valid. All app passwords and the Home Assistant key are revoked. Wrong current passwords
 // count against limits like those of logins: per client address and account,
 // per address, and per account across all addresses.
 func (s *Service) ChangePassword(ctx context.Context, id int64, current, next, keepToken, clientIP string) error {
@@ -669,9 +669,12 @@ func setPassword(ctx context.Context, tx pgx.Tx, id int64, password string) erro
 	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
 		return err
 	}
-	// App passwords are credentials too: a changed password (for example after
-	// a leak) must not leave them working.
-	_, err = tx.Exec(ctx, `DELETE FROM subsonic_app_passwords WHERE user_id = $1`, id)
+	// App passwords and the Home Assistant key are credentials too: a changed
+	// password (for example after a leak) must not leave them working.
+	if _, err := tx.Exec(ctx, `DELETE FROM subsonic_app_passwords WHERE user_id = $1`, id); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM home_assistant_keys WHERE user_id = $1`, id)
 	return err
 }
 
