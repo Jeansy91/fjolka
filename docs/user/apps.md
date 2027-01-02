@@ -67,6 +67,16 @@ Under the title of the current song, Android Auto shows artist, album and "Lossl
 
 More detail: [Android app](../android.md).
 
+## Home Assistant
+
+Home Assistant can show what plays on your Chromecast or speaker, and what comes next. Open **Settings › Apps** and choose **Set up** on the card **Home Assistant**. The guide has three steps:
+
+1. Choose the device and create the key.
+2. Paste the block into `configuration.yaml` and restart Home Assistant.
+3. Add the card to your dashboard.
+
+The key can only read this. It cannot control anything. It only sees music you started through Fjolka's device list, not **Other device**. Changing your password deletes the key. More detail: [Casting](../casting.md#home-assistant).
+
 ## Subsonic apps
 
 Fjolka speaks the Subsonic protocol, so apps such as Symfonium, DSub, Substreamer or Feishin work. They need their own **app password**. Your login password does not work there.

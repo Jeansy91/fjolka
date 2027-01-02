@@ -31,6 +31,8 @@ The server then controls it, so the music goes on even when you close the browse
 
 This only reaches devices in your home network. A radio is not refilled on a Chromecast: it plays the songs it already has. Restarting the server ends the playback.
 
+To see what plays and what comes next on a dashboard, connect [Home Assistant](apps.md#home-assistant).
+
 No device listed? Choose **Search again**. If it stays empty, ask your admin. Admins can add a device by IP address, see [Playback and devices](../admin/playback.md).
 
 ### Other device

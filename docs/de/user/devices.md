@@ -31,6 +31,8 @@ Der Server steuert ihn dann selbst, die Musik läuft also auch bei geschlossenem
 
 Das erreicht nur Geräte in deinem Heimnetz. Ein Radio wird auf dem Chromecast nicht nachgefüllt, er spielt die Songs, die er schon hat. Ein Neustart des Servers beendet die Wiedergabe.
 
+Willst du Titel und Warteschlange auf einem Dashboard sehen, verbinde [Home Assistant](apps.md#home-assistant).
+
 Kein Gerät in der Liste? Wähle **Neu suchen**. Bleibt sie leer, frag deinen Admin. Admins können ein Gerät per IP-Adresse hinzufügen, siehe [Wiedergabe und Geräte](../admin/playback.md).
 
 ### Anderes Gerät
