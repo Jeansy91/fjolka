@@ -68,12 +68,6 @@ export interface CastLast {
   playing: boolean;
 }
 
-/** The read-only key Home Assistant asks for the queue with; the key itself is only known at creation. */
-export interface HomeAssistantKey {
-  createdAt: string;
-  lastUsedAt: string | null;
-}
-
 export type CastAction = "play" | "pause" | "next" | "previous" | "jump" | "seek" | "volume" | "stop";
 
 export default {
@@ -90,9 +84,4 @@ export default {
   castPlay: (body: CastPlayRequest) => request<{ session: CastSession | null }>("PUT", "/api/cast/player", body),
   castQueue: (body: CastQueue & { version: number }) => request<{ session: CastSession | null }>("PUT", "/api/cast/player/queue", body),
   castCommand: (action: CastAction, value?: number) => request<{ session: CastSession | null; last?: CastLast }>("POST", "/api/cast/player/command", { action, value }),
-  /** 404 if the server has no casting. */
-  homeAssistantKey: () => get<{ key: HomeAssistantKey | null }>("/api/me/home-assistant"),
-  /** Replaces an existing key, which stops working at once. */
-  createHomeAssistantKey: () => request<{ key: HomeAssistantKey; secret: string }>("POST", "/api/me/home-assistant"),
-  revokeHomeAssistantKey: () => request<void>("DELETE", "/api/me/home-assistant"),
 };

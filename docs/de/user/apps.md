@@ -67,16 +67,6 @@ Mit **Automatisch abspielen** (unter **Einstellungen › Wiedergabe**, **Im Auto
 
 Mehr Details: [Android app](../../android.md) (englisch).
 
-## Home Assistant
-
-Home Assistant kann dir zeigen, was auf deinem Chromecast oder Lautsprecher läuft und was als Nächstes kommt. Öffne **Einstellungen › Apps** und wähle auf der Karte **Home Assistant** den Knopf **Einrichten**. Die Anleitung hat drei Schritte:
-
-1. Wähle das Gerät und erstelle den Schlüssel.
-2. Füge den Block in deine `configuration.yaml` ein und starte Home Assistant neu.
-3. Füge die Karte zu deinem Dashboard hinzu.
-
-Mit dem Schlüssel kann man nur lesen, nichts steuern. Du siehst nur Musik, die du über Fjolkas Geräteliste gestartet hast, nicht über **Anderes Gerät**. Änderst du dein Passwort, wird der Schlüssel gelöscht. Mehr Details: [Casting](../../casting.md#home-assistant) (englisch).
-
 ## Subsonic-Apps
 
 Fjolka spricht das Subsonic-Protokoll, deshalb funktionieren Apps wie Symfonium, DSub, Substreamer oder Feishin. Sie brauchen ein eigenes **App-Passwort**. Dein Anmeldepasswort funktioniert dort nicht.

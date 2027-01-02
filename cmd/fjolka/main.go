@@ -265,7 +265,7 @@ func run(log *slog.Logger) error {
 	go chain.scanLoop(ctx, cfg)
 
 	app := api.New(ctx, api.Deps{
-		Library: library.New(pool), Playlists: playlistStore, PlaylistImport: imports, Spotify: spotify, Playback: playback.New(pool, library.New(pool)), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, ArtistFiles: files, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, HomeAssistantKeys: auth.NewHomeAssistantKeys(accounts, log), Security: security, Keys: keys, Pool: pool, Version: version,
+		Library: library.New(pool), Playlists: playlistStore, PlaylistImport: imports, Spotify: spotify, Playback: playback.New(pool, library.New(pool)), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, ArtistFiles: files, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Security: security, Keys: keys, Pool: pool, Version: version,
 		TrustedProxies: proxies, SecureCookies: cfg.SecureCookies, SetupToken: setupToken,
 		CastURL:  cfg.CastURL,
 		MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, AppDir: cfg.AppDir, Log: log,

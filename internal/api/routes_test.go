@@ -38,7 +38,6 @@ const (
 	session                 // any signed-in person
 	admin                   // admins only
 	castToken               // a Cast token in the path
-	homeKey                 // a Home Assistant key as Bearer token
 )
 
 // Answers as "status body".
@@ -79,10 +78,6 @@ var routeTable = []struct {
 	{"PUT /api/cast/player", session, notFound},
 	{"PUT /api/cast/player/queue", session, notFound},
 	{"POST /api/cast/player/command", session, notFound},
-	{"GET /api/me/home-assistant", session, notFound},
-	{"POST /api/me/home-assistant", session, notFound},
-	{"DELETE /api/me/home-assistant", session, notFound},
-	{"GET /api/home-assistant/queue", homeKey, notFound},
 	{"GET /api/me/app-passwords", session, notFound},
 	{"POST /api/me/app-passwords", session, notFound},
 	{"DELETE /api/me/app-passwords/{id}", session, notFound},
@@ -545,7 +540,7 @@ func TestRouteAccess(t *testing.T) {
 			case public:
 				check("anonymous", anon, publicAnswers[r.pattern])
 				return
-			case castToken, homeKey:
+			case castToken:
 				check("anonymous", anon, r.bare)
 				return
 			case session:
@@ -595,12 +590,8 @@ func TestRouteOwnCredentials(t *testing.T) {
 	srv, _ := setupWith(t, func(d *Deps, pool *pgxpool.Pool, log *slog.Logger) {
 		d.Pool = pool
 		d.AppPasswords = auth.NewAppPasswords(d.Auth, d.Keys, log)
-		d.HomeAssistantKeys = auth.NewHomeAssistantKeys(d.Auth, log)
 	})
 	anon := &http.Client{}
-	if got, _ := answer(t, anon, "GET", srv.URL+"/api/home-assistant/queue"); got != `401 {"error":"invalid key"}` {
-		t.Errorf("/api/home-assistant/queue: got %q", got)
-	}
 	for _, path := range []string{"/api/cast/x/tracks/1/stream", "/api/cast/x/albums/1/cover"} {
 		if got, _ := answer(t, anon, "GET", srv.URL+path); got != badCastToken {
 			t.Errorf("%s: got %q, want %q", path, got, badCastToken)

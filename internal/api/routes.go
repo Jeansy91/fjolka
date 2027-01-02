@@ -18,7 +18,6 @@ func (s *Server) Handler() http.Handler {
 	s.castRoutes(api)
 	s.castPlayerRoutes(api)
 	s.appPasswordRoutes(api)
-	s.homeAssistantRoutes(api)
 	s.loginSecurityRoutes(api)
 	s.libraryRoutes(api)
 	s.acquisitionRoutes(api)

@@ -68,8 +68,6 @@ type Server struct {
 	img     *imaging.Service
 	lyrics  *lyrics.Service
 	apps    *auth.AppPasswords
-	// homeKeys is nil without the Home Assistant keys; its endpoints answer 404.
-	homeKeys *auth.HomeAssistantKeys
 	// keys signs Cast tokens; nil turns Chromecast support off (404).
 	keys *auth.Keys
 	// settings holds admin settings kept by this package; nil without a pool.
@@ -150,9 +148,6 @@ type Deps struct {
 	// AppPasswords and Pool enable the Subsonic API (/rest) and the app
 	// password endpoints; without them both answer 404.
 	AppPasswords *auth.AppPasswords
-	// HomeAssistantKeys is optional; without it (or without Cast support) the
-	// Home Assistant endpoints answer 404.
-	HomeAssistantKeys *auth.HomeAssistantKeys
 	// Keys is optional; without it the Cast endpoints answer 404.
 	Keys *auth.Keys
 	// Security manages two-factor sign-in and passkeys; without it (and
@@ -186,7 +181,6 @@ func New(ctx context.Context, d Deps) *Server {
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
 	srv.castURL = d.CastURL
-	srv.homeKeys = d.HomeAssistantKeys
 	srv.security = d.Security
 	if srv.security == nil && d.Auth != nil && d.Keys != nil {
 		srv.security = auth.NewSecurity(d.Auth, d.Keys, d.Log)
