@@ -79,6 +79,9 @@ type Service struct {
 	// so recent lookups are cached for a short time.
 	mu    sync.Mutex
 	cache map[[32]byte]cachedSession
+	// security checks second factors; NewSecurity sets it before the server
+	// starts. Without it nobody with two-factor sign-in gets in.
+	security *Security
 	// onChange functions run when accounts change (see invalidate); they are
 	// set up before the server starts.
 	onChange []func()
@@ -241,6 +244,14 @@ func attemptKeys(prefix, clientIP, userKey string) (pair, ip string) {
 	return prefix + clientIP + "\x00" + userKey, clientIP
 }
 
+// passwordKeys are the limiter keys for a signed-in person proving who they
+// are. The account key doesn't depend on the address, like userKey of a login.
+func passwordKeys(clientIP string, userID int64) (pair, ip, user string) {
+	id := strconv.FormatInt(userID, 10)
+	pair, ip = attemptKeys("pw:", clientIP, id)
+	return pair, ip, "pw:" + id
+}
+
 // reserve counts an attempt before the password is checked, so parallel
 // guesses can't overshoot the limit. done(true) takes the count back after a
 // success, so only failures use up the budget. userKey may be empty (no
@@ -267,6 +278,16 @@ func (l limits) reserve(pairKey, ipKey, userKey string) (done func(ok bool), all
 			}
 		}
 	}, true
+}
+
+// giveBack takes the counts of one reserve back without resetting anything:
+// for an attempt that was neither a failure nor a full success.
+func (l limits) giveBack(pairKey, ipKey, userKey string) {
+	l.pair.release(pairKey)
+	l.ip.release(ipKey)
+	if userKey != "" {
+		l.user.release(userKey)
+	}
 }
 
 // maxUsernameLen is the longest username (in characters) that is looked at.
@@ -297,6 +318,14 @@ func TruncateForLog(text string) string { return truncate(text, maxUsernameLen) 
 // Login checks the credentials and creates a session. The returned token
 // goes into the session cookie.
 func (s *Service) Login(ctx context.Context, username, password, clientIP, userAgent string) (string, User, error) {
+	return s.LoginWithCode(ctx, username, password, "", clientIP, userAgent)
+}
+
+// LoginWithCode is Login with a code of the second factor (TOTP or recovery
+// code), which is only looked at for accounts that have two-factor sign-in.
+// The password is checked first, so a wrong password never tells whether the
+// account has a second factor.
+func (s *Service) LoginWithCode(ctx context.Context, username, password, code, clientIP, userAgent string) (string, User, error) {
 	// Names that can't exist are rejected before the limiter and the password
 	// hash are touched, with the same answer as a wrong password.
 	key, valid := loginName(username)
@@ -312,8 +341,11 @@ func (s *Service) Login(ctx context.Context, username, password, clientIP, userA
 	defer func() { done(ok) }()
 	var u User
 	var hash string
-	err := s.pool.QueryRow(ctx, `SELECT `+userCols+`, password_hash FROM users WHERE username_key = $1`, key).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.DiscoveryFetch, &u.PlaylistBlend, &u.AvatarRev, &hash)
+	var twoFactor bool
+	err := s.pool.QueryRow(ctx, `SELECT `+userCols+`, password_hash,
+		EXISTS (SELECT 1 FROM user_two_factor t WHERE t.user_id = users.id AND t.enabled_at IS NOT NULL)
+		FROM users WHERE username_key = $1`, key).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.DiscoveryRange, &u.DiscoveryFetch, &u.PlaylistBlend, &u.AvatarRev, &hash, &twoFactor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Spend the same time as a real check so usernames can't be probed by timing.
 		_, _ = CheckPasswordContext(ctx, dummyHash, password)
@@ -329,27 +361,56 @@ func (s *Service) Login(ctx context.Context, username, password, clientIP, userA
 	if !match {
 		return "", User{}, ErrInvalidCredentials
 	}
+	if twoFactor {
+		if s.security == nil {
+			return "", User{}, errors.New("two-factor sign-in cannot be checked on this server")
+		}
+		if err := s.security.verifyCode(ctx, u.ID, code); err != nil {
+			// Nothing was guessed: only give this attempt's own count back.
+			// Resetting the counters, as a success does, would let somebody
+			// who knows the password alternate between asking without a code
+			// and guessing codes without limit.
+			if errors.Is(err, ErrTwoFactorRequired) || errors.Is(err, ErrTooManyAttempts) {
+				s.web.giveBack(pairKey, ipKey, "u:"+key)
+			}
+			return "", User{}, err
+		}
+	}
 	ok = true
 
-	token, err := newToken()
+	token, err := createSession(ctx, s.pool, &u, userAgent)
 	if err != nil {
 		return "", User{}, err
+	}
+	return token, u, nil
+}
+
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// createSession signs a person in, however they proved who they are, and
+// notes the time on the account and in u.
+func createSession(ctx context.Context, q execer, u *User, userAgent string) (string, error) {
+	token, err := newToken()
+	if err != nil {
+		return "", err
 	}
 	th := hashToken(token)
 	if len(userAgent) > 256 {
 		userAgent = userAgent[:256]
 	}
-	if _, err := s.pool.Exec(ctx, `
+	if _, err := q.Exec(ctx, `
 		INSERT INTO sessions (token_hash, user_id, expires_at, user_agent) VALUES ($1, $2, $3, $4)`,
 		th[:], u.ID, time.Now().Add(SessionTTL), userAgent); err != nil {
-		return "", User{}, err
+		return "", err
 	}
 	now := time.Now()
 	u.LastLoginAt = &now
-	if _, err := s.pool.Exec(ctx, `UPDATE users SET last_login_at = now() WHERE id = $1`, u.ID); err != nil {
-		return "", User{}, err
+	if _, err := q.Exec(ctx, `UPDATE users SET last_login_at = now() WHERE id = $1`, u.ID); err != nil {
+		return "", err
 	}
-	return token, u, nil
+	return token, nil
 }
 
 // dummyHash is checked against when a username doesn't exist.
@@ -550,10 +611,11 @@ func (s *Service) UpdateUser(ctx context.Context, id int64, upd UserUpdate) (Use
 
 // ChangePassword lets users change their own password. Other sessions of
 // the user are signed out; keepToken stays valid. All app passwords are revoked. Wrong current passwords
-// count against the same limit as logins (per client address and account).
+// count against limits like those of logins: per client address and account,
+// per address, and per account across all addresses.
 func (s *Service) ChangePassword(ctx context.Context, id int64, current, next, keepToken, clientIP string) error {
-	pairKey, ipKey := attemptKeys("pw:", clientIP, strconv.FormatInt(id, 10))
-	done, allowed := s.web.reserve(pairKey, ipKey, "")
+	pairKey, ipKey, userKey := passwordKeys(clientIP, id)
+	done, allowed := s.web.reserve(pairKey, ipKey, userKey)
 	if !allowed {
 		return ErrTooManyAttempts
 	}

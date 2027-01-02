@@ -123,10 +123,15 @@ type Config struct {
 	SecureCookies bool
 }
 
+// DatabaseURL is the database setting alone, for commands that need nothing else.
+func DatabaseURL() string {
+	return env("FJOLKA_DATABASE_URL", "postgres://fjolka:fjolka@localhost:5432/fjolka")
+}
+
 func Load() (Config, error) {
 	c := Config{
 		Listen:        env("FJOLKA_LISTEN", ":8090"),
-		DatabaseURL:   env("FJOLKA_DATABASE_URL", "postgres://fjolka:fjolka@localhost:5432/fjolka"),
+		DatabaseURL:   DatabaseURL(),
 		MusicDir:      env("FJOLKA_MUSIC_DIR", "/music"),
 		DownloadsDir:  env("FJOLKA_DOWNLOADS_DIR", "/downloads"),
 		WebDir:        env("FJOLKA_WEB_DIR", "web/dist"),

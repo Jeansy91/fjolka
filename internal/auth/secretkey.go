@@ -43,7 +43,8 @@ func newSecretKey(prefix string, raw []byte) (secretKey, error) {
 	return secretKey{id: prefix + ":" + hex.EncodeToString(fp[:4]), raw: raw, aead: aead}, nil
 }
 
-// Keys encrypts secrets that must be read back later (app passwords). The
+// Keys encrypts secrets that must be read back later (app passwords, TOTP
+// secrets). The
 // current key encrypts; a previous key (the one stored in the database, after
 // switching to FJOLKA_SECRET_KEY) is only used to decrypt old values.
 type Keys struct {
@@ -119,8 +120,8 @@ func LoadKeys(ctx context.Context, pool *pgxpool.Pool, envKey string, log *slog.
 		if stored, err = readDBKey(ctx, pool); err != nil || stored == nil {
 			return nil, fmt.Errorf("store secret key: %w", err)
 		}
-		log.Warn("FJOLKA_SECRET_KEY is not set: generated an encryption key for app passwords, download client and Prowlarr secrets and stored it in the database; " +
-			"anyone who can read the database can decrypt app passwords and the stored download client and Prowlarr secrets; " +
+		log.Warn("FJOLKA_SECRET_KEY is not set: generated an encryption key for app passwords, two-factor secrets, download client and Prowlarr secrets and stored it in the database; " +
+			"anyone who can read the database can decrypt app passwords, two-factor secrets and the stored download client and Prowlarr secrets; " +
 			"setting FJOLKA_SECRET_KEY (openssl rand -base64 32) is recommended, existing secrets are migrated automatically")
 	}
 	k, err := newSecretKey("db", stored)
@@ -184,7 +185,7 @@ func (k *Keys) find(id string) (secretKey, bool) {
 }
 
 // secretTables are the tables with a key_id column next to encrypted values.
-var secretTables = []string{"subsonic_app_passwords", "prowlarr_config", "download_clients", "spotify_accounts"}
+var secretTables = []string{"subsonic_app_passwords", "prowlarr_config", "download_clients", "spotify_accounts", "user_two_factor"}
 
 // RemoveDBKeyIfUnused deletes the key kept in the settings table after
 // FJOLKA_SECRET_KEY replaced it, but only when no encrypted value (app

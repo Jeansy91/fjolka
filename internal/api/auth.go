@@ -236,6 +236,8 @@ type authStatus struct {
 	User          *auth.User `json:"user"`
 	// Transcode tells the client whether ?format= works on streams.
 	Transcode bool `json:"transcode"`
+	// Passkeys says that the login page can offer a passkey at this address.
+	Passkeys bool `json:"passkeys"`
 	// ServerID stays the same when the server gets a new address.
 	ServerID string `json:"serverId,omitempty"`
 }
@@ -247,6 +249,12 @@ func (s *Server) authStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := authStatus{SetupRequired: setup, Transcode: s.tc.Available()}
+	if s.security != nil {
+		if st.Passkeys, err = s.auth.HasPasskeys(r.Context(), r.Host); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		if u, _, err := s.auth.Authenticate(r.Context(), c.Value); err == nil {
 			st.User = &u
@@ -264,6 +272,8 @@ type credentials struct {
 	DisplayName string `json:"displayName"`
 	// SetupToken is only used by first-run setup.
 	SetupToken string `json:"setupToken"`
+	// Code is the second factor, only used by login.
+	Code string `json:"code"`
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
@@ -302,12 +312,19 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !ok && !readJSON(w, r, &c) {
 		return
 	}
-	token, u, err := s.auth.Login(r.Context(), c.Username, c.Password, s.clientIP(r), r.UserAgent())
+	token, u, err := s.auth.LoginWithCode(r.Context(), c.Username, c.Password, c.Code, s.clientIP(r), r.UserAgent())
 	if err != nil {
-		if errors.Is(err, auth.ErrInvalidCredentials) || errors.Is(err, auth.ErrTooManyAttempts) {
+		if errors.Is(err, auth.ErrInvalidCredentials) || errors.Is(err, auth.ErrTooManyAttempts) || errors.Is(err, auth.ErrTwoFactorInvalid) {
 			s.log.Warn("failed login", "username", logsafe.Clean(auth.TruncateForLog(c.Username)), "ip", logsafe.Clean(s.clientIP(r)))
 		}
-		s.authError(w, r, err)
+		switch {
+		case errors.Is(err, auth.ErrTwoFactorRequired):
+			writeCode(w, http.StatusUnauthorized, "two_factor_required", err.Error())
+		case errors.Is(err, auth.ErrTwoFactorInvalid):
+			writeCode(w, http.StatusUnauthorized, "two_factor_invalid", err.Error())
+		default:
+			s.authError(w, r, err)
+		}
 		return
 	}
 	s.setCookie(w, r, token)
@@ -380,8 +397,21 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	protections, err := s.auth.LoginProtections(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	type item struct {
+		auth.User
+		auth.LoginProtection
+	}
+	items := make([]item, len(users))
+	for i, u := range users {
+		items[i] = item{u, protections[u.ID]}
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, r, map[string]any{"items": users})
+	writeJSON(w, r, map[string]any{"items": items})
 }
 
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
@@ -420,6 +450,12 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if upd.Role != nil && *upd.Role != auth.RoleUser && *upd.Role != auth.RoleAdmin {
 		writeError(w, http.StatusBadRequest, "role must be admin or user")
+		return
+	}
+	// /api/me/password asks for the current password; this way around it must
+	// not work for a stolen admin session.
+	if upd.Password != nil && id == currentUser(r).ID {
+		writeCode(w, http.StatusConflict, "own_account", "change your own password in the settings")
 		return
 	}
 	u, err := s.auth.UpdateUser(r.Context(), id, upd)

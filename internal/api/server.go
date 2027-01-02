@@ -95,6 +95,8 @@ type Server struct {
 	setupToken    *auth.SetupToken
 	proxies       ProxyTrust
 	secureCookies bool
+	// security is nil without two-factor sign-in and passkeys.
+	security *auth.Security
 }
 
 // Deps are the services the HTTP layer needs.
@@ -148,7 +150,10 @@ type Deps struct {
 	AppPasswords *auth.AppPasswords
 	// Keys is optional; without it the Cast endpoints answer 404.
 	Keys *auth.Keys
-	Pool *pgxpool.Pool
+	// Security manages two-factor sign-in and passkeys; without it (and
+	// without Keys to create it with) their endpoints answer 404.
+	Security *auth.Security
+	Pool     *pgxpool.Pool
 	// CastURL is the address Chromecasts fetch music from when the server
 	// controls them; empty uses the address of the request.
 	CastURL string
@@ -176,6 +181,10 @@ func New(ctx context.Context, d Deps) *Server {
 		proxies: d.TrustedProxies, secureCookies: d.SecureCookies, setupToken: d.SetupToken,
 	}
 	srv.castURL = d.CastURL
+	srv.security = d.Security
+	if srv.security == nil && d.Auth != nil && d.Keys != nil {
+		srv.security = auth.NewSecurity(d.Auth, d.Keys, d.Log)
+	}
 	srv.app.dir = d.AppDir
 	if d.Pool != nil {
 		srv.settings = settings.New(d.Pool)
