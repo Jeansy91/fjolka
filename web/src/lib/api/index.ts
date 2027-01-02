@@ -14,6 +14,7 @@ import downloads from "./downloads";
 import leftovers from "./leftovers";
 import library from "./library";
 import metadata from "./metadata";
+import musicAssistant from "./musicAssistant";
 import playlistImport from "./playlistImport";
 import playlists from "./playlists";
 import requests from "./requests";
@@ -29,6 +30,7 @@ export * from "./downloads";
 export * from "./leftovers";
 export * from "./library";
 export * from "./metadata";
+export * from "./musicAssistant";
 export * from "./playlistImport";
 export * from "./playlists";
 export * from "./requests";
@@ -46,4 +48,4 @@ type Merged<Areas extends object[]> = [Duplicates<Areas>] extends [never] ? Inte
 
 const merge = <Areas extends object[]>(...areas: Areas) => Object.assign({}, ...areas) as Merged<Areas>;
 
-export const api = merge(account, cast, cleanup, covers, devices, discovery, downloads, leftovers, library, metadata, playlistImport, playlists, requests, spotify);
+export const api = merge(account, cast, cleanup, covers, devices, discovery, downloads, leftovers, library, metadata, musicAssistant, playlistImport, playlists, requests, spotify);

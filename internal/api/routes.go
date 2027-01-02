@@ -17,6 +17,7 @@ func (s *Server) Handler() http.Handler {
 	s.avatarRoutes(api)
 	s.castRoutes(api)
 	s.castPlayerRoutes(api)
+	s.musicAssistantRoutes(api)
 	s.appPasswordRoutes(api)
 	s.loginSecurityRoutes(api)
 	s.libraryRoutes(api)

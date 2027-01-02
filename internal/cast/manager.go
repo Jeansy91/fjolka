@@ -43,6 +43,16 @@ type Timing struct {
 	// CacheTTL is how long an unseen device stays listed; QueryAge how old the
 	// last query may be before listing asks again.
 	CacheTTL, QueryAge, Collect, Probe time.Duration
+
+	// For the players of a hub: how often the queue is asked for while playing
+	// and otherwise, the player, and the queue's order; how long the hub may
+	// still answer with the state from before a command; how long edits of the
+	// queue are collected; and the pauses before asking a silent hub again.
+	HubPoll, HubSlow, HubPlayer, HubCheck, HubSettle, HubSync time.Duration
+	HubReconnect                                              []time.Duration
+	// HubListAge is how old a list of players may be to start on one of them;
+	// HubEndWait how long ending all sessions waits for the hub.
+	HubListAge, HubEndWait time.Duration
 }
 
 func (t *Timing) defaults() {
@@ -62,6 +72,17 @@ func (t *Timing) defaults() {
 	def(&t.QueryAge, 30*time.Second)
 	def(&t.Collect, 2*time.Second)
 	def(&t.Probe, 3*time.Second)
+	def(&t.HubPoll, 2*time.Second)
+	def(&t.HubSlow, 5*time.Second)
+	def(&t.HubPlayer, 5*time.Second)
+	def(&t.HubCheck, 10*time.Second)
+	def(&t.HubSettle, 5*time.Second)
+	def(&t.HubSync, 300*time.Millisecond)
+	def(&t.HubListAge, 2*time.Second)
+	def(&t.HubEndWait, 5*time.Second)
+	if t.HubReconnect == nil {
+		t.HubReconnect = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second, 30 * time.Second}
+	}
 	if t.Reconnect == nil {
 		t.Reconnect = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
 	}
@@ -80,8 +101,13 @@ type Options struct {
 	AppID string
 	// CanTranscode says whether MP3 transcodes are available; optional.
 	CanTranscode func() bool
-	Log          *slog.Logger
-	Timing       Timing
+	// Hub returns the hub whose players can be used too, nil when none is set
+	// up; optional.
+	Hub func(ctx context.Context) (Hub, error)
+	// Tracks looks up songs for a person, for queues a hub changed; optional.
+	Tracks func(ctx context.Context, userID int64, ids []int64) ([]library.Track, error)
+	Log    *slog.Logger
+	Timing Timing
 	// Now, Dial and Browse are replaced in tests.
 	Now    func() time.Time
 	Dial   func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -109,9 +135,13 @@ type Manager struct {
 	lastQuery  time.Time
 	answered   bool
 	sendFailed bool
-	byUser     map[int64]*session
-	byDevice   map[string]*session
-	version    int64
+	byUser     map[int64]player
+	byDevice   map[string]player
+	// hubTail is closed when the last session of a hub player has sent all it had to.
+	hubTail map[string]<-chan struct{}
+	hubGen  uint64
+	players hubList
+	version int64
 }
 
 // New returns a manager; its sessions end when ctx does.
@@ -132,7 +162,7 @@ func New(ctx context.Context, o Options) *Manager {
 	}
 	m := &Manager{
 		o: o, discoveredAllowed: discoveredAddr, manualAllowed: manualAddr, castPort: castPort, eurekaPort: eurekaPort,
-		found: map[string]seenDevice{}, byUser: map[int64]*session{}, byDevice: map[string]*session{},
+		found: map[string]seenDevice{}, byUser: map[int64]player{}, byDevice: map[string]player{}, hubTail: map[string]<-chan struct{}{},
 	}
 	m.ctx, m.cancel = context.WithCancel(ctx)
 	return m
@@ -193,6 +223,8 @@ type State struct {
 	// StartedAt and ListenedMS are the play of the current song so far.
 	StartedAt  string `json:"startedAt"`
 	ListenedMS int64  `json:"listenedMs"`
+	// Via names the hub the device is reached through.
+	Via string `json:"via,omitempty"`
 	// Items is the queue, only filled when asked for.
 	Items []Item `json:"-"`
 }
@@ -204,20 +236,20 @@ func (m *Manager) nextVersion() int64 {
 	return m.version
 }
 
-func (m *Manager) session(userID int64) *session {
+func (m *Manager) session(userID int64) player {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.byUser[userID]
 }
 
-func (m *Manager) remove(s *session) {
+func (m *Manager) remove(userID int64, deviceID string, s player) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.byUser[s.userID] == s {
-		delete(m.byUser, s.userID)
+	if m.byUser[userID] == s {
+		delete(m.byUser, userID)
 	}
-	if m.byDevice[s.dev.ID] == s {
-		delete(m.byDevice, s.dev.ID)
+	if m.byDevice[deviceID] == s {
+		delete(m.byDevice, deviceID)
 	}
 }
 
@@ -226,11 +258,26 @@ func (m *Manager) Play(ctx context.Context, userID int64, req PlayRequest) (*Sta
 	if req.Index < 0 || req.Index >= len(req.Items) {
 		return nil, ErrBadCommand
 	}
-	dev, err := m.device(ctx, req.DeviceID)
-	if err != nil {
-		return nil, err
+	var dev entry
+	var hub *hubDevice
+	var err error
+	for {
+		gen := m.hubGeneration()
+		if IsHubDevice(req.DeviceID) {
+			dev, hub, err = m.hubDevice(ctx, req.DeviceID)
+		} else {
+			dev, err = m.device(ctx, req.DeviceID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		m.startMu.Lock()
+		// The hub may have been replaced while it was asked.
+		if hub == nil || gen == m.hubGeneration() {
+			break
+		}
+		m.startMu.Unlock()
 	}
-	m.startMu.Lock()
 	defer m.startMu.Unlock()
 	m.mu.Lock()
 	closed, mine, other := m.closed, m.byUser[userID], m.byDevice[dev.ID]
@@ -239,7 +286,7 @@ func (m *Manager) Play(ctx context.Context, userID int64, req PlayRequest) (*Sta
 		return nil, errClosed
 	}
 
-	if mine != nil && mine.dev.ID == dev.ID {
+	if mine != nil && mine.deviceID() == dev.ID {
 		var st *State
 		mine.do(func() {
 			if mine.alive() {
@@ -254,12 +301,24 @@ func (m *Manager) Play(ctx context.Context, userID int64, req PlayRequest) (*Sta
 	var carried *listen
 	if mine != nil {
 		carried = mine.end(true, req)
+		// A late "stop" of a hub must not hit what is started now.
+		if ma, ok := mine.(*maSession); ok {
+			select {
+			case <-ma.netDone:
+			case <-time.After(hubStopWait):
+			}
+		}
 	}
 	if other != nil && other != mine {
 		// The new session takes the device over; stopping the app would race with it.
 		other.end(false, PlayRequest{})
 	}
-	s := m.newSession(userID, dev, req, carried)
+	var s player
+	if hub != nil {
+		s = m.newMASession(userID, dev, hub, req, carried)
+	} else {
+		s = m.newSession(userID, dev, req, carried)
+	}
 	m.mu.Lock()
 	m.byUser[userID] = s
 	m.byDevice[dev.ID] = s
@@ -297,7 +356,7 @@ func (m *Manager) ReplaceQueue(userID int64, items []Item, index int, version in
 	var st *State
 	err := ErrNoSession
 	s.do(func() {
-		if s.version != version {
+		if s.queueVersion() != version {
 			err = ErrStale
 			return
 		}
@@ -338,7 +397,7 @@ func (m *Manager) Command(userID int64, action string, value float64) (*State, *
 		}
 	})
 	if action == "stop" && err == nil {
-		<-s.done
+		<-s.doneCh()
 	}
 	return st, last, err
 }

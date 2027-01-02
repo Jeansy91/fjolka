@@ -41,6 +41,17 @@ Für einen Chromecast, der nicht in deinem Heimnetz ist, gibt es **Anderes Gerä
 - Dafür muss unter **Einstellungen › Wiedergabe** der Schalter **Google Cast im Browser** an sein. Dann lädt dieser Browser ein Skript von Google. Willst du das nicht, schalte ihn aus.
 - Öffne Fjolka über die Adresse des Servers, nicht über `localhost`.
 
+## Music Assistant
+
+Hat dein Admin Fjolka mit Music Assistant verbunden, stehen dessen Player im Feld **Geräte** unter **Music Assistant**. Du wählst sie wie einen Chromecast. Fjolka übergibt die ganze Warteschlange, und Music Assistant spielt sie ab. Home Assistant zeigt dann, was läuft und was als Nächstes kommt, und kann es steuern.
+
+- Die Wiedergabeleiste in Fjolka zieht mit, auch wenn jemand in Music Assistant oder Home Assistant weiterspringt oder die Warteschlange ändert.
+- Ein Chromecast, den auch Music Assistant kennt, steht nur einmal in der Liste, unter **Music Assistant**.
+- Startet jemand auf dem Player außerhalb von Fjolka etwas anderes, gibt Fjolka ihn frei.
+- Die Songs zählen wie immer zu deinem Hörverlauf.
+
+Die Einrichtung steht unter [Wiedergabe und Geräte](../admin/playback.md#music-assistant-und-home-assistant).
+
 ## AirPlay
 
 In Safari auf iPhone, iPad und Mac erscheint in der Leiste ein AirPlay-Symbol, sobald ein Gerät in der Nähe ist. Auf Handy und Tablet steht es im Menü **⋯**. Du musst nichts einrichten.

@@ -63,3 +63,20 @@ test("the server's model stays", () => {
 test("the last search's devices stay until the running one is over", () => {
   assert.deepEqual(joinFound([found("a", "192.168.1.30")], [found("a"), found("b")]), [found("a", "192.168.1.30"), found("b")]);
 });
+
+test("a found device that Music Assistant has as a player is not listed again", () => {
+  const ma = known("ma-1", { via: "music-assistant", name: "Kitchen", host: "192.168.1.40" });
+  // Same address, or the same name.
+  assert.deepEqual(mergeCastDevices([ma], [found("a", "192.168.1.40")], true), [ma]);
+  assert.deepEqual(mergeCastDevices([ma], [{ ...found("a", "192.168.1.50"), name: "Kitchen" }], true), [ma]);
+  const noHost = { ...ma, host: undefined };
+  assert.deepEqual(mergeCastDevices([noHost], [{ ...found("a"), name: "Kitchen" }], true), [noHost]);
+  assert.equal(mergeCastDevices([ma], [found("b", "192.168.1.50")], true).length, 2);
+});
+
+test("the Chromecast entry still matches when Music Assistant's player shares its address", () => {
+  const ma = known("ma-1", { via: "music-assistant", model: "" });
+  const server = [ma, known("manual-1", { manual: true, model: "" })];
+  const list = mergeCastDevices(server, [found("a")], true);
+  assert.deepEqual(list, [ma, { ...server[1], model: "Nest", kind: "audio", addAt: "192.168.1.10" }]);
+});

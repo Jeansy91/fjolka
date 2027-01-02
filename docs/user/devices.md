@@ -41,6 +41,17 @@ For a Chromecast that is not in your home network, the panel offers **Other devi
 - It needs **Google Cast in the browser** under **Settings › Playback** switched on. Then this browser loads a script from Google. Switch it off if you don't want that.
 - Open Fjolka through the server's address, not through `localhost`.
 
+## Music Assistant
+
+If your admin connected Fjolka to Music Assistant, its players are in the **Devices** panel under **Music Assistant**. Pick one as you would a Chromecast. Fjolka hands the whole queue over, and Music Assistant plays it. Home Assistant then shows what plays and what comes next, and can control it.
+
+- The player bar in Fjolka follows, also when somebody skips or changes the queue in Music Assistant or Home Assistant.
+- A Chromecast that Music Assistant knows too is listed once, under **Music Assistant**.
+- Start something else on that player outside Fjolka, and Fjolka lets go of it.
+- Songs count for your listening history as always.
+
+Setting it up is explained in [Playback and devices](../admin/playback.md#music-assistant-and-home-assistant).
+
 ## AirPlay
 
 In Safari on iPhone, iPad and Mac an AirPlay icon appears in the player as soon as a device is nearby. On phones and tablets it is in the **⋯** menu. There is nothing to set up.

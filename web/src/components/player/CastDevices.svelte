@@ -1,7 +1,8 @@
 <script lang="ts">
   // The Chromecasts the server found on its network and, in the Android app,
   // those on the phone's, and Google's chooser for devices elsewhere. Admins can
-  // add a device by its address.
+  // add a device by its address. The players of Music Assistant follow in a
+  // group of their own.
   import { onMount } from "svelte";
   import { m } from "../../lib/paraglide/messages.js";
   import { ApiError, type CastDevice } from "../../lib/api";
@@ -27,8 +28,12 @@
   let adding = $state(false);
 
   const devices = $derived(mergeCastDevices(serverCast.devices, serverCast.found, session.isAdmin));
+  const chromecasts = $derived(devices.filter((d) => !d.via));
+  const players = $derived(devices.filter((d) => d.via === "music-assistant"));
+  // With nothing but players, theirs is the only heading.
+  const heading = $derived(players.length && !chromecasts.length && !chooser ? "Music Assistant" : "Chromecast");
   // The loud way to add one: nothing finds devices here by itself.
-  const helpless = $derived(serverCast.discovery === "none" && (!player.canSearchCast || (!serverCast.searching && !serverCast.found.length)));
+  const helpless = $derived(!players.length && serverCast.discovery === "none" && (!player.canSearchCast || (!serverCast.searching && !serverCast.found.length)));
 
   onMount(() => {
     serverCast.loadDevices();
@@ -100,9 +105,48 @@
   }
 </script>
 
-<section aria-label="Chromecast">
+{#snippet row(d: ListedDevice)}
+  {@const active = d.id === activeId}
+  <li class:active>
+    <button type="button" class="device" aria-current={active ? "true" : undefined} disabled={serverCast.adding !== null} onclick={() => pick(d)}>
+      <Icon name={icons[d.kind] ?? "tv"} size={22} />
+      <span class="text">
+        <span class="name">{d.name}</span>
+        {#if d.model}<span class="muted model">{d.model}</span>{/if}
+      </span>
+      {#if d.inUse && !active}<span class="muted used">{m.scast_in_use()}</span>{/if}
+    </button>
+    {#if active}
+      <button type="button" class="quiet" onclick={() => player.stopCasting()}>{m.devices_cast_end()}</button>
+    {/if}
+    {#if d.manual && session.isAdmin}
+      <button type="button" class="remove" aria-label={m.scast_remove({ name: d.name })} title={m.scast_remove({ name: d.name })} onclick={() => remove(d)}>
+        <Icon name="close" size={16} />
+      </button>
+    {/if}
+    {#if active && serverCast.session}
+      {@const s = serverCast.session}
+      <div class="volume">
+        {#if s.volumeFixed}
+          <p class="muted note">{m.cast_volume_fixed()}</p>
+        {:else}
+          <!-- A tab that doesn't follow the session keeps player.volume for this device. -->
+          <VolumeSlider
+            thumb
+            label={m.cast_volume({ device: d.name })}
+            value={s.status === "connecting" ? null : player.remote ? player.volume : s.muted ? 0 : s.volume}
+            disabled={s.status === "connecting"}
+            onchange={(v) => (player.remote ? player.setVolume(v) : serverCast.setVolume(v))}
+          />
+        {/if}
+      </div>
+    {/if}
+  </li>
+{/snippet}
+
+<section aria-label={heading}>
   <div class="head">
-    <h3>Chromecast</h3>
+    <h3>{heading}</h3>
     <button type="button" class="quiet" disabled={serverCast.loading} onclick={() => serverCast.loadDevices(true)}>{m.scast_refresh()}</button>
   </div>
 
@@ -115,43 +159,8 @@
   {/if}
 
   <ul>
-    {#each devices as d (d.id)}
-      {@const active = d.id === activeId}
-      <li class:active>
-        <button type="button" class="device" aria-current={active ? "true" : undefined} disabled={serverCast.adding !== null} onclick={() => pick(d)}>
-          <Icon name={icons[d.kind] ?? "tv"} size={22} />
-          <span class="text">
-            <span class="name">{d.name}</span>
-            {#if d.model}<span class="muted model">{d.model}</span>{/if}
-          </span>
-          {#if d.inUse && !active}<span class="muted used">{m.scast_in_use()}</span>{/if}
-        </button>
-        {#if active}
-          <button type="button" class="quiet" onclick={() => player.stopCasting()}>{m.devices_cast_end()}</button>
-        {/if}
-        {#if d.manual && session.isAdmin}
-          <button type="button" class="remove" aria-label={m.scast_remove({ name: d.name })} title={m.scast_remove({ name: d.name })} onclick={() => remove(d)}>
-            <Icon name="close" size={16} />
-          </button>
-        {/if}
-        {#if active && serverCast.session}
-          {@const s = serverCast.session}
-          <div class="volume">
-            {#if s.volumeFixed}
-              <p class="muted note">{m.cast_volume_fixed()}</p>
-            {:else}
-              <!-- A tab that doesn't follow the session keeps player.volume for this device. -->
-              <VolumeSlider
-                thumb
-                label={m.cast_volume({ device: d.name })}
-                value={s.status === "connecting" ? null : player.remote ? player.volume : s.muted ? 0 : s.volume}
-                disabled={s.status === "connecting"}
-                onchange={(v) => (player.remote ? player.setVolume(v) : serverCast.setVolume(v))}
-              />
-            {/if}
-          </div>
-        {/if}
-      </li>
+    {#each heading === "Chromecast" ? chromecasts : players as d (d.id)}
+      {@render row(d)}
     {/each}
     {#if chooser}
       <li class:active={cast.connected}>
@@ -176,6 +185,15 @@
     <button type="button" class="quiet add" class:loud={helpless} onclick={() => (adding = true)}>
       <Icon name="plus" size={16} />{m.scast_add()}
     </button>
+  {/if}
+
+  {#if heading === "Chromecast" && players.length}
+    <h3 class="group" id="cast-players">Music Assistant</h3>
+    <ul aria-labelledby="cast-players">
+      {#each players as d (d.id)}
+        {@render row(d)}
+      {/each}
+    </ul>
   {/if}
 </section>
 
@@ -208,6 +226,9 @@
     font-weight: 600;
     color: var(--fj-muted);
     letter-spacing: 0;
+  }
+  .group {
+    margin-top: 8px;
   }
   .note {
     margin: 0;

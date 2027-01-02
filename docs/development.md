@@ -33,6 +33,7 @@
 | `internal/importer` | Import of finished downloads: reading the files, matching them to a MusicBrainz release, tags and tag policy, one tag block per file, file name template, cover files, copy, move or hard link, path mapping, replacement table, lyrics files (files only, no database) |
 | `internal/cleanup` | Library cleanup: background scan into a plan table, preview, apply with undo log, trash, see [library-cleanup.md](library-cleanup.md) |
 | `internal/cast` | Chromecasts found and controlled by the server: mDNS, CASTV2, play sessions (see [casting.md](casting.md#devices-found-by-the-server)) |
+| `internal/musicassistant` | Connection to Music Assistant: API client, stored access and source setup (see [casting.md](casting.md#music-assistant)) |
 | `internal/settings` | Server-wide settings stored in the database |
 | `internal/library` | Read queries (browse, search) with cursor pagination |
 | `internal/api` | HTTP handlers: JSON API, streaming, covers, web app |

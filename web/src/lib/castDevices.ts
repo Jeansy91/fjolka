@@ -33,7 +33,9 @@ function matchedEntry(d: CastDevice, f: FoundDevice, admin: boolean): ListedDevi
 /**
  * Each device once: a found one is the server's with the same ID, else with the
  * same address, and the server's entry wins. Only admins may add devices, so
- * only they see what the server doesn't have.
+ * only they see what the server doesn't have. The server leaves a Chromecast out
+ * when Music Assistant has it as a player: such a found one stays out too, told
+ * by the address (sent to admins) or else the name.
  */
 export function mergeCastDevices(server: CastDevice[], found: FoundDevice[], admin: boolean): ListedDevice[] {
   const list: ListedDevice[] = [...server];
@@ -50,11 +52,11 @@ export function mergeCastDevices(server: CastDevice[], found: FoundDevice[], adm
     list[i] = matchedEntry(server[i], f, admin);
   }
   for (const f of rest) {
-    const i = server.findIndex((d, i) => !matched.has(i) && d.host === f.host);
+    const i = server.findIndex((d, i) => !matched.has(i) && !d.via && d.host === f.host);
     if (i >= 0) {
       matched.add(i);
       list[i] = matchedEntry(server[i], f, admin);
-    } else if (admin && !list.some((d) => d.id === f.id || d.addAt === f.host)) {
+    } else if (admin && !list.some((d) => d.id === f.id || d.addAt === f.host || (d.via && (d.host === f.host || d.name === f.name)))) {
       list.push({ id: f.id, name: f.name, model: f.model, kind: f.kind, manual: false, inUse: false, addAt: f.host });
     }
   }
