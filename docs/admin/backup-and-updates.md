@@ -40,7 +40,7 @@ docker compose up -d
 
 On a new machine, copy `compose.yaml`, `.env` and the two backup files into a folder and run the same commands. Use the same image version as before, or a newer one.
 
-If you restore without the original `FJOLKA_SECRET_KEY`, stored download client, Prowlarr and Spotify secrets must be entered again. App passwords keep working for plain password and API key logins, but not for token logins; create new ones.
+If you restore without the original `FJOLKA_SECRET_KEY`, stored download client, Prowlarr and Spotify secrets must be entered again. App passwords keep working for plain password and API key logins, but not for token logins; create new ones. With two-factor sign-in, codes from the authenticator app are refused, recovery codes still work: turn it off with one and set it up again.
 
 ## Update
 

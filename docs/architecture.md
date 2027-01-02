@@ -53,7 +53,7 @@ Deployment is Docker Compose with two containers, `fjolka` and `postgres`, plus 
 The Go binary is split into internal packages with clear boundaries, so a module could later become its own service if needed.
 
 - **api**: REST/JSON for the web UI, plus the OpenSubsonic API. Cursor pagination, ETags, compressed responses.
-- **auth**: local users with Admin and User roles; OIDC/SSO later.
+- **auth**: local users with Admin and User roles, optional two-factor sign-in (TOTP with recovery codes) and passkeys (WebAuthn, tied to the address in the request); OIDC/SSO later.
 - **scanner**: incremental library scan (on start and periodically, mtime/size checks), tag reading. AcoustID fingerprinting for untagged files is *planned*.
 - **transcode**: on-demand transcoding with a cache; HTTP range requests are served by **api** and **subsonic**. The web player fetches the next three songs of the queue completely, one after another, while the current one plays (`web/src/lib/player/preloader.ts`), at low priority and only while the browser has enough of the current song; the Android app buffers up to 15 minutes ahead in memory. ReplayGain and truly gapless playback are *planned*.
 - **metadata**: lyrics from embedded tags, `.lrc` sidecar files or LRCLIB (synced where available, also exposed via the Subsonic lyrics endpoints); MusicBrainz as the source of truth (MBIDs are stored with artists, albums and tracks), optional local MusicBrainz mirror to avoid the 1 req/s limit, covers from Cover Art Archive and fanart.tv. Cover thumbnails are scaled to several sizes as WebP on demand and cached.
@@ -102,7 +102,7 @@ Without the analyzer (e.g. on a Pi), discovery keeps working through tags and th
 
 ## Data model (sketch)
 
-- `users` (with role), `sessions`
+- `users` (with role), `sessions`, `user_two_factor`, `user_recovery_codes`, `user_passkeys`
 - `artists`, `albums`, `tracks` (file path, format, bitrate, duration; MBIDs where known)
 - `plays` (user, track, started_at, played_ms, skipped, context)
 - `likes`, `album_likes`, `artist_likes`, ratings

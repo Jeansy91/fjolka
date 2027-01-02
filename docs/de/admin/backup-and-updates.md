@@ -40,7 +40,7 @@ docker compose up -d
 
 Auf einem neuen Rechner legst du `compose.yaml`, `.env` und die beiden Sicherungsdateien in einen Ordner und führst dieselben Befehle aus. Nimm dieselbe Image-Version wie vorher oder eine neuere.
 
-Ohne den ursprünglichen `FJOLKA_SECRET_KEY` musst du die gespeicherten Zugangsdaten für Download-Clients, Prowlarr und Spotify neu eintragen. App-Passwörter funktionieren weiter bei Anmeldung mit Klartext-Passwort oder API-Key, aber nicht mit Token; erstelle neue.
+Ohne den ursprünglichen `FJOLKA_SECRET_KEY` musst du die gespeicherten Zugangsdaten für Download-Clients, Prowlarr und Spotify neu eintragen. App-Passwörter funktionieren weiter bei Anmeldung mit Klartext-Passwort oder API-Key, aber nicht mit Token; erstelle neue. Bei der Zwei-Faktor-Anmeldung werden Codes aus der Authenticator-App abgelehnt, Wiederherstellungscodes gelten weiter: Schalte sie mit einem davon aus und richte sie neu ein.
 
 ## Aktualisieren
 

@@ -99,6 +99,14 @@ Fjolka uses the address to limit failed sign-ins. It takes the last entry of `X-
 
 Over HTTPS, Fjolka also sends the HSTS header and its own content security policy. Do not add a second policy in the proxy.
 
+## Passkeys
+
+People can sign in with passkeys once Fjolka runs at a domain name with HTTPS. There is nothing to configure, but:
+
+- The proxy must pass on the original `Host`, as in the examples above. Otherwise Fjolka refuses passkeys.
+- A passkey is tied to the address. After a move to another name or port everyone adds new ones. Password and codes keep working.
+- An IP address does not work, not even with a certificate. At home, a name that your own DNS points to the server is enough.
+
 ## Login walls in front of Fjolka
 
 Fjolka has its own accounts. If you add single sign-on in the proxy, these paths must stay open, because their clients cannot sign in there:

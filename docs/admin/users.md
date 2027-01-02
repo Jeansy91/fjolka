@@ -28,7 +28,7 @@ The server always keeps at least one admin.
 
 A username has 1 to 64 characters: letters, digits, `.`, `_`, `-` and `@`. Upper and lower case do not matter when signing in. It cannot be changed later. A password needs at least 8 characters.
 
-Give the person the address and the first password. They can change it under **Settings › Password**.
+Give the person the address and the first password. They can change it under **Settings › Security**.
 
 ## Change a role
 
@@ -36,13 +36,21 @@ Open the menu next to the name and choose **Make admin** or **Make member**.
 
 ## Passwords
 
-- Each person changes their own password under **Settings › Password**. Other devices are then signed out.
+- Each person changes their own password under **Settings › Security**. Other devices are then signed out.
 - An admin sets a new password for someone else with **Set password** in the menu. The person is signed out everywhere.
 - In both cases all app passwords of that account are revoked. Mobile apps need a new one.
 
 If nobody can sign in as admin any more, see [Troubleshooting](troubleshooting.md#the-admin-password-is-forgotten).
 
 After 10 failed attempts from one address for one name within 15 minutes, signing in is blocked for a while. There are also limits of 30 per address and 50 per username.
+
+## Two-factor sign-in and passkeys
+
+Everyone decides for themselves whether to use them, under **Settings › Security**, see [Your account](../user/account.md#two-factor-sign-in). You see in the list who does. Both stay when a password changes: if someone else may have had access to an account, reset them too.
+
+If someone lost their phone and their recovery codes, open the menu next to the name and choose **Reset 2FA and passkeys**. Fjolka removes the second factor, the recovery codes and all passkeys of that person and signs them out everywhere. The password stays. You cannot do this for yourself. If you are the only admin, use the [command on the server](troubleshooting.md#the-second-factor-is-lost).
+
+App passwords work without a second factor, because Subsonic apps cannot ask for one. They only open the Subsonic API, not the web app.
 
 ## App passwords
 

@@ -29,6 +29,18 @@ Type the same password as in `.env`.
 
 **Fix:** `docker compose restart fjolka`, then read the log again and use the newest `setup_token`. A token from `FJOLKA_SETUP_TOKEN` is not printed; it needs at least 16 characters. No token is made if an account exists or `FJOLKA_ADMIN_USER` is set.
 
+## The second factor is lost
+
+**Cause:** the phone with the authenticator app and the recovery codes are gone.
+
+**Fix:** another admin chooses **Reset 2FA and passkeys** under **Administration › People**. If you are the only admin, run this on the server and replace `anna` with your username:
+
+```sh
+docker compose exec fjolka fjolka reset-login-security anna
+```
+
+It removes the second factor, the recovery codes and the passkeys of that account and ends its sessions within a minute. Then sign in with your password.
+
 ## The admin password is forgotten
 
 If another admin exists, they use **Set password** under **Administration › People**.
@@ -57,7 +69,7 @@ docker compose exec -T postgres dropdb -U fjolka fjolka_reset
 docker compose restart fjolka
 ```
 
-The output must say `UPDATE 1`. Write the username in `username_key` in lower case. Then sign in and change the password again under **Settings › Password**, which also ends old sessions.
+The output must say `UPDATE 1`. Write the username in `username_key` in lower case. Then sign in and change the password again under **Settings › Security**, which also ends old sessions.
 
 ## "Too many attempts" when signing in
 
