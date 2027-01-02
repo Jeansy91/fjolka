@@ -122,6 +122,9 @@ type Engine struct {
 	forYouEmpty map[int64]forYouMark
 	vocabMu     sync.Mutex
 	vocabCache  *vocab
+	// statsMu guards statsCache, the genre frequencies of the library.
+	statsMu    sync.Mutex
+	statsCache *genreStats
 }
 
 func New(pool *pgxpool.Pool, lib *library.Library) *Engine {

@@ -640,7 +640,7 @@ func (e *Engine) buildMix(ctx context.Context, userID int64, members []tasteArti
 	}
 	o := Options{Range: scoreRange}
 
-	cands, err := e.clusterCandidates(ctx, userID, sc)
+	cands, err := e.clusterCandidates(ctx, userID, sc, rng)
 	if err != nil {
 		return nil, err
 	}
@@ -916,7 +916,11 @@ func clusterReason(c *cand, sc *seedCtx, rng int, n lookups) Reason {
 // radio: tracks of the cluster artists (the ones the person knows, and a
 // sample of the others), tracks of similar library artists, neighbours of the
 // most played songs in track_similarity and, with a thin graph, genre.
-func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCtx) (map[int64]*cand, error) {
+//
+// Daily mixes and playlist suggestions only take what fits the composition of
+// the cluster for the discovery range rng (see fit.go). The discovery mix
+// takes the artists most related to the cluster, whatever their genre.
+func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCtx, rng int) (map[int64]*cand, error) {
 	if sc.dis == nil {
 		var err error
 		if sc.dis, err = e.loadDislikes(ctx, userID); err != nil {
@@ -928,12 +932,8 @@ func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCt
 	maps.Copy(g.excl, sc.dis.tracks)
 	excludeIDs := append(append([]int64{}, sc.excludeIDs...), sc.dis.ids...)
 	memberIDs := make([]int64, len(sc.members))
-	isMember := map[int64]bool{}
-	maxW := sc.members[0].weight
 	for i, m := range sc.members {
 		memberIDs[i] = m.id
-		isMember[m.id] = true
-		maxW = max(maxW, m.weight)
 	}
 
 	// 1. The tracks of the cluster artists the person knows (not for the
@@ -970,109 +970,62 @@ func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCt
 		}
 	}
 
-	// 2. Similar artists: relations of all cluster artists, weighted by how
-	// much the person listens to them.
-	edges, err := e.artistEdges(ctx, memberIDs)
-	if err != nil {
-		return nil, err
-	}
-	type neighbour struct {
-		id              int64
-		sum, ext, local float64
-		via             int64
-		viaW            float64
-	}
-	agg := map[int64]*neighbour{}
-	for _, m := range sc.members {
-		rel := 0.5 + 0.5*m.weight/maxW
-		for b, ed := range edges[m.id] {
-			if isMember[b] {
-				continue
-			}
-			x := agg[b]
-			if x == nil {
-				x = &neighbour{id: b}
-				agg[b] = x
-			}
-			x.sum += ed.sum * rel
-			x.ext += ed.ext * rel
-			x.local += ed.local * rel
-			if v := ed.sum * rel; v > x.viaW || v == x.viaW && m.id < x.via {
-				x.via, x.viaW = m.id, v
-			}
+	// 2. Similar artists.
+	var fit *fitter
+	var similar []*neighbour
+	var err error
+	// ownIDs are the rows sampled as the cluster artists' other tracks,
+	// ownGroups says which of them share a cap.
+	var ownIDs, ownGroups []int64
+	if sc.discovery {
+		if similar, err = e.unheardNeighbours(ctx, userID, sc); err != nil {
+			return nil, err
 		}
-	}
-	list := make([]*neighbour, 0, len(agg))
-	for _, x := range agg {
-		list = append(list, x)
-	}
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].sum != list[j].sum {
-			return list[i].sum > list[j].sum
+	} else {
+		if fit, err = e.newFitter(ctx, sc.members); err != nil {
+			return nil, err
 		}
-		return list[i].id < list[j].id
-	})
-	if sc.discovery { // only artists the person never played
-		ids := make([]int64, len(list))
-		for i, x := range list {
-			ids[i] = x.id
-		}
-		rows, err := e.pool.Query(ctx, `
-			SELECT a FROM unnest($2::bigint[]) AS a
-			 WHERE NOT EXISTS (SELECT 1 FROM tracks t JOIN plays p ON p.track_id = t.id WHERE t.artist_id = a AND p.user_id = $1)
-			   AND NOT EXISTS (SELECT 1 FROM tracks t JOIN likes l ON l.track_id = t.id WHERE t.artist_id = a AND l.user_id = $1)`, userID, ids)
+		edges, err := e.artistEdges(ctx, fit.memberRows())
 		if err != nil {
 			return nil, err
 		}
-		never := map[int64]bool{}
-		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			never[id] = true
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
+		var ownRows []int64
+		if similar, ownRows, err = fit.similar(ctx, edges, rng); err != nil {
 			return nil, err
 		}
-		kept := list[:0]
-		for _, x := range list {
-			if never[x.id] && sc.dis.artists[x.id] == 0 {
-				kept = append(kept, x)
+		sampled := map[int64]bool{} // persons of the strongest cluster artists
+		for _, m := range sc.members[:min(len(sc.members), 8)] {
+			sampled[fit.persons[m.id]] = true
+		}
+		for _, id := range ownRows {
+			if p := fit.persons[id]; sampled[p] {
+				ownIDs, ownGroups = append(ownIDs, id), append(ownGroups, p)
 			}
 		}
-		list = kept
-	}
-	if len(list) > mixNeighbours {
-		list = list[:mixNeighbours]
 	}
 	byArtist := map[int64]*neighbour{}
-	var artistIDs []int64
+	var artistIDs, groups []int64
 	var caps []int32
-	for _, x := range list {
-		byArtist[x.id] = x
-		artistIDs = append(artistIDs, x.id)
-		caps = append(caps, mixNeighbourRows)
-	}
-	if !sc.discovery { // a sample of the cluster artists' other tracks
-		for _, m := range sc.members[:min(len(sc.members), 8)] {
-			artistIDs = append(artistIDs, m.id)
-			caps = append(caps, mixOwnSample)
+	for _, x := range similar {
+		for _, id := range x.rows {
+			byArtist[id] = x
+			artistIDs, groups, caps = append(artistIDs, id), append(groups, x.group), append(caps, mixNeighbourRows)
 		}
 	}
-	err = e.sampleTracks(ctx, userID, artistIDs, caps, excludeIDs, func(id, aid int64) {
+	for i, id := range ownIDs {
+		artistIDs, groups, caps = append(artistIDs, id), append(groups, ownGroups[i]), append(caps, mixOwnSample)
+	}
+	err = e.sampleGrouped(ctx, userID, artistIDs, groups, caps, excludeIDs, func(id, aid int64) {
 		c := g.get(id)
 		if c == nil {
 			return
 		}
-		if isMember[aid] {
+		x := byArtist[aid]
+		if x == nil {
 			c.sameArtist = true
 			return
 		}
-		x := byArtist[aid]
-		c.artSum, c.artExt, c.artLocal, c.via = edgeNorm(x.sum), x.ext, x.local, x.via
+		c.artSum, c.artExt, c.artLocal, c.via = x.sim, x.ext, x.local, x.via
 	})
 	if err != nil {
 		return nil, err
@@ -1081,6 +1034,10 @@ func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCt
 	// 3. Neighbours of the most played songs.
 	if !sc.discovery {
 		if err := e.neighbours(ctx, g, sc.trackIDs); err != nil {
+			return nil, err
+		}
+		// Before the graph is judged thin, so that the genre can still help.
+		if err := fit.gate(ctx, g.cands, rng); err != nil {
 			return nil, err
 		}
 		// A neighbour of a song by a cluster artist is related to that artist.
@@ -1107,8 +1064,105 @@ func (e *Engine) clusterCandidates(ctx context.Context, userID int64, sc *seedCt
 			 ORDER BY random() LIMIT $3`, sc.genre, memberIDs, genreRows); err != nil {
 			return nil, err
 		}
+		if err := fit.gate(ctx, g.cands, rng); err != nil {
+			return nil, err
+		}
 	}
 	return g.cands, nil
+}
+
+// neighbour is a similar artist of a mix: one artist row, or all rows of a
+// person (see fit.go).
+type neighbour struct {
+	group           int64 // rows of one group share the cap of their tracks
+	rows            []int64
+	sim, ext, local float64
+	via             int64 // the cluster artist the relation comes from
+}
+
+// unheardNeighbours are the similar artists of the discovery mix: the
+// relations of all cluster artists, weighted by how much the person listens to
+// them, and only artists the person never played, liked or disliked.
+func (e *Engine) unheardNeighbours(ctx context.Context, userID int64, sc *seedCtx) ([]*neighbour, error) {
+	memberIDs := make([]int64, len(sc.members))
+	isMember := map[int64]bool{}
+	maxW := sc.members[0].weight
+	for i, m := range sc.members {
+		memberIDs[i] = m.id
+		isMember[m.id] = true
+		maxW = max(maxW, m.weight)
+	}
+	edges, err := e.artistEdges(ctx, memberIDs)
+	if err != nil {
+		return nil, err
+	}
+	// sim is the plain sum here; it is normed at the end.
+	agg := map[int64]*neighbour{}
+	viaW := map[int64]float64{}
+	for _, m := range sc.members {
+		rel := 0.5 + 0.5*m.weight/maxW
+		for b, ed := range edges[m.id] {
+			if isMember[b] {
+				continue
+			}
+			x := agg[b]
+			if x == nil {
+				x = &neighbour{group: b, rows: []int64{b}}
+				agg[b] = x
+			}
+			x.sim += ed.sum * rel
+			x.ext += ed.ext * rel
+			x.local += ed.local * rel
+			if v := ed.sum * rel; v > viaW[b] || v == viaW[b] && m.id < x.via {
+				x.via, viaW[b] = m.id, v
+			}
+		}
+	}
+	list := make([]*neighbour, 0, len(agg))
+	for _, x := range agg {
+		list = append(list, x)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].sim != list[j].sim {
+			return list[i].sim > list[j].sim
+		}
+		return list[i].group < list[j].group
+	})
+	ids := make([]int64, len(list))
+	for i, x := range list {
+		ids[i] = x.group
+	}
+	rows, err := e.pool.Query(ctx, `
+		SELECT a FROM unnest($2::bigint[]) AS a
+		 WHERE NOT EXISTS (SELECT 1 FROM tracks t JOIN plays p ON p.track_id = t.id WHERE t.artist_id = a AND p.user_id = $1)
+		   AND NOT EXISTS (SELECT 1 FROM tracks t JOIN likes l ON l.track_id = t.id WHERE t.artist_id = a AND l.user_id = $1)`, userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	never := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		never[id] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	kept := list[:0]
+	for _, x := range list {
+		if never[x.group] && sc.dis.artists[x.group] == 0 {
+			kept = append(kept, x)
+		}
+	}
+	list = kept[:min(len(kept), mixNeighbours)]
+	for _, x := range list {
+		x.sim = edgeNorm(x.sim)
+	}
+	return list, nil
 }
 
 // listMixes reads the stored mixes of a person.

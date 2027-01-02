@@ -20,15 +20,17 @@ const (
 	// playlistSeedTracks are the playlist songs whose neighbours count.
 	playlistSeedTracks = seedTrackNeighbors
 	// ownArtistPenalty lowers the songs of artists that are already in the
-	// playlist, so suggestions bring other artists along.
+	// playlist (joint credits included), so suggestions bring other artists
+	// along.
 	ownArtistPenalty = 0.2
 )
 
 // PlaylistSuggestions returns up to n songs that fit a playlist but are not
 // in it: those of the artists it has the most songs of, of similar artists and
-// of related songs, scored for the discovery range of the person. Songs in
-// the playlist (trackIDs) and in exclude (suggestions that were shown or
-// dismissed) are never returned. Artists are kept apart as in a radio.
+// of related songs, scored for the discovery range of the person. Other
+// artists have to fit the genres of the playlist as a whole (see fit.go).
+// Songs in the playlist (trackIDs) and in exclude (suggestions that were shown
+// or dismissed) are never returned. Artists are kept apart as in a radio.
 func (e *Engine) PlaylistSuggestions(ctx context.Context, userID int64, trackIDs, exclude []int64, n, rng int) ([]Pick, error) {
 	rng = min(max(rng, 0), MaxRange)
 	n = min(max(n, 0), MaxSuggestions)
@@ -38,20 +40,22 @@ func (e *Engine) PlaylistSuggestions(ctx context.Context, userID int64, trackIDs
 
 	// The artists of the playlist, weighted by their number of songs.
 	rows, err := e.pool.Query(ctx, `
-		SELECT t.artist_id, ar.name, count(*)::float8
+		SELECT t.artist_id, ar.name, ar.credit_ids, count(*)::float8
 		  FROM unnest($1::bigint[]) AS w(id)
 		  JOIN tracks t ON t.id = w.id
 		  JOIN artists ar ON ar.id = t.artist_id
-		 GROUP BY t.artist_id, ar.name
+		 GROUP BY t.artist_id, ar.name, ar.credit_ids
 		 ORDER BY count(*) DESC, t.artist_id
 		 LIMIT $2`, trackIDs, playlistArtists*2)
 	if err != nil {
 		return nil, err
 	}
 	var members []tasteArtist
+	own := map[int64]bool{} // the persons of the members
 	for rows.Next() {
 		var a tasteArtist
-		if err := rows.Scan(&a.id, &a.name, &a.weight); err != nil {
+		var credits []int64
+		if err := rows.Scan(&a.id, &a.name, &credits, &a.weight); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -59,6 +63,7 @@ func (e *Engine) PlaylistSuggestions(ctx context.Context, userID int64, trackIDs
 			continue
 		}
 		members = append(members, a)
+		own[personOf(a.id, credits)] = true
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -130,19 +135,15 @@ func (e *Engine) PlaylistSuggestions(ctx context.Context, userID int64, trackIDs
 	}
 
 	o := Options{Range: rng, Limit: n}
-	cands, err := e.clusterCandidates(ctx, userID, sc)
+	cands, err := e.clusterCandidates(ctx, userID, sc, rng)
 	if err != nil {
 		return nil, err
 	}
 	if err := e.score(ctx, userID, sc, o, cands); err != nil {
 		return nil, err
 	}
-	own := make(map[int64]bool, len(members))
-	for _, m := range members {
-		own[m.id] = true
-	}
 	for _, c := range cands {
-		if own[c.artistID] {
+		if own[personOf(c.artistID, c.credits)] {
 			c.score -= ownArtistPenalty
 		}
 	}

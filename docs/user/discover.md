@@ -16,7 +16,7 @@ At the top you find **How curious are you today?** with a map. You are on the le
 | **New to you** | Mostly music you don't know yet. |
 | **Uncharted** | Far from what you usually listen to. |
 
-You can also use the arrow keys, Home and End. The setting applies to your mixes, radios, themes and weekly tips. It is saved in your profile. The mixes update right after you change it.
+You can also use the arrow keys, Home and End. The setting applies to your mixes, radios, themes, playlist suggestions and weekly tips. It is saved in your profile. The mixes update right after you change it. Further out, daily mixes and playlist suggestions also allow more other genres.
 
 ## The three tiles
 
@@ -33,6 +33,8 @@ In a wide window, **Start a radio** on the right offers up to three groups: **Yo
 ## Mixes
 
 **Your mixes** are put together anew every day. There are up to six daily mixes, plus the **Discovery mix** with only artists you have never played. Click a card to see the songs, or press play on it. Each song shows why it is there.
+
+A daily mix fits its artists as a whole: other artists need matching genres. An artist with inaccurate genres may be left out. The Discovery mix has no such rule.
 
 Mixes, radios, genres, themes and playlist suggestions leave out intros, interludes, skits and outros, unless you liked them. A song radio still starts with the song you picked.
 

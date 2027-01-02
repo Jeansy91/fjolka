@@ -16,7 +16,7 @@ Oben steht **Wie neugierig bist du heute?** mit einer Karte. Du bist links, selt
 | **Neu für dich** | Vor allem Musik, die du noch nicht kennst. |
 | **Unbekannt** | Weit weg von dem, was du sonst hörst. |
 
-Es geht auch mit den Pfeiltasten, Pos1 und Ende. Die Einstellung gilt für Mixe, Radios, Themen und Wochentipps. Sie wird in deinem Profil gespeichert. Die Mixe passen sich nach einer Änderung sofort an.
+Es geht auch mit den Pfeiltasten, Pos1 und Ende. Die Einstellung gilt für Mixe, Radios, Themen, Playlist-Vorschläge und Wochentipps. Sie wird in deinem Profil gespeichert. Die Mixe passen sich nach einer Änderung sofort an. Weiter außen lassen Tagesmixe und Playlist-Vorschläge auch mehr andere Genres zu.
 
 ## Die drei Kacheln
 
@@ -33,6 +33,8 @@ In einem breiten Fenster bietet **Radio starten** rechts bis zu drei Gruppen an:
 ## Mixe
 
 **Deine Mixe** werden jeden Tag neu zusammengestellt. Es gibt bis zu sechs Tagesmixe und den **Entdeckungs-Mix** nur mit Künstlern, die du noch nie gehört hast. Eine Karte zeigt die Songs, mit dem Play-Knopf startest du sie. Bei jedem Song steht, warum er dabei ist.
+
+Ein Tagesmix passt zu seinen Künstlern als Ganzes: Andere Künstler brauchen passende Genres. Ein Künstler mit ungenauen Genres kann herausfallen. Für den Entdeckungs-Mix gilt diese Regel nicht.
 
 Mixe, Radios, Genres, Themen und Playlist-Vorschläge lassen Intros, Interludes, Skits und Outros weg, es sei denn, dir gefällt der Song (Herz). Ein Songradio beginnt trotzdem mit dem Song, den du gewählt hast.
 
