@@ -11,6 +11,7 @@
     total,
     heading = "",
     onclose,
+    locked = false,
     children,
     footer,
   }: {
@@ -20,6 +21,8 @@
     total: number;
     heading?: string;
     onclose: () => void;
+    /** It can't be closed by the person (Modal). */
+    locked?: boolean;
     children: Snippet;
     footer: Snippet;
   } = $props();
@@ -27,7 +30,7 @@
   const counted = $derived(step >= 1 && step <= total);
 </script>
 
-<Modal {title} subtitle={counted ? m.sp_w_step({ n: String(step), total: String(total) }) : ""} width={520} {onclose} {footer}>
+<Modal {title} subtitle={counted ? m.sp_w_step({ n: String(step), total: String(total) }) : ""} width={520} {onclose} {locked} {footer}>
   <!-- No box of its own, so the parts stay items of the dialog body; it only scopes the styles. -->
   <div class="wizard">
     {#if counted}
