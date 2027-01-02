@@ -42,6 +42,70 @@ Die Geräte laden die Songs von der Adresse, mit der die Wiedergabe gestartet wu
 
 Beim Abspielen zeigen die Geräte „Fjolka“. Einrichten musst du dafür nichts.
 
+## Music Assistant und Home Assistant
+
+Home Assistant kann die Warteschlange eines Chromecasts nicht auslesen. Music Assistant kann eine anzeigen, aber nur eine, die es selbst abspielt. Deshalb kann Fjolka seine Warteschlange übergeben: Music Assistant spielt sie auf dem gewählten Lautsprecher, und Home Assistant zeigt und steuert sie über die Integration **Music Assistant**.
+
+Du brauchst Music Assistant 2.11 oder neuer. Es muss Fjolka erreichen können und Fjolka umgekehrt auch.
+
+1. Öffne in Fjolka **Verwaltung › Geräte** und wähle bei **Music Assistant** **Einrichten**.
+2. Gib die Adresse von Music Assistant ein, zum Beispiel `http://192.168.1.20:8095`.
+3. Öffne in Music Assistant als Admin **Einstellungen › Profil › Sicherheit**. Wähle unter **Langlebige Zugangstokens** **Neuen Token erstellen** und füge den Token in Fjolka ein. Er gilt ein Jahr.
+4. Prüfe die Adresse, unter der Music Assistant Fjolka erreicht. `localhost` geht nicht.
+5. Wähle **Verbinden**. Fjolka trägt sich in Music Assistant als OpenSubsonic-Quelle ein.
+
+Die Player stehen danach für alle im Feld **Geräte**. Füge in Home Assistant die Integration **Music Assistant** hinzu, falls du sie noch nicht hast.
+
+Der Player in Home Assistant zeigt den laufenden Song. Die ganze Warteschlange siehst du in Music Assistant selbst. Für die nächsten Songs auf einem Dashboard trägst du das in `configuration.yaml` ein, mit dem Namen deines Players statt `media_player.soundbar`, und startest Home Assistant neu:
+
+```yaml
+template:
+  - triggers:
+      - trigger: state
+        entity_id: media_player.soundbar
+      - trigger: time_pattern
+        minutes: "/1"
+    actions:
+      - action: music_assistant.get_queue
+        target:
+          entity_id: media_player.soundbar
+        data:
+          limit: 500
+        response_variable: answer
+    sensor:
+      - name: "Soundbar queue"
+        unique_id: soundbar_queue
+        icon: mdi:playlist-music
+        state: "{{ (answer.values() | first)['items'] }}"
+        attributes:
+          next: >
+            {% set q = answer.values() | first %}
+            {% set ns = namespace(list=[]) %}
+            {% for i in (q.queue_items | default([]))[((q.current_index or 0) + 1):][:10] %}
+              {% set ns.list = ns.list + [i.name] %}
+            {% endfor %}
+            {{ ns.list }}
+```
+
+Lege dann eine **Markdown**-Karte an, die die nächsten zehn Songs auflistet:
+
+```yaml
+type: markdown
+title: Als Nächstes
+content: |
+  {% for s in state_attr('sensor.soundbar_queue', 'next') or [] %}
+  {{ loop.index }}. {{ s }}
+  {% endfor %}
+```
+
+Gut zu wissen:
+
+- Music Assistant liest deine Bibliothek einmal ein, bei einer großen dauert das eine Weile. Abspielen geht sofort.
+- Die Quelle nutzt ein App-Passwort des Admins, der sie eingerichtet hat. Music Assistant zeigt deshalb auch dessen Playlists und Favoriten. Ändert diese Person ihr Passwort, wird es widerrufen. Wähle dann unter **Verwaltung › Geräte** **Neu verbinden**.
+- Fjolka schaltet bei der Warteschlange, die es in Music Assistant übernimmt, Wiederholen und Autoplay aus.
+- Der Lautsprecher zeigt den Namen, den Music Assistant ihm gibt, nicht „Fjolka“.
+- Adresse und Token liegen in der Datenbank, der Token verschlüsselt.
+
 ## Subsonic-Apps
 
 Apps wie Symfonium, DSub, Substreamer und Feishin verbinden sich mit der Serveradresse; die API liegt unter `/rest`. Einschalten musst du nichts. Jede Person erstellt unter **Einstellungen › Apps** ein App-Passwort.

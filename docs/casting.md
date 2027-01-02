@@ -161,3 +161,31 @@ All routes need a login.
 
 The session's `error` is `connect_failed`, `launch_failed`, `playback_failed` or `connection_lost`. Errors of a
 request carry a `code`, among them `too_many`, `local_address`, `device_unreachable` and `stale`.
+
+## Music Assistant
+
+Fjolka can hand its queue over to [Music Assistant](https://www.music-assistant.io) 2.11 or newer, which plays it
+and shows it in Home Assistant. How an admin sets it up is explained in
+[Playback and devices](admin/playback.md#music-assistant-and-home-assistant).
+
+- **Direction.** Fjolka calls `POST /api` of Music Assistant with a long-lived token and puts the songs into the
+  queue of the chosen player, as tracks of an OpenSubsonic source that points back to Fjolka. Music Assistant
+  loads the songs itself, through `/rest` with an app password.
+- **Following.** While a session is alive, the server asks for the state of that queue every few seconds. Skips and
+  changes made in Music Assistant or Home Assistant are taken over. If the player gets another queue or plays a
+  song that isn't from Fjolka, the session ends and Music Assistant is left alone.
+- **Editing.** Songs that already played can't be removed from Music Assistant's queue, and a song that the player
+  has already loaded as the next one still plays.
+- **Listening history** is recorded by Fjolka. Switch on Music Assistant's own Subsonic scrobbling for this source
+  and plays count twice.
+- **One entry per device.** A Chromecast that Music Assistant offers too is left out of the list of devices. If
+  Music Assistant can't be reached, the Chromecast is back.
+
+The players use the API above with IDs of the form `ma-<player_id>`; devices and sessions then carry
+`"via": "music-assistant"`. The setup has its own routes, for admins:
+
+| Endpoint | |
+|----------|-|
+| `GET /api/music-assistant` | `{"configured", "url", "fjolkaUrl", "suggestedFjolkaUrl", "status": "ok"\|"unreachable"\|"token"\|"source"\|"", "players"}`; the token is never returned |
+| `PUT /api/music-assistant` | `{"url", "token", "fjolkaUrl"}` connects and creates or renews the source; an empty `token` keeps the stored one if `url` stays the same |
+| `DELETE /api/music-assistant` | Disconnects, removes the source and the app password |
