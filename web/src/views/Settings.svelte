@@ -4,6 +4,7 @@
   import { findNativeApp } from "../lib/player/nativeBridge";
   import { cast } from "../lib/cast.svelte";
   import { downloads } from "../lib/downloads.svelte";
+  import HomeAssistantCard from "../components/account/HomeAssistantCard.svelte";
   import SecurityCards from "../components/account/SecurityCards.svelte";
   import OfflineNotice from "../components/ui/OfflineNotice.svelte";
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
@@ -458,6 +459,7 @@
             </div>
           </form>
         </section>
+        <HomeAssistantCard />
         {/if}
       {/if}
     </div>
