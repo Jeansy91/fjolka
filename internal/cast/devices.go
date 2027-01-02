@@ -42,6 +42,8 @@ type DeviceInfo struct {
 	InUse  bool   `json:"inUse"`
 	// Host is only filled for admins.
 	Host string `json:"host,omitempty"`
+	// Via names the hub a device is reached through.
+	Via string `json:"via,omitempty"`
 }
 
 // manualDevice is a device an admin entered, as stored in the settings.
@@ -64,6 +66,7 @@ type entry struct {
 	Device
 	manual bool
 	host   string // as the admin entered it
+	addr   string // of a manual device, when it was added
 	found  bool
 }
 
@@ -152,7 +155,7 @@ func (m *Manager) entries(ctx context.Context) ([]entry, error) {
 			e = &entry{Device: Device{ID: md.ID, Name: md.Name, Model: md.Model, Kind: md.Kind, Port: castPort}}
 			byID[md.ID] = e
 		}
-		e.manual, e.host = true, md.Host
+		e.manual, e.host, e.addr = true, md.Host, md.Addr
 	}
 	out := make([]entry, 0, len(byID))
 	for _, e := range byID {
@@ -180,6 +183,7 @@ func (m *Manager) Devices(ctx context.Context, refresh, withHost bool) ([]Device
 	if err != nil {
 		return nil, "", err
 	}
+	players := m.hubPlayers(ctx, refresh)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	state := "ok"
@@ -188,9 +192,13 @@ func (m *Manager) Devices(ctx context.Context, refresh, withHost bool) ([]Device
 	}
 	out := make([]DeviceInfo, 0, len(entries))
 	for _, e := range entries {
+		// A device the hub lists is shown once, unless somebody casts to it directly.
+		if m.byDevice[e.ID] == nil && slices.ContainsFunc(players, func(p HubPlayer) bool { return p.same(e) }) {
+			continue
+		}
 		d := DeviceInfo{ID: e.ID, Name: e.Name, Model: e.Model, Kind: e.Kind, Manual: e.manual}
 		if s := m.byDevice[e.ID]; s != nil {
-			d.InUse = s.busy.Load()
+			d.InUse = s.isBusy()
 		}
 		if withHost {
 			if e.manual {
@@ -198,6 +206,16 @@ func (m *Manager) Devices(ctx context.Context, refresh, withHost bool) ([]Device
 			} else if len(e.Addrs) > 0 {
 				d.Host = e.Addrs[0].String()
 			}
+		}
+		out = append(out, d)
+	}
+	for _, p := range players {
+		d := DeviceInfo{ID: hubPrefix + p.ID, Name: p.Name, Model: p.Model, Kind: p.kind(entries), Via: viaHub}
+		if s := m.byDevice[d.ID]; s != nil {
+			d.InUse = s.isBusy()
+		}
+		if withHost {
+			d.Host = p.IP
 		}
 		out = append(out, d)
 	}

@@ -27,6 +27,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/logsafe"
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
+	"github.com/jeansy91/fjolka/internal/musicassistant"
 	"github.com/jeansy91/fjolka/internal/playback"
 	"github.com/jeansy91/fjolka/internal/playlistimport"
 	"github.com/jeansy91/fjolka/internal/playlists"
@@ -76,6 +77,8 @@ type Server struct {
 	serverID atomic.Pointer[string]
 	// cast plays on Chromecasts from the server; nil turns it off (404).
 	cast *cast.Manager
+	// ma is Music Assistant; nil without casting or app passwords (404).
+	ma *musicassistant.Service
 	// castURL, if set, is the address Chromecasts fetch from (FJOLKA_CAST_URL).
 	castURL string
 	// subsonic serves /rest; nil when there is no database pool or app passwords.
@@ -188,6 +191,10 @@ func New(ctx context.Context, d Deps) *Server {
 	srv.app.dir = d.AppDir
 	if d.Pool != nil {
 		srv.settings = settings.New(d.Pool)
+	}
+	// Before the cast manager, which asks it for players.
+	if d.Pool != nil && d.Keys != nil && d.AppPasswords != nil && d.Library != nil {
+		srv.ma = musicassistant.New(d.Pool, d.Keys, d.AppPasswords, d.Log)
 	}
 	srv.cast = srv.newCastManager(ctx, d)
 	if d.Pool != nil && d.AppPasswords != nil {

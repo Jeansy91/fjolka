@@ -36,6 +36,7 @@ import (
 	"github.com/jeansy91/fjolka/internal/listenbrainz"
 	"github.com/jeansy91/fjolka/internal/lyrics"
 	"github.com/jeansy91/fjolka/internal/metadata"
+	"github.com/jeansy91/fjolka/internal/musicassistant"
 	"github.com/jeansy91/fjolka/internal/musicbrainz"
 	"github.com/jeansy91/fjolka/internal/playback"
 	"github.com/jeansy91/fjolka/internal/playlistimport"
@@ -201,6 +202,9 @@ func run(log *slog.Logger) error {
 	})
 	if err := spotify.ReencryptSecrets(ctx); err != nil {
 		return fmt.Errorf("re-encrypt Spotify tokens: %w", err)
+	}
+	if err := musicassistant.New(pool, keys, nil, log).ReencryptSecrets(ctx); err != nil {
+		return fmt.Errorf("re-encrypt the Music Assistant token: %w", err)
 	}
 	// Only now that app passwords, two-factor and acquisition secrets are
 	// re-encrypted can the key stored in the database go.

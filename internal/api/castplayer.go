@@ -52,6 +52,10 @@ func (s *Server) newCastManager(ctx context.Context, d Deps) *cast.Manager {
 		AppID:        cast.FjolkaAppID,
 		CanTranscode: s.tc.Available,
 		Log:          d.Log,
+		Tracks:       d.Library.TracksByIDs,
+	}
+	if s.ma != nil {
+		o.Hub = s.ma.Hub
 	}
 	if d.CastTune != nil {
 		d.CastTune(&o)
@@ -299,8 +303,9 @@ func (s *Server) castPlay(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "invalid_request", "invalid request body")
 		return
 	}
+	// A hub fetches from the address it was connected with.
 	base, ok := s.castBase(r)
-	if !ok {
+	if !ok && !cast.IsHubDevice(body.DeviceID) {
 		writeCode(w, http.StatusConflict, "local_address", "the Chromecast cannot reach this address; open Fjolka by its network name or set FJOLKA_CAST_URL")
 		return
 	}

@@ -6,13 +6,10 @@ import (
 	"encoding/json"
 	"math"
 	"net"
-	"sync/atomic"
 	"time"
-
-	"github.com/jeansy91/fjolka/internal/library"
 )
 
-// A session plays one person's queue on one device. Everything below is owned
+// A session plays one person's queue on a Chromecast. Everything below is owned
 // by the goroutine of run; others get in through do. Nothing in it blocks on
 // the network.
 
@@ -54,58 +51,16 @@ type dialResult struct {
 	err error
 }
 
-// listen is the listening of one song, from its start on.
-type listen struct {
-	listened  time.Duration
-	startedAt string // RFC 3339, as it is recorded and shown
-}
-
-// startStamp is a start time as a browser writes it (toISOString).
-const startStamp = "2006-01-02T15:04:05.000Z07:00"
-
-func (s *session) newListen() listen { return listen{startedAt: s.m.o.Now().UTC().Format(startStamp)} }
-
-// handOver continues the client's play of the current song, if it sent one.
-// The server's own listening of the same play is part of the client's total.
-func (s *session) handOver(req PlayRequest) {
-	s.account()
-	if req.StartedAt != "" {
-		s.startedAt = req.StartedAt
-	}
-	s.listened = max(s.listened, req.Listened)
-}
-
+// session plays on a Chromecast.
 type session struct {
-	m      *Manager
-	userID int64
-	dev    entry
-	cmds   chan func()
-	done   chan struct{}
-	busy   atomic.Bool // occupies the device
-	over   bool
+	core
 
-	items   []Item
-	index   int
-	version int64
-	context string
 	quality string
 	base    string
 
-	status   string
-	errCode  string
-	pos      float64 // seconds in the track at posAt
-	posAt    time.Time
-	wantPlay bool
-	volume   float64
-	muted    bool
 	setVol   bool // the volume was set before there was a connection
-	// volumeFixed: the device only controls its volume itself.
-	volumeFixed bool
-
-	listen
-	mark     time.Time // listening counts since then; zero while not playing
-	forced   bool      // the current song is retried as MP3
-	failures int       // failed songs in a row
+	forced   bool // the current song is retried as MP3
+	failures int  // failed songs in a row
 
 	conn        *conn
 	dialing     chan dialResult
@@ -133,29 +88,10 @@ type session struct {
 }
 
 func (m *Manager) newSession(userID int64, dev entry, req PlayRequest, c *listen) *session {
-	s := &session{m: m, userID: userID, dev: dev, cmds: make(chan func()), done: make(chan struct{}), volume: 1}
-	s.items, s.index, s.context, s.quality, s.base = req.Items, req.Index, req.Context, req.Quality, req.Base
-	s.version = m.nextVersion()
-	s.wantPlay = req.Play
-	s.listen = s.newListen()
-	if c != nil {
-		s.listen = *c
-	}
-	s.handOver(req)
-	s.pos, s.posAt = s.clamp(req.Position), m.o.Now()
-	s.status = statusConnecting
-	s.busy.Store(true)
+	s := &session{}
+	s.init(m, userID, dev, req, c)
+	s.quality, s.base = req.Quality, req.Base
 	return s
-}
-
-// do runs f in the session's goroutine; it does nothing once that has ended.
-func (s *session) do(f func()) {
-	ran := make(chan struct{})
-	select {
-	case s.cmds <- func() { defer close(ran); f() }:
-		<-ran
-	case <-s.done:
-	}
 }
 
 // end stops the session and waits for it. stopApp also stops the receiver app.
@@ -163,40 +99,20 @@ func (s *session) do(f func()) {
 func (s *session) end(stopApp bool, next PlayRequest) *listen {
 	var c *listen
 	s.do(func() {
-		if next.Index < len(next.Items) && s.continues(next) && s.status != statusEnded {
-			s.account()
-			p := s.listen
-			c = &p
-			s.listened = 0
-		}
+		c = s.carry(next)
 		s.finish(stopApp)
 	})
 	<-s.done
 	return c
 }
 
-// continues says whether a request goes on with the current play.
-func (s *session) continues(req PlayRequest) bool {
-	return s.items[s.index].same(req.Items[req.Index]) && (req.StartedAt == "" || req.StartedAt == s.startedAt)
-}
-
 // stop ends the session on request. keep means the client goes on with the
 // current play, so it isn't recorded here.
 func (s *session) stop(keep bool) *Last {
-	s.account()
-	l := &Last{
-		TrackID: s.items[s.index].Track.ID, Index: s.index, Position: s.position(),
-		StartedAt: s.startedAt, ListenedMS: s.listened.Milliseconds(),
-		Playing: s.status == statusPlaying || (s.wantPlay && (s.status == statusBuffering || s.status == statusConnecting)),
-	}
-	if keep {
-		s.listened = 0
-	}
+	l := s.last(keep)
 	s.finish(true)
 	return l
 }
-
-func (s *session) alive() bool { return !s.over && s.status != statusError }
 
 func timerC(t *time.Timer) <-chan time.Time {
 	if t == nil {
@@ -402,7 +318,7 @@ func (s *session) finish(stopApp bool) {
 	stopTimer(&s.retry)
 	s.over = true
 	s.busy.Store(false)
-	s.m.remove(s)
+	s.m.remove(s.userID, s.dev.ID, s)
 }
 
 // Sending.
@@ -701,80 +617,6 @@ func (s *session) apply(e mediaStatus) {
 
 // Playback state.
 
-func (s *session) duration() float64 { return float64(s.items[s.index].Track.DurationMS) / 1000 }
-
-func (s *session) clamp(p float64) float64 {
-	if math.IsNaN(p) || p < 0 {
-		return 0
-	}
-	if d := s.duration(); d > 0 && p > d {
-		return d
-	}
-	return p
-}
-
-func (s *session) position() float64 {
-	if s.status == statusPlaying {
-		return s.clamp(s.pos + s.m.o.Now().Sub(s.posAt).Seconds())
-	}
-	return s.pos
-}
-
-// account adds the time listened since the last call.
-func (s *session) account() {
-	if s.status == statusPlaying && !s.mark.IsZero() {
-		now := s.m.o.Now()
-		s.listened += now.Sub(s.mark)
-		s.mark = now
-	}
-}
-
-func (s *session) listenedNow() time.Duration {
-	if s.status == statusPlaying && !s.mark.IsZero() {
-		return s.listened + s.m.o.Now().Sub(s.mark)
-	}
-	return s.listened
-}
-
-func (s *session) setStatus(status string) {
-	s.account()
-	s.pos, s.posAt = s.position(), s.m.o.Now()
-	s.status = status
-	s.mark = time.Time{}
-	if status == statusPlaying {
-		s.mark = s.posAt
-	}
-	s.busy.Store(status != statusEnded && status != statusError)
-}
-
-func (s *session) seekTo(p float64) { s.pos, s.posAt = s.clamp(p), s.m.o.Now() }
-
-// report records the current song's play once. movedOn means the listener left
-// it before it ended, which counts as a skip.
-func (s *session) report(movedOn bool) {
-	s.account()
-	played := s.listened
-	s.listened = 0
-	if played < minPlayed || s.m.o.Record == nil {
-		return
-	}
-	t := s.items[s.index].Track
-	ms := int(played.Milliseconds())
-	startedAt, err := time.Parse(time.RFC3339Nano, s.startedAt)
-	if err != nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.m.ctx), 5*time.Second)
-	defer cancel()
-	err = s.m.o.Record(ctx, s.userID, library.Play{
-		TrackID: t.ID, StartedAt: startedAt, PlayedMS: ms, DurationMS: t.DurationMS,
-		Skipped: movedOn && float64(ms) < float64(t.DurationMS)*0.9, Context: s.context,
-	})
-	if err != nil {
-		s.m.o.Log.Warn("record cast play", "err", err)
-	}
-}
-
 // load sends the current song to the receiver, from the current position. Until
 // the app runs it does nothing; join loads then.
 func (s *session) load() {
@@ -816,11 +658,8 @@ func (s *session) load() {
 
 // change makes another queue entry the current one, without loading it.
 func (s *session) change(index int) {
-	s.index = index
-	s.listen = s.newListen()
+	s.changeSong(index)
 	s.forced = false
-	s.mark = time.Time{}
-	s.pos, s.posAt = 0, s.m.o.Now()
 }
 
 func (s *session) goTo(index int, play bool) {
@@ -913,14 +752,10 @@ func (s *session) replaceQueue(items []Item, index int) {
 }
 
 func (s *session) command(action string, value float64) error {
-	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return ErrBadCommand
+	if err := s.checkCommand(action, value); err != nil {
+		return err
 	}
-	switch action {
-	case "volume":
-		if value < 0 || value > 1 {
-			return ErrBadCommand
-		}
+	if action == "volume" {
 		if s.volumeFixed {
 			return nil
 		}
@@ -931,13 +766,6 @@ func (s *session) command(action string, value float64) error {
 			s.setVol = true
 		}
 		return nil
-	case "jump":
-		if value != math.Trunc(value) || value < 0 || value >= float64(len(s.items)) {
-			return ErrBadCommand
-		}
-	case "play", "pause", "next", "previous", "seek":
-	default:
-		return ErrBadCommand
 	}
 	if s.status == statusError {
 		return nil // nothing to control; "stop" or a new start is needed
@@ -1018,18 +846,4 @@ func (s *session) seek(to float64) {
 	case s.mediaID != 0:
 		s.control(map[string]any{"type": "SEEK", "currentTime": s.pos})
 	}
-}
-
-func (s *session) state(withQueue bool) *State {
-	now := s.m.o.Now()
-	st := &State{
-		DeviceID: s.dev.ID, DeviceName: s.dev.Name, Status: s.status, Error: s.errCode, Index: s.index,
-		Position: s.position(), Duration: s.duration(), Volume: s.volume, Muted: s.muted, VolumeFixed: s.volumeFixed,
-		QueueVersion: s.version, Context: s.context, UpdatedAt: now.UTC().Format(time.RFC3339Nano),
-		StartedAt: s.startedAt, ListenedMS: s.listenedNow().Milliseconds(),
-	}
-	if withQueue {
-		st.Items = append([]Item(nil), s.items...)
-	}
-	return st
 }
