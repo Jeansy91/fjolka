@@ -4,6 +4,7 @@
   import { findNativeApp } from "../lib/player/nativeBridge";
   import { cast } from "../lib/cast.svelte";
   import { downloads } from "../lib/downloads.svelte";
+  import SecurityCards from "../components/account/SecurityCards.svelte";
   import OfflineNotice from "../components/ui/OfflineNotice.svelte";
   import { prefs, themes, themeNames, themeSwatch } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/router.svelte";
@@ -125,12 +126,14 @@
   let current = $state("");
   let next = $state("");
   let passwordMsg = $state("");
+  let passkeyCount = $state(0);
   async function savePassword(e: SubmitEvent) {
     e.preventDefault();
     try {
       await api.changePassword(current, next);
       current = next = "";
-      passwordMsg = `${m.password_changed()} ${m.app_passwords_revoked()}`;
+      // Passkeys are not tied to the password, so one somebody else added stays.
+      passwordMsg = [m.password_changed(), m.app_passwords_revoked(), ...(passkeyCount > 0 ? [m.password_passkeys_stay()] : [])].join(" ");
     } catch (err) {
       passwordMsg = err instanceof ApiError && err.status === 403 ? m.wrong_current_password() : m[accountError(err)]();
     }
@@ -377,6 +380,7 @@
             </div>
           </form>
         </section>
+        <SecurityCards bind:passkeyCount />
       {:else if active === "spotify"}
         <SpotifySettings />
       {:else if active === "apps" && session.user}

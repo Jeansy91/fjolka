@@ -246,8 +246,13 @@ Debug builds get no updates. They are signed with the key of the machine that bu
 - Covers, artist photos and the tiles the app draws are offered to the car and the notification by a read-only content provider that takes nothing but numbers and fixed words, such as the names of the theme icons.
 - Plain HTTP is allowed, because many home servers have no TLS. Certificate errors are never skipped; an own certificate authority works when it is installed on the phone.
 
+### Signing in
+
+The app signs in on the page, with password and, if two-factor sign-in is on, a code. The page hides passkeys in the app: a WebView only passes them on when the app turns that on (`WebSettingsCompat.setWebAuthenticationSupport`) and the server's domain vouches for the app with a Digital Asset Links file (`/.well-known/assetlinks.json`). Going by developers' reports, Google's service fetches and caches that file, so it would presumably fail for servers that are only reachable at home. Nobody has tried it with Fjolka.
+
 ## Not there yet
 
+- Passkeys, see [Signing in](#signing-in).
 - F-Droid or Play Store.
 - Lyrics, radios and new likes without the server.
 - While the page is closed the app is not visible as a device to the person's other devices.

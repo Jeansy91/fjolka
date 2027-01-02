@@ -2,6 +2,7 @@
 import { api, setUnauthorizedHandler, type User } from "./api";
 import { discoveryRange } from "./discoveryRange.svelte";
 import { downloads } from "./downloads.svelte";
+import { getPasskey } from "./passkeys";
 import { streaming } from "./stream.svelte";
 
 type State = "loading" | "setup" | "login" | "ready" | "offline";
@@ -34,16 +35,24 @@ class Session {
     }
   }
 
-  async login(username: string, password: string) {
-    this.user = await api.login(username, password);
-    discoveryRange.adopt(this.user.discoveryRange);
+  private signedIn(user: User) {
+    this.user = user;
+    discoveryRange.adopt(user.discoveryRange);
     this.state = "ready";
   }
 
+  async login(username: string, password: string, code?: string) {
+    this.signedIn(await api.login(username, password, code));
+  }
+
+  async passkeyLogin() {
+    const { ceremony, options } = await api.passkeyLoginBegin();
+    const credential = await getPasskey(options);
+    this.signedIn(await api.passkeyLoginFinish(ceremony, credential));
+  }
+
   async setup(username: string, password: string, displayName: string, setupToken: string) {
-    this.user = await api.setup(username, password, displayName, setupToken);
-    discoveryRange.adopt(this.user.discoveryRange);
-    this.state = "ready";
+    this.signedIn(await api.setup(username, password, displayName, setupToken));
   }
 
   async logout() {

@@ -99,6 +99,14 @@ Fjolka nutzt die Adresse, um fehlgeschlagene Anmeldungen zu begrenzen. Es nimmt 
 
 Über HTTPS sendet Fjolka außerdem den HSTS-Header und eine eigene Content Security Policy. Setze im Proxy keine zweite.
 
+## Passkeys
+
+Sobald Fjolka unter einem Domainnamen mit HTTPS läuft, können sich alle mit Passkeys anmelden. Einzustellen gibt es nichts, aber:
+
+- Der Proxy muss den ursprünglichen `Host` weitergeben wie in den Beispielen oben. Sonst lehnt Fjolka Passkeys ab.
+- Ein Passkey hängt an der Adresse. Nach einem Umzug auf einen anderen Namen oder Port legen alle neue an. Passwort und Codes gelten weiter.
+- Eine IP-Adresse geht nicht, auch nicht mit Zertifikat. Zu Hause reicht ein Name, den dein eigenes DNS auf den Server zeigen lässt.
+
 ## Anmeldeschranken vor Fjolka
 
 Fjolka hat eigene Konten. Wenn du im Proxy ein Single Sign-on davorschaltest, müssen diese Pfade offen bleiben, weil sich die Gegenstellen dort nicht anmelden können:

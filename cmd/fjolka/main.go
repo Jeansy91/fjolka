@@ -52,6 +52,13 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) > 1 {
+		if err := command(context.Background(), os.Args[1:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(log)
 	if err := run(log); err != nil {
@@ -126,6 +133,11 @@ func run(log *slog.Logger) error {
 		return fmt.Errorf("re-encrypt app passwords: %w", err)
 	}
 
+	security := auth.NewSecurity(accounts, keys, log)
+	if err := security.Reencrypt(ctx); err != nil {
+		return fmt.Errorf("re-encrypt two-factor secrets: %w", err)
+	}
+
 	sc := scanner.New(pool, cfg.MusicDir, cfg.ScanWorkers, log)
 	var interval time.Duration
 	if cfg.MusicBrainzRate > 0 {
@@ -190,8 +202,8 @@ func run(log *slog.Logger) error {
 	if err := spotify.ReencryptSecrets(ctx); err != nil {
 		return fmt.Errorf("re-encrypt Spotify tokens: %w", err)
 	}
-	// Only now that app passwords and acquisition secrets are re-encrypted
-	// can the key stored in the database go.
+	// Only now that app passwords, two-factor and acquisition secrets are
+	// re-encrypted can the key stored in the database go.
 	if err := keys.RemoveDBKeyIfUnused(ctx, pool, log); err != nil {
 		return fmt.Errorf("remove stored secret key: %w", err)
 	}
@@ -253,7 +265,7 @@ func run(log *slog.Logger) error {
 	go chain.scanLoop(ctx, cfg)
 
 	app := api.New(ctx, api.Deps{
-		Library: library.New(pool), Playlists: playlistStore, PlaylistImport: imports, Spotify: spotify, Playback: playback.New(pool, library.New(pool)), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, ArtistFiles: files, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Keys: keys, Pool: pool, Version: version,
+		Library: library.New(pool), Playlists: playlistStore, PlaylistImport: imports, Spotify: spotify, Playback: playback.New(pool, library.New(pool)), Discovery: disc, Scanner: sc, Metadata: matcher, Artwork: art, ArtistInfo: info, ArtistFiles: files, Similarity: sim, Retouch: retouching, Acquisition: acq, CoverCheck: covers, Cleanup: cleaning, Auth: accounts, AppPasswords: appPasswords, Security: security, Keys: keys, Pool: pool, Version: version,
 		TrustedProxies: proxies, SecureCookies: cfg.SecureCookies, SetupToken: setupToken,
 		CastURL:  cfg.CastURL,
 		MusicDir: cfg.MusicDir, WebDir: cfg.WebDir, AppDir: cfg.AppDir, Log: log,

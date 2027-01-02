@@ -77,6 +77,7 @@
 
 **People and privacy** ([guide](docs/admin/users.md))
 - Accounts with their own likes, history and mixes
+- Optional two-factor sign-in with an authenticator app, and passkeys
 - Per-app passwords for mobile apps
 - No telemetry, online lookups can be [switched off](#privacy)
 - Three themes, light and dark

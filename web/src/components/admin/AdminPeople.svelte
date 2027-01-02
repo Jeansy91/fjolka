@@ -110,7 +110,22 @@
       await api.updateUser(u.id, { password: resetPassword });
       resetFor = null;
       resetPassword = "";
-      usersMsg = `${m.saved()} ${m.app_passwords_revoked()}`;
+      // A new password alone doesn't lock out somebody who added a second factor or passkey.
+      usersMsg = [m.saved(), m.app_passwords_revoked(), ...(hasSecurity(u) ? [m.sec_password_keeps()] : [])].join(" ");
+    } catch (err) {
+      usersMsg = m[accountError(err)]();
+    }
+  }
+
+  // For someone who lost their phone or passkeys.
+  let confirmReset = $state<number | null>(null);
+  const hasSecurity = (u: User) => !!u.twoFactor || (u.passkeys ?? 0) > 0;
+  async function resetSecurity(u: User) {
+    try {
+      await api.resetLoginSecurity(u.id);
+      confirmReset = null;
+      usersMsg = m.sec_reset_done();
+      await loadUsers();
     } catch (err) {
       usersMsg = m[accountError(err)]();
     }
@@ -169,6 +184,12 @@
               {u.displayName}{u.id === session.user?.id ? ` (${m.you()})` : ""}
               {#if u.role === "admin"}<span class="badge">{m.admin_badge()}</span>{/if}
             </strong>
+            {#if u.id !== session.user?.id && hasSecurity(u)}
+              <span class="security">
+                {#if u.twoFactor}<span class="tag">{m.sec_badge_2fa()}</span>{/if}
+                {#if u.passkeys}<span class="tag">{u.passkeys === 1 ? m.sec_badge_passkey_one() : m.sec_badge_passkeys({ count: String(u.passkeys) })}</span>{/if}
+              </span>
+            {/if}
             <span class="muted small">
               {u.username} · {u.lastLoginAt ? m.last_login({ date: dateFmt.format(new Date(u.lastLoginAt)) }) : m.never_logged_in()}
             </span>
@@ -194,6 +215,9 @@
                 {/if}
                 {#if u.id !== session.user?.id}
                   <button role="menuitem" type="button" onclick={() => ((resetFor = u.id), (resetPassword = ""), (menuFor = null))}>{m.reset_password()}</button>
+                  {#if hasSecurity(u)}
+                    <button role="menuitem" type="button" onclick={() => ((confirmReset = u.id), (menuFor = null))}>{m.sec_reset()}</button>
+                  {/if}
                   <button role="menuitem" type="button" onclick={() => ((confirmDelete = u.id), (menuFor = null))}>{m.delete_user()}</button>
                 {/if}
               </div>
@@ -246,6 +270,15 @@
               <div class="row">
                 <button type="button" class="btn btn-primary" onclick={() => remove(u)}>{m.delete_user()}</button>
                 <button type="button" class="btn btn-quiet" onclick={() => (confirmDelete = null)}>{m.cancel()}</button>
+              </div>
+            </div>
+          {/if}
+          {#if confirmReset === u.id}
+            <div class="inline">
+              <p class="small">{m.sec_reset_confirm({ name: u.displayName })}</p>
+              <div class="row">
+                <button type="button" class="btn btn-primary" onclick={() => resetSecurity(u)}>{m.sec_reset_submit()}</button>
+                <button type="button" class="btn btn-quiet" onclick={() => (confirmReset = null)}>{m.cancel()}</button>
               </div>
             </div>
           {/if}
@@ -318,6 +351,20 @@
     overflow-wrap: normal;
     white-space: nowrap;
   }
+  .security {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .tag {
+    background: var(--fj-tint);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 10px;
+    border-radius: 10px;
+    white-space: nowrap;
+  }
   .more {
     position: relative;
   }
@@ -339,8 +386,9 @@
     z-index: 10;
   }
   .menu button {
-    height: 44px;
-    padding: 0 12px;
+    min-height: 44px;
+    flex-shrink: 0;
+    padding: 6px 12px;
     border: 0;
     border-radius: 12px;
     background: transparent;
